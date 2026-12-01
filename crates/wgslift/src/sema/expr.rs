@@ -636,6 +636,11 @@ impl Analyzer<'_> {
                 ty,
             });
         }
+        if scoped.is_none()
+            && let Some(field) = self.this_field(name)
+        {
+            return Ok(self.read(&field));
+        }
         let key = self.resolve_name(name, |n| {
             self.globals.contains_key(n) || self.enumerators.contains_key(n)
         });
@@ -1177,6 +1182,23 @@ impl Analyzer<'_> {
 
     // Places.
 
+    /// The field `name` of the object of the current method.
+    fn this_field(&self, name: &str) -> Option<Target> {
+        let fields = &self.module.structs[self.this_struct?].fields;
+        let i = fields.iter().position(|f| f.name == name)?;
+        let Some(Root::Local(this)) = self.lookup_scoped("this") else {
+            return None;
+        };
+        Some(Target {
+            place: Place {
+                root: Root::Local(this),
+                path: vec![Access::Field(i)],
+            },
+            ty: fields[i].ty.clone(),
+            swizzle: None,
+        })
+    }
+
     /// The assignment target that `e` names. Its writes count for the root.
     pub fn place(&mut self, e: &ast::Expr) -> R<Target> {
         let target = match &e.kind {
@@ -1187,6 +1209,11 @@ impl Analyzer<'_> {
                     _ => self
                         .resolve_name(name, |n| self.globals.contains_key(n))
                         .map(|k| self.globals[&k]),
+                };
+                let field = if scoped.is_none() {
+                    self.this_field(name)
+                } else {
+                    None
                 };
                 if let Some(Root::Local(id)) = scoped {
                     let state = self.state();
@@ -1199,6 +1226,11 @@ impl Analyzer<'_> {
                         ty: state.locals[id].ty.clone(),
                         swizzle: None,
                     }
+                } else if let Some(field) = field {
+                    if let Root::Local(this) = field.place.root {
+                        self.state().locals[this].written = true;
+                    }
+                    field
                 } else if let Some(g) = global {
                     let global = &self.module.globals[g];
                     if global.space != Space::Private {
@@ -1403,21 +1435,48 @@ impl Analyzer<'_> {
     // Calls.
 
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Expr], span: Span) -> R<Expr> {
-        let K::Ident(name) = &callee.kind else {
-            return Err(self.error(callee.span, "methods and indirect calls are not supported"));
+        let name = match &callee.kind {
+            K::Ident(name) => name,
+            K::Member(object, method) if self.methods.contains_key(&method.name) => {
+                let overloads = self.methods[&method.name].clone();
+                let with_object: Vec<ast::Expr> = std::iter::once(object.as_ref())
+                    .chain(args)
+                    .cloned()
+                    .collect();
+                return self.user_call(&method.name, &overloads, &with_object, span);
+            }
+            _ => {
+                return Err(self.error(callee.span, "methods and indirect calls are not supported"));
+            }
         };
         let key = self.resolve_name(name, |n| {
             self.globals.contains_key(n) || self.functions.contains_key(n)
         });
         let global = key.as_ref().is_some_and(|k| self.globals.contains_key(k));
-        if self.lookup_scoped(name).is_some() || global {
+        if self.lookup_scoped(name).is_some() || self.this_field(name).is_some() || global {
             return Err(self.error(
                 callee.span,
                 format!("`{name}` is a variable, not a function"),
             ));
         }
         if let Some(overloads) = key.and_then(|k| self.functions.get(&k).cloned()) {
-            return self.user_call(name, &overloads, args, span);
+            if !overloads.iter().any(|&f| self.signatures[f].method) {
+                return self.user_call(name, &overloads, args, span);
+            }
+            // A method of the object of the current method.
+            if self.this_struct.is_none() {
+                return Err(self.error(
+                    callee.span,
+                    format!("`{name}` is a method; call it on an object"),
+                ));
+            }
+            let this = ast::Expr {
+                kind: K::Ident("this".to_string()),
+                span: callee.span,
+            };
+            let with_object: Vec<ast::Expr> =
+                std::iter::once(this).chain(args.iter().cloned()).collect();
+            return self.user_call(name, &overloads, &with_object, span);
         }
         let outs = intrinsic_out_args(name, args.len()).unwrap_or(&[]);
         let mut lowered = Vec::new();
@@ -1627,7 +1686,9 @@ impl Analyzer<'_> {
                 let scopes = std::mem::replace(&mut self.state().scopes, vec![Default::default()]);
                 let names = std::mem::take(&mut self.state().local_names);
                 let outer = std::mem::replace(&mut self.scope, sig.scope.clone());
+                let this_struct = self.this_struct.take();
                 let v = self.expr(&default);
+                self.this_struct = this_struct;
                 self.scope = outer;
                 self.state().scopes = scopes;
                 self.state().local_names = names;

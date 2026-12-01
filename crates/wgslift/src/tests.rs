@@ -882,3 +882,87 @@ fn a_base_must_be_a_struct_without_the_same_fields() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn a_method_takes_its_object_by_value_unless_it_writes_a_field() {
+    let source = "struct Counter {
+        float n;
+        float step;
+        float get() { return n * 2; }
+        void add(float x) { n += x * step; }
+        void twice(float x) { add(x); this.add(x); }
+        static float half(float x) { return x / 2; }
+    };
+    cbuffer Params { Counter fixed; };
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+        Counter c = { uv.x, 1 };
+        c.twice(uv.y);
+        return float4(c.get(), fixed.get(), Counter::half(c.n), 1);
+    }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    for needle in [
+        "fn Counter_get(this_: Counter) -> f32",
+        "fn Counter_add(this_: ptr<function, Counter>, x: f32)",
+        "fn Counter_twice(this_: ptr<function, Counter>, x: f32)",
+        "fn Counter_half(x: f32) -> f32",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
+    }
+}
+
+#[test]
+fn a_derived_struct_inherits_the_methods_of_its_base() {
+    let source = "struct Base {
+        float a;
+        float twice() { return a * 2; }
+        static float one() { return 1; }
+        void set(float v) { a = v; }
+    };
+    struct Derived : Base {
+        float b;
+        float twice() { return a + b; }
+        float sum() { return Base::one() + one() + twice(); }
+    };
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+        Derived d = { uv.x, uv.y };
+        d.set(3);
+        Base b = { uv.y };
+        return float4(d.twice(), d.sum(), b.twice(), 1);
+    }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    for needle in [
+        "fn Derived_set(this_: ptr<function, Derived>, v: f32)",
+        "fn Derived_twice(this_: Derived) -> f32",
+        "fn Base_twice(this_: Base) -> f32",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
+    }
+}
+
+#[test]
+fn a_method_that_writes_its_object_needs_a_writable_one() {
+    for (body, message) in [
+        (
+            "fixed.add(1); return 0;",
+            "`fixed` is written, but it is a uniform or a constant",
+        ),
+        (
+            "return Counter::get();",
+            "`Counter::get` is a method; call it on an object",
+        ),
+    ] {
+        let source = format!(
+            "struct Counter {{ float n; void add(float x) {{ n += x; }} float get() {{ return n; }} }};
+            cbuffer Params {{ Counter fixed; }};
+            float4 main() : COLOR0 {{ {body} }}"
+        );
+        let options = Options {
+            dialect: Dialect::modern(),
+            ..Default::default()
+        };
+        let error = translate("test.hlsl", &source, options)
+            .expect_err("an error")
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+}

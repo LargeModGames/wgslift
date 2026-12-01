@@ -5,7 +5,10 @@
 //! and a name is looked up from the innermost enclosing scope out, as in C++.
 //! The printer gets `N_M_x`, because WGSL names cannot hold `::`.
 
-use wgslift_syntax::ast::{self, Item};
+use std::collections::HashMap;
+
+use wgslift_syntax::Span;
+use wgslift_syntax::ast::{self, Item, Modifier};
 
 use super::Analyzer;
 use super::expr::type_name;
@@ -39,6 +42,8 @@ pub(crate) struct Flat {
     pub item: Item,
     /// The scope that the item's names are looked up in.
     pub scope: String,
+    /// For a method, the struct whose object is its first parameter, `this`.
+    pub method_of: Option<String>,
 }
 
 /// The items and the items of the namespaces in them, in source order.
@@ -84,18 +89,114 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             Item::Struct(mut s) => {
                 s.name.name = qualify(&scope, &s.name.name);
                 let path = s.name.name.clone();
+                let methods = std::mem::take(&mut s.methods);
                 out.push(Flat {
                     item: Item::Struct(s),
-                    scope: path,
+                    scope: path.clone(),
+                    method_of: None,
                 });
+                for mut f in methods {
+                    f.name.name = qualify(&path, &f.name.name);
+                    let method_of = (!f.modifiers.contains(&Modifier::Static)).then(|| {
+                        f.params.insert(0, this_param(&path, f.name.span));
+                        path.clone()
+                    });
+                    out.push(Flat {
+                        item: Item::Function(f),
+                        scope: path.clone(),
+                        method_of,
+                    });
+                }
                 continue;
             }
             // An enum is qualified when it is declared.
             other => other,
         };
-        out.push(Flat { item, scope });
+        out.push(Flat {
+            item,
+            scope,
+            method_of: None,
+        });
     }
     out
+}
+
+/// The parameter that holds the object of a method of the struct `path`.
+fn this_param(path: &str, span: Span) -> ast::Param {
+    let ident = |name: &str| ast::Ident {
+        name: name.to_string(),
+        span,
+    };
+    ast::Param {
+        attributes: Vec::new(),
+        modifiers: Vec::new(),
+        ty: ast::TypeRef {
+            name: ident(path),
+            args: Vec::new(),
+            span,
+        },
+        name: Some(ident("this")),
+        array: Vec::new(),
+        bindings: ast::Bindings::default(),
+        default: None,
+        span,
+    }
+}
+
+/// The last part of a qualified name: `m` in `N::S::m`.
+pub(crate) fn unqualified(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
+/// Gives each derived struct a copy of each method of its base, unless it has
+/// its own method with that name. A copy takes the derived struct as `this` and
+/// looks names up in it.
+pub(crate) fn inherit_methods(flats: &mut Vec<Flat>, bases: &HashMap<String, String>) {
+    let mut methods: HashMap<String, Vec<usize>> = HashMap::new();
+    for (i, flat) in flats.iter().enumerate() {
+        if let Some(s) = &flat.method_of {
+            methods.entry(s.clone()).or_default().push(i);
+        }
+    }
+    let mut i = 0;
+    // A base comes before the structs derived from it, so its copies are there.
+    while i < flats.len() {
+        let derived = match &flats[i].item {
+            Item::Struct(s) if bases.contains_key(&s.name.name) => s.name.name.clone(),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        let own: Vec<usize> = methods.get(&derived).cloned().unwrap_or_default();
+        let inherited = methods.get(&bases[&derived]).cloned().unwrap_or_default();
+        for m in inherited {
+            let Item::Function(f) = &flats[m].item else {
+                continue;
+            };
+            let name = unqualified(&f.name.name);
+            let hidden = own.iter().any(|&o| match &flats[o].item {
+                Item::Function(g) => unqualified(&g.name.name) == name,
+                _ => false,
+            });
+            if hidden {
+                continue;
+            }
+            let mut f = f.clone();
+            f.name.name = qualify(&derived, name);
+            f.params[0].ty.name.name.clone_from(&derived);
+            methods
+                .entry(derived.clone())
+                .or_default()
+                .push(flats.len());
+            flats.push(Flat {
+                item: Item::Function(f),
+                scope: derived.clone(),
+                method_of: Some(derived.clone()),
+            });
+        }
+        i += 1;
+    }
 }
 
 fn qualify_declarators(v: &mut ast::VarDecl, scope: &str) {
@@ -133,13 +234,20 @@ pub(crate) fn enumerator(value: i64, scalar: Scalar) -> Expr {
 
 impl Analyzer<'_> {
     /// The declared name that `name`, written in the current scope, refers to:
-    /// the one in the innermost enclosing scope that `known` accepts.
+    /// the one in the innermost enclosing scope that `known` accepts. A struct's
+    /// scope includes the ones of its bases.
     pub fn resolve_name(&self, name: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         let mut prefix = self.scope.as_str();
         while !prefix.is_empty() {
-            let candidate = format!("{prefix}::{name}");
-            if known(&candidate) {
-                return Some(candidate);
+            let mut class = Some(prefix);
+            // Two structs with one name can make a cycle of bases.
+            for _ in 0..=self.bases.len() {
+                let Some(c) = class else { break };
+                let candidate = format!("{c}::{name}");
+                if known(&candidate) {
+                    return Some(candidate);
+                }
+                class = self.bases.get(c).map(String::as_str);
             }
             prefix = prefix.rfind("::").map_or("", |i| &prefix[..i]);
         }

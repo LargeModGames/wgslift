@@ -95,10 +95,14 @@ pub(crate) fn analyze(
         errors: false,
         scope: String::new(),
         global_names: HashSet::new(),
+        bases: HashMap::new(),
+        this_struct: None,
+        methods: HashMap::new(),
+        inout_methods: HashSet::new(),
     };
     // Predeclared units come first: the source can use them anywhere, also in the
     // values of its globals.
-    let flats = scope::flatten(
+    let mut flats = scope::flatten(
         units[1..]
             .iter()
             .chain(&units[..1])
@@ -128,7 +132,7 @@ pub(crate) fn analyze(
         }
     }
     for flat in &flats {
-        a.scope.clone_from(&flat.scope);
+        a.enter(flat);
         match &flat.item {
             Item::Struct(s) => a.declare_struct(s),
             Item::Typedef(t) => a.declare_typedef(t),
@@ -136,24 +140,36 @@ pub(crate) fn analyze(
             _ => {}
         }
     }
-    let mut declared = Vec::new();
+    scope::inherit_methods(&mut flats, &a.bases);
+    let mut declared: Vec<(Option<usize>, &scope::Flat)> = Vec::new();
     for flat in &flats {
         if let Item::Function(f) = &flat.item {
-            a.scope.clone_from(&flat.scope);
+            a.enter(flat);
             let index = a.declare_function(f);
+            if let (Some(i), Some(_)) = (index, &flat.method_of) {
+                a.signatures[i].method = true;
+                let overloads = a
+                    .methods
+                    .entry(scope::unqualified(&f.name.name).to_string());
+                let overloads = overloads.or_default();
+                if !overloads.contains(&i) {
+                    overloads.push(i);
+                }
+            }
             match declared
                 .iter_mut()
-                .find(|(i, _, _)| index.is_some() && *i == index)
+                .find(|(i, _)| index.is_some() && *i == index)
             {
-                Some(entry) if f.body.is_some() => (entry.1, entry.2) = (f, &flat.scope),
+                Some(entry) if f.body.is_some() => entry.1 = flat,
                 Some(_) => {}
-                None => declared.push((index, f, &flat.scope)),
+                None => declared.push((index, flat)),
             }
         }
     }
+    a.method_directions(&declared);
     let written = a.written_names(&flats);
     for flat in &flats {
-        a.scope.clone_from(&flat.scope);
+        a.enter(flat);
         match &flat.item {
             Item::Variable(v) => a.declare_globals(v, &written, false),
             Item::Buffer(b) => b
@@ -163,13 +179,14 @@ pub(crate) fn analyze(
             _ => {}
         }
     }
-    for (index, f, scope) in &declared {
-        if let Some(index) = index {
-            a.scope.clone_from(scope);
+    for (index, flat) in &declared {
+        if let (Some(index), Item::Function(f)) = (index, &flat.item) {
+            a.enter(flat);
             a.define_function(*index, f);
         }
     }
     a.scope.clear();
+    a.this_struct = None;
     let entry = a.find_entry(settings.entry_point);
     for global in &mut a.module.globals {
         if global.ty == Type::Sampler(SamplerDim::Any) {
@@ -212,6 +229,8 @@ pub(crate) struct Signature {
     pub has_body: bool,
     /// The scope of the declaration, for the default values.
     pub scope: String,
+    /// A method: the first parameter is the object.
+    pub method: bool,
 }
 
 /// One parameter of a signature.
@@ -241,6 +260,18 @@ pub(crate) struct FnState {
     pub local_names: Vec<scope::LocalName>,
 }
 
+/// What a scan of a function body finds before the analysis.
+#[derive(Default)]
+struct Scan {
+    /// The qualified names of the globals that the body writes, and `this` when
+    /// it writes the object of its method.
+    written: HashSet<String>,
+    /// The names of the methods that the body can call on its own object.
+    this_calls: Vec<String>,
+    /// The locals in scope, which hide globals and fields.
+    locals: Vec<String>,
+}
+
 pub(crate) struct Analyzer<'a> {
     pub dialect: &'a Dialect,
     pub stage: Stage,
@@ -268,6 +299,14 @@ pub(crate) struct Analyzer<'a> {
     pub scope: String,
     /// The qualified names of all global variables.
     pub global_names: HashSet<String>,
+    /// The base of each derived struct, by qualified names.
+    pub bases: HashMap<String, String>,
+    /// The struct of the method that is being analyzed.
+    pub this_struct: Option<usize>,
+    /// Methods by their unqualified names, with the indexes of their overloads.
+    pub methods: HashMap<String, Vec<usize>>,
+    /// The unqualified names of the methods that write their object.
+    pub inout_methods: HashSet<String>,
 }
 
 impl Analyzer<'_> {
@@ -471,7 +510,11 @@ impl Analyzer<'_> {
         let mut fields = Vec::new();
         if let Some(base) = &s.base {
             match self.resolve_type(base) {
-                Ok(Type::Struct(b)) => fields.clone_from(&self.module.structs[b].fields),
+                Ok(Type::Struct(b)) => {
+                    fields.clone_from(&self.module.structs[b].fields);
+                    let base_name = self.module.structs[b].name.clone();
+                    self.bases.insert(s.name.name.clone(), base_name);
+                }
                 Ok(_) => {
                     self.error(base.span, "a struct can derive only from a struct");
                 }
@@ -595,9 +638,74 @@ impl Analyzer<'_> {
             ret,
             has_body: f.body.is_some(),
             scope: self.scope.clone(),
+            method: false,
         });
         self.functions.entry(name).or_default().push(index);
         Some(index)
+    }
+
+    /// Sets the scope of `flat`, and the struct of its object for a method.
+    fn enter(&mut self, flat: &scope::Flat) {
+        self.scope.clone_from(&flat.scope);
+        self.this_struct = match flat.method_of.as_ref().and_then(|s| self.types.get(s)) {
+            Some(Type::Struct(s)) => Some(*s),
+            _ => None,
+        };
+    }
+
+    /// The scan of one function body, with its parameters as locals. The object
+    /// of a method is not a local: its writes count as writes of `this`.
+    fn scan_body(&self, f: &ast::Function) -> Scan {
+        let mut scan = Scan {
+            locals: f
+                .params
+                .iter()
+                .filter_map(|p| p.name.as_ref().map(|n| n.name.clone()))
+                .filter(|n| n != "this")
+                .collect(),
+            ..Scan::default()
+        };
+        for s in f.body.iter().flat_map(|b| &b.stmts) {
+            self.scan_stmt(s, &mut scan);
+        }
+        scan
+    }
+
+    /// Gives each method its object as `inout` when it writes a field or calls a
+    /// method that does, and by value otherwise, so that a method that only reads
+    /// works on a uniform or a temporary.
+    fn method_directions(&mut self, declared: &[(Option<usize>, &scope::Flat)]) {
+        let mut scans = Vec::new();
+        for (index, flat) in declared {
+            if let (Some(index), Some(_), Item::Function(f)) = (index, &flat.method_of, &flat.item)
+            {
+                self.enter(flat);
+                let scan = self.scan_body(f);
+                let name = scope::unqualified(&f.name.name).to_string();
+                scans.push((*index, name, scan));
+            }
+        }
+        self.this_struct = None;
+        // The methods that call a method by its name on their own object.
+        let mut callers: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, (_, _, scan)) in scans.iter().enumerate() {
+            for name in &scan.this_calls {
+                callers.entry(name).or_default().push(i);
+            }
+        }
+        let mut inout: Vec<bool> = scans.iter().map(|s| s.2.written.contains("this")).collect();
+        let mut work: Vec<usize> = (0..scans.len()).filter(|&i| inout[i]).collect();
+        while let Some(i) = work.pop() {
+            for &caller in callers.get(scans[i].1.as_str()).into_iter().flatten() {
+                if !std::mem::replace(&mut inout[caller], true) {
+                    work.push(caller);
+                }
+            }
+        }
+        for ((index, name, _), _) in scans.iter().zip(&inout).filter(|(_, w)| **w) {
+            self.signatures[*index].params[0].dir = ParamDir::InOut;
+            self.inout_methods.insert(name.clone());
+        }
     }
 
     /// The qualified names of variables that some function writes: assignment
@@ -605,51 +713,39 @@ impl Analyzer<'_> {
     fn written_names(&mut self, flats: &[scope::Flat]) -> HashSet<String> {
         let mut written = HashSet::new();
         for flat in flats {
-            if let Item::Function(f) = &flat.item
-                && let Some(body) = &f.body
-            {
-                self.scope.clone_from(&flat.scope);
-                // A local hides a global with its name, so its writes do not count.
-                let mut locals: Vec<String> = f
-                    .params
-                    .iter()
-                    .filter_map(|p| p.name.as_ref().map(|n| n.name.clone()))
-                    .collect();
-                for s in &body.stmts {
-                    self.scan_stmt(s, &mut written, &mut locals);
-                }
+            if let Item::Function(f) = &flat.item {
+                self.enter(flat);
+                written.extend(self.scan_body(f).written);
             }
         }
+        self.this_struct = None;
         written
     }
 
-    fn scan_stmt(&self, s: &ast::Stmt, written: &mut HashSet<String>, locals: &mut Vec<String>) {
+    fn scan_stmt(&self, s: &ast::Stmt, out: &mut Scan) {
         use ast::StmtKind as K;
-        let outer = locals.len();
+        let outer = out.locals.len();
         match &s.kind {
             K::Var(v) => {
                 for d in &v.declarators {
                     if let Some(ast::Initializer::Expr(e)) = &d.init {
-                        self.scan_expr(e, written, locals);
+                        self.scan_expr(e, out);
                     }
-                    locals.push(d.name.name.clone());
+                    out.locals.push(d.name.name.clone());
                 }
                 return;
             }
-            K::Expr(e) | K::Return(Some(e)) => self.scan_expr(e, written, locals),
-            K::Block(b) => b
-                .stmts
-                .iter()
-                .for_each(|s| self.scan_stmt(s, written, locals)),
+            K::Expr(e) | K::Return(Some(e)) => self.scan_expr(e, out),
+            K::Block(b) => b.stmts.iter().for_each(|s| self.scan_stmt(s, out)),
             K::If {
                 cond,
                 then,
                 otherwise,
             } => {
-                self.scan_expr(cond, written, locals);
-                self.scan_stmt(then, written, locals);
+                self.scan_expr(cond, out);
+                self.scan_stmt(then, out);
                 if let Some(o) = otherwise {
-                    self.scan_stmt(o, written, locals);
+                    self.scan_stmt(o, out);
                 }
             }
             K::For {
@@ -659,46 +755,34 @@ impl Analyzer<'_> {
                 body,
             } => {
                 if let Some(i) = init {
-                    self.scan_stmt(i, written, locals);
+                    self.scan_stmt(i, out);
                 }
-                cond.iter()
-                    .chain(step)
-                    .for_each(|e| self.scan_expr(e, written, locals));
-                self.scan_stmt(body, written, locals);
+                cond.iter().chain(step).for_each(|e| self.scan_expr(e, out));
+                self.scan_stmt(body, out);
             }
             K::While { cond, body } | K::DoWhile { body, cond } => {
-                self.scan_expr(cond, written, locals);
-                self.scan_stmt(body, written, locals);
+                self.scan_expr(cond, out);
+                self.scan_stmt(body, out);
             }
             K::Switch { value, cases } => {
-                self.scan_expr(value, written, locals);
+                self.scan_expr(value, out);
                 for c in cases {
-                    c.stmts
-                        .iter()
-                        .for_each(|s| self.scan_stmt(s, written, locals));
+                    c.stmts.iter().for_each(|s| self.scan_stmt(s, out));
                 }
             }
             _ => {}
         }
         // Names declared inside a statement end with it.
-        locals.truncate(outer);
+        out.locals.truncate(outer);
     }
 
-    fn scan_expr(&self, e: &ast::Expr, written: &mut HashSet<String>, locals: &[String]) {
+    fn scan_expr(&self, e: &ast::Expr, out: &mut Scan) {
         use ast::ExprKind as K;
-        let mut root = |e: &ast::Expr| {
-            if let Some(name) = root_name(e)
-                && !locals.iter().any(|l| l == name)
-            {
-                let key = self.resolve_name(name, |n| self.global_names.contains(n));
-                written.insert(key.unwrap_or_else(|| name.to_string()));
-            }
-        };
         match &e.kind {
             K::Assign(_, target, value) => {
-                root(target);
-                self.scan_expr(target, written, locals);
-                self.scan_expr(value, written, locals);
+                self.mark_written(target, out);
+                self.scan_expr(target, out);
+                self.scan_expr(value, out);
             }
             K::Unary(
                 ast::UnaryOp::PreInc
@@ -707,36 +791,82 @@ impl Analyzer<'_> {
                 | ast::UnaryOp::PostDec,
                 x,
             ) => {
-                root(x);
-                self.scan_expr(x, written, locals);
+                self.mark_written(x, out);
+                self.scan_expr(x, out);
             }
             K::Call(callee, args) => {
-                if let K::Ident(name) = &callee.kind {
-                    for (i, arg) in args.iter().enumerate() {
-                        if self.may_write_arg(name, args.len(), i) {
-                            root(arg);
+                match &callee.kind {
+                    K::Ident(name) => {
+                        for (i, arg) in args.iter().enumerate() {
+                            if self.may_write_arg(name, args.len(), i) {
+                                self.mark_written(arg, out);
+                            }
+                        }
+                        // In a method, a plain call can call a method of the object.
+                        if self.this_struct.is_some() {
+                            out.this_calls.push(scope::unqualified(name).to_string());
                         }
                     }
+                    K::Member(object, method) => {
+                        let overloads = self.methods.get(&method.name).into_iter().flatten();
+                        for (i, arg) in args.iter().enumerate() {
+                            if overloads.clone().any(|&f| self.writes_param(f, i + 1)) {
+                                self.mark_written(arg, out);
+                            }
+                        }
+                        if self.inout_methods.contains(&method.name) {
+                            self.mark_written(object, out);
+                        }
+                        let key = root_name(object).and_then(|n| self.written_key(n, &out.locals));
+                        if key.as_deref() == Some("this") {
+                            out.this_calls.push(method.name.clone());
+                        }
+                    }
+                    _ => {}
                 }
-                self.scan_expr(callee, written, locals);
-                args.iter().for_each(|a| self.scan_expr(a, written, locals));
+                self.scan_expr(callee, out);
+                args.iter().for_each(|a| self.scan_expr(a, out));
             }
-            K::Unary(_, x) | K::Cast(_, x) | K::Member(x, _) => self.scan_expr(x, written, locals),
+            K::Unary(_, x) | K::Cast(_, x) | K::Member(x, _) => self.scan_expr(x, out),
             K::Binary(_, a, b) | K::Index(a, b) => {
-                self.scan_expr(a, written, locals);
-                self.scan_expr(b, written, locals);
+                self.scan_expr(a, out);
+                self.scan_expr(b, out);
             }
             K::Ternary(c, a, b) => {
                 for x in [c, a, b] {
-                    self.scan_expr(x, written, locals);
+                    self.scan_expr(x, out);
                 }
             }
             K::Comma(list) | K::Construct(_, list) => {
-                list.iter().for_each(|x| self.scan_expr(x, written, locals))
+                list.iter().for_each(|x| self.scan_expr(x, out))
             }
             K::Literal(_) | K::Ident(_) => {}
             _ => {}
         }
+    }
+
+    /// Records a write of the variable at the root of `e`.
+    fn mark_written(&self, e: &ast::Expr, out: &mut Scan) {
+        if let Some(key) = root_name(e).and_then(|n| self.written_key(n, &out.locals)) {
+            out.written.insert(key);
+        }
+    }
+
+    /// What a write of the name `name` writes: nothing that counts for a local,
+    /// `this` for the object of a method or one of its fields, and else the
+    /// global with the qualified name.
+    fn written_key(&self, name: &str, locals: &[String]) -> Option<String> {
+        if locals.iter().any(|l| l == name) {
+            return None;
+        }
+        let field = self
+            .this_struct
+            .is_some_and(|s| self.module.structs[s].fields.iter().any(|f| f.name == name));
+        if name == "this" || field {
+            return Some("this".to_string());
+        }
+        let key = self.resolve_name(name, |n| self.global_names.contains(n));
+        Some(key.unwrap_or_else(|| name.to_string()))
     }
 
     /// Argument `index` of a call of `name` with `count` arguments can be written.
@@ -748,12 +878,18 @@ impl Analyzer<'_> {
         key.and_then(|k| self.functions.get(&k))
             .is_some_and(|overloads| {
                 overloads.iter().any(|&f| {
-                    self.signatures[f]
-                        .params
-                        .get(index)
-                        .is_some_and(|p| p.dir != ParamDir::In)
+                    let shift = usize::from(self.signatures[f].method);
+                    self.writes_param(f, index + shift)
                 })
             })
+    }
+
+    /// Parameter `index` of function `f` is `out` or `inout`.
+    fn writes_param(&self, f: usize, index: usize) -> bool {
+        self.signatures[f]
+            .params
+            .get(index)
+            .is_some_and(|p| p.dir != ParamDir::In)
     }
 
     fn declare_globals(&mut self, v: &ast::VarDecl, written: &HashSet<String>, in_buffer: bool) {
