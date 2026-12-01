@@ -8,6 +8,20 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Added
 
+- `wgslift-syntax`: character literals such as `'a'` are one token and have their
+  character code in `#if` (`TokenKind::Char`).
+- `wgslift-syntax`: variadic macros with `__VA_ARGS__`, the built-in macros
+  `__LINE__`, `__FILE__` and `__has_include`, the directives `#elifdef`, `#elifndef`
+  and `#warning`, and `#line`, which renumbers the lines and the file name in later
+  diagnostics.
+- `wgslift-syntax`: `unsigned int`, `signed int`, `enum`, `enum class`, `namespace`
+  with qualified names such as `N::f`, struct bases, member functions and nested
+  types, local structs, typedefs and enums, `[[vk::...]]` attributes, attributes on
+  more declarations, `register(c1[2])`, `RWTexture2D<unorm float4>`, and the modifiers
+  `globallycoherent`, `reordercoherent`, `export`, `payload`, `vertices`, `indices`
+  and `primitives` parse. A qualified name keeps its `::` in the AST.
+- `wgslift-syntax`: a hex float or a binary number gives one "is not a valid
+  number" error. HLSL has neither form.
 - `wgslift`: Direct3D 9 vertex shaders with `Stage::Vertex`. Inputs become vertex
   attributes in order, `POSITION` becomes the clip position, and `TEXCOORDn` and
   `COLORn` outputs take the locations that a pixel shader reads them from. Pixel
