@@ -422,7 +422,7 @@ impl Analyzer<'_> {
                 );
                 return None;
             }
-            if matches!(ty, Type::Sampler(_)) {
+            if matches!(element(&ty), Type::Sampler(_)) {
                 self.error(p.span, "sampler parameters are not supported yet");
                 return None;
             }
@@ -634,6 +634,10 @@ impl Analyzer<'_> {
             };
             let name = d.name.name.clone();
             let is_written = written.contains(&name);
+            if matches!(ty, Type::Array(..)) && matches!(element(&ty), Type::Sampler(_)) {
+                self.error(d.span, "arrays of samplers are not supported yet");
+                continue;
+            }
             let space = if matches!(ty, Type::Sampler(_)) {
                 Space::Resource
             } else if is_uniform {

@@ -253,3 +253,22 @@ fn non_finite_constant_vectors_print_valid_wgsl() {
         }
     }
 }
+
+#[test]
+fn a_sampler_array_is_a_clear_error() {
+    for source in [
+        "sampler2D s[2]; float4 main(float2 uv : TEXCOORD0) : COLOR0 { return tex2D(s[0], uv); }",
+        "sampler2D s[2]; float4 main(float2 uv : TEXCOORD0) : COLOR0 { return s[0] == s[1] ? 1 : 0; }",
+        "float4 f(sampler2D p[2], float2 uv) { return 0; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(0, uv); }",
+    ] {
+        let error = translate("test.hlsl", source, Options::default())
+            .err()
+            .unwrap_or_else(|| panic!("no error for {source}"))
+            .to_string();
+        assert!(
+            error.contains("sampler") && error.contains("not supported"),
+            "{error}"
+        );
+    }
+}

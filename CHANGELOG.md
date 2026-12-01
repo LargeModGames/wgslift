@@ -29,6 +29,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: a constant vector with an infinite or NaN component, such as
   `log(float2(0, 1))` or `normalize(float2(0, 0))`, folds to finite literals. WGSL
   rejected the shader when it created it.
+- `wgslift`: an array of samplers, as a global or a parameter, is a clear error.
+  It made an invalid uniform or a confusing error.
 
 ## [0.1.1] - 2026-11-28
 
