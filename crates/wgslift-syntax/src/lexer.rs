@@ -350,10 +350,35 @@ fn is_ident_continue(b: u8) -> bool {
 /// Scans a number from `i`. Returns its end and if it is a floating-point literal.
 fn scan_number(b: &[u8], mut i: usize) -> (usize, bool) {
     let at = |i: usize| b.get(i).copied().unwrap_or(0);
+    if at(i) == b'0' && matches!(at(i + 1), b'b' | b'B') && at(i + 2).is_ascii_digit() {
+        i += 2;
+        while is_ident_continue(at(i)) {
+            i += 1;
+        }
+        return (i, false);
+    }
     if at(i) == b'0' && matches!(at(i + 1), b'x' | b'X') && at(i + 2).is_ascii_hexdigit() {
         i += 2;
         while at(i).is_ascii_hexdigit() {
             i += 1;
+        }
+        // A hex float needs its `p` exponent; without one, `0x1.b` is a swizzle.
+        let mut exponent = i;
+        if at(exponent) == b'.' {
+            exponent += 1;
+            while at(exponent).is_ascii_hexdigit() {
+                exponent += 1;
+            }
+        }
+        if matches!(at(exponent), b'p' | b'P') {
+            i = exponent + 1;
+            if matches!(at(i), b'+' | b'-') {
+                i += 1;
+            }
+            while is_ident_continue(at(i)) {
+                i += 1;
+            }
+            return (i, true);
         }
         while matches!(at(i), b'u' | b'U' | b'l' | b'L') {
             i += 1;
@@ -399,13 +424,16 @@ fn scan_number(b: &[u8], mut i: usize) -> (usize, bool) {
 }
 
 /// A number token has digits after its exponent and a suffix that HLSL accepts
-/// for its kind.
+/// for its kind. HLSL has no binary or hexadecimal floating-point literals.
 pub(crate) fn is_valid_number(text: &str) -> bool {
     let int_suffix = |s: &str| matches!(s, "" | "u" | "l" | "ul" | "lu" | "ll" | "ull" | "llu");
     let lower = text.to_ascii_lowercase();
+    if lower.starts_with("0b") {
+        return false;
+    }
     if let Some(hex) = lower.strip_prefix("0x") {
         let digits = hex.trim_end_matches(['u', 'l']);
-        return int_suffix(&hex[digits.len()..]);
+        return digits.bytes().all(|b| b.is_ascii_hexdigit()) && int_suffix(&hex[digits.len()..]);
     }
     let body = lower.trim_end_matches(['f', 'h', 'l', 'u']);
     let suffix = &lower[body.len()..];
@@ -492,6 +520,32 @@ mod tests {
         let expected: Vec<_> = expected.iter().map(|(k, s)| (*k, s.to_string())).collect();
         assert_eq!(k, expected);
         assert!(!is_valid_number("1e+x") && is_valid_number("1e-3f"));
+    }
+
+    #[test]
+    fn hex_floats_and_binary_literals_are_one_token_but_not_valid_numbers() {
+        let k = kinds("0x1.8p3 0x1p-4 0X1P+4f 0x1p 0b1010 0B11u 0x1.b");
+        let expected = [
+            (TokenKind::Float, "0x1.8p3"),
+            (TokenKind::Float, "0x1p-4"),
+            (TokenKind::Float, "0X1P+4f"),
+            (TokenKind::Float, "0x1p"),
+            (TokenKind::Int, "0b1010"),
+            (TokenKind::Int, "0B11u"),
+            (TokenKind::Int, "0x1"),
+            (TokenKind::Punct(Punct::Dot), "."),
+            (TokenKind::Ident, "b"),
+        ];
+        let expected: Vec<_> = expected.iter().map(|(k, s)| (*k, s.to_string())).collect();
+        assert_eq!(k, expected);
+        for (_, text) in &k[..6] {
+            assert!(!is_valid_number(text), "{text}");
+        }
+        for text in [
+            "0x1F", "0x1Ful", "10lu", "5ll", "5ull", "1.5L", "2h", "1e-3f",
+        ] {
+            assert!(is_valid_number(text), "{text}");
+        }
     }
 
     #[test]
