@@ -6,6 +6,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ## [Unreleased]
 
+### Fixed
+
+- `wgslift`: a shift has the type of its left side, so `int >> uint` is an
+  arithmetic shift that keeps the sign, as in HLSL.
+
 ## [0.1.1] - 2026-11-28
 
 `wgslift-syntax` has no changes in this release. It keeps the version of the workspace.

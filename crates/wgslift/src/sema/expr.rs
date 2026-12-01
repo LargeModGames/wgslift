@@ -795,6 +795,13 @@ impl Analyzer<'_> {
                     AstBinary::Shl => BinaryOp::Shl,
                     _ => BinaryOp::Shr,
                 };
+                // A shift has the type of its left side.
+                let ty = match (bop, a.ty.scalar()) {
+                    (BinaryOp::Shl | BinaryOp::Shr, Some(Scalar::Int | Scalar::Bool)) => {
+                        ty.with_scalar(Scalar::Int)
+                    }
+                    _ => ty,
+                };
                 let a = self.convert(a, &ty, span, false);
                 // WGSL shifts by an unsigned amount.
                 let b = self.convert(b, &ty.with_scalar(Scalar::Uint), span, false);

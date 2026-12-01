@@ -82,3 +82,16 @@ fn a_constant_legacy_product_that_overflows_still_folds() {
     }";
     translate_ok(source, Options::default());
 }
+
+#[test]
+fn a_signed_shift_by_an_unsigned_amount_keeps_the_sign() {
+    let output = translate_ok(
+        "float4 main(float2 uv : TEXCOORD0) : COLOR0 { int x = uv.x; int y = x >> 1u; return y; }",
+        Options::default(),
+    );
+    assert!(
+        output.wgsl.contains("i32(x >> 1u)") || output.wgsl.contains("= x >> 1u;"),
+        "{}",
+        output.wgsl
+    );
+}
