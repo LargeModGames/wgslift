@@ -185,12 +185,10 @@ impl Preprocessor<'_> {
     }
 
     fn run_file(&mut self, file: FileId) {
-        let text = self
-            .files
-            .get(file)
-            .map(|f| f.text.clone())
-            .unwrap_or_default();
-        let tokens = lex(file, &text, self.diagnostics);
+        let tokens = match self.files.get(file) {
+            Some(f) => lex(file, &f.text, self.diagnostics),
+            None => Vec::new(),
+        };
         let mut conds: Vec<Cond> = Vec::new();
         let mut pending = Vec::new();
         let mut i = 0;
