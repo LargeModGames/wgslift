@@ -212,3 +212,18 @@ fn a_write_after_the_block_of_a_local_still_writes_the_global() {
         output.wgsl
     );
 }
+
+#[test]
+fn a_vector_template_without_a_size_keeps_its_scalar_type() {
+    let output = translate_ok(
+        "float4 main(float2 uv : TEXCOORD0) : COLOR0 { vector<int> v = int4(uv.x, 1, 2, 3); return v; }",
+        Options::default(),
+    );
+    assert!(output.wgsl.contains("var v: vec4<i32>"), "{}", output.wgsl);
+}
+
+#[test]
+fn a_matrix_template_of_ints_is_an_error() {
+    let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { matrix<int> m; return uv.x; }";
+    assert!(translate("test.hlsl", source, Options::default()).is_err());
+}

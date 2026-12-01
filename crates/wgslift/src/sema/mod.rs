@@ -256,9 +256,9 @@ impl Analyzer<'_> {
         }
         let dim = |n: i64| (1..=4).contains(&n).then_some(n as u8);
         let ty = match (t.name.name.as_str(), sizes.as_slice()) {
-            ("vector", []) => Some(Type::Vector(Scalar::Float, 4)),
+            ("vector", []) => Some(Type::Vector(scalar, 4)),
             ("vector", [n]) => dim(*n).map(|n| Type::vector(scalar, n)),
-            ("matrix", []) => Some(Type::Matrix { rows: 4, cols: 4 }),
+            ("matrix", []) if scalar == Scalar::Float => Some(Type::Matrix { rows: 4, cols: 4 }),
             ("matrix", [r, c]) if scalar == Scalar::Float => match (dim(*r), dim(*c)) {
                 (Some(1), Some(n)) | (Some(n), Some(1)) => Some(Type::vector(scalar, n)),
                 (Some(rows), Some(cols)) => Some(Type::Matrix { rows, cols }),

@@ -24,6 +24,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   uniform and read as 0, and a `static const` global gave a false error.
 - `wgslift-syntax`: a UTF-8 byte order mark at the start of a file is skipped.
   It broke a directive or a declaration on the first line.
+- `wgslift`: `vector<int>` without a size is `int4`, not `float4`, and `matrix<int>` is
+  an error, because only `float` matrices are supported.
 
 ## [0.1.1] - 2026-11-28
 
