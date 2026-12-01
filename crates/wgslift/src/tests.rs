@@ -172,3 +172,43 @@ fn a_case_that_ends_in_a_block_with_a_break_does_not_fall_through() {
         Options::default(),
     );
 }
+
+#[test]
+fn a_written_local_does_not_change_a_global_with_its_name() {
+    let output = translate_ok(
+        "float scale; static const float k = 2;
+        float get() { return scale * k; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float scale = uv.x; scale += 1;
+            float k = uv.y; k *= 2;
+            return scale + k + get();
+        }",
+        Options::default(),
+    );
+    assert!(
+        output
+            .reflection
+            .uniform_buffer
+            .is_some_and(|b| b.members.iter().any(|u| u.name == "scale")),
+        "{}",
+        output.wgsl
+    );
+}
+
+#[test]
+fn a_write_after_the_block_of_a_local_still_writes_the_global() {
+    let output = translate_ok(
+        "float scale;
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            { float scale = uv.x; scale += 1; }
+            scale += 1;
+            return scale;
+        }",
+        Options::default(),
+    );
+    assert!(
+        output.reflection.uniform_buffer.is_none(),
+        "{}",
+        output.wgsl
+    );
+}

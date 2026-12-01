@@ -478,36 +478,47 @@ impl Analyzer<'_> {
             if let Item::Function(f) = item
                 && let Some(body) = &f.body
             {
+                // A local hides a global with its name, so its writes do not count.
+                let mut locals: Vec<String> = f
+                    .params
+                    .iter()
+                    .filter_map(|p| p.name.as_ref().map(|n| n.name.clone()))
+                    .collect();
                 for s in &body.stmts {
-                    self.scan_stmt(s, &mut written);
+                    self.scan_stmt(s, &mut written, &mut locals);
                 }
             }
         }
         written
     }
 
-    fn scan_stmt(&self, s: &ast::Stmt, written: &mut HashSet<String>) {
+    fn scan_stmt(&self, s: &ast::Stmt, written: &mut HashSet<String>, locals: &mut Vec<String>) {
         use ast::StmtKind as K;
-        let mut scan = |e: &ast::Expr| self.scan_expr(e, written);
+        let outer = locals.len();
         match &s.kind {
             K::Var(v) => {
                 for d in &v.declarators {
                     if let Some(ast::Initializer::Expr(e)) = &d.init {
-                        scan(e);
+                        self.scan_expr(e, written, locals);
                     }
+                    locals.push(d.name.name.clone());
                 }
+                return;
             }
-            K::Expr(e) | K::Return(Some(e)) => scan(e),
-            K::Block(b) => b.stmts.iter().for_each(|s| self.scan_stmt(s, written)),
+            K::Expr(e) | K::Return(Some(e)) => self.scan_expr(e, written, locals),
+            K::Block(b) => b
+                .stmts
+                .iter()
+                .for_each(|s| self.scan_stmt(s, written, locals)),
             K::If {
                 cond,
                 then,
                 otherwise,
             } => {
-                scan(cond);
-                self.scan_stmt(then, written);
+                self.scan_expr(cond, written, locals);
+                self.scan_stmt(then, written, locals);
                 if let Some(o) = otherwise {
-                    self.scan_stmt(o, written);
+                    self.scan_stmt(o, written, locals);
                 }
             }
             K::For {
@@ -517,39 +528,45 @@ impl Analyzer<'_> {
                 body,
             } => {
                 if let Some(i) = init {
-                    self.scan_stmt(i, written);
+                    self.scan_stmt(i, written, locals);
                 }
                 cond.iter()
                     .chain(step)
-                    .for_each(|e| self.scan_expr(e, written));
-                self.scan_stmt(body, written);
+                    .for_each(|e| self.scan_expr(e, written, locals));
+                self.scan_stmt(body, written, locals);
             }
             K::While { cond, body } | K::DoWhile { body, cond } => {
-                scan(cond);
-                self.scan_stmt(body, written);
+                self.scan_expr(cond, written, locals);
+                self.scan_stmt(body, written, locals);
             }
             K::Switch { value, cases } => {
-                scan(value);
+                self.scan_expr(value, written, locals);
                 for c in cases {
-                    c.stmts.iter().for_each(|s| self.scan_stmt(s, written));
+                    c.stmts
+                        .iter()
+                        .for_each(|s| self.scan_stmt(s, written, locals));
                 }
             }
             _ => {}
         }
+        // Names declared inside a statement end with it.
+        locals.truncate(outer);
     }
 
-    fn scan_expr(&self, e: &ast::Expr, written: &mut HashSet<String>) {
+    fn scan_expr(&self, e: &ast::Expr, written: &mut HashSet<String>, locals: &[String]) {
         use ast::ExprKind as K;
         let mut root = |e: &ast::Expr| {
-            if let Some(name) = root_name(e) {
+            if let Some(name) = root_name(e)
+                && !locals.iter().any(|l| l == name)
+            {
                 written.insert(name.to_string());
             }
         };
         match &e.kind {
             K::Assign(_, target, value) => {
                 root(target);
-                self.scan_expr(target, written);
-                self.scan_expr(value, written);
+                self.scan_expr(target, written, locals);
+                self.scan_expr(value, written, locals);
             }
             K::Unary(
                 ast::UnaryOp::PreInc
@@ -559,7 +576,7 @@ impl Analyzer<'_> {
                 x,
             ) => {
                 root(x);
-                self.scan_expr(x, written);
+                self.scan_expr(x, written, locals);
             }
             K::Call(callee, args) => {
                 if let K::Ident(name) = &callee.kind {
@@ -569,21 +586,21 @@ impl Analyzer<'_> {
                         }
                     }
                 }
-                self.scan_expr(callee, written);
-                args.iter().for_each(|a| self.scan_expr(a, written));
+                self.scan_expr(callee, written, locals);
+                args.iter().for_each(|a| self.scan_expr(a, written, locals));
             }
-            K::Unary(_, x) | K::Cast(_, x) | K::Member(x, _) => self.scan_expr(x, written),
+            K::Unary(_, x) | K::Cast(_, x) | K::Member(x, _) => self.scan_expr(x, written, locals),
             K::Binary(_, a, b) | K::Index(a, b) => {
-                self.scan_expr(a, written);
-                self.scan_expr(b, written);
+                self.scan_expr(a, written, locals);
+                self.scan_expr(b, written, locals);
             }
             K::Ternary(c, a, b) => {
                 for x in [c, a, b] {
-                    self.scan_expr(x, written);
+                    self.scan_expr(x, written, locals);
                 }
             }
             K::Comma(list) | K::Construct(_, list) => {
-                list.iter().for_each(|x| self.scan_expr(x, written))
+                list.iter().for_each(|x| self.scan_expr(x, written, locals))
             }
             K::Literal(_) | K::Ident(_) => {}
         }

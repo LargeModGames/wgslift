@@ -19,6 +19,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `static const int K = -1;` is a valid `case` label.
 - `wgslift`: a `case` that ends in a block with a `break`, as in
   `case 0: { r = 1; break; }`, no longer gives a false fallthrough error.
+- `wgslift`: a write to a local or a parameter no longer counts as a write to
+  a global with the same name. In `Dialect::d3d9_legacy` such a global lost its
+  uniform and read as 0, and a `static const` global gave a false error.
 - `wgslift-syntax`: a UTF-8 byte order mark at the start of a file is skipped.
   It broke a directive or a declaration on the first line.
 
