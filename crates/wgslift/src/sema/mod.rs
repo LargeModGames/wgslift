@@ -95,14 +95,16 @@ pub(crate) fn analyze(
         errors: false,
         scope: String::new(),
         global_names: HashSet::new(),
+        base_of: HashMap::new(),
         bases: HashMap::new(),
+        copied_fields: 0,
         this_struct: None,
         methods: HashMap::new(),
         inout_methods: HashSet::new(),
     };
     // Predeclared units come first: the source can use them anywhere, also in the
     // values of its globals.
-    let mut flats = scope::flatten(
+    let flats = scope::flatten(
         units[1..]
             .iter()
             .chain(&units[..1])
@@ -140,7 +142,6 @@ pub(crate) fn analyze(
             _ => {}
         }
     }
-    scope::inherit_methods(&mut flats, &a.bases);
     let mut declared: Vec<(Option<usize>, &scope::Flat)> = Vec::new();
     for flat in &flats {
         if let Item::Function(f) = &flat.item {
@@ -299,8 +300,13 @@ pub(crate) struct Analyzer<'a> {
     pub scope: String,
     /// The qualified names of all global variables.
     pub global_names: HashSet<String>,
-    /// The base of each derived struct, by qualified names.
-    pub bases: HashMap<String, String>,
+    /// The base of each derived struct, by struct indexes.
+    pub base_of: HashMap<usize, usize>,
+    /// The base of each global derived struct, by its qualified name, for name
+    /// lookup in its scope while its fields are declared.
+    pub bases: HashMap<String, usize>,
+    /// The fields that derived structs copied from their bases, for the limit.
+    pub copied_fields: u64,
     /// The struct of the method that is being analyzed.
     pub this_struct: Option<usize>,
     /// Methods by their unqualified names, with the indexes of their overloads.
@@ -508,13 +514,24 @@ impl Analyzer<'_> {
 
     fn declare_struct(&mut self, s: &ast::StructDef) {
         let mut fields = Vec::new();
+        let mut base_index = None;
         if let Some(base) = &s.base {
             match self.resolve_type(base) {
                 Ok(Type::Struct(b)) => {
-                    fields.clone_from(&self.module.structs[b].fields);
-                    let base_name = self.module.structs[b].name.clone();
-                    if !self.in_function() {
-                        self.bases.insert(s.name.name.clone(), base_name);
+                    let copied = self.module.structs[b].fields.len() as u64;
+                    self.copied_fields += copied;
+                    // Copies are counted over all structs: siblings copy one base each.
+                    if self.copied_fields > MAX_ELEMENTS {
+                        self.error(
+                            base.span,
+                            "the structs copy too many fields from their bases",
+                        );
+                    } else {
+                        fields.clone_from(&self.module.structs[b].fields);
+                        base_index = Some(b);
+                        if !self.in_function() {
+                            self.bases.insert(s.name.name.clone(), b);
+                        }
                     }
                 }
                 Ok(_) => {
@@ -523,7 +540,7 @@ impl Analyzer<'_> {
                 Err(_) => {}
             }
         }
-        let inherited = fields.len();
+        let inherited: HashSet<String> = fields.iter().map(|f| f.name.clone()).collect();
         for decl in &s.fields {
             let Ok(base) = self.resolve_type(&decl.ty) else {
                 continue;
@@ -536,7 +553,7 @@ impl Analyzer<'_> {
                     self.error(d.span, "samplers in structs are not supported");
                     continue;
                 }
-                if fields[..inherited].iter().any(|f| f.name == d.name.name) {
+                if inherited.contains(&d.name.name) {
                     let message = format!("the field `{}` is also in the base struct", d.name.name);
                     self.error(d.name.span, message);
                     continue;
@@ -559,6 +576,8 @@ impl Analyzer<'_> {
                 format!("the struct `{}` is too large", s.name.name),
             );
             self.module.structs[index].fields.clear();
+        } else if let Some(b) = base_index {
+            self.base_of.insert(index, b);
         }
         self.declare_type_name(s.name.name.clone(), Type::Struct(index));
     }

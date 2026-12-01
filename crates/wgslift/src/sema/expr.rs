@@ -1547,16 +1547,33 @@ impl Analyzer<'_> {
         args: &[ast::Expr],
         span: Span,
     ) -> R<Expr> {
-        let mut overloads = self.methods[&method.name].clone();
+        let all = self.methods[&method.name].clone();
         // Lowered once, as a place only when a method can write it.
-        let writes = overloads.iter().any(|&f| self.writes_param(f, 0));
+        let writes = all.iter().any(|&f| self.writes_param(f, 0));
         let receiver = if writes && self.writable_root(object) {
             CallArg::Place(self.place(object)?)
         } else {
             CallArg::Value(self.expr(object)?)
         };
         let ty = receiver.ty();
-        overloads.retain(|&f| self.signatures[f].params[0].ty == ty);
+        // The methods of the struct, or of the nearest base that has one with this
+        // name: a method hides the ones of its bases.
+        let mut class = match ty {
+            Type::Struct(s) => Some(s),
+            _ => None,
+        };
+        let mut overloads = Vec::new();
+        while let Some(s) = class
+            && overloads.is_empty()
+        {
+            let this = Type::Struct(s);
+            overloads = all
+                .iter()
+                .copied()
+                .filter(|&f| self.signatures[f].params[0].ty == this)
+                .collect();
+            class = self.base_of.get(&s).copied();
+        }
         if overloads.is_empty() {
             let message = match ty {
                 Type::Struct(s) => format!(
@@ -1694,13 +1711,14 @@ impl Analyzer<'_> {
                 // must be a place.
                 let cost = |p: &super::SigParam, a: &CallArg| {
                     let t = a.ty();
+                    let base = self.base_cost(&t, &p.ty);
+                    let into = conversion_cost(&t, &p.ty).or(base);
+                    let back = conversion_cost(&p.ty, &t).or(base);
                     match p.dir {
-                        ParamDir::In => conversion_cost(&t, &p.ty),
+                        ParamDir::In => into,
                         _ if !matches!(a, CallArg::Place(_)) => None,
-                        ParamDir::Out => conversion_cost(&p.ty, &t),
-                        ParamDir::InOut => conversion_cost(&t, &p.ty)
-                            .zip(conversion_cost(&p.ty, &t))
-                            .map(|(x, y)| x.max(y)),
+                        ParamDir::Out => back,
+                        ParamDir::InOut => into.zip(back).map(|(x, y)| x.max(y)),
                     }
                 };
                 let costs: Vec<Option<Vec<u32>>> = many
@@ -1773,6 +1791,7 @@ impl Analyzer<'_> {
                         CallArg::Value(v) => v,
                         CallArg::Place(t) => s.read(&t),
                     };
+                    let v = s.base_part(v, &p.ty);
                     return Ok(Arg::Value(s.convert(v, &p.ty, a.span, false)));
                 }
                 if !s.in_function() {
@@ -1784,6 +1803,7 @@ impl Analyzer<'_> {
                 };
                 let init = if p.dir == ParamDir::InOut {
                     let current = s.read(&target);
+                    let current = s.base_part(current, &p.ty);
                     Some(s.convert(current, &p.ty, a.span, false))
                 } else {
                     None
@@ -1825,8 +1845,22 @@ impl Analyzer<'_> {
             let ty = self.state().locals[tmp].ty.clone();
             let v = Expr {
                 kind: ExprKind::Var(Root::Local(tmp)),
-                ty,
+                ty: ty.clone(),
             };
+            if let Some(base) = self.base_struct(&target.value_type(), &ty) {
+                // The base part of a derived struct: its first fields.
+                let fields = self.module.structs[base].fields.clone();
+                for (i, f) in fields.into_iter().enumerate() {
+                    let mut place = target.place.clone();
+                    place.path.push(Access::Field(i));
+                    let part = Expr {
+                        kind: ExprKind::Field(Box::new(v.clone()), i),
+                        ty: f.ty,
+                    };
+                    self.emit_stmt(Stmt::Assign(place, part), arg_span);
+                }
+                continue;
+            }
             let v = self.convert(v, &target.value_type(), arg_span, false);
             self.store(&target, v, arg_span);
         }
@@ -1835,6 +1869,40 @@ impl Analyzer<'_> {
 
     fn has_body(&self, index: usize) -> bool {
         self.signatures[index].has_body
+    }
+
+    /// The struct `to`, when `from` is a struct derived from it.
+    fn base_struct(&self, from: &Type, to: &Type) -> Option<usize> {
+        match (from, to) {
+            (Type::Struct(d), Type::Struct(b)) if d != b && self.derives_from(*d, *b) => Some(*b),
+            _ => None,
+        }
+    }
+
+    /// The rank of passing a derived struct for its base, like a conversion.
+    fn base_cost(&self, from: &Type, to: &Type) -> Option<u32> {
+        self.base_struct(from, to).map(|_| 1)
+    }
+
+    /// The base part of a value of a derived struct, when `to` is its base.
+    fn base_part(&mut self, v: Expr, to: &Type) -> Expr {
+        let Some(base) = self.base_struct(&v.ty, to) else {
+            return v;
+        };
+        let v = self.reuse(v);
+        let parts = self.module.structs[base]
+            .fields
+            .iter()
+            .enumerate()
+            .map(|(i, f)| Expr {
+                kind: ExprKind::Field(Box::new(v.clone()), i),
+                ty: f.ty.clone(),
+            })
+            .collect();
+        Expr {
+            kind: ExprKind::Construct(parts),
+            ty: to.clone(),
+        }
     }
 }
 

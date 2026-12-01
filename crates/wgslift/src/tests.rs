@@ -922,18 +922,24 @@ fn a_derived_struct_inherits_the_methods_of_its_base() {
         float b;
         float twice() { return a + b; }
         float sum() { return Base::one() + one() + twice(); }
+        void reset() { set(0); }
     };
     float4 main(float2 uv : TEXCOORD0) : COLOR0 {
         Derived d = { uv.x, uv.y };
         d.set(3);
         Base b = { uv.y };
-        return float4(d.twice(), d.sum(), b.twice(), 1);
+        float t = d.twice();
+        d.reset();
+        return float4(t, d.sum(), b.twice(), 1);
     }";
     let wgsl = translate_ok(source, Options::default()).wgsl;
     for needle in [
-        "fn Derived_set(this_: ptr<function, Derived>, v: f32)",
+        "fn Base_set(this_: ptr<function, Base>, v: f32)",
         "fn Derived_twice(this_: Derived) -> f32",
         "fn Base_twice(this_: Base) -> f32",
+        "fn Derived_reset(this_: ptr<function, Derived>)",
+        "Derived_twice(this_)",
+        "d.a = ",
     ] {
         assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
     }
@@ -1068,4 +1074,21 @@ fn a_long_chain_of_method_calls_lowers_each_object_once() {
         float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ S s = {{ uv.x }}; return s{chain}.v; }}"
     );
     translate_ok(&source, Options::default());
+}
+
+#[test]
+fn the_fields_that_derived_structs_copy_have_a_limit() {
+    let fields: String = (0..2000).map(|i| format!("float f{i}; ")).collect();
+    let derived: String = (0..40)
+        .map(|i| format!("struct D{i} : Big {{ float g; }}; "))
+        .collect();
+    let source =
+        format!("struct Big {{ {fields} }}; {derived} float4 main() : COLOR0 {{ return 0; }}");
+    let error = translate("test.hlsl", &source, Options::default())
+        .expect_err("an error")
+        .to_string();
+    assert!(
+        error.contains("the structs copy too many fields from their bases"),
+        "{error}"
+    );
 }

@@ -5,8 +5,6 @@
 //! and a name is looked up from the innermost enclosing scope out, as in C++.
 //! The printer gets `N_M_x`, because WGSL names cannot hold `::`.
 
-use std::collections::HashMap;
-
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Item, Modifier};
 
@@ -180,57 +178,6 @@ pub(crate) fn unqualified(name: &str) -> &str {
     name.rsplit("::").next().unwrap_or(name)
 }
 
-/// Gives each derived struct a copy of each method of its base, unless it has
-/// its own method with that name. A copy takes the derived struct as `this` and
-/// looks names up in it.
-pub(crate) fn inherit_methods(flats: &mut Vec<Flat>, bases: &HashMap<String, String>) {
-    let mut methods: HashMap<String, Vec<usize>> = HashMap::new();
-    for (i, flat) in flats.iter().enumerate() {
-        if let Some(s) = &flat.method_of {
-            methods.entry(s.clone()).or_default().push(i);
-        }
-    }
-    let mut i = 0;
-    // A base comes before the structs derived from it, so its copies are there.
-    while i < flats.len() {
-        let derived = match &flats[i].item {
-            Item::Struct(s) if bases.contains_key(&s.name.name) => s.name.name.clone(),
-            _ => {
-                i += 1;
-                continue;
-            }
-        };
-        let own: Vec<usize> = methods.get(&derived).cloned().unwrap_or_default();
-        let inherited = methods.get(&bases[&derived]).cloned().unwrap_or_default();
-        for m in inherited {
-            let Item::Function(f) = &flats[m].item else {
-                continue;
-            };
-            let name = unqualified(&f.name.name);
-            let hidden = own.iter().any(|&o| match &flats[o].item {
-                Item::Function(g) => unqualified(&g.name.name) == name,
-                _ => false,
-            });
-            if hidden {
-                continue;
-            }
-            let mut f = f.clone();
-            f.name.name = qualify(&derived, name);
-            f.params[0].ty.name.name.clone_from(&derived);
-            methods
-                .entry(derived.clone())
-                .or_default()
-                .push(flats.len());
-            flats.push(Flat {
-                item: Item::Function(f),
-                scope: derived.clone(),
-                method_of: Some(derived.clone()),
-            });
-        }
-        i += 1;
-    }
-}
-
 fn qualify_declarators(v: &mut ast::VarDecl, scope: &str) {
     for d in &mut v.declarators {
         d.name.name = qualify(scope, &d.name.name);
@@ -272,14 +219,17 @@ impl Analyzer<'_> {
         let mut prefix = self.scope.as_str();
         while !prefix.is_empty() {
             let mut class = Some(prefix);
-            // Two structs with one name can make a cycle of bases.
+            // Two structs with one name can make a cycle of names.
             for _ in 0..=self.bases.len() {
                 let Some(c) = class else { break };
                 let candidate = format!("{c}::{name}");
                 if known(&candidate) {
                     return Some(candidate);
                 }
-                class = self.bases.get(c).map(String::as_str);
+                class = self
+                    .bases
+                    .get(c)
+                    .map(|&b| self.module.structs[b].name.as_str());
             }
             prefix = prefix.rfind("::").map_or("", |i| &prefix[..i]);
         }
@@ -311,6 +261,20 @@ impl Analyzer<'_> {
         let state = self.state();
         let depth = state.scopes.len() - 1;
         state.local_names.push(LocalName { depth, name, kind });
+    }
+
+    /// Struct `derived` is `base` or derives from it, directly or not.
+    pub fn derives_from(&self, mut derived: usize, base: usize) -> bool {
+        // A base comes before the structs derived from it, so the chain ends.
+        loop {
+            if derived == base {
+                return true;
+            }
+            match self.base_of.get(&derived) {
+                Some(&next) => derived = next,
+                None => return false,
+            }
+        }
     }
 
     /// Leaves the innermost scope of the current function.
