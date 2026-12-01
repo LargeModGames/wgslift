@@ -47,6 +47,17 @@ pub struct SourceFile {
     /// The full text.
     pub text: String,
     line_starts: Vec<u32>,
+    /// The `#line` directives of the file, in offset order.
+    line_marks: Vec<LineMark>,
+}
+
+/// From `offset` on, the physical line `physical` is numbered `line` in `name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LineMark {
+    offset: u32,
+    physical: usize,
+    line: usize,
+    name: Option<String>,
 }
 
 impl SourceFile {
@@ -58,17 +69,55 @@ impl SourceFile {
             name,
             text,
             line_starts,
+            line_marks: Vec::new(),
         }
     }
 
-    /// The 1-based line and column of a byte offset.
+    /// The 1-based line and column of a byte offset, with the line numbers that
+    /// `#line` gives.
     pub fn line_column(&self, offset: u32) -> (usize, usize) {
+        let (physical, column) = self.physical_line_column(offset);
+        let line = match self.mark(offset) {
+            Some(mark) => mark.line + physical - mark.physical,
+            None => physical,
+        };
+        (line, column)
+    }
+
+    fn physical_line_column(&self, offset: u32) -> (usize, usize) {
         let line = self
             .line_starts
             .partition_point(|start| *start <= offset)
             .max(1);
         let column = offset - self.line_starts[line - 1] + 1;
         (line, column as usize)
+    }
+
+    fn mark(&self, offset: u32) -> Option<&LineMark> {
+        let n = self.line_marks.partition_point(|m| m.offset <= offset);
+        n.checked_sub(1).map(|n| &self.line_marks[n])
+    }
+
+    /// The file name at a byte offset: the last name `#line` gave, or `name`.
+    pub(crate) fn name_at(&self, offset: u32) -> &str {
+        self.mark(offset)
+            .and_then(|m| m.name.as_deref())
+            .unwrap_or(&self.name)
+    }
+
+    /// Numbers the line at `offset` as `line`, and the lines after it from there.
+    /// `None` keeps the file name.
+    pub(crate) fn set_line(&mut self, offset: usize, line: usize, name: Option<String>) {
+        let offset = offset.min(u32::MAX as usize) as u32;
+        let name = name.or_else(|| self.mark(offset).and_then(|m| m.name.clone()));
+        let keep = self.line_marks.partition_point(|m| m.offset < offset);
+        self.line_marks.truncate(keep);
+        self.line_marks.push(LineMark {
+            offset,
+            physical: self.physical_line_column(offset).0,
+            line,
+            name,
+        });
     }
 }
 
@@ -90,6 +139,10 @@ impl SourceFiles {
         self.files.get(id.0 as usize)
     }
 
+    pub(crate) fn get_mut(&mut self, id: FileId) -> Option<&mut SourceFile> {
+        self.files.get_mut(id.0 as usize)
+    }
+
     /// The text a span covers, or `""` for a span that is out of range.
     pub fn text(&self, span: Span) -> &str {
         self.get(span.file)
@@ -102,7 +155,7 @@ impl SourceFiles {
         match self.get(span.file) {
             Some(file) => {
                 let (line, column) = file.line_column(span.start);
-                format!("{}:{line}:{column}", file.name)
+                format!("{}:{line}:{column}", file.name_at(span.start))
             }
             None => "<unknown>".to_string(),
         }
@@ -123,6 +176,24 @@ mod tests {
         assert_eq!(file.line_column(3), (2, 1));
         assert_eq!(file.line_column(7), (4, 1));
         assert_eq!(files.location(Span::new(id, 4, 5)), "a.hlsl:2:2");
+    }
+
+    #[test]
+    fn a_line_mark_renumbers_later_lines_and_keeps_the_name_until_changed() {
+        let mut files = SourceFiles::default();
+        let id = files.add("a.hlsl", "x\ny\nz\nw\nv");
+        let file = files.get_mut(id).unwrap();
+        file.set_line(2, 10, None);
+        file.set_line(6, 50, Some("b.hlsl".to_string()));
+        file.set_line(8, 60, None);
+        let file = files.get(id).unwrap();
+        assert_eq!(file.line_column(0), (1, 1));
+        assert_eq!(file.line_column(2), (10, 1));
+        assert_eq!(file.line_column(4), (11, 1));
+        assert_eq!(file.line_column(7), (50, 2));
+        assert_eq!(files.location(Span::new(id, 4, 5)), "a.hlsl:11:1");
+        assert_eq!(files.location(Span::new(id, 6, 7)), "b.hlsl:50:1");
+        assert_eq!(files.location(Span::new(id, 8, 9)), "b.hlsl:60:1");
     }
 
     #[test]

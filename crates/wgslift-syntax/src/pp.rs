@@ -307,7 +307,8 @@ impl Preprocessor<'_> {
                     self.once.insert(file.name.clone());
                 }
             }
-            "line" | "pragma" => {}
+            "line" => self.line(rest, span),
+            "pragma" => {}
             _ => self.error(name_token.span, format!("unknown directive `#{name}`")),
         }
     }
@@ -490,6 +491,42 @@ impl Preprocessor<'_> {
         }
     }
 
+    /// `#line number "name"`: the line after the directive gets `number`.
+    fn line(&mut self, rest: &[Token], span: Span) {
+        let tokens = rest.iter().cloned().map(PpToken::new).collect();
+        let tokens: Vec<Token> = self.expand(tokens).into_iter().map(|t| t.token).collect();
+        let number = tokens
+            .first()
+            .filter(|t| t.kind == TokenKind::Int && t.text.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|t| t.text.parse::<usize>().ok())
+            .filter(|n| (1..=2_147_483_647).contains(n));
+        let Some(number) = number else {
+            self.error(span, "`#line` needs a line number from 1 to 2147483647");
+            return;
+        };
+        let name = match &tokens[1..] {
+            [] => None,
+            [t] if t.kind == TokenKind::Str => {
+                let quoted = t.text.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
+                quoted.map(unescape_name)
+            }
+            _ => {
+                self.error(
+                    span,
+                    "`#line` takes a line number and a file name in quotes",
+                );
+                return;
+            }
+        };
+        if let Some(file) = self.files.get_mut(span.file) {
+            let end = span.end as usize;
+            let next = file.text[end..]
+                .find('\n')
+                .map_or(file.text.len(), |i| end + i + 1);
+            file.set_line(next, number, name);
+        }
+    }
+
     /// The condition of an `#if`, `#elif` or one of their `def` and `ndef` forms holds.
     fn branch_condition(&mut self, directive: &str, rest: &[Token], span: Span) -> bool {
         match directive {
@@ -579,7 +616,11 @@ impl Preprocessor<'_> {
             (TokenKind::Int, line.to_string())
         } else {
             let mut text = String::from("\"");
-            for c in self.file_name(site.file).chars() {
+            let name = self
+                .files
+                .get(site.file)
+                .map_or("", |f| f.name_at(site.start));
+            for c in name.chars() {
                 if c == '"' || c == '\\' {
                     text.push('\\');
                 }
@@ -932,6 +973,22 @@ fn from_body(token: &Token, site: Span) -> Token {
         expanded_from: Some(site),
         ..token.clone()
     }
+}
+
+/// A file name from a string literal, with `\\` and `\"` made into one character.
+fn unescape_name(text: &str) -> String {
+    let mut name = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (c, chars.clone().next()) {
+            ('\\', Some(next @ ('\\' | '"'))) => {
+                name.push(next);
+                chars.next();
+            }
+            _ => name.push(c),
+        }
+    }
+    name
 }
 
 fn stringify(arg: &[PpToken], hash: &Token) -> Token {
@@ -1476,11 +1533,53 @@ mod tests {
     }
 
     #[test]
-    fn line_and_pragma_are_ignored_and_undef_removes() {
+    fn line_and_pragma_add_no_tokens_and_undef_removes() {
         assert_eq!(
             run("#pragma warning(disable: 1)\n#line 10\n#define A 1\n#undef A\nA"),
             "A"
         );
+    }
+
+    #[test]
+    fn line_sets_the_line_and_file_of_later_tokens() {
+        let mut files = SourceFiles::default();
+        let text = "a\n#line 10\nb __LINE__\n#line 20 \"g\\\\en.hlsl\"\n__LINE__ __FILE__\n\n#line 30\n__FILE__";
+        let main = files.add("main", text);
+        let mut d = Vec::new();
+        let tokens = preprocess(&mut files, main, &[], &mut NoIncludes, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        let texts: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            ["a", "b", "10", "20", r#""g\\en.hlsl""#, r#""g\\en.hlsl""#]
+        );
+        let at = |i: usize| files.location(tokens[i].span);
+        assert_eq!(
+            [at(0), at(1), at(3), at(5)],
+            [
+                "main:1:1",
+                "main:10:1",
+                r"g\en.hlsl:20:1",
+                r"g\en.hlsl:30:1"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_number_can_come_from_a_macro_and_bad_forms_are_errors() {
+        assert_eq!(run("#define N 7\n#line N\n__LINE__"), "7");
+        assert_eq!(run("#if 0\n#line x\n#endif"), "");
+        for text in [
+            "#line",
+            "#line x",
+            "#line 0",
+            "#line 2147483648",
+            "#line 0x10",
+            "#line 1 x",
+            "#line 1 \"a\" 2",
+        ] {
+            assert_eq!(errors(text).len(), 1, "{text}");
+        }
     }
 
     #[test]
