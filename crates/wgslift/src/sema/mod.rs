@@ -140,6 +140,7 @@ pub(crate) fn analyze(
         }
     }
     let entry = entry?;
+    a.check_entry_io(entry);
     if a.errors {
         return None;
     }
@@ -767,6 +768,39 @@ impl Analyzer<'_> {
             body: stmts,
             span: f.span,
         });
+    }
+
+    /// Each input and output of the entry point needs a semantic that WGSL can
+    /// carry, as fxc requires.
+    fn check_entry_io(&mut self, entry: usize) {
+        let f = &self.module.functions[entry];
+        let mut problems = Vec::new();
+        for p in &f.params {
+            let local = &f.locals[p.local];
+            let output = p.dir != ParamDir::In;
+            io_problems(
+                &self.module,
+                &local.name,
+                &local.ty,
+                p.semantic.as_deref(),
+                output,
+                &mut problems,
+            );
+        }
+        if f.ret != Type::Void {
+            io_problems(
+                &self.module,
+                "return value",
+                &f.ret,
+                f.ret_semantic.as_deref(),
+                true,
+                &mut problems,
+            );
+        }
+        let span = f.span;
+        for problem in problems {
+            self.error(span, problem);
+        }
     }
 
     fn find_entry(&mut self, name: &str) -> Option<usize> {
@@ -1412,5 +1446,38 @@ fn visit_block_mut(block: &mut [Stmt], f: &dyn Fn(&mut Expr), root: &dyn Fn(&mut
             Stmt::Block(b) => visit_block_mut(b, f, root),
             Stmt::Break | Stmt::Continue | Stmt::Discard => {}
         }
+    }
+}
+
+/// The problems of one entry-point value, its struct fields included.
+fn io_problems(
+    module: &ir::Module,
+    name: &str,
+    ty: &Type,
+    semantic: Option<&str>,
+    output: bool,
+    out: &mut Vec<String>,
+) {
+    match (semantic, ty) {
+        (None, Type::Struct(s)) => {
+            for f in &module.structs[*s].fields {
+                io_problems(module, &f.name, &f.ty, f.semantic.as_deref(), output, out);
+            }
+        }
+        (None, _) => out.push(format!("`{name}` of the entry point has no semantic")),
+        (Some(s), Type::Vector(..))
+            if !output
+                && (s.eq_ignore_ascii_case("VFACE")
+                    || s.eq_ignore_ascii_case("SV_IsFrontFace")) =>
+        {
+            out.push(format!("`{name}` with the semantic {s} must be a scalar"));
+        }
+        (Some(_), Type::Scalar(_) | Type::Vector(..)) => {}
+        (Some(_), _) if output => {
+            out.push(format!(
+                "`{name}` of the entry point must be a scalar or a vector"
+            ));
+        }
+        _ => {}
     }
 }

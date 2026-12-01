@@ -31,6 +31,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   rejected the shader when it created it.
 - `wgslift`: an array of samplers, as a global or a parameter, is a clear error.
   It made an invalid uniform or a confusing error.
+- `wgslift`: an input or output of the entry point without a semantic, a matrix
+  or array output, and a vector `VFACE` input are errors, as in fxc. The output
+  was dropped and the input read as 0 without a message.
 
 ## [0.1.1] - 2026-11-28
 

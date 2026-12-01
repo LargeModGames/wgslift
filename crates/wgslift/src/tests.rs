@@ -272,3 +272,35 @@ fn a_sampler_array_is_a_clear_error() {
         );
     }
 }
+
+#[test]
+fn an_entry_value_without_a_semantic_is_an_error() {
+    for (source, message) in [
+        (
+            "float4 main(float2 uv : TEXCOORD0) { return uv.xyxy; }",
+            "`return value` of the entry point has no semantic",
+        ),
+        (
+            "float4 main(float2 uv) : COLOR0 { return uv.xyxy; }",
+            "`uv` of the entry point has no semantic",
+        ),
+        (
+            "struct O { float4 c; }; O main(float2 uv : TEXCOORD0) { O o; o.c = uv.xyxy; return o; }",
+            "`c` of the entry point has no semantic",
+        ),
+        (
+            "float2x2 main(float2 uv : TEXCOORD0) : COLOR0 { return float2x2(uv, uv); }",
+            "must be a scalar or a vector",
+        ),
+        (
+            "float4 main(float2 face : VFACE) : COLOR0 { return face.xyxy; }",
+            "must be a scalar",
+        ),
+    ] {
+        let error = translate("test.hlsl", source, Options::default())
+            .err()
+            .unwrap_or_else(|| panic!("no error for {source}"))
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+}
