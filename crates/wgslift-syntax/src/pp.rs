@@ -20,6 +20,8 @@ pub const MAX_INCLUDE_DEPTH: usize = 32;
 pub const MAX_INCLUDES: usize = 4096;
 /// The deepest nesting of macro arguments that are expanded inside other arguments.
 const MAX_EXPANSION_DEPTH: usize = 64;
+/// Macros that the preprocessor defines and that cannot be changed.
+const BUILT_IN: [&str; 3] = ["__LINE__", "__FILE__", "__has_include"];
 const VA_ARGS: &str = "__VA_ARGS__";
 const VA_ARGS_ERROR: &str = "`__VA_ARGS__` can only be in the body of a variadic macro";
 
@@ -269,6 +271,16 @@ impl Preprocessor<'_> {
                 }
             }
             _ if !active => {}
+            "define" | "undef"
+                if rest
+                    .first()
+                    .is_some_and(|t| BUILT_IN.contains(&t.text.as_str())) =>
+            {
+                self.error(
+                    span,
+                    format!("the built-in macro `{}` cannot be changed", rest[0].text),
+                );
+            }
             "define" => self.define(rest, span),
             "undef" => match rest.first() {
                 Some(t) if t.kind == TokenKind::Ident => {
@@ -439,25 +451,7 @@ impl Preprocessor<'_> {
                 }
             }
             Some(t) if t.is(Punct::Lt) => {
-                let path = if t.expanded_from.is_none() {
-                    // The name as written: `//` and spaces in it are part of it.
-                    let text = self.files.get(t.span.file).map_or("", |f| &f.text);
-                    let line = text.get(t.span.end as usize..).unwrap_or("");
-                    let line = &line[..line.find('\n').unwrap_or(line.len())];
-                    line.find('>').map(|end| line[..end].to_string())
-                } else {
-                    rest.iter().position(|t| t.is(Punct::Gt)).map(|close| {
-                        let mut path = String::new();
-                        for (i, t) in rest[1..close].iter().enumerate() {
-                            if i > 0 && t.space_before {
-                                path.push(' ');
-                            }
-                            path.push_str(&t.text);
-                        }
-                        path
-                    })
-                };
-                let Some(path) = path else {
+                let Some(path) = self.angled_name(rest) else {
                     self.error(span, "`#include <` has no closing `>`");
                     return;
                 };
@@ -483,11 +477,7 @@ impl Preprocessor<'_> {
             return;
         }
         self.included += 1;
-        let includer = self
-            .files
-            .get(span.file)
-            .map(|f| f.name.clone())
-            .unwrap_or_default();
+        let includer = self.file_name(span.file);
         match self.includes.resolve(&path, angled, &includer) {
             Ok((name, _)) if self.once.contains(&name) => {}
             Ok((name, text)) => {
@@ -511,11 +501,97 @@ impl Preprocessor<'_> {
     /// The name after `#ifdef` or `#ifndef` is a macro.
     fn defined_name(&mut self, rest: &[Token], span: Span) -> bool {
         match rest.first() {
-            Some(t) if t.kind == TokenKind::Ident => self.macros.contains_key(&t.text),
+            Some(t) if t.kind == TokenKind::Ident => self.is_defined(&t.text),
             _ => {
                 self.error(span, "this directive needs a macro name");
                 false
             }
+        }
+    }
+
+    fn is_defined(&self, name: &str) -> bool {
+        self.macros.contains_key(name) || BUILT_IN.contains(&name)
+    }
+
+    /// Evaluates `__has_include ( name )` at the start of `rest`. Returns if the
+    /// resolver finds the file and the number of tokens used.
+    fn has_include(&mut self, rest: &[Token]) -> Option<(bool, usize)> {
+        if !rest.get(1)?.is(Punct::LParen) {
+            return None;
+        }
+        let (path, angled, close) = match rest.get(2)? {
+            t if t.kind == TokenKind::Str => {
+                let path = t.text.strip_prefix('"')?.strip_suffix('"')?;
+                (path.to_string(), false, 3)
+            }
+            t if t.is(Punct::Lt) => {
+                let gt = rest.iter().skip(3).position(|t| t.is(Punct::Gt))? + 3;
+                (self.angled_name(&rest[2..])?, true, gt + 1)
+            }
+            _ => return None,
+        };
+        if !rest.get(close)?.is(Punct::RParen) {
+            return None;
+        }
+        let includer = self.file_name(rest[0].span.file);
+        let found = self.includes.resolve(&path, angled, &includer).is_ok();
+        Some((found, close + 1))
+    }
+
+    /// The file name in `<name>`, from the `<` at the start of `rest`.
+    fn angled_name(&self, rest: &[Token]) -> Option<String> {
+        let t = rest.first()?;
+        if t.expanded_from.is_none() {
+            // The name as written: `//` and spaces in it are part of it.
+            let text = self.files.get(t.span.file).map_or("", |f| &f.text);
+            let line = text.get(t.span.end as usize..).unwrap_or("");
+            let line = &line[..line.find('\n').unwrap_or(line.len())];
+            line.find('>').map(|end| line[..end].to_string())
+        } else {
+            rest.iter().position(|t| t.is(Punct::Gt)).map(|close| {
+                let mut path = String::new();
+                for (i, t) in rest[1..close].iter().enumerate() {
+                    if i > 0 && t.space_before {
+                        path.push(' ');
+                    }
+                    path.push_str(&t.text);
+                }
+                path
+            })
+        }
+    }
+
+    fn file_name(&self, file: FileId) -> String {
+        self.files
+            .get(file)
+            .map(|f| f.name.clone())
+            .unwrap_or_default()
+    }
+
+    /// The value of `__LINE__` or `__FILE__` at the place of `token`.
+    fn built_in(&self, token: &Token) -> Token {
+        let site = token.site();
+        let (kind, text) = if token.text == "__LINE__" {
+            let line = self
+                .files
+                .get(site.file)
+                .map_or(0, |f| f.line_column(site.start).0);
+            (TokenKind::Int, line.to_string())
+        } else {
+            let mut text = String::from("\"");
+            for c in self.file_name(site.file).chars() {
+                if c == '"' || c == '\\' {
+                    text.push('\\');
+                }
+                text.push(c);
+            }
+            text.push('"');
+            (TokenKind::Str, text)
+        };
+        Token {
+            kind,
+            text,
+            ..token.clone()
         }
     }
 
@@ -525,7 +601,7 @@ impl Preprocessor<'_> {
         let mut i = 0;
         while i < rest.len() {
             let t = &rest[i];
-            if t.is_word("defined") {
+            let value = if t.is_word("defined") {
                 let (name, used) = match (rest.get(i + 1), rest.get(i + 2), rest.get(i + 3)) {
                     (Some(open), Some(n), Some(close))
                         if open.is(Punct::LParen)
@@ -541,21 +617,28 @@ impl Preprocessor<'_> {
                     self.error(t.span, "`defined` needs a macro name");
                     return false;
                 };
-                let value = if self.macros.contains_key(&name.text) {
-                    "1"
-                } else {
-                    "0"
-                };
-                tokens.push(PpToken::new(Token {
-                    kind: TokenKind::Int,
-                    text: value.to_string(),
-                    ..t.clone()
-                }));
                 i += used;
+                self.is_defined(&name.text)
+            } else if t.is_word("__has_include") {
+                let Some((found, used)) = self.has_include(&rest[i..]) else {
+                    self.error(
+                        t.span,
+                        "`__has_include` needs a file name in quotes or `<>`, in parentheses",
+                    );
+                    return false;
+                };
+                i += used;
+                found
             } else {
                 tokens.push(PpToken::new(t.clone()));
                 i += 1;
-            }
+                continue;
+            };
+            tokens.push(PpToken::new(Token {
+                kind: TokenKind::Int,
+                text: if value { "1" } else { "0" }.to_string(),
+                ..t.clone()
+            }));
         }
         let tokens: Vec<Token> = self.expand(tokens).into_iter().map(|t| t.token).collect();
         if tokens.is_empty() {
@@ -590,6 +673,14 @@ impl Preprocessor<'_> {
                 return out;
             }
             let name = &t.token.text;
+            if t.token.kind == TokenKind::Ident && matches!(name.as_str(), "__LINE__" | "__FILE__")
+            {
+                out.push(PpToken {
+                    token: self.built_in(&t.token),
+                    hide: t.hide,
+                });
+                continue;
+            }
             let id = match (t.token.kind, self.ids.get(name)) {
                 (TokenKind::Ident, Some(id))
                     if self.macros.contains_key(name) && t.hide.binary_search(id).is_err() =>
@@ -1555,6 +1646,28 @@ mod tests {
     }
 
     #[test]
+    fn has_include_asks_the_resolver() {
+        let text = "#if __has_include(\"common.h\") && !__has_include(\"x.h\") && __has_include(<sys.h>) && !__has_include(<common.h>)\nyes\n#endif";
+        let (out, d) = run_with(text, &mut Files);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(out, "yes");
+        let (out, d) = run_with(
+            "#define sys x\n#if __has_include(<sys.h>)\nyes\n#endif",
+            &mut Files,
+        );
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(out, "yes");
+        for text in [
+            "#if __has_include(x)\n#endif",
+            "#if __has_include\n#endif",
+            "#if __has_include(\"x.h\"\n#endif",
+            "#if __has_include(<x.h)\n#endif",
+        ] {
+            assert_eq!(errors(text).len(), 1, "{text}");
+        }
+    }
+
+    #[test]
     fn a_header_with_pragma_once_is_included_only_once() {
         let (out, d) = run_with("#include \"once.h\"\n#include \"once.h\"\ny", &mut Files);
         assert!(d.is_empty(), "{d:?}");
@@ -1655,6 +1768,40 @@ mod tests {
         for text in ["#include \"é", "#include \"é\n", "#include \""] {
             assert!(!errors(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn line_and_file_give_the_place_of_the_expansion() {
+        assert_eq!(
+            run("a __LINE__\n#define L __LINE__ __FILE__\nb\nL"),
+            "a 1 b 4 \"main\""
+        );
+        assert_eq!(run("#define F(x) __LINE__ x\n\nF(\n1)"), "3 1");
+        assert_eq!(run("#if __LINE__ == 1\nyes\n#endif"), "yes");
+        let text = "#if defined(__LINE__) && defined __FILE__ && defined(__has_include)\nyes\n#endif\n#ifdef __LINE__\nyes\n#endif";
+        assert_eq!(run(text), "yes yes");
+    }
+
+    #[test]
+    fn the_file_name_is_a_string_with_escapes() {
+        let mut files = SourceFiles::default();
+        let main = files.add(r#"C:\dir\"a".hlsl"#, "__FILE__");
+        let mut d = Vec::new();
+        let tokens = preprocess(&mut files, main, &[], &mut NoIncludes, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(tokens[0].kind, TokenKind::Str);
+        assert_eq!(tokens[0].text, r#""C:\\dir\\\"a\".hlsl""#);
+    }
+
+    #[test]
+    fn defining_or_undefining_a_built_in_macro_is_an_error() {
+        let (out, d) = run_with(
+            "#define __LINE__ 7\n#undef __FILE__\n__LINE__",
+            &mut NoIncludes,
+        );
+        assert_eq!(d.len(), 2, "{d:?}");
+        assert_eq!(out, "3");
+        assert_eq!(errors("#define __has_include(x) 1").len(), 1);
     }
 
     #[test]
