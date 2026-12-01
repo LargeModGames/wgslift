@@ -68,6 +68,8 @@ pub struct Global {
     pub entry_init: Option<Expr>,
     /// Where it was declared.
     pub span: Span,
+    /// A uniform matrix, or array of them, stored column by column.
+    pub column_major: bool,
 }
 
 /// How a parameter passes its value.

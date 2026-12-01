@@ -599,3 +599,22 @@ fn modf_reads_its_input_before_it_writes_the_same_variable() {
     );
     assert!(output.wgsl.contains("trunc(2.5f)"), "{}", output.wgsl);
 }
+
+#[test]
+fn a_column_major_uniform_matrix_is_stored_by_columns() {
+    let output = translate_ok(
+        "column_major float4x3 m; row_major float4x3 r; column_major float2x2 a[2];
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float3 v = mul(float4(uv, 0, 1), m) + m[1] + r[0];
+            return float4(v + float3(a[1][0], 0), 1);
+        }",
+        Options::default(),
+    );
+    let wgsl = &output.wgsl;
+    assert!(wgsl.contains("m: mat3x4<f32>,"), "{wgsl}");
+    assert!(wgsl.contains("r: mat4x3<f32>,"), "{wgsl}");
+    assert!(wgsl.contains("transpose(uniforms.m)"), "{wgsl}");
+    let buffer = output.reflection.uniform_buffer.expect("uniforms");
+    let m = buffer.members.iter().find(|u| u.name == "m").expect("m");
+    assert_eq!(m.size, 48);
+}

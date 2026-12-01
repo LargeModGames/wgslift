@@ -476,6 +476,8 @@ impl<'p, 'm> Body<'p, 'm> {
                     }
                     Repr::Value(ty) => ("", Repr::Value(element(&ty))),
                     Repr::Bool(_) => ("", Repr::Bool(1)),
+                    // A row of a transposed matrix is not one stored column.
+                    Repr::Transposed(_) => return None,
                     other => ("", other),
                 };
                 Some((format!("{text}[{index}]{suffix}"), elem))

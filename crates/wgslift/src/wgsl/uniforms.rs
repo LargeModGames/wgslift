@@ -32,6 +32,8 @@ pub(super) enum Repr {
     },
     /// A struct, by its index in the module.
     Struct(usize),
+    /// A `column_major` matrix, stored transposed: one WGSL column per HLSL column.
+    Transposed(Type),
 }
 
 /// The stored form of one struct.
@@ -101,7 +103,10 @@ impl Uniforms {
         }
         let reprs: Vec<Repr> = members
             .iter()
-            .map(|(g, _)| plan.repr(module, &module.globals[*g].ty, names, namer))
+            .map(|(g, _)| {
+                let global = &module.globals[*g];
+                plan.repr(module, &global.ty, global.column_major, names, namer)
+            })
             .collect();
         let laid = plan.lay_out(reprs);
         let mut text = format!("struct {struct_name} {{\n");
@@ -146,14 +151,16 @@ impl Uniforms {
         &mut self,
         module: &Module,
         ty: &Type,
+        column_major: bool,
         names: &NameTable<'_>,
         namer: &mut Namer,
     ) -> Repr {
         match ty {
+            Type::Matrix { .. } if column_major => Repr::Transposed(ty.clone()),
             Type::Scalar(Scalar::Bool) => Repr::Bool(1),
             Type::Vector(Scalar::Bool, n) => Repr::Bool(*n),
             Type::Array(elem, len) => {
-                let elem = self.repr(module, elem, names, namer);
+                let elem = self.repr(module, elem, column_major, names, namer);
                 let (size, align) = self.layout(&elem);
                 let wrap = (!round_up(size, align).is_multiple_of(16)).then(|| {
                     let stored = self.stored(&elem, names);
@@ -180,7 +187,7 @@ impl Uniforms {
                     let fields: Vec<Repr> = module.structs[*index]
                         .fields
                         .iter()
-                        .map(|f| self.repr(module, &f.ty, names, namer))
+                        .map(|f| self.repr(module, &f.ty, false, names, namer))
                         .collect();
                     let (members, mut layout) = self.lay_out(fields);
                     if members.is_empty() {
@@ -249,6 +256,7 @@ impl Uniforms {
     pub(super) fn layout(&self, repr: &Repr) -> (u32, u32) {
         match repr {
             Repr::Value(ty) => ty.uniform_layout(&|_| None).unwrap_or((4, 4)),
+            Repr::Transposed(ty) => transposed(ty).uniform_layout(&|_| None).unwrap_or((4, 4)),
             Repr::Bool(n) => Type::vector(Scalar::Uint, *n)
                 .uniform_layout(&|_| None)
                 .unwrap_or((4, 4)),
@@ -295,7 +303,7 @@ impl Uniforms {
                     .collect();
                 (None, members)
             }
-            Repr::Value(_) | Repr::Bool(_) => (None, Vec::new()),
+            Repr::Value(_) | Repr::Bool(_) | Repr::Transposed(_) => (None, Vec::new()),
         };
         UniformMember {
             name: name.to_string(),
@@ -311,7 +319,7 @@ impl Uniforms {
     pub(super) fn converts(&self, repr: &Repr) -> bool {
         match repr {
             Repr::Value(_) => false,
-            Repr::Bool(_) => true,
+            Repr::Bool(_) | Repr::Transposed(_) => true,
             Repr::Array { elem, wrap, .. } => wrap.is_some() || self.converts(elem),
             Repr::Struct(index) => self.structs[index].mirror.is_some(),
         }
@@ -321,6 +329,7 @@ impl Uniforms {
     pub(super) fn stored(&self, repr: &Repr, names: &NameTable<'_>) -> String {
         match repr {
             Repr::Value(ty) => names.ty(ty),
+            Repr::Transposed(ty) => names.ty(&transposed(ty)),
             Repr::Bool(1) => "u32".to_string(),
             Repr::Bool(n) => format!("vec{n}<u32>"),
             Repr::Array { elem, len, wrap } => match wrap {
@@ -344,6 +353,7 @@ impl Uniforms {
     pub(super) fn read(&self, repr: &Repr, text: &str, names: &NameTable<'_>) -> (String, bool) {
         match repr {
             Repr::Value(_) => (text.to_string(), true),
+            Repr::Transposed(_) => (format!("transpose({text})"), true),
             Repr::Bool(1) => (format!("({text} != 0u)"), true),
             Repr::Bool(n) => (format!("({text} != vec{n}<u32>(0u))"), true),
             Repr::Array { elem, len, wrap } => {
@@ -377,12 +387,23 @@ impl Uniforms {
     /// The WGSL spelling of the IR type that `repr` stores.
     fn value_type(&self, repr: &Repr, names: &NameTable<'_>) -> String {
         match repr {
-            Repr::Value(ty) => names.ty(ty),
+            Repr::Value(ty) | Repr::Transposed(ty) => names.ty(ty),
             Repr::Bool(n) => names.ty(&Type::vector(Scalar::Bool, *n)),
             Repr::Array { elem, len, .. } => {
                 format!("array<{}, {len}>", self.value_type(elem, names))
             }
             Repr::Struct(index) => names.structs[*index].clone(),
         }
+    }
+}
+
+/// The matrix with rows and columns swapped.
+fn transposed(ty: &Type) -> Type {
+    match ty {
+        Type::Matrix { rows, cols } => Type::Matrix {
+            rows: *cols,
+            cols: *rows,
+        },
+        other => other.clone(),
     }
 }

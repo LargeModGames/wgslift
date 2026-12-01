@@ -704,6 +704,9 @@ impl Analyzer<'_> {
                 init: None,
                 entry_init: None,
                 span: d.span,
+                column_major: space == Space::Uniform
+                    && v.modifiers.contains(&Modifier::ColumnMajor)
+                    && matches!(element(&ty), Type::Matrix { .. }),
             };
             match (&d.init, space) {
                 (Some(ast::Initializer::SamplerState(..)), Space::Resource) | (None, _) => {}
@@ -749,6 +752,7 @@ impl Analyzer<'_> {
                         ty,
                     }),
                     span: d.span,
+                    column_major: false,
                 });
                 self.globals.insert(name, index);
                 continue;
