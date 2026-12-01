@@ -17,6 +17,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: a `const` global can size an array in a struct, a typedef or a
   function parameter, and its value can use arithmetic and a sign:
   `static const int K = -1;` is a valid `case` label.
+- `wgslift`: a `case` that ends in a block with a `break`, as in
+  `case 0: { r = 1; break; }`, no longer gives a false fallthrough error.
 
 ## [0.1.1] - 2026-11-28
 

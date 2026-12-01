@@ -160,3 +160,15 @@ fn constants_that_name_each_other_are_an_error() {
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { float a[A]; a[0] = uv.x; return a[0]; }";
     assert!(translate("test.hlsl", source, Options::default()).is_err());
 }
+
+#[test]
+fn a_case_that_ends_in_a_block_with_a_break_does_not_fall_through() {
+    translate_ok(
+        "float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float r = 0; int i = uv.x;
+            switch (i) { case 0: { r = 1; break; } default: r = 2; break; }
+            return r;
+        }",
+        Options::default(),
+    );
+}

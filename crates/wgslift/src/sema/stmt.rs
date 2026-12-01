@@ -218,11 +218,7 @@ impl Analyzer<'_> {
                 carried = labels;
                 continue;
             }
-            let ends = matches!(
-                block.last(),
-                Some(Stmt::Break | Stmt::Return(_) | Stmt::Discard | Stmt::Continue)
-            );
-            if !ends && !last {
+            if !ends_case(&block) && !last {
                 self.error(
                     case.span,
                     "a `case` that falls into the next one is not supported",
@@ -424,5 +420,14 @@ fn not(c: Expr) -> Expr {
     Expr {
         kind: ExprKind::Unary(UnaryOp::Not, Box::new(c)),
         ty: Type::BOOL,
+    }
+}
+
+/// The last statement of a case leaves it, also from inside a nested block.
+fn ends_case(block: &[Stmt]) -> bool {
+    match block.last() {
+        Some(Stmt::Break | Stmt::Return(_) | Stmt::Discard | Stmt::Continue) => true,
+        Some(Stmt::Block(inner)) => ends_case(inner),
+        _ => false,
     }
 }
