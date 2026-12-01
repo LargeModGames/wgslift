@@ -26,6 +26,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   It broke a directive or a declaration on the first line.
 - `wgslift`: `vector<int>` without a size is `int4`, not `float4`, and `matrix<int>` is
   an error, because only `float` matrices are supported.
+- `wgslift`: a constant vector with an infinite or NaN component, such as
+  `log(float2(0, 1))` or `normalize(float2(0, 0))`, folds to finite literals. WGSL
+  rejected the shader when it created it.
 
 ## [0.1.1] - 2026-11-28
 

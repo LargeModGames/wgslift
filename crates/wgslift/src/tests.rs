@@ -227,3 +227,29 @@ fn a_matrix_template_of_ints_is_an_error() {
     let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { matrix<int> m; return uv.x; }";
     assert!(translate("test.hlsl", source, Options::default()).is_err());
 }
+
+#[test]
+fn non_finite_constant_vectors_print_valid_wgsl() {
+    for expr in [
+        "log(float2(0.0, 1.0))",
+        "float2(1.0, 2.0) / float2(0.0, 0.0)",
+        "normalize(float2(0.0, 0.0))",
+        "float2(1e30, 1.0) * float2(1e30, 1.0)",
+    ] {
+        let source =
+            format!("float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ return float4({expr}, uv); }}");
+        for dialect in [Dialect::d3d9_legacy(), {
+            let mut d = Dialect::d3d9_legacy();
+            d.legacy_multiply = false;
+            d
+        }] {
+            translate_ok(
+                &source,
+                Options {
+                    dialect,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+}

@@ -899,8 +899,8 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
     }
 }
 
-/// Replaces each float const-expression whose value is infinite or NaN with a
-/// literal, which the printer keeps finite: WGSL evaluates const-expressions when
+/// Replaces each float const-expression with an infinite or NaN component by
+/// literals, which the printer keeps finite: WGSL evaluates const-expressions when
 /// it creates the shader and rejects such a value, where fxc folds it.
 fn fold_non_finite(module: &mut ir::Module) {
     let mut values = Vec::with_capacity(module.globals.len());
@@ -909,7 +909,7 @@ fn fold_non_finite(module: &mut ir::Module) {
             visit_expr_mut(value, &|e| fold_here(e, &values));
         }
         let value = match (&global.init, global.space) {
-            (Some(init), Space::Const) => const_float(init, &values),
+            (Some(init), Space::Const) => const_floats(init, &values),
             _ => None,
         };
         values.push(value);
@@ -919,97 +919,163 @@ fn fold_non_finite(module: &mut ir::Module) {
     }
 }
 
-fn fold_here(e: &mut Expr, values: &[Option<f32>]) {
+fn fold_here(e: &mut Expr, values: &[Option<Vec<f32>>]) {
     if matches!(e.kind, ExprKind::Literal(_)) {
         return;
     }
-    let Some(v) = const_float(e, values).filter(|v| !v.is_finite()) else {
+    let Some(v) = const_floats(e, values).filter(|v| v.iter().any(|c| !c.is_finite())) else {
         return;
     };
-    let literal = Expr {
-        kind: ExprKind::Literal(ir::Literal::Float(v)),
+    let literal = |f: f32| Expr {
+        kind: ExprKind::Literal(ir::Literal::Float(f)),
         ty: Type::FLOAT,
     };
     e.kind = match e.ty {
-        Type::Scalar(_) => literal.kind,
-        _ => ExprKind::Splat(Box::new(literal)),
+        Type::Scalar(_) => literal(v[0]).kind,
+        _ if v.iter().all(|c| c.to_bits() == v[0].to_bits()) => {
+            ExprKind::Splat(Box::new(literal(v[0])))
+        }
+        _ => ExprKind::Construct(v.into_iter().map(literal).collect()),
     };
 }
 
-/// The value of a float scalar or vector const-expression whose components are
-/// all equal, as the shader computes it from the printed literals.
-fn const_float(e: &Expr, values: &[Option<f32>]) -> Option<f32> {
-    if !matches!(
-        e.ty,
-        Type::Scalar(Scalar::Float) | Type::Vector(Scalar::Float, _)
-    ) {
-        return None;
-    }
-    let arg = |x: &Expr| const_float(x, values);
-    Some(match &e.kind {
-        ExprKind::Literal(ir::Literal::Float(f)) if f.is_nan() => 0.0,
-        ExprKind::Literal(ir::Literal::Float(f)) => f.clamp(f32::MIN, f32::MAX),
-        ExprKind::Splat(x) => arg(x)?,
-        ExprKind::Var(Root::Global(g)) => values.get(*g).copied().flatten()?,
-        ExprKind::Unary(ir::UnaryOp::Neg, x) => -arg(x)?,
+/// Component `i` of `v`; a single value stands for all components.
+fn at<T: Copy>(v: &[T], i: usize) -> Option<T> {
+    v.get(if v.len() == 1 { 0 } else { i }).copied()
+}
+
+/// The components of a float scalar or vector const-expression, as the shader
+/// computes them from the printed literals.
+fn const_floats(e: &Expr, values: &[Option<Vec<f32>>]) -> Option<Vec<f32>> {
+    let n = match e.ty {
+        Type::Scalar(Scalar::Float) => 1,
+        Type::Vector(Scalar::Float, n) => usize::from(n),
+        _ => return None,
+    };
+    let arg = |x: &Expr| const_floats(x, values);
+    let v = match &e.kind {
+        ExprKind::Literal(ir::Literal::Float(f)) if f.is_nan() => vec![0.0],
+        ExprKind::Literal(ir::Literal::Float(f)) => vec![f.clamp(f32::MIN, f32::MAX)],
+        ExprKind::Splat(x) => vec![*arg(x)?.first()?; n],
+        ExprKind::Construct(parts) => parts.iter().map(arg).collect::<Option<Vec<_>>>()?.concat(),
+        ExprKind::Swizzle(x, picks) => {
+            let x = arg(x)?;
+            picks
+                .iter()
+                .map(|&i| x.get(usize::from(i)).copied())
+                .collect::<Option<_>>()?
+        }
+        ExprKind::Var(Root::Global(g)) => values.get(*g).cloned().flatten()?,
+        ExprKind::Unary(ir::UnaryOp::Neg, x) => arg(x)?.iter().map(|c| -c).collect(),
         ExprKind::Binary(op, a, b) => {
             let (a, b) = (arg(a)?, arg(b)?);
-            match op {
-                ir::BinaryOp::Add => a + b,
-                ir::BinaryOp::Sub => a - b,
-                ir::BinaryOp::Mul => a * b,
-                ir::BinaryOp::Div => a / b,
-                ir::BinaryOp::Rem => a % b,
-                _ => return None,
-            }
+            (0..n)
+                .map(|i| {
+                    let (a, b) = (at(&a, i)?, at(&b, i)?);
+                    Some(match op {
+                        ir::BinaryOp::Add => a + b,
+                        ir::BinaryOp::Sub => a - b,
+                        ir::BinaryOp::Mul => a * b,
+                        ir::BinaryOp::Div => a / b,
+                        ir::BinaryOp::Rem => a % b,
+                        _ => return None,
+                    })
+                })
+                .collect::<Option<_>>()?
         }
         ExprKind::Builtin(name, args) => {
-            let args = args.iter().map(arg).collect::<Option<Vec<f32>>>()?;
-            math(name, &args)?
+            let args = args.iter().map(arg).collect::<Option<Vec<_>>>()?;
+            math(name, &args, n)?
         }
         ExprKind::Select {
             cond,
             accept,
             reject,
         } => {
-            if const_bool(cond, values)? {
-                arg(accept)?
-            } else {
-                arg(reject)?
-            }
+            let (cond, accept, reject) = (const_bools(cond, values)?, arg(accept)?, arg(reject)?);
+            (0..n)
+                .map(|i| {
+                    if at(&cond, i)? {
+                        at(&accept, i)
+                    } else {
+                        at(&reject, i)
+                    }
+                })
+                .collect::<Option<_>>()?
         }
         _ => return None,
-    })
+    };
+    (v.len() == n).then_some(v)
 }
 
-/// A constant condition such as the ones of the legacy products: float comparisons,
-/// joined by `|` and `&`.
-fn const_bool(e: &Expr, values: &[Option<f32>]) -> Option<bool> {
+/// The components of a constant condition such as the ones of the legacy
+/// products: float comparisons, joined by `|` and `&`.
+fn const_bools(e: &Expr, values: &[Option<Vec<f32>>]) -> Option<Vec<bool>> {
     let ExprKind::Binary(op, a, b) = &e.kind else {
         return None;
     };
     if let ir::BinaryOp::Or | ir::BinaryOp::And = op {
-        let (a, b) = (const_bool(a, values)?, const_bool(b, values)?);
-        return Some(if *op == ir::BinaryOp::Or {
-            a | b
-        } else {
-            a & b
-        });
+        let (a, b) = (const_bools(a, values)?, const_bools(b, values)?);
+        return (0..a.len().max(b.len()))
+            .map(|i| {
+                let (a, b) = (at(&a, i)?, at(&b, i)?);
+                Some(if *op == ir::BinaryOp::Or {
+                    a | b
+                } else {
+                    a & b
+                })
+            })
+            .collect();
     }
-    let (a, b) = (const_float(a, values)?, const_float(b, values)?);
-    Some(match op {
-        ir::BinaryOp::Eq => a == b,
-        ir::BinaryOp::Ne => a != b,
-        ir::BinaryOp::Lt => a < b,
-        ir::BinaryOp::Le => a <= b,
-        ir::BinaryOp::Gt => a > b,
-        ir::BinaryOp::Ge => a >= b,
-        _ => return None,
-    })
+    let (a, b) = (const_floats(a, values)?, const_floats(b, values)?);
+    (0..a.len().max(b.len()))
+        .map(|i| {
+            let (a, b) = (at(&a, i)?, at(&b, i)?);
+            Some(match op {
+                ir::BinaryOp::Eq => a == b,
+                ir::BinaryOp::Ne => a != b,
+                ir::BinaryOp::Lt => a < b,
+                ir::BinaryOp::Le => a <= b,
+                ir::BinaryOp::Gt => a > b,
+                ir::BinaryOp::Ge => a >= b,
+                _ => return None,
+            })
+        })
+        .collect()
 }
 
-/// A WGSL float built-in; NaN stands for an argument out of its domain.
-fn math(name: &str, args: &[f32]) -> Option<f32> {
+/// A WGSL float built-in on `n` result components; NaN stands for an argument
+/// out of its domain.
+fn math(name: &str, args: &[Vec<f32>], n: usize) -> Option<Vec<f32>> {
+    let length = |v: &[f32]| v.iter().map(|c| c * c).sum::<f32>().sqrt();
+    match (name, args) {
+        ("length", [x]) => return Some(vec![length(x)]),
+        ("distance", [a, b]) if a.len() == b.len() => {
+            let d: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            return Some(vec![length(&d)]);
+        }
+        ("dot", [a, b]) if a.len() == b.len() => {
+            return Some(vec![a.iter().zip(b).map(|(a, b)| a * b).sum()]);
+        }
+        ("normalize", [x]) => {
+            let l = length(x);
+            return Some(x.iter().map(|c| c / l).collect());
+        }
+        _ => {}
+    }
+    (0..n)
+        .map(|i| {
+            let c = args
+                .iter()
+                .map(|a| at(a, i))
+                .collect::<Option<Vec<f32>>>()?;
+            scalar_math(name, &c)
+        })
+        .collect()
+}
+
+/// A component-wise WGSL float built-in on one component.
+fn scalar_math(name: &str, args: &[f32]) -> Option<f32> {
     Some(match (name, args) {
         ("abs", [x]) => x.abs(),
         ("exp", [x]) => x.exp(),
@@ -1039,6 +1105,12 @@ fn math(name: &str, args: &[f32]) -> Option<f32> {
         ("saturate", [x]) => x.clamp(0.0, 1.0),
         ("degrees", [x]) => x.to_degrees(),
         ("radians", [x]) => x.to_radians(),
+        ("mix", [a, b, t]) => a + (b - a) * t,
+        ("step", [edge, x]) => f32::from(u8::from(x >= edge)),
+        ("smoothstep", [low, high, x]) => {
+            let t = ((x - low) / (high - low)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        }
         _ => return None,
     })
 }
