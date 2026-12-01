@@ -29,6 +29,8 @@ pub(super) enum Repr {
         len: u32,
         /// The padded element struct, when the stride needs it.
         wrap: Option<String>,
+        /// The function that unwraps a whole long array of padded plain values.
+        unwrap: Option<String>,
     },
     /// A struct, by its index in the module.
     Struct(usize),
@@ -69,6 +71,7 @@ pub(super) struct Uniforms {
     pub reflection: Option<UniformBuffer>,
     structs: HashMap<usize, StructRepr>,
     wrappers: HashMap<String, String>,
+    unwraps: HashMap<String, String>,
 }
 
 /// What the uniform planner needs to know about names.
@@ -178,10 +181,39 @@ impl Uniforms {
                     self.wrappers.insert(stored, name.clone());
                     name
                 });
+                let unwrap = match (&wrap, &elem) {
+                    (Some(w), Repr::Value(ty)) if *len > 8 => {
+                        let value = names.ty(ty);
+                        let key = format!("{w} {len}");
+                        let name = match self.unwraps.get(&key) {
+                            Some(name) => name.clone(),
+                            None => {
+                                let name = namer.name("unwrap_uniform_array");
+                                let _ = write!(
+                                    self.decls,
+                                    "fn {name}(a: array<{w}, {len}>) -> array<{value}, {len}> {{
+    var r: array<{value}, {len}>;
+    for (var i = 0u; i < {len}u; i++) {{
+        r[i] = a[i].v;
+    }}
+    return r;
+}}
+
+"
+                                );
+                                self.unwraps.insert(key, name.clone());
+                                name
+                            }
+                        };
+                        Some(name)
+                    }
+                    _ => None,
+                };
                 Repr::Array {
                     elem: Box::new(elem),
                     len: *len,
                     wrap,
+                    unwrap,
                 }
             }
             Type::Struct(index) => {
@@ -262,7 +294,9 @@ impl Uniforms {
             Repr::Bool(n) => Type::vector(Scalar::Uint, *n)
                 .uniform_layout(&|_| None)
                 .unwrap_or((4, 4)),
-            Repr::Array { elem, len, wrap } => {
+            Repr::Array {
+                elem, len, wrap, ..
+            } => {
                 let (_, align) = self.layout(elem);
                 (self.stride(elem, wrap.is_some()) * len, align)
             }
@@ -335,7 +369,9 @@ impl Uniforms {
             Repr::Transposed(ty) => names.ty(&transposed(ty)),
             Repr::Bool(1) => "u32".to_string(),
             Repr::Bool(n) => format!("vec{n}<u32>"),
-            Repr::Array { elem, len, wrap } => match wrap {
+            Repr::Array {
+                elem, len, wrap, ..
+            } => match wrap {
                 Some(w) => format!("array<{w}, {len}>"),
                 None => format!("array<{}, {len}>", self.stored(elem, names)),
             },
@@ -359,9 +395,17 @@ impl Uniforms {
             Repr::Transposed(_) => (format!("transpose({text})"), true),
             Repr::Bool(1) => (format!("({text} != 0u)"), true),
             Repr::Bool(n) => (format!("({text} != vec{n}<u32>(0u))"), true),
-            Repr::Array { elem, len, wrap } => {
+            Repr::Array {
+                elem,
+                len,
+                wrap,
+                unwrap,
+            } => {
                 if !self.converts(repr) {
                     return (text.to_string(), true);
+                }
+                if let Some(unwrap) = unwrap {
+                    return (format!("{unwrap}({text})"), true);
                 }
                 let suffix = if wrap.is_some() { ".v" } else { "" };
                 let parts: Vec<String> = (0..*len)

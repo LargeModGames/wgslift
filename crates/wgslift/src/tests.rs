@@ -699,3 +699,19 @@ fn a_vertex_shader_rejects_pixel_shader_operations() {
         "{error}"
     );
 }
+
+#[test]
+fn a_long_padded_uniform_array_is_copied_through_one_helper() {
+    let output = translate_ok(
+        "float a[16]; float b[16];
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float x[16] = a; float y[16] = b; int i = uv.x * 16;
+            return x[i] + y[i];
+        }",
+        Options::default(),
+    );
+    let wgsl = &output.wgsl;
+    assert_eq!(wgsl.matches("fn unwrap_uniform_array").count(), 1, "{wgsl}");
+    assert!(wgsl.contains("unwrap_uniform_array(uniforms.a)"), "{wgsl}");
+    assert!(!wgsl.contains("uniforms.a[15].v"), "{wgsl}");
+}

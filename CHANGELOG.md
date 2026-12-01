@@ -69,6 +69,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: uniforms take their WGSL names only among the uniform fields, so a
   local or function with the name of a uniform, such as `time`, keeps its name.
 - `wgslift`: a struct that the translated shader does not use is not printed.
+- `wgslift`: a whole read of a uniform array with more than 8 padded elements goes
+  through one small helper function, not one constructor with every element.
 
 ### Fixed
 
