@@ -107,3 +107,20 @@ fn an_unsigned_literal_keeps_its_bits_as_an_int() {
     );
     assert!(output.wgsl.contains("var m: i32 = -1i;"), "{}", output.wgsl);
 }
+
+#[test]
+fn a_ternary_on_a_matrix_struct_or_array_prints_valid_wgsl() {
+    translate_ok(
+        "float2x2 a; float2x2 b;
+        struct P { float v; };
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float2x2 m = uv.x > 0 ? a : b;
+            P p; p.v = uv.x; P q; q.v = uv.y;
+            P r = uv.y > 0 ? p : q;
+            float c[2] = { uv.x, uv.y }; float d[2] = { uv.y, uv.x };
+            float e[2] = uv.x > uv.y ? c : d;
+            return float4(mul(m, uv), r.v, e[1]);
+        }",
+        Options::default(),
+    );
+}

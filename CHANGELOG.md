@@ -12,6 +12,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   arithmetic shift that keeps the sign, as in HLSL.
 - `wgslift`: an unsigned literal that is converted to `int` keeps its bits:
   `int m = 0xFFFFFFFF;` is -1, not 2147483647.
+- `wgslift`: `?:` on a matrix, a struct or an array prints valid WGSL. It used
+  `select`, which WGSL permits only on scalars and vectors.
 
 ## [0.1.1] - 2026-11-28
 

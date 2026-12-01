@@ -960,6 +960,26 @@ impl Analyzer<'_> {
         let cond = self.truth(cond, span);
         let accept = self.convert(a, &ty, span, false);
         let reject = self.convert(b, &ty, span, false);
+        // WGSL `select` takes only scalars and vectors.
+        if matches!(ty, Type::Matrix { .. } | Type::Array(..) | Type::Struct(_)) {
+            if !self.in_function() {
+                return Err(self.error(span, "this is not allowed in the value of a global"));
+            }
+            let id = self.new_local("", ty.clone());
+            self.state().locals[id].written = true;
+            let place = || Place {
+                root: Root::Local(id),
+                path: Vec::new(),
+            };
+            self.emit_stmt(Stmt::Local { id, init: None }, span);
+            let then = vec![Stmt::Assign(place(), accept)];
+            let otherwise = vec![Stmt::Assign(place(), reject)];
+            self.emit_stmt(Stmt::If(cond, then, otherwise), span);
+            return Ok(Expr {
+                kind: ExprKind::Var(Root::Local(id)),
+                ty,
+            });
+        }
         Ok(Expr {
             kind: ExprKind::Select {
                 cond: Box::new(cond),
