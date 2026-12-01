@@ -372,6 +372,8 @@ fn errors_in_macros_point_at_the_call() {
 #[test]
 fn techniques_and_stray_tokens_are_errors() {
     assert_eq!(errors("technique T { pass P { } }\nfloat x;").len(), 1);
+    let e = errors("technique11 T < string s = \"x\"; int n = 1; > { pass P { } }\nfloat x;");
+    assert_eq!(e.len(), 1, "{e:#?}");
     assert_eq!(errors("void f() { else x; }").len(), 1);
     assert_eq!(errors("[unroll] float x;").len(), 1);
     assert_eq!(errors("void f() {").len(), 1);

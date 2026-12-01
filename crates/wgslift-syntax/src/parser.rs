@@ -544,7 +544,16 @@ impl Parser<'_> {
             .iter()
             .any(|w| self.at_word(w))
         {
-            return Err(self.error(start, "effect techniques are not supported"));
+            let stop = self.error(start, "effect techniques are not supported");
+            // Skip the name and the annotations; recovery then skips the body.
+            self.pos += 1;
+            if self.peek().is_some_and(|t| t.kind == TokenKind::Ident) {
+                self.pos += 1;
+            }
+            if self.at(Punct::Lt) {
+                self.annotations()?;
+            }
+            return Err(stop);
         }
         let attributes = self.attributes()?;
         let modifiers = self.modifiers();
