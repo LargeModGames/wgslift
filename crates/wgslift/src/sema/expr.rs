@@ -1589,7 +1589,11 @@ impl Analyzer<'_> {
                     return Err(self.error(span, "an `out` parameter needs an argument"));
                 }
                 let default = p.default.clone().expect("checked by fits()");
-                let v = self.expr(&default)?;
+                // Names in the value are the ones of the declaration, not the caller's locals.
+                let scopes = std::mem::replace(&mut self.state().scopes, vec![Default::default()]);
+                let v = self.expr(&default);
+                self.state().scopes = scopes;
+                let v = v?;
                 call_args.push(Arg::Value(self.convert(v, &p.ty, span, false)));
                 continue;
             };

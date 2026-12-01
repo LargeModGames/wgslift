@@ -373,3 +373,19 @@ fn recursion_is_an_error() {
         assert!(error.contains("calls itself"), "{error}");
     }
 }
+
+#[test]
+fn a_default_parameter_value_ignores_the_locals_of_the_caller() {
+    let output = translate_ok(
+        "static const float k = 2;
+        float f(float x = k) { return x; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { float k = uv.x; return f(); }",
+        Options::default(),
+    );
+    assert!(
+        output.wgsl.contains("const k: f32 = 2.0f;"),
+        "{}",
+        output.wgsl
+    );
+    assert!(output.wgsl.contains("vec4<f32>(f(k))"), "{}", output.wgsl);
+}

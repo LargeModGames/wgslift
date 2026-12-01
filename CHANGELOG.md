@@ -41,6 +41,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   chose an overload that failed later, or called a valid call ambiguous.
 - `wgslift`: a function that calls itself, directly or through other functions,
   is an error, as in fxc. It printed WGSL that did not validate.
+- `wgslift`: the default value of a parameter uses the names at its declaration.
+  A local of the caller with the same name replaced a global in it.
 
 ## [0.1.1] - 2026-11-28
 
