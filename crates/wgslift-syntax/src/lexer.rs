@@ -74,13 +74,19 @@ pub enum Punct {
     OrOr,
     Hash,
     HashHash,
+    ColonColon,
+    Arrow,
+    Ellipsis,
 }
 
 /// Longest first, so that `<<=` wins over `<<` and `<`.
-const PUNCTS: [(&str, Punct); 46] = [
+const PUNCTS: [(&str, Punct); 49] = [
     ("<<=", Punct::ShlEq),
+    ("...", Punct::Ellipsis),
     (">>=", Punct::ShrEq),
     ("##", Punct::HashHash),
+    ("::", Punct::ColonColon),
+    ("->", Punct::Arrow),
     ("++", Punct::PlusPlus),
     ("--", Punct::MinusMinus),
     ("+=", Punct::PlusEq),
@@ -471,11 +477,13 @@ mod tests {
 
     #[test]
     fn longest_punctuation_wins() {
-        let k = kinds("a<<=b>>c##d->e");
+        let k = kinds("a<<=b>>c##d->e::f...g");
         let texts: Vec<_> = k.iter().map(|(_, s)| s.as_str()).collect();
         assert_eq!(
             texts,
-            ["a", "<<=", "b", ">>", "c", "##", "d", "-", ">", "e"]
+            [
+                "a", "<<=", "b", ">>", "c", "##", "d", "->", "e", "::", "f", "...", "g"
+            ]
         );
     }
 

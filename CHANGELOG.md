@@ -10,6 +10,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 - `wgslift-syntax`: `parse_into` parses into an existing `SourceFiles`, so the
   spans of several parses share one file table.
+- `wgslift-syntax`: the tokens `::`, `->` and `...` (`Punct::ColonColon`,
+  `Punct::Arrow`, `Punct::Ellipsis`).
 
 ### Changed
 
