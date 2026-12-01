@@ -488,12 +488,7 @@ impl Parser<'_> {
             (args, close) = self.nested(|p| {
                 let mut args = Vec::new();
                 loop {
-                    if p.type_at(p.pos).is_some() {
-                        args.push(TypeArg::Type(p.type_ref()?));
-                    } else {
-                        // Above the comparisons and shifts, so that `>` closes the list.
-                        args.push(TypeArg::Expr(p.binary(8)?));
-                    }
+                    args.push(p.type_arg()?);
                     deepest = deepest.max(p.tree_depth);
                     if let Some(close) = p.eat_gt() {
                         return Ok((args, close));
@@ -505,6 +500,33 @@ impl Parser<'_> {
         }
         self.tree_depth = deepest;
         Ok(TypeRef { span, name, args })
+    }
+
+    /// One template argument: a type, a type after `unorm` or `snorm`, or a constant.
+    fn type_arg(&mut self) -> PResult<TypeArg> {
+        let mut after = self.pos;
+        while self
+            .tokens
+            .get(after)
+            .is_some_and(|t| t.is_word("unorm") || t.is_word("snorm"))
+        {
+            after += 1;
+        }
+        if self.type_at(after).is_none() {
+            // Above the comparisons and shifts, so that `>` closes the list.
+            return Ok(TypeArg::Expr(self.binary(8)?));
+        }
+        let modifiers: Vec<Modifier> = self.tokens[self.pos..after]
+            .iter()
+            .filter_map(|t| Modifier::from_word(&t.text))
+            .collect();
+        self.pos = after;
+        let ty = self.type_ref()?;
+        Ok(if modifiers.is_empty() {
+            TypeArg::Type(ty)
+        } else {
+            TypeArg::Modified(modifiers, ty)
+        })
     }
 
     fn modifiers(&mut self) -> Vec<Modifier> {
@@ -1103,9 +1125,18 @@ impl Parser<'_> {
             let start = self.here();
             if self.eat_word("register") {
                 self.expect(Punct::LParen)?;
-                let mut words = vec![self.word()?];
-                while words.len() < 3 && self.eat(Punct::Comma) {
+                let mut words = Vec::new();
+                // The number of words up to the one with the `[...]`, and its value.
+                let mut subscript = None;
+                loop {
                     words.push(self.word()?);
+                    if self.eat(Punct::LBracket) {
+                        subscript = Some((words.len(), self.expr()?));
+                        self.expect(Punct::RBracket)?;
+                    }
+                    if words.len() == 3 || !self.eat(Punct::Comma) {
+                        break;
+                    }
                 }
                 self.expect(Punct::RParen)?;
                 let is_space = |w: &Ident| {
@@ -1117,14 +1148,23 @@ impl Parser<'_> {
                     Some(last) if words.len() > 1 && is_space(last) => words.pop(),
                     _ => None,
                 };
+                let slot_at = words.len();
                 let slot = words.pop().expect("one word at least");
                 let profile = words.pop();
                 if !words.is_empty() {
                     return Err(self.error(self.since(start), "too many words in `register(...)`"));
                 }
+                let subcomponent = match subscript {
+                    Some((at, index)) if at == slot_at => Some(index),
+                    Some((_, index)) => {
+                        return Err(self.error(index.span, "only the register can have a `[...]`"));
+                    }
+                    None => None,
+                };
                 bindings.registers.push(Register {
                     profile,
                     slot,
+                    subcomponent,
                     space,
                     span: self.since(start),
                 });

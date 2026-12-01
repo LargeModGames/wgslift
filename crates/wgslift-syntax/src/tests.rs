@@ -1144,3 +1144,55 @@ fn attributes_where_they_are_not_allowed_are_errors() {
     assert_eq!(errors("[[vk::binding(0)] float x;\nfloat y;").len(), 1);
     assert_eq!(errors("[[a b]] float x;\nfloat y;").len(), 1);
 }
+
+#[test]
+fn a_register_with_a_subcomponent() {
+    let unit = ok(
+        "sampler a : register(vs, s[8]);\nsampler b : register(ps, s[2]) : register(ps_5_0, s[0]);\n\
+         float4 c : register(c1[2]);\nTexture2D t : register(t0, space1);",
+    );
+    let regs: Vec<(String, Option<String>)> = unit
+        .items
+        .iter()
+        .flat_map(|i| match i {
+            Item::Variable(v) => v.declarators[0].bindings.registers.clone(),
+            other => panic!("{other:?}"),
+        })
+        .map(|r| (r.slot.name, r.subcomponent.map(|e| sexpr(&e))))
+        .collect();
+    let want = [
+        ("s", Some("8")),
+        ("s", Some("2")),
+        ("s", Some("0")),
+        ("c1", Some("2")),
+        ("t0", None),
+    ];
+    let want: Vec<(String, Option<String>)> = want
+        .iter()
+        .map(|(s, n)| (s.to_string(), n.map(str::to_string)))
+        .collect();
+    assert_eq!(regs, want);
+    assert_eq!(errors("float a : register(ps[1], c0);\nfloat b;").len(), 1);
+    assert_eq!(
+        errors("float a : register(t0, space1[2]);\nfloat b;").len(),
+        1
+    );
+}
+
+#[test]
+fn unorm_and_snorm_in_template_arguments() {
+    let unit = ok("RWTexture2D<unorm float4> a; Texture2D<snorm float> b; RWBuffer<float4> c;");
+    let args: Vec<String> = unit
+        .items
+        .iter()
+        .map(|i| match i {
+            Item::Variable(v) => match &v.ty.args[0] {
+                TypeArg::Type(t) => t.name.name.clone(),
+                TypeArg::Modified(m, t) => format!("{m:?} {}", t.name.name),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(args, ["[Unorm] float4", "[Snorm] float", "float4"]);
+}

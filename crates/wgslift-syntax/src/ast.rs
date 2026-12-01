@@ -69,6 +69,8 @@ pub enum TypeArg {
     Type(TypeRef),
     /// A constant argument.
     Expr(Expr),
+    /// A type with `unorm` or `snorm`, for example in `RWTexture2D<unorm float4>`.
+    Modified(Vec<Modifier>, TypeRef),
 }
 
 /// A keyword before a declaration that changes its storage, layout or use.
@@ -146,6 +148,8 @@ pub struct Register {
     pub profile: Option<Ident>,
     /// The register, for example `c0` or `s1`.
     pub slot: Ident,
+    /// The number in brackets after the register, for example `8` in `s[8]`.
+    pub subcomponent: Option<Expr>,
     /// The register space, for example `space1`.
     pub space: Option<Ident>,
     /// The whole `register(...)`.
