@@ -144,6 +144,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift-syntax`: a second semantic or `packoffset` on one declarator, a
   character that is not valid HLSL, and numbers such as `1.5u` or `1e+x` are
   errors. Adjacent string literals join into one string.
+- `wgslift-syntax`: `template`, `class` and `interface` give "is not supported yet",
+  not a chain of syntax errors.
 - `wgslift`: an error inside a `predeclare` item names the item's own file and
   line. It named the main file at a wrong line.
 

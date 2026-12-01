@@ -1234,3 +1234,19 @@ fn coherence_export_and_mesh_shader_modifiers() {
         ]
     );
 }
+
+#[test]
+fn templates_classes_and_interfaces_are_named_as_not_supported() {
+    for (text, word) in [
+        ("template<typename T> T f(T x) { return x; }", "template"),
+        ("class C { float x; };", "class"),
+        ("interface I { float f(); };", "interface"),
+    ] {
+        let e = errors(text);
+        assert!(
+            e.first()
+                .is_some_and(|m| m.contains(&format!("`{word}` is not supported yet"))),
+            "{e:?}"
+        );
+    }
+}

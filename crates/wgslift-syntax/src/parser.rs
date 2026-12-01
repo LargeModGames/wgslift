@@ -656,6 +656,12 @@ impl Parser<'_> {
             }
             return Err(stop);
         }
+        if let Some(word) = ["template", "class", "interface"]
+            .into_iter()
+            .find(|w| self.at_word(w))
+        {
+            return Err(self.error(start, format!("`{word}` is not supported yet")));
+        }
         let modifiers = self.modifiers();
         let ty = self.type_ref()?;
         let name = self.ident()?;
