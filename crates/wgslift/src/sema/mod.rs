@@ -923,6 +923,7 @@ fn root_name(e: &ast::Expr) -> Option<&str> {
 pub(crate) fn intrinsic_out_args(name: &str, count: usize) -> Option<&'static [usize]> {
     match (name, count) {
         ("modf", 2) => Some(&[1]),
+        ("frexp", 2) => Some(&[1]),
         ("sincos", 3) => Some(&[1, 2]),
         _ => None,
     }

@@ -439,13 +439,12 @@ impl<'p, 'm> Body<'p, 'm> {
         let one_d = self.p.module.globals[sampler].ty == Type::Sampler(SamplerDim::D1);
         let coords = self.inner(coords, depth);
         match kind {
+            // A 1D texture has no mip levels, so a level, a bias or gradients change
+            // nothing.
+            _ if one_d => format!("textureSample({texture}, {smp}, {coords})"),
             Sample::Level(level) => {
                 let level = self.inner(level, depth);
                 format!("textureSampleLevel({texture}, {smp}, {coords}, {level})")
-            }
-            // A 1D texture has no mip levels, so a bias or gradients change nothing.
-            Sample::Plain | Sample::Bias(_) | Sample::Grad(..) if one_d => {
-                format!("textureSample({texture}, {smp}, {coords})")
             }
             Sample::Plain => format!("textureSample({texture}, {smp}, {coords})"),
             Sample::Bias(bias) => {

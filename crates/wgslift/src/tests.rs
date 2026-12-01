@@ -537,3 +537,56 @@ fn the_modern_dialect_has_no_direct3d_9_behaviour() {
     };
     assert!(translate("test.hlsl", written, options).is_err());
 }
+
+#[test]
+fn the_other_direct3d_9_intrinsics_print_valid_wgsl() {
+    for dialect in [Dialect::d3d9_legacy(), Dialect::modern()] {
+        let output = translate_ok(
+            "float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+                float3 n = float3(uv, 1);
+                float3 r = refract(n, n, 0.5) + faceforward(n, n, n);
+                float e; float m = frexp(uv.x, e);
+                float l = ldexp(uv.y, 3) + rcp(uv.x) + mad(uv.x, uv.y, 1);
+                bool f = isfinite(uv.x);
+                float4 d = dst(float4(uv, 1, 1), float4(1, uv, 1));
+                int4 b = D3DCOLORtoUBYTE4(d);
+                return float4(r.x + m + e + l + (f ? 1 : 0), d.y, b.x, 1);
+            }",
+            Options {
+                dialect,
+                ..Default::default()
+            },
+        );
+        assert!(output.wgsl.contains("refract("), "{}", output.wgsl);
+        assert!(output.wgsl.contains("faceForward("), "{}", output.wgsl);
+    }
+}
+
+#[test]
+fn noise_is_a_clear_error() {
+    let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return noise(uv); }";
+    let error = translate("test.hlsl", source, Options::default())
+        .expect_err("an error")
+        .to_string();
+    assert!(error.contains("texture shaders"), "{error}");
+}
+
+#[test]
+fn every_tex_function_of_shader_model_3_prints_valid_wgsl() {
+    let output = translate_ok(
+        "sampler1D a; sampler3D b; samplerCUBE c;
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float4 t = float4(uv, uv);
+            return tex1Dlod(a, t) + tex1Dbias(a, t) + tex1Dproj(a, t) + tex1D(a, uv.x, 1, 1)
+                + tex1Dgrad(a, uv.x, 1, 1) + tex3Dgrad(b, t.xyz, t.xyz, t.xyz) + tex3Dproj(b, t)
+                + tex3D(b, t.xyz, t.xyz, t.xyz) + texCUBEgrad(c, t.xyz, t.xyz, t.xyz)
+                + texCUBEproj(c, t) + texCUBE(c, t.xyz, t.xyz, t.xyz);
+        }",
+        Options::default(),
+    );
+    assert!(
+        !output.wgsl.contains("textureSampleLevel(a_texture"),
+        "{}",
+        output.wgsl
+    );
+}

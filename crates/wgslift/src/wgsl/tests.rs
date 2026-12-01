@@ -415,7 +415,7 @@ fn samplers_of_each_dimension_bind_a_texture_and_a_sampler() {
         "@group(0) @binding(5) var s2_texture: texture_3d<f32>;",
         "@group(0) @binding(7) var s3_texture: texture_cube<f32>;",
         "@group(0) @binding(9) var s4_texture: texture_2d<f32>;",
-        "textureSampleLevel(s0_texture, s0_sampler, 0.5f, 0.0f)",
+        "textureSample(s0_texture, s0_sampler, 0.5f)",
         "textureSampleGrad(s1_texture, s1_sampler, vec2<f32>(0.5f), vec2<f32>(0.5f), vec2<f32>(0.5f))",
         "textureSampleBias(s3_texture, s3_sampler, vec3<f32>(0.5f), uniforms.time)",
     ] {

@@ -16,6 +16,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   in another bind group, and `Reflection::group` reports it. The default is 0.
 - `wgslift`: `Dialect::modern()`, standard HLSL arithmetic and scoping without the
   Direct3D 9 behaviours.
+- `wgslift`: the intrinsics `refract`, `faceforward`, `ldexp`, `frexp`, `isfinite`,
+  `dst`, `D3DCOLORtoUBYTE4`, `rcp` and `mad`, and the texture functions `tex1Dlod`,
+  `tex1Dbias`, `tex1Dgrad`, `tex1Dproj`, `tex3Dgrad`, `tex3Dproj`, `texCUBEgrad`,
+  `texCUBEproj` and the 4-argument `tex1D`, `tex3D` and `texCUBE`. `noise` is a clear
+  error, because it exists only in texture shaders.
 
 ### Changed
 
@@ -40,6 +45,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `static const int K = -1;` is a valid `case` label.
 - `wgslift`: a `case` that ends in a block with a `break`, as in
   `case 0: { r = 1; break; }`, no longer gives a false fallthrough error.
+- `wgslift`: a 1D texture sample with a level prints `textureSample`, because WGSL
+  has no `textureSampleLevel` for `texture_1d`.
 - `wgslift`: a write to a local or a parameter no longer counts as a write to
   a global with the same name. In `Dialect::d3d9_legacy` such a global lost its
   uniform and read as 0, and a `static const` global gave a false error.

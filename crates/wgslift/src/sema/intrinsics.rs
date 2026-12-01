@@ -6,7 +6,7 @@
 use wgslift_syntax::Span;
 
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
-use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt};
+use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt, UnaryOp};
 use crate::types::{SamplerDim, Scalar, Type};
 
 /// Lowers a call of `name` with `args`, or answers that it is not an intrinsic.
@@ -43,7 +43,19 @@ pub(crate) fn lower(
             ("cross", 2) => Some(cross(cx, args)),
             ("determinant", 1) | ("transpose", 1) => matrix_function(cx, name, args),
             ("all", 1) | ("any", 1) => all_any(cx, name, args),
-            ("isnan", 1) | ("isinf", 1) => isnan_isinf(cx, name, args, span),
+            ("isnan", 1) | ("isinf", 1) | ("isfinite", 1) => isnan_isinf(cx, name, args, span),
+            ("refract", 3) | ("faceforward", 3) => refract_faceforward(cx, name, args, span),
+            ("ldexp", 2) | ("rcp", 1) | ("mad", 3) => arithmetic(cx, name, args, span),
+            ("frexp", 2) => frexp(cx, args, span),
+            ("dst", 2) => Some(dst(cx, args)),
+            ("D3DCOLORtoUBYTE4", 1) => Some(color_to_ubyte4(cx, args)),
+            ("noise", 1) => {
+                cx.error(
+                    span,
+                    "`noise` exists only in texture shaders (tx_1_0)".to_string(),
+                );
+                None
+            }
             ("lit", 3) => Some(lit(cx, args)),
             ("modf", 2) => modf(cx, args, span),
             ("sincos", 3) => sincos(cx, args, span),
@@ -618,6 +630,9 @@ fn isnan_isinf(
     Some(if name == "isnan" {
         let x = share(cx, x);
         binary(BinaryOp::Ne, x.clone(), x, bools)
+    } else if name == "isfinite" {
+        let max = splat(Expr::float(f32::MAX), &ty);
+        binary(BinaryOp::Le, call("abs", vec![x], ty), max, bools)
     } else {
         let max = splat(Expr::float(f32::MAX), &ty);
         binary(BinaryOp::Gt, call("abs", vec![x], ty), max, bools)
@@ -728,6 +743,14 @@ fn texture_function(name: &str, arity: usize) -> Option<(SamplerDim, Form)> {
     use SamplerDim::{Cube, D1, D2, D3};
     Some(match (name, arity) {
         ("tex1D", 2) => (D1, Form::Plain),
+        ("tex1D", 4) | ("tex1Dgrad", 4) => (D1, Form::Grad),
+        ("tex1Dlod", 2) => (D1, Form::Level),
+        ("tex1Dbias", 2) => (D1, Form::Bias),
+        ("tex1Dproj", 2) => (D1, Form::Proj),
+        ("tex3D", 4) | ("tex3Dgrad", 4) => (D3, Form::Grad),
+        ("tex3Dproj", 2) => (D3, Form::Proj),
+        ("texCUBE", 4) | ("texCUBEgrad", 4) => (Cube, Form::Grad),
+        ("texCUBEproj", 2) => (Cube, Form::Proj),
         ("tex2D", 2) => (D2, Form::Plain),
         ("tex3D", 2) => (D3, Form::Plain),
         ("texCUBE", 2) => (Cube, Form::Plain),
@@ -990,6 +1013,136 @@ fn void() -> Expr {
     Expr {
         kind: ExprKind::Construct(Vec::new()),
         ty: Type::Void,
+    }
+}
+
+/// `refract(i, n, eta)` and `faceforward(n, i, ng)`: WGSL has both, with the same
+/// argument order.
+fn refract_faceforward(
+    cx: &mut dyn Lowerer,
+    name: &str,
+    mut args: Vec<IntrinsicArg>,
+    span: Span,
+) -> Option<Expr> {
+    let eta = (name == "refract").then(|| {
+        let eta = args.pop().unwrap();
+        cx.coerce(eta.value, &Type::FLOAT, eta.span)
+    });
+    let (size, scalar, mut values) = vectors(cx, name, args, Elem::Float, false, span)?;
+    values.extend(eta);
+    let wgsl = if name == "refract" {
+        "refract"
+    } else {
+        "faceForward"
+    };
+    Some(call(wgsl, values, Type::vector(scalar, size)))
+}
+
+/// `ldexp(x, e)` is `x * exp2(e)`, `rcp(x)` is `1 / x` and `mad(a, b, c)` is
+/// `a * b + c`, with the products of the dialect.
+fn arithmetic(
+    cx: &mut dyn Lowerer,
+    name: &str,
+    args: Vec<IntrinsicArg>,
+    span: Span,
+) -> Option<Expr> {
+    let (shape, scalar) = common(cx, name, &args, Elem::Float, span)?;
+    let values = fit(cx, args, shape, scalar);
+    let name = name.to_string();
+    Some(apply(
+        cx,
+        shape,
+        scalar,
+        values,
+        &mut |cx, mut p, ty| match name.as_str() {
+            "ldexp" => {
+                let e = p.pop().unwrap();
+                let x = p.pop().unwrap();
+                product(cx, x, call("exp2", vec![e], ty.clone()))
+            }
+            "rcp" => quotient(cx, splat(Expr::float(1.0), ty), p.pop().unwrap()),
+            _ => {
+                let c = p.pop().unwrap();
+                let b = p.pop().unwrap();
+                let ab = product(cx, p.pop().unwrap(), b);
+                binary(BinaryOp::Add, ab, c, ty.clone())
+            }
+        },
+    ))
+}
+
+/// `frexp(x, out e)`: the mantissa in [0.5, 1) with the sign of `x`, and in `e`
+/// the exponent, both 0 for a zero `x`.
+fn frexp(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let mut args = args.into_iter();
+    let (x, e) = (args.next().unwrap(), args.next().unwrap());
+    let place = out_place(cx, "frexp", &e)?;
+    let x = float_input(cx, "frexp", x, span)?;
+    let x = cx.temp(x);
+    let ty = x.ty.clone();
+    let zero = splat(zero(Scalar::Float), &ty);
+    let one = splat(Expr::float(1.0), &ty);
+    let bools = ty.with_scalar(Scalar::Bool);
+    let is_zero = binary(BinaryOp::Eq, x.clone(), zero.clone(), bools);
+    let log = call(
+        "log2",
+        vec![call("abs", vec![x.clone()], ty.clone())],
+        ty.clone(),
+    );
+    let exponent = binary(
+        BinaryOp::Add,
+        call("floor", vec![log], ty.clone()),
+        one,
+        ty.clone(),
+    );
+    let exponent = cx.temp(select(is_zero, zero, exponent));
+    let stored = cx.coerce(exponent.clone(), &e.value.ty, e.span);
+    cx.emit(Stmt::Assign(place, stored), e.span);
+    let negated = Expr {
+        kind: ExprKind::Unary(UnaryOp::Neg, Box::new(exponent)),
+        ty: ty.clone(),
+    };
+    Some(binary(
+        BinaryOp::Mul,
+        x,
+        call("exp2", vec![negated], ty.clone()),
+        ty,
+    ))
+}
+
+/// `dst(a, b)`: the distance vector `(1, a.y * b.y, a.z, b.w)`.
+fn dst(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
+    let float4 = Type::Vector(Scalar::Float, 4);
+    let mut values: Vec<Expr> = args
+        .into_iter()
+        .map(|a| cx.coerce(a.value, &float4, a.span))
+        .collect();
+    let b = share(cx, values.pop().unwrap());
+    let a = share(cx, values.pop().unwrap());
+    let at = |v: &Expr, i: u8| swizzle(v.clone(), vec![i], Type::FLOAT);
+    let y = product(cx, at(&a, 1), at(&b, 1));
+    Expr {
+        kind: ExprKind::Construct(vec![Expr::float(1.0), y, at(&a, 2), at(&b, 3)]),
+        ty: float4,
+    }
+}
+
+/// `D3DCOLORtoUBYTE4(c)`: the components of a color swizzled to BGRA and scaled
+/// to 0..255, as integers.
+fn color_to_ubyte4(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
+    let float4 = Type::Vector(Scalar::Float, 4);
+    let a = args.into_iter().next().unwrap();
+    let c = cx.coerce(a.value, &float4, a.span);
+    let bgra = swizzle(c, vec![2, 1, 0, 3], float4.clone());
+    let scaled = binary(
+        BinaryOp::Mul,
+        bgra,
+        splat(Expr::float(255.001_95), &float4),
+        float4,
+    );
+    Expr {
+        kind: ExprKind::Convert(Box::new(scaled)),
+        ty: Type::Vector(Scalar::Int, 4),
     }
 }
 
