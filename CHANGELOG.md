@@ -48,6 +48,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   function's `static` local before it was set.
 - `wgslift`: a `groupshared` global is a clear error until compute shaders are
   supported. It became a uniform.
+- `wgslift`: a constant integer, for an array size or a `case` label, can use
+  `~`, `!`, `&`, `|`, `^`, `&&`, `||`, comparisons, `?:`, `true`, `false` and casts
+  to `int`, `uint` and `bool`.
 
 ## [0.1.1] - 2026-11-28
 

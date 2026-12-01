@@ -332,6 +332,23 @@ impl Analyzer<'_> {
                 None => return Err(self.error(e.span, "expected a constant integer")),
             },
             ast::ExprKind::Unary(ast::UnaryOp::Plus, x) => self.const_int(x)?,
+            ast::ExprKind::Unary(ast::UnaryOp::BitNot, x) => !self.const_int(x)?,
+            ast::ExprKind::Unary(ast::UnaryOp::Not, x) => i64::from(self.const_int(x)? == 0),
+            ast::ExprKind::Literal(ast::Literal::Bool(b)) => i64::from(*b),
+            ast::ExprKind::Ternary(c, a, b) => {
+                let c = self.const_int(c)?;
+                self.const_int(if c != 0 { a } else { b })?
+            }
+            ast::ExprKind::Cast(ty, x)
+                if matches!(ty.name.name.as_str(), "int" | "uint" | "dword" | "bool") =>
+            {
+                let x = self.const_int(x)?;
+                if ty.name.name == "bool" {
+                    i64::from(x != 0)
+                } else {
+                    x
+                }
+            }
             ast::ExprKind::Binary(op, a, b) => {
                 let (a, b) = (self.const_int(a)?, self.const_int(b)?);
                 let value = match op {
@@ -342,7 +359,17 @@ impl Analyzer<'_> {
                     ast::BinaryOp::Rem => a.checked_rem(b),
                     ast::BinaryOp::Shl => Some(a.wrapping_shl(b as u32)),
                     ast::BinaryOp::Shr => Some(a.wrapping_shr(b as u32)),
-                    _ => None,
+                    ast::BinaryOp::BitAnd => Some(a & b),
+                    ast::BinaryOp::BitOr => Some(a | b),
+                    ast::BinaryOp::BitXor => Some(a ^ b),
+                    ast::BinaryOp::Lt => Some(i64::from(a < b)),
+                    ast::BinaryOp::Gt => Some(i64::from(a > b)),
+                    ast::BinaryOp::Le => Some(i64::from(a <= b)),
+                    ast::BinaryOp::Ge => Some(i64::from(a >= b)),
+                    ast::BinaryOp::Eq => Some(i64::from(a == b)),
+                    ast::BinaryOp::Ne => Some(i64::from(a != b)),
+                    ast::BinaryOp::And => Some(i64::from(a != 0 && b != 0)),
+                    ast::BinaryOp::Or => Some(i64::from(a != 0 || b != 0)),
                 };
                 value.ok_or_else(|| self.error(e.span, "expected a constant integer"))?
             }

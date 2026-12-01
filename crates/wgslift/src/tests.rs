@@ -417,3 +417,18 @@ fn a_groupshared_global_is_a_clear_error() {
         "{error}"
     );
 }
+
+#[test]
+fn a_constant_integer_can_use_bit_logic_comparison_and_choice() {
+    translate_ok(
+        "static const int A = (6 & 3) | (1 ^ 0);
+        static const int B = (A > 2 && true) ? ~0 + 3 : 9;
+        static const int C = (int)(!0) + (bool)5;
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float a[A]; float b[B]; float c[C];
+            a[0] = uv.x; b[0] = uv.y; c[0] = 1;
+            return a[0] + b[0] + c[0];
+        }",
+        Options::default(),
+    );
+}
