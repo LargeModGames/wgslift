@@ -52,6 +52,18 @@ struct Macro {
     body_params: Vec<Option<usize>>,
 }
 
+impl Macro {
+    /// The two definitions are identical as C requires for a redefinition.
+    fn same_as(&self, other: &Macro) -> bool {
+        self.params == other.params
+            && self.body_params == other.body_params
+            && self.body.len() == other.body.len()
+            && self.body.iter().zip(&other.body).all(|(a, b)| {
+                a.kind == b.kind && a.text == b.text && a.space_before == b.space_before
+            })
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PpToken {
     token: Token,
@@ -358,7 +370,17 @@ impl Preprocessor<'_> {
             body,
             body_params,
         };
-        self.macros.insert(name.text.clone(), Rc::new(mac));
+        if let Some(old) = self.macros.insert(name.text.clone(), Rc::new(mac))
+            && !old.same_as(&self.macros[&name.text])
+        {
+            self.diagnostics.push(Diagnostic::warning(
+                span,
+                format!(
+                    "the macro `{}` is redefined with a different body",
+                    name.text
+                ),
+            ));
+        }
     }
 
     fn include(&mut self, rest: &[Token], span: Span) {
@@ -1366,6 +1388,20 @@ mod tests {
             "yes"
         );
         assert_eq!(errors("#if 1, 2\n#endif").len(), 1);
+    }
+
+    #[test]
+    fn a_macro_redefined_with_a_different_body_is_a_warning() {
+        let (out, d) = run_with("#define A 1\n#define A 2\nA", &mut NoIncludes);
+        assert_eq!(out, "2");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].severity, crate::Severity::Warning);
+        let (_, d) = run_with("#define F(x) x\n#define F(y) y", &mut NoIncludes);
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(
+            run("#define A 1 + 2\n#define A 1  /* */ +  2\n#define F(x) x\n#define F(x) x\nA"),
+            "1 + 2"
+        );
     }
 
     #[test]
