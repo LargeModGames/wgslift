@@ -439,24 +439,34 @@ impl Parser<'_> {
         if is_template_type(&t.text) && self.tokens.get(p).is_some_and(|n| n.is(Punct::Lt)) {
             // Skip the template arguments: `vector<float, 2> v` declares, but
             // `vector<float, 2>(1, 2)` constructs.
-            let mut depth = 0usize;
-            while let Some(n) = self.tokens.get(p) {
-                p += 1;
-                match n.kind {
-                    TokenKind::Punct(Punct::Lt) => depth += 1,
-                    TokenKind::Punct(Punct::Gt) => depth -= 1,
-                    TokenKind::Punct(Punct::Shr) => depth = depth.saturating_sub(2),
-                    TokenKind::Punct(Punct::Semi | Punct::LBrace | Punct::RBrace) => return false,
-                    _ => {}
-                }
-                if depth == 0 {
-                    break;
-                }
-            }
+            let Some(end) = self.after_template_args(p) else {
+                return false;
+            };
+            p = end;
         }
         self.tokens
             .get(p)
             .is_some_and(|n| n.kind == TokenKind::Ident && !is_keyword(&n.text))
+    }
+
+    /// The index after the `>` that closes the `<` at `p`, if the list closes
+    /// before a `;` or a brace.
+    fn after_template_args(&self, mut p: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        while let Some(n) = self.tokens.get(p) {
+            p += 1;
+            match n.kind {
+                TokenKind::Punct(Punct::Lt) => depth += 1,
+                TokenKind::Punct(Punct::Gt) => depth -= 1,
+                TokenKind::Punct(Punct::Shr) => depth = depth.saturating_sub(2),
+                TokenKind::Punct(Punct::Semi | Punct::LBrace | Punct::RBrace) => return None,
+                _ => {}
+            }
+            if depth == 0 {
+                return Some(p);
+            }
+        }
+        None
     }
 
     // Items.
@@ -1281,8 +1291,13 @@ impl Parser<'_> {
         }
         match self.peek_at(2) {
             Some(t) if t.is(Punct::RParen) => true,
+            // `(vector<float, 2>)x` casts, `(vector<float, 2>(1, 2))` constructs.
             Some(t) if t.is(Punct::Lt) => {
                 self.peek_at(1).is_some_and(|t| is_template_type(&t.text))
+                    && self
+                        .after_template_args(self.pos + 2)
+                        .and_then(|p| self.tokens.get(p))
+                        .is_some_and(|t| t.is(Punct::RParen))
             }
             _ => false,
         }

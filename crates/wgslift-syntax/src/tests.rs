@@ -90,6 +90,13 @@ fn unary_postfix_and_casts() {
 }
 
 #[test]
+fn a_template_constructor_in_parentheses_is_not_a_cast() {
+    assert_eq!(expr("(vector<float, 2>(1, 2)).y"), "(. (new vector 1 2) y)");
+    assert_eq!(expr("(vector<float, 2>)x"), "(cast vector x)");
+    assert_eq!(expr("(vector<vector<float, 2>>)x"), "(cast vector x)");
+}
+
+#[test]
 fn template_types_split_a_double_close() {
     let unit = ok("Texture2D<vector<float, 4>> tex; vector<float, 2 + 1> v;");
     let Item::Variable(var) = &unit.items[0] else {
