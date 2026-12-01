@@ -1,6 +1,11 @@
-//! Scopes: enums, and the types and enumerators that a function declares.
+//! Scopes: namespaces, enums, and the types and enumerators that a function
+//! declares.
+//!
+//! A declaration in a namespace gets its qualified name, for example `N::M::x`,
+//! and a name is looked up from the innermost enclosing scope out, as in C++.
+//! The printer gets `N_M_x`, because WGSL names cannot hold `::`.
 
-use wgslift_syntax::ast;
+use wgslift_syntax::ast::{self, Item};
 
 use super::Analyzer;
 use super::expr::type_name;
@@ -29,6 +34,91 @@ pub(crate) fn qualify(scope: &str, name: &str) -> String {
     }
 }
 
+/// One item outside every namespace, with its declared names qualified.
+pub(crate) struct Flat {
+    pub item: Item,
+    /// The scope that the item's names are looked up in.
+    pub scope: String,
+}
+
+/// The items and the items of the namespaces in them, in source order.
+pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
+    let mut out = Vec::new();
+    // A stack of its own: namespaces nest as deep as the parser lets them.
+    let mut stack = vec![(String::new(), items.into_iter())];
+    while let Some((scope, rest)) = stack.last_mut() {
+        let Some(item) = rest.next() else {
+            stack.pop();
+            continue;
+        };
+        let scope = scope.clone();
+        let item = match item {
+            Item::Namespace(ns) => {
+                let inner = match &ns.name {
+                    Some(n) => qualify(&scope, &n.name),
+                    None => scope,
+                };
+                stack.push((inner, ns.items.into_iter()));
+                continue;
+            }
+            Item::Variable(mut v) => {
+                qualify_declarators(&mut v, &scope);
+                Item::Variable(v)
+            }
+            Item::Buffer(mut b) => {
+                for m in &mut b.members {
+                    qualify_declarators(m, &scope);
+                }
+                Item::Buffer(b)
+            }
+            Item::Function(mut f) => {
+                f.name.name = qualify(&scope, &f.name.name);
+                Item::Function(f)
+            }
+            Item::Typedef(mut t) => {
+                for (n, _) in &mut t.names {
+                    n.name = qualify(&scope, &n.name);
+                }
+                Item::Typedef(t)
+            }
+            Item::Struct(mut s) => {
+                s.name.name = qualify(&scope, &s.name.name);
+                let path = s.name.name.clone();
+                out.push(Flat {
+                    item: Item::Struct(s),
+                    scope: path,
+                });
+                continue;
+            }
+            // An enum is qualified when it is declared.
+            other => other,
+        };
+        out.push(Flat { item, scope });
+    }
+    out
+}
+
+fn qualify_declarators(v: &mut ast::VarDecl, scope: &str) {
+    for d in &mut v.declarators {
+        d.name.name = qualify(scope, &d.name.name);
+    }
+}
+
+/// Replaces the `::` in the names of structs, globals and functions.
+pub(crate) fn mangle(module: &mut crate::ir::Module) {
+    let names = module
+        .structs
+        .iter_mut()
+        .map(|s| &mut s.name)
+        .chain(module.globals.iter_mut().map(|g| &mut g.name))
+        .chain(module.functions.iter_mut().map(|f| &mut f.name));
+    for name in names {
+        if name.contains("::") {
+            *name = name.replace("::", "_");
+        }
+    }
+}
+
 /// The value of an enumerator.
 pub(crate) fn enumerator(value: i64, scalar: Scalar) -> Expr {
     let literal = match scalar {
@@ -42,6 +132,20 @@ pub(crate) fn enumerator(value: i64, scalar: Scalar) -> Expr {
 }
 
 impl Analyzer<'_> {
+    /// The declared name that `name`, written in the current scope, refers to:
+    /// the one in the innermost enclosing scope that `known` accepts.
+    pub fn resolve_name(&self, name: &str, known: impl Fn(&str) -> bool) -> Option<String> {
+        let mut prefix = self.scope.as_str();
+        while !prefix.is_empty() {
+            let candidate = format!("{prefix}::{name}");
+            if known(&candidate) {
+                return Some(candidate);
+            }
+            prefix = prefix.rfind("::").map_or("", |i| &prefix[..i]);
+        }
+        known(name).then(|| name.to_string())
+    }
+
     /// A type that the current function declares.
     pub fn local_type(&self, name: &str) -> Option<Type> {
         let state = self.func.as_ref()?;

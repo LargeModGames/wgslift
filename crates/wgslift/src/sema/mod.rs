@@ -38,28 +38,35 @@ pub(crate) struct Settings<'a> {
 /// The names that a unit declares at the top level.
 pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
     let mut names = HashSet::new();
-    for item in &unit.items {
-        match item {
-            Item::Variable(v) => names.extend(v.declarators.iter().map(|d| d.name.name.as_str())),
-            Item::Function(f) => {
-                names.insert(f.name.name.as_str());
-            }
-            Item::Struct(s) => {
-                names.insert(s.name.name.as_str());
-            }
-            Item::Typedef(t) => names.extend(t.names.iter().map(|(n, _)| n.name.as_str())),
-            Item::Buffer(b) => names.extend(
-                b.members
-                    .iter()
-                    .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
-            ),
-            Item::Enum(e) => {
-                names.extend(e.name.iter().map(|n| n.name.as_str()));
-                if !e.scoped {
-                    names.extend(e.enumerators.iter().map(|x| x.name.name.as_str()));
+    // The items of an unnamed namespace are top-level names too.
+    let mut lists = vec![unit.items.as_slice()];
+    while let Some(items) = lists.pop() {
+        for item in items {
+            match item {
+                Item::Variable(v) => {
+                    names.extend(v.declarators.iter().map(|d| d.name.name.as_str()))
                 }
+                Item::Function(f) => {
+                    names.insert(f.name.name.as_str());
+                }
+                Item::Struct(s) => {
+                    names.insert(s.name.name.as_str());
+                }
+                Item::Typedef(t) => names.extend(t.names.iter().map(|(n, _)| n.name.as_str())),
+                Item::Buffer(b) => names.extend(
+                    b.members
+                        .iter()
+                        .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
+                ),
+                Item::Enum(e) => {
+                    names.extend(e.name.iter().map(|n| n.name.as_str()));
+                    if !e.scoped {
+                        names.extend(e.enumerators.iter().map(|x| x.name.name.as_str()));
+                    }
+                }
+                Item::Namespace(n) if n.name.is_none() => lists.push(&n.items),
+                _ => {}
             }
-            _ => {}
         }
     }
     names
@@ -86,51 +93,68 @@ pub(crate) fn analyze(
         signatures: Vec::new(),
         func: None,
         errors: false,
+        scope: String::new(),
+        global_names: HashSet::new(),
     };
     // Predeclared units come first: the source can use them anywhere, also in the
     // values of its globals.
-    let items: Vec<&Item> = units[1..]
-        .iter()
-        .chain(&units[..1])
-        .flat_map(|u| &u.items)
-        .collect();
-    for item in &items {
-        if let Item::Variable(v) = item
+    let flats = scope::flatten(
+        units[1..]
+            .iter()
+            .chain(&units[..1])
+            .flat_map(|u| u.items.iter().cloned())
+            .collect(),
+    );
+    for flat in &flats {
+        let decls = match &flat.item {
+            Item::Variable(v) => std::slice::from_ref(v),
+            Item::Buffer(b) => b.members.as_slice(),
+            _ => &[],
+        };
+        for v in decls {
+            let names = v.declarators.iter().map(|d| d.name.name.clone());
+            a.global_names.extend(names);
+        }
+        if let Item::Variable(v) = &flat.item
             && v.modifiers.contains(&Modifier::Const)
             && !v.modifiers.contains(&Modifier::Uniform)
         {
             for d in &v.declarators {
                 if let (true, Some(ast::Initializer::Expr(init))) = (d.array.is_empty(), &d.init) {
-                    a.constants.insert(d.name.name.clone(), init.clone());
+                    let value = (init.clone(), flat.scope.clone());
+                    a.constants.insert(d.name.name.clone(), value);
                 }
             }
         }
     }
-    for item in &items {
-        match item {
+    for flat in &flats {
+        a.scope.clone_from(&flat.scope);
+        match &flat.item {
             Item::Struct(s) => a.declare_struct(s),
             Item::Typedef(t) => a.declare_typedef(t),
-            Item::Enum(e) => a.declare_enum(e, ""),
+            Item::Enum(e) => a.declare_enum(e, &flat.scope),
             _ => {}
         }
     }
     let mut declared = Vec::new();
-    for item in &items {
-        if let Item::Function(f) = item {
+    for flat in &flats {
+        if let Item::Function(f) = &flat.item {
+            a.scope.clone_from(&flat.scope);
             let index = a.declare_function(f);
             match declared
                 .iter_mut()
-                .find(|(i, _)| index.is_some() && *i == index)
+                .find(|(i, _, _)| index.is_some() && *i == index)
             {
-                Some(entry) if f.body.is_some() => entry.1 = f,
+                Some(entry) if f.body.is_some() => (entry.1, entry.2) = (f, &flat.scope),
                 Some(_) => {}
-                None => declared.push((index, f)),
+                None => declared.push((index, f, &flat.scope)),
             }
         }
     }
-    let written = a.written_names(&items);
-    for item in &items {
-        match item {
+    let written = a.written_names(&flats);
+    for flat in &flats {
+        a.scope.clone_from(&flat.scope);
+        match &flat.item {
             Item::Variable(v) => a.declare_globals(v, &written, false),
             Item::Buffer(b) => b
                 .members
@@ -139,11 +163,13 @@ pub(crate) fn analyze(
             _ => {}
         }
     }
-    for (index, f) in &declared {
+    for (index, f, scope) in &declared {
         if let Some(index) = index {
+            a.scope.clone_from(scope);
             a.define_function(*index, f);
         }
     }
+    a.scope.clear();
     let entry = a.find_entry(settings.entry_point);
     for global in &mut a.module.globals {
         if global.ty == Type::Sampler(SamplerDim::Any) {
@@ -165,7 +191,9 @@ pub(crate) fn analyze(
     }
     a.module.entry = entry;
     fold_non_finite(&mut a.module);
-    Some(prune(a.module))
+    let mut module = prune(a.module);
+    scope::mangle(&mut module);
+    Some(module)
 }
 
 /// Marks that an error was reported; the caller recovers.
@@ -182,6 +210,8 @@ pub(crate) struct Signature {
     pub params: Vec<SigParam>,
     pub ret: Type,
     pub has_body: bool,
+    /// The scope of the declaration, for the default values.
+    pub scope: String,
 }
 
 /// One parameter of a signature.
@@ -220,8 +250,9 @@ pub(crate) struct Analyzer<'a> {
     pub types: HashMap<String, Type>,
     /// Global names, by index into `module.globals`.
     pub globals: HashMap<String, usize>,
-    /// The source values of `const` globals, for `const_int` before globals exist.
-    pub constants: HashMap<String, ast::Expr>,
+    /// The source values of `const` globals, for `const_int` before globals exist,
+    /// with the scopes they are declared in.
+    pub constants: HashMap<String, (ast::Expr, String)>,
     /// The global enumerators, with their values and types.
     pub enumerators: HashMap<String, (i64, Scalar)>,
     /// The enumerators of the enum that is being declared, by their plain names.
@@ -232,6 +263,11 @@ pub(crate) struct Analyzer<'a> {
     pub signatures: Vec<Signature>,
     pub func: Option<FnState>,
     pub errors: bool,
+    /// The namespaces and struct around the code that is being analyzed, for
+    /// example `N::M`.
+    pub scope: String,
+    /// The qualified names of all global variables.
+    pub global_names: HashSet<String>,
 }
 
 impl Analyzer<'_> {
@@ -252,8 +288,8 @@ impl Analyzer<'_> {
         if let Some(ty) = self.local_type(name) {
             return Ok(ty);
         }
-        if let Some(ty) = self.types.get(name) {
-            return Ok(ty.clone());
+        if let Some(key) = self.resolve_name(name, |n| self.types.contains_key(n)) {
+            return Ok(self.types[&key].clone());
         }
         match name {
             "vector" | "matrix" => return self.template_type(t),
@@ -399,18 +435,29 @@ impl Analyzer<'_> {
                 if let Some(&(_, v)) = self.open_enum.iter().rev().find(|(n, _)| n == name) {
                     return Ok(v);
                 }
-                if let Some((v, _)) = self
-                    .local_enumerator(name)
-                    .or_else(|| self.enumerators.get(name).copied())
-                {
+                if let Some((v, _)) = self.local_enumerator(name) {
                     return Ok(v);
                 }
-                // Taken out during its own evaluation, so a cycle is an error.
-                let Some(init) = self.constants.remove(name) else {
+                let key = self.resolve_name(name, |n| {
+                    self.enumerators.contains_key(n) || self.constants.contains_key(n)
+                });
+                let Some(key) = key else {
                     return Err(self.error(e.span, "expected a constant integer"));
                 };
+                if let Some(&(v, _)) = self.enumerators.get(&key) {
+                    return Ok(v);
+                }
+                // Taken out during its own evaluation, so a cycle is an error. The
+                // value sees the names of its own scope, not the ones here.
+                let (init, scope) = self.constants.remove(&key).expect("resolved above");
+                let outer = std::mem::replace(&mut self.scope, scope);
+                let func = self.func.take();
+                let open = std::mem::take(&mut self.open_enum);
                 let value = self.const_int(&init);
-                self.constants.insert(name.clone(), init);
+                self.open_enum = open;
+                self.func = func;
+                let scope = std::mem::replace(&mut self.scope, outer);
+                self.constants.insert(key, (init, scope));
                 value?
             }
             _ => return Err(self.error(e.span, "expected a constant integer")),
@@ -532,19 +579,21 @@ impl Analyzer<'_> {
             params,
             ret,
             has_body: f.body.is_some(),
+            scope: self.scope.clone(),
         });
         self.functions.entry(name).or_default().push(index);
         Some(index)
     }
 
-    /// The names of variables that some function writes: assignment targets,
-    /// incremented names and `out` arguments.
-    fn written_names(&self, items: &[&Item]) -> HashSet<String> {
+    /// The qualified names of variables that some function writes: assignment
+    /// targets, incremented names and `out` arguments.
+    fn written_names(&mut self, flats: &[scope::Flat]) -> HashSet<String> {
         let mut written = HashSet::new();
-        for item in items {
-            if let Item::Function(f) = item
+        for flat in flats {
+            if let Item::Function(f) = &flat.item
                 && let Some(body) = &f.body
             {
+                self.scope.clone_from(&flat.scope);
                 // A local hides a global with its name, so its writes do not count.
                 let mut locals: Vec<String> = f
                     .params
@@ -626,7 +675,8 @@ impl Analyzer<'_> {
             if let Some(name) = root_name(e)
                 && !locals.iter().any(|l| l == name)
             {
-                written.insert(name.to_string());
+                let key = self.resolve_name(name, |n| self.global_names.contains(n));
+                written.insert(key.unwrap_or_else(|| name.to_string()));
             }
         };
         match &e.kind {
@@ -679,14 +729,16 @@ impl Analyzer<'_> {
         if let Some(outs) = intrinsic_out_args(name, count) {
             return outs.contains(&index);
         }
-        self.functions.get(name).is_some_and(|overloads| {
-            overloads.iter().any(|&f| {
-                self.signatures[f]
-                    .params
-                    .get(index)
-                    .is_some_and(|p| p.dir != ParamDir::In)
+        let key = self.resolve_name(name, |n| self.functions.contains_key(n));
+        key.and_then(|k| self.functions.get(&k))
+            .is_some_and(|overloads| {
+                overloads.iter().any(|&f| {
+                    self.signatures[f]
+                        .params
+                        .get(index)
+                        .is_some_and(|p| p.dir != ParamDir::In)
+                })
             })
-        })
     }
 
     fn declare_globals(&mut self, v: &ast::VarDecl, written: &HashSet<String>, in_buffer: bool) {

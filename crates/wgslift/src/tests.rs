@@ -792,3 +792,56 @@ fn an_enumerator_cannot_be_written() {
         "{error}"
     );
 }
+
+#[test]
+fn namespaces_qualify_their_names_and_see_their_own_names_first() {
+    let source = "static const float k = 10;
+    float twice(float x) { return 2 * x; }
+    namespace Color {
+        static const int n = 2;
+        static const float k = 0.5;
+        enum Channel { Red, Green };
+        struct Pair { float a, b; };
+        float twice(float x) { return x + x + k; }
+        namespace Inner {
+            float scale(float x, float s = k) { return twice(x) * s; }
+        }
+        float total(Pair p) { float w[n] = { 1, 2 }; return Inner::scale(p.a) + p.b * w[1]; }
+    }
+    namespace { float hidden = 2; }
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+        Color::Pair p = { uv.x, uv.y };
+        float a[Color::Green + Color::n] = { 1, 2, 3 };
+        return float4(Color::total(p), twice(k), Color::k, a[Color::Red] + hidden);
+    }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    for needle in [
+        "struct Color_Pair",
+        "fn Color_twice(",
+        "fn twice(",
+        "fn Color_Inner_scale(",
+        "Color_Inner_scale(p.a, Color_k)",
+        "array<f32, 3>",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
+    }
+    assert!(!wgsl.contains("::"), "{wgsl}");
+}
+
+#[test]
+fn a_global_that_a_namespaced_function_writes_is_private() {
+    let source = "namespace N { float g; void bump() { g += 1; } }
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { N::bump(); return N::g; }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    assert!(wgsl.contains("var<private> N_g"), "{wgsl}");
+}
+
+#[test]
+fn a_namespaced_name_needs_its_namespace_outside() {
+    let source = "namespace N { float f(float x) { return x; } }
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(uv.x); }";
+    let error = translate("test.hlsl", source, Options::default())
+        .expect_err("an error")
+        .to_string();
+    assert!(error.contains("unknown function `f`"), "{error}");
+}

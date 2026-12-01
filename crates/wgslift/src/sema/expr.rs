@@ -636,9 +636,12 @@ impl Analyzer<'_> {
                 ty,
             });
         }
+        let key = self.resolve_name(name, |n| {
+            self.globals.contains_key(n) || self.enumerators.contains_key(n)
+        });
         let global = match scoped {
             Some(Root::Global(g)) => Some(g),
-            _ => self.globals.get(name).copied(),
+            _ => key.as_ref().and_then(|k| self.globals.get(k).copied()),
         };
         if let Some(g) = global {
             return Ok(Expr {
@@ -646,10 +649,13 @@ impl Analyzer<'_> {
                 ty: self.module.globals[g].ty.clone(),
             });
         }
-        if let Some(&(v, s)) = self.enumerators.get(name) {
+        if let Some(&(v, s)) = key.and_then(|k| self.enumerators.get(&k)) {
             return Ok(enumerator(v, s));
         }
-        if self.functions.contains_key(name) {
+        if self
+            .resolve_name(name, |n| self.functions.contains_key(n))
+            .is_some()
+        {
             return Err(self.error(span, format!("`{name}` is a function, not a value")));
         }
         Err(self.error(span, format!("unknown name `{name}`")))
@@ -1178,7 +1184,9 @@ impl Analyzer<'_> {
                 let scoped = self.lookup_scoped(name);
                 let global = match scoped {
                     Some(Root::Global(g)) => Some(g),
-                    _ => self.globals.get(name).copied(),
+                    _ => self
+                        .resolve_name(name, |n| self.globals.contains_key(n))
+                        .map(|k| self.globals[&k]),
                 };
                 if let Some(Root::Local(id)) = scoped {
                     let state = self.state();
@@ -1205,7 +1213,9 @@ impl Analyzer<'_> {
                         swizzle: None,
                     }
                 } else if self.local_enumerator(name).is_some()
-                    || self.enumerators.contains_key(name)
+                    || self
+                        .resolve_name(name, |n| self.enumerators.contains_key(n))
+                        .is_some()
                 {
                     return Err(self.error(
                         e.span,
@@ -1396,13 +1406,17 @@ impl Analyzer<'_> {
         let K::Ident(name) = &callee.kind else {
             return Err(self.error(callee.span, "methods and indirect calls are not supported"));
         };
-        if self.lookup_scoped(name).is_some() || self.globals.contains_key(name) {
+        let key = self.resolve_name(name, |n| {
+            self.globals.contains_key(n) || self.functions.contains_key(n)
+        });
+        let global = key.as_ref().is_some_and(|k| self.globals.contains_key(k));
+        if self.lookup_scoped(name).is_some() || global {
             return Err(self.error(
                 callee.span,
                 format!("`{name}` is a variable, not a function"),
             ));
         }
-        if let Some(overloads) = self.functions.get(name).cloned() {
+        if let Some(overloads) = key.and_then(|k| self.functions.get(&k).cloned()) {
             return self.user_call(name, &overloads, args, span);
         }
         let outs = intrinsic_out_args(name, args.len()).unwrap_or(&[]);
@@ -1612,7 +1626,9 @@ impl Analyzer<'_> {
                 // Names in the value are the ones of the declaration, not the caller's locals.
                 let scopes = std::mem::replace(&mut self.state().scopes, vec![Default::default()]);
                 let names = std::mem::take(&mut self.state().local_names);
+                let outer = std::mem::replace(&mut self.scope, sig.scope.clone());
                 let v = self.expr(&default);
+                self.scope = outer;
                 self.state().scopes = scopes;
                 self.state().local_names = names;
                 let v = v?;
