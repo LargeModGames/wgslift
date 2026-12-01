@@ -649,3 +649,9 @@ fn the_prelude_runs_first_and_its_macros_apply_to_the_source() {
     };
     assert_eq!(parsed.files.get(f.span.file).unwrap().name, "t.hlsl");
 }
+
+#[test]
+fn a_byte_order_mark_before_a_directive_is_skipped() {
+    let unit = ok("\u{FEFF}#define N 1\nfloat x = N;");
+    assert_eq!(unit.items.len(), 1);
+}

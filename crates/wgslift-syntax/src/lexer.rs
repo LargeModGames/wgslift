@@ -172,7 +172,8 @@ impl Token {
 pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<Token> {
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
-    let mut i = 0;
+    // A UTF-8 byte order mark is not part of the source.
+    let mut i = if text.starts_with('\u{FEFF}') { 3 } else { 0 };
     let mut space = false;
     let mut line_start = true;
     while i < bytes.len() {
