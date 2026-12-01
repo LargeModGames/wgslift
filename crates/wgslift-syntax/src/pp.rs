@@ -666,7 +666,13 @@ impl Preprocessor<'_> {
             {
                 let bytes = args[p].iter().map(|a| a.token.text.len() + 1).sum();
                 if self.spend(bytes, site) {
-                    out.push(PpToken::new(stringify(&args[p], &from_body(t, site))));
+                    let string = stringify(&args[p], &from_body(t, site));
+                    let inside = &string.text[..string.text.len() - 1];
+                    let escapes = inside.len() - inside.trim_end_matches('\\').len();
+                    if escapes % 2 == 1 {
+                        self.error(site, "`#` makes a string that ends in a stray `\\`");
+                    }
+                    out.push(PpToken::new(string));
                 }
                 i += 2;
                 continue;
@@ -1188,6 +1194,15 @@ mod tests {
         assert_eq!(e.len(), 2, "{e:?}");
         assert!(e[0].contains("`#` must be followed by a macro parameter"));
         assert_eq!(run("#define H # 1\nH"), "# 1");
+    }
+
+    #[test]
+    fn stringifying_a_final_stray_backslash_is_an_error() {
+        assert_eq!(errors("#define S(x) #x\nS(a \\)").len(), 1);
+        assert_eq!(
+            run("#define S(x) #x\nS(\\ a) S(\"\\\\\")"),
+            r#""\ a" "\"\\\\\"""#
+        );
     }
 
     #[test]
