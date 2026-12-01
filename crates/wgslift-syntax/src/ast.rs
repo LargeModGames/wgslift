@@ -104,6 +104,13 @@ pub enum Modifier {
     Triangle,
     LineAdj,
     TriangleAdj,
+    Globallycoherent,
+    Reordercoherent,
+    Export,
+    Payload,
+    Vertices,
+    Indices,
+    Primitives,
 }
 
 impl Modifier {
@@ -136,6 +143,13 @@ impl Modifier {
             "triangle" => Modifier::Triangle,
             "lineadj" => Modifier::LineAdj,
             "triangleadj" => Modifier::TriangleAdj,
+            "globallycoherent" => Modifier::Globallycoherent,
+            "reordercoherent" => Modifier::Reordercoherent,
+            "export" => Modifier::Export,
+            "payload" => Modifier::Payload,
+            "vertices" => Modifier::Vertices,
+            "indices" => Modifier::Indices,
+            "primitives" => Modifier::Primitives,
             _ => return None,
         })
     }

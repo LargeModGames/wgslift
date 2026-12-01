@@ -1196,3 +1196,39 @@ fn unorm_and_snorm_in_template_arguments() {
         .collect();
     assert_eq!(args, ["[Unorm] float4", "[Snorm] float", "float4"]);
 }
+
+#[test]
+fn coherence_export_and_mesh_shader_modifiers() {
+    let unit = ok(
+        "globallycoherent RWTexture2D<float4> a;\nreordercoherent RWStructuredBuffer<uint> b;\n\
+         export float identity(float x) { return x; }\n\
+         struct V { float4 p : SV_Position; };\nstruct P { uint n; };\n\
+         [outputtopology(\"triangle\")] void ms(in payload P p, out vertices V verts[64], \
+         out indices uint3 tris[126], out primitives P prims[126]) { }",
+    );
+    let Item::Variable(a) = &unit.items[0] else {
+        panic!()
+    };
+    assert_eq!(a.modifiers, [Modifier::Globallycoherent]);
+    let Item::Variable(b) = &unit.items[1] else {
+        panic!()
+    };
+    assert_eq!(b.modifiers, [Modifier::Reordercoherent]);
+    let Item::Function(f) = &unit.items[2] else {
+        panic!()
+    };
+    assert_eq!(f.modifiers, [Modifier::Export]);
+    let Item::Function(ms) = &unit.items[5] else {
+        panic!()
+    };
+    let mods: Vec<&[Modifier]> = ms.params.iter().map(|p| p.modifiers.as_slice()).collect();
+    assert_eq!(
+        mods,
+        [
+            &[Modifier::In, Modifier::Payload][..],
+            &[Modifier::Out, Modifier::Vertices],
+            &[Modifier::Out, Modifier::Indices],
+            &[Modifier::Out, Modifier::Primitives],
+        ]
+    );
+}
