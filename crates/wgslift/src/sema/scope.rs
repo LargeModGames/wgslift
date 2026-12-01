@@ -220,7 +220,7 @@ impl Analyzer<'_> {
         while !prefix.is_empty() {
             let mut class = Some(prefix);
             // Two structs with one name can make a cycle of names.
-            for _ in 0..=self.bases.len() {
+            for _ in 0..=super::MAX_BASES {
                 let Some(c) = class else { break };
                 let candidate = format!("{c}::{name}");
                 if known(&candidate) {

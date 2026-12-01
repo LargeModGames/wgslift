@@ -1092,3 +1092,19 @@ fn the_fields_that_derived_structs_copy_have_a_limit() {
         "{error}"
     );
 }
+
+#[test]
+fn a_chain_of_bases_has_a_limit() {
+    let chain: String = (1..20)
+        .map(|i| format!("struct S{i} : S{} {{ float f{i}; }}; ", i - 1))
+        .collect();
+    let source =
+        format!("struct S0 {{ float f0; }}; {chain} float4 main() : COLOR0 {{ return 0; }}");
+    let error = translate("test.hlsl", &source, Options::default())
+        .expect_err("an error")
+        .to_string();
+    assert!(
+        error.contains("`S17` derives through more than 16 structs"),
+        "{error}"
+    );
+}

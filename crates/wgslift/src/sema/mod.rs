@@ -25,6 +25,9 @@ use crate::{Dialect, Stage};
 /// The most elements a type can hold, counted through arrays and structs.
 const MAX_ELEMENTS: u64 = 65536;
 
+/// The most structs in the chain of bases of a struct.
+const MAX_BASES: usize = 16;
+
 /// What the analysis needs from the options.
 pub(crate) struct Settings<'a> {
     /// The stage of the entry point.
@@ -517,6 +520,16 @@ impl Analyzer<'_> {
         let mut base_index = None;
         if let Some(base) = &s.base {
             match self.resolve_type(base) {
+                Ok(Type::Struct(b))
+                    if std::iter::successors(Some(b), |s| self.base_of.get(s).copied()).count()
+                        > MAX_BASES =>
+                {
+                    let message = format!(
+                        "`{}` derives through more than {MAX_BASES} structs",
+                        s.name.name
+                    );
+                    self.error(base.span, message);
+                }
                 Ok(Type::Struct(b)) => {
                     let copied = self.module.structs[b].fields.len() as u64;
                     self.copied_fields += copied;
