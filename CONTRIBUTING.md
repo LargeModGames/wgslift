@@ -56,6 +56,8 @@ Also run any cargo command after you edit a `Cargo.toml`, so `Cargo.lock` update
 
 CI then runs clippy and the tests on Linux, Windows and macOS, checks that the minimum Rust version still builds and passes the tests, checks that the docs build without warnings, and checks the public API of `wgslift` and `wgslift-syntax` against the last release with `cargo-semver-checks` ([`ci.yml`](.github/workflows/ci.yml)).
 
+A `v*` tag that names the workspace version publishes `wgslift-syntax`, `wgslift` and `wgslift-cli` to crates.io ([`release.yml`](.github/workflows/release.yml)).
+
 Add or update tests when you change behavior, and add a line under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) for a change users notice.
 
 ## Fuzz
