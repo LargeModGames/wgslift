@@ -796,7 +796,7 @@ fn stringify(arg: &[PpToken], hash: &Token) -> Token {
         if i > 0 && t.token.space_before {
             text.push(' ');
         }
-        if t.token.kind == TokenKind::Str {
+        if matches!(t.token.kind, TokenKind::Str | TokenKind::Char) {
             for c in t.token.text.chars() {
                 if c == '"' || c == '\\' {
                     text.push('\\');
@@ -1055,6 +1055,13 @@ impl Eval<'_> {
                     self.fail("a bad integer in `#if`")
                 }
             },
+            TokenKind::Char => match char_value(&t.text) {
+                Some(code) => Value::signed(i64::from(code)),
+                None => {
+                    self.pos -= 1;
+                    self.fail("a bad character literal in `#if`")
+                }
+            },
             TokenKind::Ident => Value::signed(0),
             _ => {
                 self.pos -= 1;
@@ -1078,6 +1085,44 @@ fn binary_level(op: Punct) -> Option<u8> {
         Punct::Star | Punct::Slash | Punct::Percent => 9,
         _ => return None,
     })
+}
+
+/// The code of a character literal that holds one character or escape.
+fn char_value(text: &str) -> Option<u32> {
+    let inner = text.strip_prefix('\'')?.strip_suffix('\'')?;
+    let mut chars = inner.chars();
+    let value = match chars.next()? {
+        '\\' => match chars.next()? {
+            'n' => 10,
+            't' => 9,
+            'v' => 11,
+            'b' => 8,
+            'r' => 13,
+            'f' => 12,
+            'a' => 7,
+            c @ ('\\' | '?' | '\'' | '"') => u32::from(c),
+            'x' => {
+                let digits = chars.as_str();
+                if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                return u32::from_str_radix(digits, 16).ok();
+            }
+            c @ '0'..='7' => {
+                let rest = chars.as_str();
+                let n = rest
+                    .bytes()
+                    .take(2)
+                    .take_while(|b| (b'0'..=b'7').contains(b))
+                    .count();
+                chars = rest[n..].chars();
+                u32::from_str_radix(&format!("{c}{}", &rest[..n]), 8).ok()?
+            }
+            _ => return None,
+        },
+        c => u32::from(c),
+    };
+    chars.as_str().is_empty().then_some(value)
 }
 
 /// Parses a decimal, hex or octal integer with an optional `u` or `l` suffix.
@@ -1524,6 +1569,33 @@ mod tests {
         for text in ["#include \"é", "#include \"é\n", "#include \""] {
             assert!(!errors(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn character_literals_in_if_have_their_character_code() {
+        let text = r"#if 'a' == 97 && '\n' == 10 && '\x41' == 65 && '\101' == 65 && '\'' == 39 && 'é' == 233
+yes
+#endif";
+        assert_eq!(run(text), "yes");
+        assert_eq!(errors("#if 'ab'\n#endif").len(), 1);
+        assert_eq!(
+            errors(
+                r"#if '\q'
+#endif"
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn character_literals_pass_through_and_stringify_with_escapes() {
+        assert_eq!(run("x = 'a';"), "x = 'a' ;");
+        assert_eq!(
+            run(r#"#define S(x) #x
+S('"' '\\')"#),
+            r#""'\"' '\\\\'""#
+        );
     }
 
     #[test]

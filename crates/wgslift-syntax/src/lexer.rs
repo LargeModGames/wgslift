@@ -17,6 +17,8 @@ pub enum TokenKind {
     Float,
     /// A string literal, with its quotes.
     Str,
+    /// A character literal, with its quotes.
+    Char,
     /// An operator or punctuation mark.
     Punct(Punct),
     /// A character that is not part of the language.
@@ -251,6 +253,9 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
                 ));
             }
             TokenKind::Str
+        } else if let Some(end) = (b == b'\'').then(|| scan_char(bytes, i)).flatten() {
+            i = end;
+            TokenKind::Char
         } else if let Some((s, punct)) = PUNCTS
             .iter()
             .find(|(s, _)| bytes[i..].starts_with(s.as_bytes()))
@@ -430,6 +435,20 @@ fn scan_string(b: &[u8], mut i: usize) -> usize {
     i
 }
 
+/// Scans a character literal from the quote at `i`. Returns its end, or `None`
+/// when it is empty or has no closing quote on its line.
+fn scan_char(b: &[u8], i: usize) -> Option<usize> {
+    let mut j = i + 1;
+    while j < b.len() && b[j] != b'\n' {
+        match b[j] {
+            b'\'' => return (j > i + 1).then_some(j + 1),
+            b'\\' if j + 1 < b.len() && b[j + 1] != b'\n' => j += 2,
+            _ => j += 1,
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,6 +573,36 @@ mod tests {
         assert_eq!(k[0], (TokenKind::Str, r#""a\"b""#.to_string()));
         assert_eq!(k[1], (TokenKind::Other, "@".to_string()));
         assert_eq!(k[2], (TokenKind::Other, "é".to_string()));
+    }
+
+    #[test]
+    fn character_literals_are_one_token_and_hide_comment_marks() {
+        let k = kinds(r"'a' '\n' '\'' '/*' x");
+        let expected = [
+            (TokenKind::Char, "'a'"),
+            (TokenKind::Char, r"'\n'"),
+            (TokenKind::Char, r"'\''"),
+            (TokenKind::Char, "'/*'"),
+            (TokenKind::Ident, "x"),
+        ];
+        let expected: Vec<_> = expected.iter().map(|(k, s)| (*k, s.to_string())).collect();
+        assert_eq!(k, expected);
+    }
+
+    #[test]
+    fn a_quote_without_a_closing_quote_is_an_unknown_character() {
+        let k = kinds("don't\n''");
+        let kinds: Vec<_> = k.iter().map(|(k, _)| *k).collect();
+        assert_eq!(
+            kinds,
+            [
+                TokenKind::Ident,
+                TokenKind::Other,
+                TokenKind::Ident,
+                TokenKind::Other,
+                TokenKind::Other
+            ]
+        );
     }
 
     #[test]
