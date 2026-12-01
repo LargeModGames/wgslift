@@ -9,12 +9,12 @@ use wgslift_syntax::{FileId, Span};
 
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use super::{Analyzer, R, Reported, intrinsic_out_args, intrinsics, is_const_expr, zero};
-use crate::Dialect;
 use crate::ir::{
     Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, ParamDir, Place, Root, Space, Stmt,
     UnaryOp,
 };
 use crate::types::{SamplerDim, Scalar, Type};
+use crate::{Dialect, Stage};
 
 /// An assignment target with its type. A swizzle of more than one component is
 /// stored one component at a time.
@@ -1686,6 +1686,10 @@ fn a_scalar(ty: &Type) -> Scalar {
 impl Lowerer for Analyzer<'_> {
     fn dialect(&self) -> &Dialect {
         self.dialect
+    }
+
+    fn stage(&self) -> Stage {
+        self.stage
     }
 
     fn coerce(&mut self, value: Expr, to: &Type, span: Span) -> Expr {

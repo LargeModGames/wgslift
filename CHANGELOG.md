@@ -8,6 +8,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Added
 
+- `wgslift`: Direct3D 9 vertex shaders with `Stage::Vertex`. Inputs become vertex
+  attributes in order, `POSITION` becomes the clip position, and `TEXCOORDn` and
+  `COLORn` outputs take the locations that a pixel shader reads them from. Pixel
+  shader operations, such as `discard`, `ddx` and `tex2D`, are errors there; use
+  `tex2Dlod`. A `PSIZE` output is dropped with a warning.
 - A browser playground in `playground/`: wgslift compiled to WebAssembly, with naga
   validation, published to GitHub Pages by the `Playground` workflow.
 - `wgslift-cli`: the `wgslift` command translates an HLSL file to WGSL. It shows

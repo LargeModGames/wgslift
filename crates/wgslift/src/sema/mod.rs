@@ -67,6 +67,7 @@ pub(crate) fn analyze(
 ) -> Option<ir::Module> {
     let mut a = Analyzer {
         dialect: settings.dialect,
+        stage: settings.stage,
         diagnostics,
         module: ir::Module::default(),
         types: HashMap::new(),
@@ -77,7 +78,6 @@ pub(crate) fn analyze(
         func: None,
         errors: false,
     };
-    let _ = settings.stage;
     // Predeclared units come first: the source can use them anywhere, also in the
     // values of its globals.
     let items: Vec<&Item> = units[1..]
@@ -201,6 +201,7 @@ pub(crate) struct FnState {
 
 pub(crate) struct Analyzer<'a> {
     pub dialect: &'a Dialect,
+    pub stage: Stage,
     pub diagnostics: &'a mut Vec<Diagnostic>,
     pub module: ir::Module,
     /// Struct and typedef names.
@@ -826,32 +827,32 @@ impl Analyzer<'_> {
     /// carry, as fxc requires.
     fn check_entry_io(&mut self, entry: usize) {
         let f = &self.module.functions[entry];
-        let mut problems = Vec::new();
+        let mut check = IoCheck {
+            module: &self.module,
+            stage: self.stage,
+            problems: Vec::new(),
+            warnings: Vec::new(),
+            position_output: false,
+        };
         for p in &f.params {
             let local = &f.locals[p.local];
             let output = p.dir != ParamDir::In;
-            io_problems(
-                &self.module,
-                &local.name,
-                &local.ty,
-                p.semantic.as_deref(),
-                output,
-                &mut problems,
-            );
+            check.value(&local.name, &local.ty, p.semantic.as_deref(), output);
         }
         if f.ret != Type::Void {
-            io_problems(
-                &self.module,
-                "return value",
-                &f.ret,
-                f.ret_semantic.as_deref(),
-                true,
-                &mut problems,
-            );
+            check.value("return value", &f.ret, f.ret_semantic.as_deref(), true);
         }
-        let span = f.span;
+        if check.stage == Stage::Vertex && !check.position_output {
+            check
+                .problems
+                .push("a vertex shader must write a float4 with the semantic POSITION".to_string());
+        }
+        let (span, problems, warnings) = (f.span, check.problems, check.warnings);
         for problem in problems {
             self.error(span, problem);
+        }
+        for warning in warnings {
+            self.warning(span, warning);
         }
     }
 
@@ -1502,49 +1503,68 @@ fn visit_block_mut(block: &mut [Stmt], f: &dyn Fn(&mut Expr), root: &dyn Fn(&mut
     }
 }
 
-/// The problems of one entry-point value, its struct fields included.
-fn io_problems(
-    module: &ir::Module,
-    name: &str,
-    ty: &Type,
-    semantic: Option<&str>,
-    output: bool,
-    out: &mut Vec<String>,
-) {
-    match (semantic, ty) {
-        (None, Type::Struct(s)) => {
-            for f in &module.structs[*s].fields {
-                io_problems(module, &f.name, &f.ty, f.semantic.as_deref(), output, out);
+/// The check of the entry point's inputs and outputs.
+struct IoCheck<'m> {
+    module: &'m ir::Module,
+    stage: Stage,
+    problems: Vec<String>,
+    warnings: Vec<String>,
+    /// A vertex shader writes its clip-space position.
+    position_output: bool,
+}
+
+impl IoCheck<'_> {
+    /// Checks one value, its struct fields included.
+    fn value(&mut self, name: &str, ty: &Type, semantic: Option<&str>, output: bool) {
+        let Some(s) = semantic else {
+            if let Type::Struct(index) = ty {
+                for f in &self.module.structs[*index].fields {
+                    self.value(&f.name, &f.ty, f.semantic.as_deref(), output);
+                }
+            } else {
+                self.problems
+                    .push(format!("`{name}` of the entry point has no semantic"));
             }
+            return;
+        };
+        let upper = s.to_ascii_uppercase();
+        let base = upper.trim_end_matches(|c: char| c.is_ascii_digit());
+        let vertex = self.stage == Stage::Vertex;
+        if vertex && output && matches!(base, "POSITION" | "SV_POSITION") {
+            if ty.size() == Some(4) {
+                self.position_output = true;
+            } else {
+                self.problems
+                    .push(format!("`{name}` with the semantic {s} must be a float4"));
+            }
+            return;
         }
-        (None, _) => out.push(format!("`{name}` of the entry point has no semantic")),
-        (Some(s), Type::Vector(..))
-            if !output
-                && (s.eq_ignore_ascii_case("VFACE")
-                    || s.eq_ignore_ascii_case("SV_IsFrontFace")) =>
+        if vertex && output && base == "PSIZE" {
+            self.warnings.push(format!(
+                "`{name}` is dropped: WebGPU draws every point 1 pixel wide"
+            ));
+            return;
+        }
+        let supported = if vertex {
+            ["SV_POSITION", "SV_VERTEXID", "SV_INSTANCEID", ""]
+        } else {
+            ["SV_POSITION", "SV_ISFRONTFACE", "SV_DEPTH", "SV_TARGET"]
+        };
+        if base.starts_with("SV_") && !supported.contains(&base) {
+            self.problems
+                .push(format!("the semantic {s} of `{name}` is not supported yet"));
+        } else if !vertex
+            && !output
+            && matches!(base, "VFACE" | "SV_ISFRONTFACE")
+            && matches!(ty, Type::Vector(..))
         {
-            out.push(format!("`{name}` with the semantic {s} must be a scalar"));
-        }
-        (Some(s), _)
-            if {
-                let upper = s.to_ascii_uppercase();
-                let base = upper.trim_end_matches(|c: char| c.is_ascii_digit());
-                base.starts_with("SV_")
-                    && !matches!(
-                        base,
-                        "SV_POSITION" | "SV_ISFRONTFACE" | "SV_DEPTH" | "SV_TARGET"
-                    )
-            } =>
-        {
-            out.push(format!("the semantic {s} of `{name}` is not supported yet"));
-        }
-        (Some(_), Type::Scalar(_) | Type::Vector(..)) => {}
-        (Some(_), _) if output => {
-            out.push(format!(
+            self.problems
+                .push(format!("`{name}` with the semantic {s} must be a scalar"));
+        } else if output && !matches!(ty, Type::Scalar(_) | Type::Vector(..)) {
+            self.problems.push(format!(
                 "`{name}` of the entry point must be a scalar or a vector"
             ));
         }
-        _ => {}
     }
 }
 

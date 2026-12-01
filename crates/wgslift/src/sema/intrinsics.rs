@@ -16,6 +16,15 @@ pub(crate) fn lower(
     args: Vec<IntrinsicArg>,
     span: Span,
 ) -> Lowered {
+    if cx.stage() == crate::Stage::Vertex {
+        let fragment_only = matches!(name, "ddx" | "ddy" | "fwidth" | "clip")
+            || texture_function(name, args.len())
+                .is_some_and(|(_, form)| !matches!(form, Form::Level | Form::Grad));
+        if fragment_only {
+            cx.error(span, format!("`{name}` works only in a pixel shader"));
+            return Lowered::Failed;
+        }
+    }
     if let Some((dim, form)) = texture_function(name, args.len()) {
         return sample(cx, name, dim, form, args);
     }
@@ -1199,6 +1208,10 @@ mod tests {
     impl Lowerer for Mock {
         fn dialect(&self) -> &Dialect {
             &self.dialect
+        }
+
+        fn stage(&self) -> crate::Stage {
+            crate::Stage::Fragment
         }
 
         fn coerce(&mut self, value: Expr, to: &Type, span: Span) -> Expr {

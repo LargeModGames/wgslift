@@ -16,7 +16,7 @@ Early development: the API can change between releases.
 
 Direct3D 9 pixel shaders translate today. Of the 15,895 shaders in a large MilkDrop
 preset collection, 15,892 translate to WGSL that both naga and Tint accept. The 3
-that fail are not valid HLSL. Vertex shaders and later shader models come next.
+that fail are not valid HLSL. Vertex shaders translate too. Later shader models come next.
 
 ```toml
 wgslift = "0.1"

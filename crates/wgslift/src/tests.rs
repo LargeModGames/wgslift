@@ -631,3 +631,71 @@ fn the_reflection_reports_register_slots() {
     let members = reflection.uniform_buffer.expect("uniforms").members;
     assert_eq!(members[0].register.as_deref(), Some("c4"));
 }
+
+fn vertex() -> Options<'static> {
+    Options {
+        stage: Stage::Vertex,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_vertex_shader_prints_a_vertex_function() {
+    let output = translate_ok(
+        "float4x4 wvp; sampler2D height;
+        struct VOut { float4 pos : POSITION; float2 uv : TEXCOORD0; float4 col : COLOR0; int k : TEXCOORD1; };
+        VOut main(float3 p : POSITION, float2 uv : TEXCOORD0, float4 c : COLOR, uint id : SV_VertexID) {
+            VOut o;
+            float h = tex2Dlod(height, float4(uv, 0, 0)).x;
+            o.pos = mul(float4(p.x, h, p.z, 1), wvp);
+            o.uv = uv; o.col = c * id; o.k = id;
+            return o;
+        }",
+        vertex(),
+    );
+    let wgsl = &output.wgsl;
+    for needle in [
+        "@vertex",
+        "@builtin(vertex_index)",
+        "@builtin(position) pos: vec4<f32>",
+        "@location(0) uv: vec2<f32>",
+        "@location(8) col: vec4<f32>",
+        "@location(1) @interpolate(flat) k: i32",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
+    }
+    assert!(!wgsl.contains("@interpolate(flat) p"), "{wgsl}");
+}
+
+#[test]
+fn a_vertex_shader_rejects_pixel_shader_operations() {
+    for (body, message) in [
+        (
+            "return tex2D(s, p.xy);",
+            "`tex2D` works only in a pixel shader",
+        ),
+        (
+            "discard; return p;",
+            "`discard` works only in a pixel shader",
+        ),
+        ("return ddx(p);", "`ddx` works only in a pixel shader"),
+    ] {
+        let source =
+            format!("sampler2D s; float4 main(float4 p : POSITION) : POSITION {{ {body} }}");
+        let error = translate("test.hlsl", &source, vertex())
+            .expect_err("an error")
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+    let error = translate(
+        "test.hlsl",
+        "float4 main(float4 p : POSITION) : TEXCOORD0 { return p; }",
+        vertex(),
+    )
+    .expect_err("an error")
+    .to_string();
+    assert!(
+        error.contains("must write a float4 with the semantic POSITION"),
+        "{error}"
+    );
+}

@@ -32,8 +32,7 @@ pub(crate) struct PrintOptions {
 
 /// Prints `module` as WGSL and reports its bindings and interface.
 pub(crate) fn print(module: &ir::Module, options: &PrintOptions) -> (String, Reflection) {
-    let Stage::Fragment = options.stage;
-    Printer::new(module, options.loop_limit, options.group).print(options.uniformity)
+    Printer::new(module, options.loop_limit, options.group).print(options.uniformity, options.stage)
 }
 
 /// The WGSL names of everything at module scope.
@@ -151,7 +150,7 @@ impl<'m> Printer<'m> {
         self.table().ty(ty)
     }
 
-    fn print(mut self, uniformity: Uniformity) -> (String, Reflection) {
+    fn print(mut self, uniformity: Uniformity, stage: Stage) -> (String, Reflection) {
         let mut out = String::new();
         let mut reflection = Reflection {
             entry_point: self.names.wrapper.clone(),
@@ -174,7 +173,7 @@ impl<'m> Printer<'m> {
             out.push('\n');
         }
         if self.module.functions.get(self.module.entry).is_some() {
-            let (text, inputs, outputs) = entry::wrapper(&self);
+            let (text, inputs, outputs) = entry::wrapper(&self, stage);
             out.push_str(&text);
             reflection.inputs = inputs;
             reflection.outputs = outputs;

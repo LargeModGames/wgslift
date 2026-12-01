@@ -24,6 +24,8 @@ use wgslift_syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
 pub enum Stage {
     /// A pixel shader: a WGSL `@fragment` function.
     Fragment,
+    /// A vertex shader: a WGSL `@vertex` function.
+    Vertex,
 }
 
 /// What to do about WGSL's rule that derivatives and implicit-level sampling run

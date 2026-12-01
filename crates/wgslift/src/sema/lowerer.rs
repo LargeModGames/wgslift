@@ -2,9 +2,9 @@
 
 use wgslift_syntax::Span;
 
-use crate::Dialect;
 use crate::ir::{Expr, Place, Stmt};
 use crate::types::{SamplerDim, Type};
+use crate::{Dialect, Stage};
 
 /// One argument of an intrinsic call, already lowered to the IR.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +34,9 @@ pub(crate) enum Lowered {
 pub(crate) trait Lowerer {
     /// The dialect switches.
     fn dialect(&self) -> &Dialect;
+
+    /// The stage of the entry point.
+    fn stage(&self) -> Stage;
 
     /// Converts a value to `to` as HLSL does implicitly: a scalar splats, a longer
     /// vector is truncated with a warning, and the component type converts.

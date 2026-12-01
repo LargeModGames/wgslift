@@ -1,8 +1,9 @@
-//! The generated `@fragment` function around the entry point.
+//! The generated `@fragment` or `@vertex` function around the entry point.
 
 use std::collections::HashSet;
 use std::fmt::Write;
 
+use crate::Stage;
 use crate::ir::ParamDir;
 use crate::reflection::IoBinding;
 use crate::types::{Scalar, Type};
@@ -141,6 +142,7 @@ struct Wrapper<'b, 'p, 'm> {
     input_var: String,
     output_var: String,
     stores: Vec<String>,
+    vertex: bool,
 }
 
 impl Wrapper<'_, '_, '_> {
@@ -159,8 +161,28 @@ impl Wrapper<'_, '_, '_> {
             return format!("{}()", p.ty(ty));
         };
         let (upper, base, index) = split_semantic(semantic);
+        let builtin = match upper.as_str() {
+            "SV_VERTEXID" if self.vertex => Some("vertex_index"),
+            "SV_INSTANCEID" if self.vertex => Some("instance_index"),
+            _ => None,
+        };
+        if let Some(builtin) = builtin {
+            let field = self.inputs.add(
+                name,
+                semantic.to_string(),
+                None,
+                Some(builtin),
+                "u32".to_string(),
+                false,
+            );
+            let read = format!("{}.{field}", self.input_var);
+            return match ty {
+                Type::Scalar(Scalar::Uint) => read,
+                _ => format!("{}({read})", p.ty(ty)),
+            };
+        }
         match upper.as_str() {
-            "VPOS" | "SV_POSITION" | "POSITION" => {
+            "VPOS" | "SV_POSITION" | "POSITION" if !self.vertex => {
                 let field = self.inputs.add(
                     name,
                     semantic.to_string(),
@@ -171,7 +193,7 @@ impl Wrapper<'_, '_, '_> {
                 );
                 self.position(ty, &field, upper == "VPOS")
             }
-            "VFACE" | "SV_ISFRONTFACE" => {
+            "VFACE" | "SV_ISFRONTFACE" if !self.vertex => {
                 let field = self.inputs.add(
                     name,
                     semantic.to_string(),
@@ -188,7 +210,9 @@ impl Wrapper<'_, '_, '_> {
                 }
             }
             _ => {
+                // Vertex attributes take the locations in order.
                 let location = match upper.as_str() {
+                    _ if self.vertex => None,
                     "TEXCOORD" => Some(index),
                     "COLOR" => index.checked_add(8),
                     _ => None,
@@ -236,7 +260,8 @@ impl Wrapper<'_, '_, '_> {
             _ => ty.clone(),
         };
         let stored_text = self.p.ty(&stored);
-        let flat = scalar != Scalar::Float;
+        // A vertex attribute is not interpolated.
+        let flat = !self.vertex && scalar != Scalar::Float;
         let field = self
             .inputs
             .add(name, semantic, location, None, stored_text.clone(), flat);
@@ -287,7 +312,27 @@ impl Wrapper<'_, '_, '_> {
             return;
         };
         let (upper, _, index) = split_semantic(semantic);
-        if matches!(upper.as_str(), "DEPTH" | "SV_DEPTH") {
+        if self.vertex && matches!(upper.as_str(), "POSITION" | "SV_POSITION") {
+            let read = match ty {
+                Type::Vector(Scalar::Float, 4) => value.to_string(),
+                _ => format!("vec4<f32>({value})"),
+            };
+            let field = self.outputs.add(
+                name,
+                semantic.to_string(),
+                None,
+                Some("position"),
+                "vec4<f32>".to_string(),
+                false,
+            );
+            self.stores
+                .push(format!("{}.{field} = {read};", self.output_var));
+            return;
+        }
+        if self.vertex && upper == "PSIZE" {
+            return;
+        }
+        if !self.vertex && matches!(upper.as_str(), "DEPTH" | "SV_DEPTH") {
             let read = match ty {
                 Type::Scalar(Scalar::Float) => value.to_string(),
                 Type::Scalar(_) => format!("f32({value})"),
@@ -307,10 +352,14 @@ impl Wrapper<'_, '_, '_> {
                 .push(format!("{}.{field} = {read};", self.output_var));
             return;
         }
+        // A vertex output takes the location the pixel shader reads it from.
         let location = match upper.as_str() {
-            "COLOR" | "SV_TARGET" => Some(index),
+            "TEXCOORD" if self.vertex => Some(index),
+            "COLOR" if self.vertex => index.checked_add(8),
+            "COLOR" | "SV_TARGET" if !self.vertex => Some(index),
             _ => None,
         };
+        let flat = self.vertex && ty.scalar() != Some(Scalar::Float);
         let (stored, read) = match ty {
             Type::Scalar(Scalar::Bool) | Type::Vector(Scalar::Bool, _) => {
                 let stored = ty.with_scalar(Scalar::Uint);
@@ -326,20 +375,27 @@ impl Wrapper<'_, '_, '_> {
             location,
             None,
             p.ty(&stored),
-            false,
+            flat,
         );
         self.stores
             .push(format!("{}.{field} = {read};", self.output_var));
     }
 }
 
-/// Prints the `@fragment` wrapper of the entry point, with its interface.
-pub(super) fn wrapper(p: &Printer<'_>) -> (String, Vec<IoBinding>, Vec<IoBinding>) {
+/// Prints the `@fragment` or `@vertex` wrapper of the entry point, with its
+/// interface.
+pub(super) fn wrapper(p: &Printer<'_>, stage: Stage) -> (String, Vec<IoBinding>, Vec<IoBinding>) {
     let module = p.module;
     let func = &module.functions[module.entry];
+    let vertex = stage == Stage::Vertex;
+    let (kind, attribute) = if vertex {
+        ("Vertex", "@vertex")
+    } else {
+        ("Fragment", "@fragment")
+    };
     let mut body = Body::detached(p);
-    let input_struct = body.fresh("FragmentInput");
-    let output_struct = body.fresh("FragmentOutput");
+    let input_struct = body.fresh(&format!("{kind}Input"));
+    let output_struct = body.fresh(&format!("{kind}Output"));
     let input_var = body.fresh("input");
     let output_var = body.fresh("output");
     let mut lines = Vec::new();
@@ -358,6 +414,7 @@ pub(super) fn wrapper(p: &Printer<'_>) -> (String, Vec<IoBinding>, Vec<IoBinding
         input_var,
         output_var,
         stores: Vec::new(),
+        vertex,
     };
     let mut args = Vec::new();
     let mut after = Vec::new();
@@ -417,7 +474,7 @@ pub(super) fn wrapper(p: &Printer<'_>) -> (String, Vec<IoBinding>, Vec<IoBinding
     } else {
         String::new()
     };
-    let _ = writeln!(out, "@fragment\nfn {}({params}){ret} {{", p.names.wrapper);
+    let _ = writeln!(out, "{attribute}\nfn {}({params}){ret} {{", p.names.wrapper);
     if let Some((name, limit)) = &p.names.loop_budget {
         let _ = writeln!(out, "    {name} = {limit}u;");
     }
