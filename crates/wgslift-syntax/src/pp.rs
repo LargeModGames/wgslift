@@ -1076,6 +1076,11 @@ mod tests {
     }
 
     #[test]
+    fn a_continuation_between_the_name_and_the_parenthesis_keeps_a_function_like_macro() {
+        assert_eq!(run("#define F\\\n(x) x + 1\nF(2)"), "2 + 1");
+    }
+
+    #[test]
     fn a_space_before_the_parenthesis_makes_an_object_like_macro() {
         assert_eq!(run("#define F (x)\nF(1)"), "( x ) ( 1 )");
     }

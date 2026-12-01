@@ -1,5 +1,7 @@
 //! Splits source text into tokens.
 
+use std::borrow::Cow;
+
 use crate::diagnostic::Diagnostic;
 use crate::span::{FileId, Span};
 
@@ -168,8 +170,12 @@ impl Token {
     }
 }
 
-/// Splits `text` into tokens. Comments and line continuations become space.
+/// Splits `text` into tokens. Comments become space, and a backslash-newline is
+/// removed everywhere, also inside a token. Spans point at the text as written.
 pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<Token> {
+    let spliced = Spliced::new(text);
+    let span = |start: usize, end: usize| spliced.span(file, start, end);
+    let text: &str = &spliced.text;
     let bytes = text.as_bytes();
     let mut tokens = Vec::new();
     // A UTF-8 byte order mark is not part of the source.
@@ -191,18 +197,9 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
                 i += 1;
                 continue;
             }
-            b'\\' if continuation_len(bytes, i) > 0 => {
-                i += continuation_len(bytes, i);
-                space = true;
-                continue;
-            }
             b'/' if next == Some(b'/') => {
-                // A backslash-newline continues the comment onto the next line.
                 while i < bytes.len() && bytes[i] != b'\n' {
-                    i += match bytes[i] {
-                        b'\\' => continuation_len(bytes, i).max(1),
-                        _ => 1,
-                    };
+                    i += 1;
                 }
                 space = true;
                 continue;
@@ -212,7 +209,7 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
                     Some(end) => i += end + 4,
                     None => {
                         diagnostics.push(Diagnostic::error(
-                            Span::new(file, i, i + 2),
+                            span(i, i + 2),
                             "this comment has no closing `*/`",
                         ));
                         i = bytes.len();
@@ -241,7 +238,7 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
             i = scan_string(bytes, i);
             if i <= start + 1 || bytes[i - 1] != b'"' {
                 diagnostics.push(Diagnostic::error(
-                    Span::new(file, start, i),
+                    span(start, i),
                     "this string has no closing quote",
                 ));
             }
@@ -259,7 +256,7 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
         tokens.push(Token {
             kind,
             text: text[start..i].to_string(),
-            span: Span::new(file, start, i),
+            span: span(start, i),
             space_before: space,
             line_start,
             expanded_from: None,
@@ -270,12 +267,62 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
     tokens
 }
 
-/// The length of a backslash-newline at `i`, or 0.
-fn continuation_len(bytes: &[u8], i: usize) -> usize {
-    match (bytes.get(i + 1), bytes.get(i + 2)) {
-        (Some(b'\n'), _) => 2,
-        (Some(b'\r'), Some(b'\n')) => 3,
-        _ => 0,
+/// Source text with every backslash-newline removed.
+struct Spliced<'a> {
+    text: Cow<'a, str>,
+    /// For each removed backslash-newline: the offset in `text` after it, and
+    /// the bytes removed before that offset.
+    marks: Vec<(usize, usize)>,
+}
+
+impl Spliced<'_> {
+    fn new(text: &str) -> Spliced<'_> {
+        let bytes = text.as_bytes();
+        let mut out = String::new();
+        let mut marks = Vec::new();
+        let mut copied = 0;
+        let mut i = 0;
+        while i < bytes.len() {
+            let len = match (bytes[i], bytes.get(i + 1), bytes.get(i + 2)) {
+                (b'\\', Some(b'\n'), _) => 2,
+                (b'\\', Some(b'\r'), Some(b'\n')) => 3,
+                _ => 0,
+            };
+            if len == 0 {
+                i += 1;
+                continue;
+            }
+            out.push_str(&text[copied..i]);
+            i += len;
+            copied = i;
+            marks.push((out.len(), i - out.len()));
+        }
+        if marks.is_empty() {
+            return Spliced {
+                text: Cow::Borrowed(text),
+                marks,
+            };
+        }
+        out.push_str(&text[copied..]);
+        Spliced {
+            text: Cow::Owned(out),
+            marks,
+        }
+    }
+
+    fn original(&self, offset: usize) -> usize {
+        let n = self.marks.partition_point(|(at, _)| *at <= offset);
+        offset + n.checked_sub(1).map_or(0, |n| self.marks[n].1)
+    }
+
+    /// The span in the original text of the spliced range `start..end`.
+    fn span(&self, file: FileId, start: usize, end: usize) -> Span {
+        let end = if end > start {
+            self.original(end - 1) + 1
+        } else {
+            self.original(end)
+        };
+        Span::new(file, self.original(start), end)
     }
 }
 
@@ -419,6 +466,32 @@ mod tests {
         let t = lex(FileId(0), "// note \\\n#define A 1\nA", &mut d);
         let texts: Vec<_> = t.iter().map(|t| t.text.as_str()).collect();
         assert_eq!(texts, ["A"]);
+    }
+
+    #[test]
+    fn a_continuation_inside_a_token_is_spliced_and_spans_keep_the_source() {
+        let text = "flo\\\nat4 +\\\r\n= \"ab\\\ncd\" 1.\\\n5";
+        let mut d = Vec::new();
+        let t = lex(FileId(0), text, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        let texts: Vec<_> = t.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["float4", "+=", "\"abcd\"", "1.5"]);
+        let source: Vec<_> = t
+            .iter()
+            .map(|t| &text[t.span.start as usize..t.span.end as usize])
+            .collect();
+        assert_eq!(
+            source,
+            ["flo\\\nat4", "+\\\r\n=", "\"ab\\\ncd\"", "1.\\\n5"]
+        );
+        assert!(t.iter().skip(1).all(|t| t.space_before && !t.line_start));
+    }
+
+    #[test]
+    fn a_continuation_before_a_parenthesis_adds_no_space() {
+        let mut d = Vec::new();
+        let t = lex(FileId(0), "F\\\n(x)", &mut d);
+        assert!(!t[1].space_before);
     }
 
     #[test]
