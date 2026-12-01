@@ -531,6 +531,7 @@ impl Analyzer<'_> {
                 let index = self.index_value(i)?;
                 self.index(base, index, e.span)
             }
+            _ => Err(self.error(e.span, "this expression is not supported")),
         }
     }
 
@@ -610,6 +611,7 @@ impl Analyzer<'_> {
                 }
             }
             ast::Literal::Str(_) => return Err(self.error(span, "strings are not supported")),
+            _ => return Err(self.error(span, "this literal is not supported")),
         };
         Ok(Expr {
             kind: ExprKind::Literal(kind),
@@ -731,6 +733,7 @@ impl Analyzer<'_> {
                     ty,
                 })
             }
+            _ => Err(self.error(span, "this operator is not supported")),
         }
     }
 
@@ -816,6 +819,7 @@ impl Analyzer<'_> {
                     ty,
                 });
             }
+            _ => return Err(self.error(span, "this operator is not supported")),
         };
         let compare = matches!(
             bop,

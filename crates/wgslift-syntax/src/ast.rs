@@ -20,6 +20,7 @@ pub struct TranslationUnit {
 
 /// A top-level item.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Item {
     /// Global variables, constants, textures and samplers.
     Variable(VarDecl),
@@ -46,6 +47,7 @@ pub struct TypeRef {
 
 /// One argument of a template type.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum TypeArg {
     /// A type argument.
     Type(TypeRef),
@@ -56,6 +58,7 @@ pub enum TypeArg {
 /// A keyword before a declaration that changes its storage, layout or use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum Modifier {
     Static,
     Uniform,
@@ -187,6 +190,7 @@ pub struct Declarator {
 
 /// The value of a declaration.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Initializer {
     /// `= expr`
     Expr(Expr),
@@ -285,6 +289,7 @@ pub struct Typedef {
 
 /// The kind of a buffer block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum BufferKind {
     /// `cbuffer`
     Constant,
@@ -329,6 +334,7 @@ pub struct Stmt {
 
 /// The kinds of statements.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum StmtKind {
     /// `;`
     Empty,
@@ -411,6 +417,7 @@ pub struct Expr {
 
 /// A literal value. The text keeps the suffix, for example `1.5f` or `2u`.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Literal {
     /// An integer literal.
     Int(String),
@@ -425,6 +432,7 @@ pub enum Literal {
 /// Prefix operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum UnaryOp {
     Neg,
     Plus,
@@ -439,6 +447,7 @@ pub enum UnaryOp {
 /// Binary operators.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum BinaryOp {
     Mul,
     Div,
@@ -462,6 +471,7 @@ pub enum BinaryOp {
 
 /// The kinds of expressions.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum ExprKind {
     /// A literal.
     Literal(Literal),

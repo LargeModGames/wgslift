@@ -30,6 +30,7 @@ impl Scalar {
 
 /// The dimension of a sampler. A plain `sampler` gets its dimension from its use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum SamplerDim {
     /// `sampler1D`
     D1,

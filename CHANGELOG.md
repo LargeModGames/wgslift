@@ -11,6 +11,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift-syntax`: `parse_into` parses into an existing `SourceFiles`, so the
   spans of several parses share one file table.
 
+### Changed
+
+- **Breaking:** the public enums of `wgslift-syntax` and `wgslift::SamplerDim` are
+  `#[non_exhaustive]`, so new HLSL syntax can add variants without a break. A
+  `match` on them outside the crate needs a `_` arm.
+
 ### Fixed
 
 - `wgslift`: a shift has the type of its left side, so `int >> uint` is an

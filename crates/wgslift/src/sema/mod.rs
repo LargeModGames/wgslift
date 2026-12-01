@@ -52,6 +52,7 @@ pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
                     .iter()
                     .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
             ),
+            _ => {}
         }
     }
     names
@@ -261,6 +262,7 @@ impl Analyzer<'_> {
                 },
                 TypeArg::Expr(e) => sizes.push(self.const_int(e)?),
                 TypeArg::Type(inner) => return Err(self.error(inner.span, "expected a size")),
+                _ => return Err(self.error(t.span, "this template argument is not supported")),
             }
         }
         let dim = |n: i64| (1..=4).contains(&n).then_some(n as u8);
@@ -370,6 +372,7 @@ impl Analyzer<'_> {
                     ast::BinaryOp::Ne => Some(i64::from(a != b)),
                     ast::BinaryOp::And => Some(i64::from(a != 0 && b != 0)),
                     ast::BinaryOp::Or => Some(i64::from(a != 0 || b != 0)),
+                    _ => None,
                 };
                 value.ok_or_else(|| self.error(e.span, "expected a constant integer"))?
             }
@@ -639,6 +642,7 @@ impl Analyzer<'_> {
                 list.iter().for_each(|x| self.scan_expr(x, written, locals))
             }
             K::Literal(_) | K::Ident(_) => {}
+            _ => {}
         }
     }
 

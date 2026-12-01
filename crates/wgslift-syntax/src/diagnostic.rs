@@ -6,6 +6,7 @@ use crate::span::{SourceFiles, Span};
 
 /// How serious a diagnostic is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Severity {
     /// The input is wrong; the result is not complete.
     Error,

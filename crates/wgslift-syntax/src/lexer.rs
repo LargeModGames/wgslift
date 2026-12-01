@@ -7,6 +7,7 @@ use crate::span::{FileId, Span};
 
 /// The kind of a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum TokenKind {
     /// A name or a keyword. The parser tells keywords from names by their text.
     Ident,
@@ -25,6 +26,7 @@ pub enum TokenKind {
 /// Operators and punctuation marks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[allow(missing_docs)]
+#[non_exhaustive]
 pub enum Punct {
     LParen,
     RParen,

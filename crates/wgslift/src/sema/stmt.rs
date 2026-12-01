@@ -148,6 +148,7 @@ impl Analyzer<'_> {
                 out.extend(self.take_pre());
                 out.push(Stmt::Return(value));
             }
+            _ => return Err(self.error(s.span, "this statement is not supported")),
         }
         Ok(())
     }
@@ -321,6 +322,7 @@ impl Analyzer<'_> {
             ast::Initializer::Expr(e) => self.local_in_expr(e),
             ast::Initializer::List(items, _) => items.iter().find_map(|i| self.local_in(i)),
             ast::Initializer::SamplerState(..) => None,
+            _ => None,
         }
     }
 
@@ -338,6 +340,7 @@ impl Analyzer<'_> {
                 list.iter().find_map(|x| self.local_in_expr(x))
             }
             E::Call(_, args) => args.iter().find_map(|x| self.local_in_expr(x)),
+            _ => None,
         }
     }
 
@@ -351,7 +354,7 @@ impl Analyzer<'_> {
             }
             ast::Initializer::List(items, list_span) => {
                 let mut scalars = Vec::new();
-                self.flatten_list(items, &mut scalars)?;
+                self.flatten_list(items, &mut scalars, span)?;
                 let total = scalars.len();
                 let mut it = scalars.into_iter();
                 let value = self.build(ty, &mut it, *list_span)?;
@@ -366,13 +369,19 @@ impl Analyzer<'_> {
             ast::Initializer::SamplerState(..) => {
                 Err(self.error(span, "only a sampler takes `sampler_state`"))
             }
+            _ => Err(self.error(span, "this initializer is not supported")),
         }
     }
 
-    fn flatten_list(&mut self, items: &[ast::Initializer], out: &mut Vec<Expr>) -> R<()> {
+    fn flatten_list(
+        &mut self,
+        items: &[ast::Initializer],
+        out: &mut Vec<Expr>,
+        span: Span,
+    ) -> R<()> {
         for item in items {
             match item {
-                ast::Initializer::List(inner, _) => self.flatten_list(inner, out)?,
+                ast::Initializer::List(inner, _) => self.flatten_list(inner, out, span)?,
                 ast::Initializer::Expr(e) => {
                     let v = self.expr(e)?;
                     if !v.ty.is_numeric() {
@@ -383,6 +392,7 @@ impl Analyzer<'_> {
                 ast::Initializer::SamplerState(_, span) => {
                     return Err(self.error(*span, "`sampler_state` is not a value"));
                 }
+                _ => return Err(self.error(span, "this initializer is not supported")),
             }
         }
         Ok(())
