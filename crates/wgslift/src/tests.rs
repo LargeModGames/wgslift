@@ -124,3 +124,39 @@ fn a_ternary_on_a_matrix_struct_or_array_prints_valid_wgsl() {
         Options::default(),
     );
 }
+
+#[test]
+fn a_constant_sizes_arrays_in_structs_typedefs_and_parameters() {
+    translate_ok(
+        "static const int N = 2;
+        struct S { float a[N]; };
+        typedef float Pair[N];
+        float first(float v[N]) { return v[0]; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            S s; s.a[0] = uv.x; s.a[1] = uv.y;
+            Pair p = s.a;
+            return first(p);
+        }",
+        Options::default(),
+    );
+}
+
+#[test]
+fn a_constant_with_arithmetic_or_a_sign_is_a_constant_integer() {
+    translate_ok(
+        "static const int N = 1 + 1; static const int K = -1;
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            float a[N]; a[0] = uv.x; a[1] = uv.y;
+            int i = uv.x;
+            switch (i) { case K: return a[0]; default: return a[1]; }
+        }",
+        Options::default(),
+    );
+}
+
+#[test]
+fn constants_that_name_each_other_are_an_error() {
+    let source = "static const int A = B; static const int B = A;
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { float a[A]; a[0] = uv.x; return a[0]; }";
+    assert!(translate("test.hlsl", source, Options::default()).is_err());
+}

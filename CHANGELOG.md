@@ -14,6 +14,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `int m = 0xFFFFFFFF;` is -1, not 2147483647.
 - `wgslift`: `?:` on a matrix, a struct or an array prints valid WGSL. It used
   `select`, which WGSL permits only on scalars and vectors.
+- `wgslift`: a `const` global can size an array in a struct, a typedef or a
+  function parameter, and its value can use arithmetic and a sign:
+  `static const int K = -1;` is a valid `case` label.
 
 ## [0.1.1] - 2026-11-28
 

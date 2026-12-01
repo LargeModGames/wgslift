@@ -70,6 +70,7 @@ pub(crate) fn analyze(
         module: ir::Module::default(),
         types: HashMap::new(),
         globals: HashMap::new(),
+        constants: HashMap::new(),
         functions: HashMap::new(),
         signatures: Vec::new(),
         func: None,
@@ -83,6 +84,18 @@ pub(crate) fn analyze(
         .chain(&units[..1])
         .flat_map(|u| &u.items)
         .collect();
+    for item in &items {
+        if let Item::Variable(v) = item
+            && v.modifiers.contains(&Modifier::Const)
+            && !v.modifiers.contains(&Modifier::Uniform)
+        {
+            for d in &v.declarators {
+                if let (true, Some(ast::Initializer::Expr(init))) = (d.array.is_empty(), &d.init) {
+                    a.constants.insert(d.name.name.clone(), init.clone());
+                }
+            }
+        }
+    }
     for item in &items {
         match item {
             Item::Struct(s) => a.declare_struct(s),
@@ -184,6 +197,8 @@ pub(crate) struct Analyzer<'a> {
     pub types: HashMap<String, Type>,
     /// Global names, by index into `module.globals`.
     pub globals: HashMap<String, usize>,
+    /// The source values of `const` globals, for `const_int` before globals exist.
+    pub constants: HashMap<String, ast::Expr>,
     /// Function names, with the indexes of their overloads.
     pub functions: HashMap<String, Vec<usize>>,
     /// The signatures, by function index.
@@ -323,17 +338,13 @@ impl Analyzer<'_> {
                 value.ok_or_else(|| self.error(e.span, "expected a constant integer"))?
             }
             ast::ExprKind::Ident(name) => {
-                let value = self
-                    .globals
-                    .get(name)
-                    .map(|&g| &self.module.globals[g])
-                    .filter(|g| g.space == Space::Const)
-                    .and_then(|g| match g.init.as_ref().map(|e| &e.kind) {
-                        Some(ExprKind::Literal(ir::Literal::Int(v))) => Some(i64::from(*v)),
-                        Some(ExprKind::Literal(ir::Literal::Uint(v))) => Some(i64::from(*v)),
-                        _ => None,
-                    });
-                value.ok_or_else(|| self.error(e.span, "expected a constant integer"))?
+                // Taken out during its own evaluation, so a cycle is an error.
+                let Some(init) = self.constants.remove(name) else {
+                    return Err(self.error(e.span, "expected a constant integer"));
+                };
+                let value = self.const_int(&init);
+                self.constants.insert(name.clone(), init);
+                value?
             }
             _ => return Err(self.error(e.span, "expected a constant integer")),
         };
