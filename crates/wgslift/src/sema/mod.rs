@@ -141,6 +141,14 @@ pub(crate) fn analyze(
     }
     let entry = entry?;
     a.check_entry_io(entry);
+    if let Some(f) = find_recursion(&a.module, entry) {
+        let f = &a.module.functions[f];
+        let message = format!(
+            "`{}` calls itself, directly or through other functions; WGSL has no recursion",
+            f.name
+        );
+        a.error(f.span, message);
+    }
     if a.errors {
         return None;
     }
@@ -1479,5 +1487,59 @@ fn io_problems(
             ));
         }
         _ => {}
+    }
+}
+
+/// A function that the entry point or a global's value reaches and that calls
+/// itself, directly or through other functions.
+fn find_recursion(module: &ir::Module, entry: usize) -> Option<usize> {
+    let callees: Vec<Vec<usize>> = module
+        .functions
+        .iter()
+        .map(|f| {
+            let mut out = Vec::new();
+            visit_block(&f.body, &mut |e| push_call(e, &mut out), &mut |_| {});
+            out
+        })
+        .collect();
+    let mut roots = vec![entry];
+    for g in &module.globals {
+        for value in g.init.iter().chain(&g.entry_init) {
+            visit_expr(value, &mut |e| push_call(e, &mut roots));
+        }
+    }
+    // 0: not reached yet, 1: on the current path, 2: done.
+    let mut state = vec![0u8; module.functions.len()];
+    for root in roots {
+        if state[root] != 0 {
+            continue;
+        }
+        state[root] = 1;
+        let mut path = vec![(root, 0)];
+        while let Some(&(f, next)) = path.last() {
+            let Some(&callee) = callees[f].get(next) else {
+                state[f] = 2;
+                path.pop();
+                continue;
+            };
+            if let Some(top) = path.last_mut() {
+                top.1 += 1;
+            }
+            match state[callee] {
+                1 => return Some(callee),
+                0 => {
+                    state[callee] = 1;
+                    path.push((callee, 0));
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn push_call(e: &Expr, out: &mut Vec<usize>) {
+    if let ExprKind::Call(callee, _) = e.kind {
+        out.push(callee);
     }
 }

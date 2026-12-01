@@ -355,3 +355,21 @@ fn an_overload_with_an_out_parameter_needs_a_place_and_converts_back() {
         Options::default(),
     );
 }
+
+#[test]
+fn recursion_is_an_error() {
+    for source in [
+        "float f(float x) { return x > 1 ? f(x - 1) : x; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(uv.x); }",
+        "float g(float x);
+        float f(float x) { return g(x); }
+        float g(float x) { return f(x); }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(uv.x); }",
+    ] {
+        let error = translate("test.hlsl", source, Options::default())
+            .err()
+            .unwrap_or_else(|| panic!("no error for {source}"))
+            .to_string();
+        assert!(error.contains("calls itself"), "{error}");
+    }
+}

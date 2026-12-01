@@ -39,6 +39,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: overload resolution checks that an `out` or `inout` argument is a
   variable, and converts an `out` value from the parameter to the argument. It
   chose an overload that failed later, or called a valid call ambiguous.
+- `wgslift`: a function that calls itself, directly or through other functions,
+  is an error, as in fxc. It printed WGSL that did not validate.
 
 ## [0.1.1] - 2026-11-28
 
