@@ -1108,3 +1108,23 @@ fn a_chain_of_bases_has_a_limit() {
         "{error}"
     );
 }
+
+#[test]
+fn a_private_global_that_nothing_reads_is_dropped() {
+    let output = translate_ok(
+        "static float unused; static float kept;
+        float bump() { kept += 1; return kept; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            unused = uv.x;
+            if (uv.y > 0) { unused = 2; }
+            static float effect;
+            effect = bump();
+            return kept;
+        }",
+        Options::default(),
+    );
+    let wgsl = &output.wgsl;
+    assert!(!wgsl.contains("unused"), "{wgsl}");
+    assert!(wgsl.contains("kept"), "{wgsl}");
+    assert!(wgsl.contains("bump()"), "{wgsl}");
+}

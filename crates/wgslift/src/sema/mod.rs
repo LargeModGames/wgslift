@@ -212,6 +212,7 @@ pub(crate) fn analyze(
     }
     a.module.entry = entry;
     fold_non_finite(&mut a.module);
+    drop_write_only(&mut a.module);
     let mut module = prune(a.module);
     scope::mangle(&mut module);
     Some(module)
@@ -2012,4 +2013,73 @@ fn pixel_register(bindings: &ast::Bindings) -> Option<String> {
         .iter()
         .find(|r| r.profile.as_ref().is_none_or(|p| p.name.starts_with("ps")))
         .map(|r| r.slot.name.clone())
+}
+
+/// Removes the stores to private globals that nothing reads, so `prune` drops
+/// those globals. A store or a value with a call stays, for the call's effects.
+fn drop_write_only(module: &mut ir::Module) {
+    let mut read = vec![false; module.globals.len()];
+    let mut mark = |e: &Expr| {
+        if let ExprKind::Var(Root::Global(g)) = e.kind {
+            read[g] = true;
+        }
+    };
+    for g in &module.globals {
+        for value in g.init.iter().chain(&g.entry_init) {
+            visit_expr(value, &mut mark);
+        }
+    }
+    for f in &module.functions {
+        visit_block(&f.body, &mut mark, &mut |_| {});
+    }
+    let dead: Vec<bool> = module
+        .globals
+        .iter()
+        .zip(&read)
+        .map(|(g, read)| {
+            !read && g.space == Space::Private && g.entry_init.as_ref().is_none_or(|e| !has_call(e))
+        })
+        .collect();
+    if dead.contains(&true) {
+        for f in &mut module.functions {
+            drop_stores(&mut f.body, &dead);
+        }
+    }
+}
+
+fn drop_stores(block: &mut ir::Block, dead: &[bool]) {
+    block.retain(|s| match s {
+        Stmt::Assign(place, value) => {
+            !matches!(place.root, Root::Global(g) if dead[g])
+                || has_call(value)
+                || place
+                    .path
+                    .iter()
+                    .any(|a| matches!(a, ir::Access::Index(i) if has_call(i)))
+        }
+        _ => true,
+    });
+    for s in block.iter_mut() {
+        match s {
+            Stmt::If(_, a, b) => {
+                drop_stores(a, dead);
+                drop_stores(b, dead);
+            }
+            Stmt::Loop {
+                body, continuing, ..
+            } => {
+                drop_stores(body, dead);
+                drop_stores(continuing, dead);
+            }
+            Stmt::Switch(_, cases) => cases.iter_mut().for_each(|(_, b)| drop_stores(b, dead)),
+            Stmt::Block(b) => drop_stores(b, dead),
+            _ => {}
+        }
+    }
+}
+
+fn has_call(e: &Expr) -> bool {
+    let mut found = false;
+    visit_expr(e, &mut |e| found |= matches!(e.kind, ExprKind::Call(..)));
+    found
 }
