@@ -512,6 +512,8 @@ fn the_deepest_accepted_nesting_fits_a_small_stack() {
         format!("void f() {}{}", "{".repeat(n), "}".repeat(n)),
         format!("void f() {{ {}x = 1; }}", "if (a) ".repeat(n)),
         format!("float a = {}1{};", "{".repeat(n), "}".repeat(n)),
+        format!("{}float x;{}", "namespace a { ".repeat(n), "}".repeat(n)),
+        format!("{}float x;{}", "struct a { ".repeat(n), "};".repeat(n)),
     ];
     std::thread::Builder::new()
         .stack_size(768 * 1024)

@@ -417,7 +417,7 @@ impl Parser<'_> {
     }
 
     /// Records the name of a struct, typedef or enum, also with the names of the
-    /// enclosing namespaces.
+    /// enclosing namespaces and structs.
     fn declare_type(&mut self, name: &str) {
         let mut qualified = name.to_string();
         self.types.insert(qualified.clone());
@@ -602,6 +602,21 @@ impl Parser<'_> {
         let start = self.here();
         let attributes = self.attributes()?;
         self.no_attributes_before_type(&attributes)?;
+        if self.at_word("namespace") {
+            let namespace = self.namespace()?;
+            items.push(Item::Namespace(namespace));
+            return Ok(());
+        }
+        self.other_item(start, attributes, items)
+    }
+
+    /// Any item but a namespace, after its attributes.
+    fn other_item(
+        &mut self,
+        start: Span,
+        attributes: Vec<Attribute>,
+        items: &mut Vec<Item>,
+    ) -> PResult<()> {
         if self.at_word("struct") {
             let def = self.struct_def()?;
             let vars = self.struct_vars(start, &def);
@@ -619,11 +634,6 @@ impl Parser<'_> {
         if self.at_word("enum") {
             let def = self.enum_def()?;
             items.push(Item::Enum(def));
-            return Ok(());
-        }
-        if self.at_word("namespace") {
-            let namespace = self.namespace()?;
-            items.push(Item::Namespace(namespace));
             return Ok(());
         }
         if self.at_word("cbuffer") || self.at_word("tbuffer") {
@@ -752,6 +762,16 @@ impl Parser<'_> {
             def.fields.extend(vars?);
             return Ok(());
         }
+        self.other_member(start, attributes, def)
+    }
+
+    /// A field, method, enum or typedef in a struct body, after its attributes.
+    fn other_member(
+        &mut self,
+        start: Span,
+        attributes: Vec<Attribute>,
+        def: &mut StructDef,
+    ) -> PResult<()> {
         if self.at_word("enum") {
             def.nested.push(Item::Enum(self.enum_def()?));
             return Ok(());
