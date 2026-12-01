@@ -34,6 +34,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: an input or output of the entry point without a semantic, a matrix
   or array output, and a vector `VFACE` input are errors, as in fxc. The output
   was dropped and the input read as 0 without a message.
+- `wgslift`: a `case` label that appears twice, a second `default`, and a label
+  outside the 32-bit range are errors. They printed WGSL that did not validate.
 
 ## [0.1.1] - 2026-11-28
 

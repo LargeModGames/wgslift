@@ -1,6 +1,6 @@
 //! Statements and initializers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Modifier, StmtKind as K};
@@ -199,17 +199,28 @@ impl Analyzer<'_> {
         out.extend(self.take_pre());
         let mut lowered: Vec<(Vec<Option<i64>>, Block)> = Vec::new();
         let mut carried = Vec::new();
+        // The labels as the printed `i32` values, to find one that appears twice.
+        let mut seen = HashSet::new();
         self.state().switches += 1;
         for (i, case) in cases.iter().enumerate() {
             let mut labels = std::mem::take(&mut carried);
             for label in &case.labels {
-                match label {
+                let n = match label {
                     Some(e) => match self.const_int(e) {
-                        Ok(n) => labels.push(Some(n)),
+                        Ok(n) if !(i64::from(i32::MIN)..=i64::from(u32::MAX)).contains(&n) => {
+                            self.error(e.span, format!("the case label {n} is out of range"));
+                            continue;
+                        }
+                        Ok(n) => Some(n),
                         Err(_) => continue,
                     },
-                    None => labels.push(None),
+                    None => None,
+                };
+                if !seen.insert(n.map(|n| n as i32)) {
+                    let what = n.map_or("`default`".to_string(), |n| format!("the case label {n}"));
+                    self.error(case.span, format!("{what} appears twice"));
                 }
+                labels.push(n);
             }
             let block = self.block_stmts(&case.stmts);
             let last = i + 1 == cases.len();

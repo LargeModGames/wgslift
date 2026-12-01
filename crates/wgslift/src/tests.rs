@@ -304,3 +304,38 @@ fn an_entry_value_without_a_semantic_is_an_error() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn a_case_label_twice_or_out_of_range_is_an_error() {
+    for (labels, message) in [
+        (
+            "case 1: r = 1; break; case 1: r = 2; break;",
+            "the case label 1 appears twice",
+        ),
+        (
+            "case 0: r = 1; break; case 0x100000000: r = 2; break;",
+            "is out of range",
+        ),
+        (
+            "case 0xFFFFFFFF: r = 1; break; case -1: r = 2; break;",
+            "appears twice",
+        ),
+        (
+            "default: r = 1; break; case 2: default: r = 2; break;",
+            "`default` appears twice",
+        ),
+    ] {
+        let source = format!(
+            "float4 main(float2 uv : TEXCOORD0) : COLOR0 {{
+                float r = 0; int i = uv.x;
+                switch (i) {{ {labels} }}
+                return r;
+            }}"
+        );
+        let error = translate("test.hlsl", &source, Options::default())
+            .err()
+            .unwrap_or_else(|| panic!("no error for {labels}"))
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+}
