@@ -769,3 +769,52 @@ fn a_byte_order_mark_before_a_directive_is_skipped() {
     let unit = ok("\u{FEFF}#define N 1\nfloat x = N;");
     assert_eq!(unit.items.len(), 1);
 }
+
+/// The type of each global variable, as its name and the source text of its span.
+fn global_types(text: &str) -> Vec<(String, String)> {
+    let parsed = parse("t.hlsl", text, Options::default());
+    assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
+    parsed
+        .unit
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Variable(v) => Some((
+                v.ty.name.name.clone(),
+                parsed.files.text(v.ty.span).to_string(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn unsigned_and_signed_int_name_uint_and_int() {
+    let types = global_types(
+        "unsigned int a; unsigned b; signed int c; signed d; const unsigned int e = 1;\n\
+         vector<unsigned int, 4> f; matrix<signed int, 2, 2> g;",
+    );
+    let names: Vec<&str> = types.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        ["uint", "uint", "int", "int", "uint", "vector", "matrix"]
+    );
+    assert_eq!(types[0].1, "unsigned int");
+    assert_eq!(types[1].1, "unsigned");
+    assert_eq!(
+        expr("(unsigned int)x + (unsigned)y + (signed int)z"),
+        "(Add (Add (cast uint x) (cast uint y)) (cast int z))"
+    );
+    let unit = ok(
+        "unsigned int f(unsigned int x) { unsigned int y = x; return y; }\ntypedef unsigned int u32;",
+    );
+    let Item::Function(f) = &unit.items[0] else {
+        panic!()
+    };
+    assert_eq!(f.return_type.name.name, "uint");
+    assert_eq!(f.params[0].ty.name.name, "uint");
+    let StmtKind::Var(y) = &f.body.as_ref().unwrap().stmts[0].kind else {
+        panic!()
+    };
+    assert_eq!(y.ty.name.name, "uint");
+}

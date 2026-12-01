@@ -384,6 +384,35 @@ impl Parser<'_> {
         })
     }
 
+    /// If the tokens at `p` name a type, the index after the name, before any `<`.
+    fn type_at(&self, p: usize) -> Option<usize> {
+        let t = self.tokens.get(p)?;
+        if t.is_word("unsigned") || t.is_word("signed") {
+            let int = self.tokens.get(p + 1).is_some_and(|n| n.is_word("int"));
+            return Some(p + 1 + usize::from(int));
+        }
+        self.is_type(Some(t)).then_some(p + 1)
+    }
+
+    /// The name of a type. `unsigned int` and `unsigned` are `uint`; `signed int`
+    /// and `signed` are `int`.
+    fn type_name(&mut self) -> PResult<Ident> {
+        let start = self.here();
+        if let Some(name) = ["unsigned", "signed"].into_iter().find(|w| self.at_word(w)) {
+            self.pos += 1;
+            self.eat_word("int");
+            let name = if name == "unsigned" { "uint" } else { "int" };
+            return Ok(Ident {
+                name: name.to_string(),
+                span: self.since(start),
+            });
+        }
+        self.ident().map_err(|_| {
+            self.diagnostics.pop();
+            self.expected("a type")
+        })
+    }
+
     fn declare(&mut self, name: &str) {
         self.vars.push(name.to_string());
         *self.var_count.entry(name.to_string()).or_default() += 1;
@@ -410,10 +439,7 @@ impl Parser<'_> {
 
     /// Parses a type. Leaves the depth of its deepest expression argument in `tree_depth`.
     fn type_ref(&mut self) -> PResult<TypeRef> {
-        let name = self.ident().map_err(|_| {
-            self.diagnostics.pop();
-            self.expected("a type")
-        })?;
+        let name = self.type_name()?;
         let mut args = Vec::new();
         let mut span = name.span;
         let mut deepest = 0;
@@ -422,7 +448,7 @@ impl Parser<'_> {
             (args, close) = self.nested(|p| {
                 let mut args = Vec::new();
                 loop {
-                    if p.is_type(p.peek()) {
+                    if p.type_at(p.pos).is_some() {
                         args.push(TypeArg::Type(p.type_ref()?));
                     } else {
                         // Above the comparisons and shifts, so that `>` closes the list.
@@ -1369,14 +1395,16 @@ impl Parser<'_> {
     /// a type of the same name.
     fn at_cast(&self) -> bool {
         if !self.at(Punct::LParen)
-            || !self.is_type(self.peek_at(1))
             || self
                 .peek_at(1)
                 .is_some_and(|t| self.var_count.contains_key(&t.text))
         {
             return false;
         }
-        match self.peek_at(2) {
+        let Some(end) = self.type_at(self.pos + 1) else {
+            return false;
+        };
+        match self.tokens.get(end) {
             Some(t) if t.is(Punct::RParen) => true,
             // `(vector<float, 2>)x` casts, `(vector<float, 2>(1, 2))` constructs.
             Some(t) if t.is(Punct::Lt) => {
