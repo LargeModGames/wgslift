@@ -818,3 +818,71 @@ fn unsigned_and_signed_int_name_uint_and_int() {
     };
     assert_eq!(y.ty.name.name, "uint");
 }
+
+#[test]
+fn enums_with_values_an_underlying_type_and_a_scope() {
+    let parsed = parse(
+        "t.hlsl",
+        "enum Color { Red, Green = 4, Blue };\nenum class Mode : uint { A = 1 << 2, B, };\n\
+         enum { up, down };\nenum Wide : unsigned int { X };\n\
+         void f() { enum L { P, Q }; int k = P; Color c = (Color)1; }",
+        Options::default(),
+    );
+    assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
+    let enums: Vec<&EnumDef> = parsed
+        .unit
+        .items
+        .iter()
+        .filter_map(|i| match i {
+            Item::Enum(e) => Some(e),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(enums.len(), 4);
+    let names = |e: &EnumDef| -> Vec<String> {
+        e.enumerators.iter().map(|n| n.name.name.clone()).collect()
+    };
+    assert_eq!(names(enums[0]), ["Red", "Green", "Blue"]);
+    assert!(!enums[0].scoped);
+    assert_eq!(parsed.files.text(enums[0].enumerators[1].span), "Green = 4");
+    assert!(enums[0].enumerators[0].value.is_none());
+    assert!(enums[1].scoped);
+    assert_eq!(enums[1].base.as_ref().unwrap().name.name, "uint");
+    assert_eq!(names(enums[1]), ["A", "B"]);
+    assert!(enums[2].name.is_none());
+    assert_eq!(names(enums[2]), ["up", "down"]);
+    assert_eq!(enums[3].base.as_ref().unwrap().name.name, "uint");
+    assert_eq!(
+        parsed.files.text(enums[1].span),
+        "enum class Mode : uint { A = 1 << 2, B, };"
+    );
+    let Item::Function(f) = &parsed.unit.items[4] else {
+        panic!()
+    };
+    let stmts = &f.body.as_ref().unwrap().stmts;
+    assert!(matches!(&stmts[0].kind, StmtKind::Enum(e) if names(e) == ["P", "Q"]));
+    let StmtKind::Var(c) = &stmts[2].kind else {
+        panic!()
+    };
+    let Some(Initializer::Expr(e)) = &c.declarators[0].init else {
+        panic!()
+    };
+    assert_eq!(sexpr(e), "(cast Color 1)");
+}
+
+#[test]
+fn an_enumerator_hides_a_type_of_the_same_name() {
+    let stmts = body("void f() { enum { float2 }; x = (float2) + 1; }");
+    let StmtKind::Expr(e) = &stmts[1].kind else {
+        panic!()
+    };
+    assert_eq!(sexpr(e), "(= None x (Add float2 1))");
+}
+
+#[test]
+fn bad_enums_are_errors() {
+    assert_eq!(errors("enum E { A B };\nfloat x;").len(), 1);
+    assert_eq!(errors("enum class { A };\nfloat x;").len(), 1);
+    assert_eq!(errors("enum E { A = };\nfloat x;").len(), 1);
+    assert_eq!(errors("enum E { A }\nfloat x;").len(), 1);
+}

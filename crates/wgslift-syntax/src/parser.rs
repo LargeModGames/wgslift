@@ -16,7 +16,7 @@ pub const MAX_DEPTH: usize = 64;
 /// tree, `Drop` included, then stays within a small stack.
 pub const MAX_TREE_DEPTH: usize = 256;
 
-const KEYWORDS: [&str; 23] = [
+const KEYWORDS: [&str; 24] = [
     "if",
     "else",
     "for",
@@ -30,6 +30,7 @@ const KEYWORDS: [&str; 23] = [
     "discard",
     "return",
     "struct",
+    "enum",
     "typedef",
     "cbuffer",
     "tbuffer",
@@ -570,6 +571,11 @@ impl Parser<'_> {
             items.push(Item::Typedef(typedef));
             return Ok(());
         }
+        if self.at_word("enum") {
+            let def = self.enum_def()?;
+            items.push(Item::Enum(def));
+            return Ok(());
+        }
         if self.at_word("cbuffer") || self.at_word("tbuffer") {
             let buffer = self.buffer()?;
             items.push(Item::Buffer(buffer));
@@ -681,6 +687,58 @@ impl Parser<'_> {
             modifiers,
             ty,
             names,
+            span: self.since(start),
+        })
+    }
+
+    /// `enum [class] [Name] [: Type] { A [= value], ... };`. Unscoped enumerators
+    /// are names in the enclosing scope.
+    fn enum_def(&mut self) -> PResult<EnumDef> {
+        let start = self.here();
+        self.pos += 1;
+        let scoped = self.eat_word("class");
+        let name = if scoped || !(self.at(Punct::LBrace) || self.at(Punct::Colon)) {
+            let name = self.ident()?;
+            self.types.insert(name.name.clone());
+            Some(name)
+        } else {
+            None
+        };
+        let base = if self.eat(Punct::Colon) {
+            Some(self.type_ref()?)
+        } else {
+            None
+        };
+        self.expect(Punct::LBrace)?;
+        let mut enumerators = Vec::new();
+        while !self.eat(Punct::RBrace) {
+            let name = self.ident()?;
+            let value = if self.eat(Punct::Eq) {
+                Some(self.ternary()?)
+            } else {
+                None
+            };
+            enumerators.push(Enumerator {
+                span: self.since(name.span),
+                name,
+                value,
+            });
+            if !self.eat(Punct::Comma) {
+                self.expect(Punct::RBrace)?;
+                break;
+            }
+        }
+        self.expect(Punct::Semi)?;
+        if !scoped {
+            for e in &enumerators {
+                self.declare(&e.name.name);
+            }
+        }
+        Ok(EnumDef {
+            scoped,
+            name,
+            base,
+            enumerators,
             span: self.since(start),
         })
     }
@@ -1064,6 +1122,7 @@ impl Parser<'_> {
             "do" => self.do_stmt(),
             "switch" => self.switch_stmt(),
             "break" | "continue" | "discard" | "return" => self.jump_stmt(),
+            "enum" => Ok(StmtKind::Enum(self.enum_def()?)),
             _ => self.simple_stmt(),
         }
     }

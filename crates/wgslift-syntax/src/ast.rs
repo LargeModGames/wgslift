@@ -32,6 +32,8 @@ pub enum Item {
     Typedef(Typedef),
     /// A `cbuffer` or `tbuffer` block.
     Buffer(BufferBlock),
+    /// An `enum` or `enum class` definition.
+    Enum(EnumDef),
 }
 
 /// A type as written, for example `float4`, `vector<float, 3>` or `MyStruct`.
@@ -287,6 +289,32 @@ pub struct Typedef {
     pub span: Span,
 }
 
+/// `enum Name : Type { A, B = 2 };`, or `enum class Name { ... };`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnumDef {
+    /// `enum class`: the enumerators are written `Name::A`, not `A`.
+    pub scoped: bool,
+    /// The enum's name; `None` for `enum { ... }`.
+    pub name: Option<Ident>,
+    /// The underlying type after `:`.
+    pub base: Option<TypeRef>,
+    /// The enumerators in source order.
+    pub enumerators: Vec<Enumerator>,
+    /// The whole definition, with the `;`.
+    pub span: Span,
+}
+
+/// One name in an enum, with its value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Enumerator {
+    /// The name.
+    pub name: Ident,
+    /// The constant after `=`.
+    pub value: Option<Expr>,
+    /// The name and the value.
+    pub span: Span,
+}
+
 /// The kind of a buffer block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -393,6 +421,8 @@ pub enum StmtKind {
     Discard,
     /// `return;` or `return value;`
     Return(Option<Expr>),
+    /// A local enum.
+    Enum(EnumDef),
 }
 
 /// One `case`/`default` label group and its statements.
