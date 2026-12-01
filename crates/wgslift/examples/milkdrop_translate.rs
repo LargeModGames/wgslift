@@ -4,7 +4,10 @@
 //!
 //! ```text
 //! cargo run --release -p wgslift --example milkdrop_translate -- <preset folder>
-//!     [--tint <path to tint.exe>] [--show N] [--dump <dir>]
+//!     [--tint <path to tint.exe>] [--show N] [--dump <dir>] [--repeat N]
+//!
+//! `--repeat N` then translates every shader that translated N more times and
+//! prints the time per shader, without file reads or validation.
 //! ```
 
 mod milkdrop;
@@ -19,14 +22,14 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use wgslift::syntax::Severity;
 use wgslift::{Options, translate};
 
-const USAGE: &str =
-    "usage: milkdrop_translate <preset folder> [--tint <path>] [--show N] [--dump <dir>]";
+const USAGE: &str = "usage: milkdrop_translate <preset folder> [--tint <path>] [--show N] [--dump <dir>] [--repeat N]";
 
 struct Args {
     root: PathBuf,
     tint: Option<PathBuf>,
     show: usize,
     dump: Option<PathBuf>,
+    repeat: usize,
 }
 
 fn main() {
@@ -49,6 +52,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Option<Args> {
         tint: None,
         show: 3,
         dump: None,
+        repeat: 0,
     };
     let mut root = None;
     while let Some(arg) = it.next() {
@@ -56,6 +60,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Option<Args> {
             "--tint" => args.tint = Some(it.next()?.into()),
             "--show" => args.show = it.next()?.parse().ok()?,
             "--dump" => args.dump = Some(it.next()?.into()),
+            "--repeat" => args.repeat = it.next()?.parse().ok()?,
             _ if root.is_none() && !arg.starts_with("--") => root = Some(arg),
             _ => return None,
         }
@@ -112,6 +117,13 @@ fn run(args: &Args) {
     let (mut shaders, mut translated, mut naga_valid, mut tint_valid) = (0, 0, 0, 0);
     let (mut translate_errors, mut naga_errors, mut tint_errors) =
         (Groups::default(), Groups::default(), Groups::default());
+    let options = || Options {
+        entry_point: ENTRY_POINT.to_string(),
+        prelude: Some(PRELUDE.to_string()),
+        predeclare: predeclare.clone(),
+        ..Default::default()
+    };
+    let mut timed = Vec::new();
     for path in &presets {
         let Ok(bytes) = std::fs::read(path) else {
             continue;
@@ -128,13 +140,7 @@ fn run(args: &Args) {
                     continue;
                 }
             };
-            let options = Options {
-                entry_point: ENTRY_POINT.to_string(),
-                prelude: Some(PRELUDE.to_string()),
-                predeclare: predeclare.clone(),
-                ..Default::default()
-            };
-            let wgsl = match translate(&name, &source, options) {
+            let wgsl = match translate(&name, &source, options()) {
                 Ok(output) => output.wgsl,
                 Err(failed) => {
                     let first = failed
@@ -153,6 +159,9 @@ fn run(args: &Args) {
                 }
             };
             translated += 1;
+            if args.repeat > 0 {
+                timed.push(source);
+            }
             if let Some(dir) = &args.dump {
                 let file = dir.join(format!("{}.{}.wgsl", flat_name(relative), kind.key()));
                 if let Err(e) = std::fs::write(&file, &wgsl) {
@@ -192,6 +201,19 @@ fn run(args: &Args) {
         presets.len(),
         started.elapsed()
     );
+    if args.repeat > 0 && !timed.is_empty() {
+        let started = Instant::now();
+        for _ in 0..args.repeat {
+            for source in &timed {
+                let _ = translate("repeat", source, options());
+            }
+        }
+        let count = (args.repeat * timed.len()) as u32;
+        println!(
+            "translate only: {count} translations, {:.2?} per shader",
+            started.elapsed() / count
+        );
+    }
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
