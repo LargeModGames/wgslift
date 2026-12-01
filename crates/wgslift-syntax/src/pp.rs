@@ -226,14 +226,7 @@ impl Preprocessor<'_> {
         let active = conds.last().is_none_or(|c| c.active);
         match name {
             "if" | "ifdef" | "ifndef" => {
-                let keep = active
-                    && match name {
-                        "if" => self.condition(rest, span),
-                        _ => {
-                            let defined = self.defined_name(rest, span);
-                            defined == (name == "ifdef")
-                        }
-                    };
+                let keep = active && self.branch_condition(name, rest, span);
                 conds.push(Cond {
                     active: keep,
                     taken: keep,
@@ -242,16 +235,16 @@ impl Preprocessor<'_> {
                     span,
                 });
             }
-            "elif" => match conds.last_mut() {
+            "elif" | "elifdef" | "elifndef" => match conds.last_mut() {
                 Some(c) if !c.seen_else => {
                     let (parent, taken) = (c.parent_active, c.taken);
-                    let keep = parent && !taken && self.condition(rest, span);
+                    let keep = parent && !taken && self.branch_condition(name, rest, span);
                     let c = conds.last_mut().expect("checked above");
                     c.active = keep;
                     c.taken |= keep;
                 }
-                Some(_) => self.error(span, "`#elif` after `#else`"),
-                None => self.error(span, "`#elif` without `#if`"),
+                Some(_) => self.error(span, format!("`#{name}` after `#else`")),
+                None => self.error(span, format!("`#{name}` without `#if`")),
             },
             "else" => match conds.last_mut() {
                 Some(c) if !c.seen_else => {
@@ -276,13 +269,18 @@ impl Preprocessor<'_> {
                 _ => self.error(span, "`#undef` needs a macro name"),
             },
             "include" => self.include(rest, span),
-            "error" => {
+            "error" | "warning" => {
                 // The message as written, from the first to the last token of the line.
                 let text = match (rest.first(), rest.last()) {
                     (Some(a), Some(b)) => self.files.text(a.span.to(b.span)).to_string(),
                     _ => String::new(),
                 };
-                self.error(span, format!("#error {text}").trim_end().to_string());
+                let message = format!("#{name} {text}").trim_end().to_string();
+                if name == "error" {
+                    self.error(span, message);
+                } else {
+                    self.diagnostics.push(Diagnostic::warning(span, message));
+                }
             }
             "pragma" if rest.first().is_some_and(|t| t.is_word("once")) => {
                 if let Some(file) = self.files.get(span.file) {
@@ -471,6 +469,14 @@ impl Preprocessor<'_> {
                 self.include_depth -= 1;
             }
             Err(message) => self.error(span, message),
+        }
+    }
+
+    /// The condition of an `#if`, `#elif` or one of their `def` and `ndef` forms holds.
+    fn branch_condition(&mut self, directive: &str, rest: &[Token], span: Span) -> bool {
+        match directive {
+            "if" | "elif" => self.condition(rest, span),
+            _ => self.defined_name(rest, span) == directive.ends_with("ifdef"),
         }
     }
 
@@ -1569,6 +1575,25 @@ mod tests {
         for text in ["#include \"é", "#include \"é\n", "#include \""] {
             assert!(!errors(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn elifdef_and_elifndef_choose_a_branch_like_elif() {
+        let text = "#define B\n#if 0\na\n#elifdef A\nb\n#elifdef B\nc\n#elifndef B\nd\n#endif\n#ifdef B\ne\n#elifndef A\nf\n#endif\n#if 0\n#elifndef A\ng\n#endif\n#if 0\n#if 1\n#elifdef B\nh\n#endif\n#endif";
+        assert_eq!(run(text), "c e g");
+        assert_eq!(errors("#elifdef A").len(), 1);
+        assert_eq!(errors("#if 1\n#else\n#elifndef A\n#endif").len(), 1);
+        assert_eq!(errors("#if 0\n#elifdef\n#endif").len(), 1);
+    }
+
+    #[test]
+    fn the_warning_directive_is_a_warning_with_its_text() {
+        let text = "#warning check  this (now)\nx\n#if 0\n#warning skipped\n#endif";
+        let (out, d) = run_with(text, &mut NoIncludes);
+        assert_eq!(out, "x");
+        assert_eq!(d.len(), 1, "{d:?}");
+        assert_eq!(d[0].severity, crate::Severity::Warning);
+        assert_eq!(d[0].message, "#warning check  this (now)");
     }
 
     #[test]
