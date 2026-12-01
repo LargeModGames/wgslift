@@ -999,3 +999,42 @@ fn nested_types_and_static_members_of_a_struct_are_reachable() {
         assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
     }
 }
+
+#[test]
+fn a_function_can_define_local_structs_and_typedefs() {
+    let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+        typedef float3 Color;
+        struct Light { Color tint; float power; } key = { 1, 0.5, 0.25, 2 };
+        Light fill;
+        fill.tint = key.tint * uv.x;
+        fill.power = 1;
+        {
+            struct Light { float only; } inner;
+            inner.only = 3;
+            fill.power += inner.only;
+        }
+        return float4(fill.tint * fill.power, key.power);
+    }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    for needle in [
+        "struct Light {\n    tint: vec3<f32>,",
+        "struct Light_1 {\n    only: f32,",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
+    }
+}
+
+#[test]
+fn a_local_struct_cannot_have_methods() {
+    let source =
+        "float4 main() : COLOR0 { struct S { float a; float get() { return a; } }; return 0; }";
+    let error = translate("test.hlsl", source, Options::default())
+        .expect_err("an error")
+        .to_string();
+    assert!(
+        error.contains(
+            "a struct inside a function cannot have methods, nested types or static fields"
+        ),
+        "{error}"
+    );
+}

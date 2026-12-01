@@ -513,7 +513,9 @@ impl Analyzer<'_> {
                 Ok(Type::Struct(b)) => {
                     fields.clone_from(&self.module.structs[b].fields);
                     let base_name = self.module.structs[b].name.clone();
-                    self.bases.insert(s.name.name.clone(), base_name);
+                    if !self.in_function() {
+                        self.bases.insert(s.name.name.clone(), base_name);
+                    }
                 }
                 Ok(_) => {
                     self.error(base.span, "a struct can derive only from a struct");
@@ -558,7 +560,7 @@ impl Analyzer<'_> {
             );
             self.module.structs[index].fields.clear();
         }
-        self.types.insert(s.name.name.clone(), Type::Struct(index));
+        self.declare_type_name(s.name.name.clone(), Type::Struct(index));
     }
 
     fn declare_typedef(&mut self, t: &ast::Typedef) {
@@ -567,7 +569,7 @@ impl Analyzer<'_> {
         };
         for (name, dims) in &t.names {
             if let Ok(ty) = self.array_type(base.clone(), dims, name.span) {
-                self.types.insert(name.name.clone(), ty);
+                self.declare_type_name(name.name.clone(), ty);
             }
         }
     }
@@ -726,7 +728,7 @@ impl Analyzer<'_> {
         use ast::StmtKind as K;
         let outer = out.locals.len();
         match &s.kind {
-            K::Var(v) => {
+            K::Var(v) | K::Struct { vars: Some(v), .. } => {
                 for d in &v.declarators {
                     if let Some(ast::Initializer::Expr(e)) = &d.init {
                         self.scan_expr(e, out);

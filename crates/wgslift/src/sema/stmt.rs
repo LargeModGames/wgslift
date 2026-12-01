@@ -152,6 +152,23 @@ impl Analyzer<'_> {
                 out.push(Stmt::Return(value));
             }
             K::Enum(e) => self.declare_enum(e, ""),
+            K::Typedef(t) => self.declare_typedef(t),
+            K::Struct { def, vars } => {
+                let statics = def
+                    .fields
+                    .iter()
+                    .any(|f| f.modifiers.contains(&Modifier::Static));
+                if !def.methods.is_empty() || !def.nested.is_empty() || statics {
+                    return Err(self.error(
+                        def.name.span,
+                        "a struct inside a function cannot have methods, nested types or static fields",
+                    ));
+                }
+                self.declare_struct(def);
+                if let Some(v) = vars {
+                    self.local_decl(v, out)?;
+                }
+            }
             _ => return Err(self.error(s.span, "this statement is not supported")),
         }
         Ok(())
