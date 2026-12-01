@@ -343,8 +343,8 @@ pub(super) fn wrapper(p: &Printer<'_>) -> (String, Vec<IoBinding>, Vec<IoBinding
     let input_var = body.fresh("input");
     let output_var = body.fresh("output");
     let mut lines = Vec::new();
-    for (g, global) in module.globals.iter().enumerate() {
-        if let Some(init) = &global.entry_init {
+    for g in crate::sema::entry_init_order(module) {
+        if let Some(init) = &module.globals[g].entry_init {
             let value = body.top(init);
             lines.extend(body.take_lets());
             lines.push(format!("{} = {value};", p.names.globals[g]));

@@ -1543,3 +1543,91 @@ fn push_call(e: &Expr, out: &mut Vec<usize>) {
         out.push(callee);
     }
 }
+
+/// The globals with a value set at entry, ordered so that each one comes after
+/// the ones its value reads, also through calls. A cycle keeps the index order.
+pub(crate) fn entry_init_order(module: &ir::Module) -> Vec<usize> {
+    let late = |g: usize| module.globals[g].entry_init.is_some();
+    let direct: Vec<(Vec<usize>, Vec<usize>)> = module
+        .functions
+        .iter()
+        .map(|f| {
+            let (mut reads, mut calls) = (Vec::new(), Vec::new());
+            let mut roots = Vec::new();
+            visit_block(
+                &f.body,
+                &mut |e| uses(e, &mut reads, &mut calls),
+                &mut |root: Root| {
+                    if let Root::Global(g) = root {
+                        roots.push(g);
+                    }
+                },
+            );
+            reads.extend(roots);
+            (reads, calls)
+        })
+        .collect();
+    // The globals that a call of each function reads, through its callees too.
+    let reads_through = |f: usize| {
+        let (mut seen, mut stack, mut reads) =
+            (vec![false; direct.len()], vec![f], Vec::<usize>::new());
+        while let Some(f) = stack.pop() {
+            if std::mem::replace(&mut seen[f], true) {
+                continue;
+            }
+            reads.extend(&direct[f].0);
+            stack.extend(&direct[f].1);
+        }
+        reads
+    };
+    let deps: Vec<Vec<usize>> = module
+        .globals
+        .iter()
+        .enumerate()
+        .map(|(g, global)| {
+            let (mut reads, mut calls) = (Vec::new(), Vec::new());
+            if let Some(init) = &global.entry_init {
+                visit_expr(init, &mut |e| uses(e, &mut reads, &mut calls));
+            }
+            calls
+                .into_iter()
+                .for_each(|c| reads.extend(reads_through(c)));
+            reads.retain(|&x| x != g && late(x));
+            reads
+        })
+        .collect();
+    // 0: not placed yet, 1: on the current path, 2: placed.
+    let mut state = vec![0u8; module.globals.len()];
+    let mut order = Vec::new();
+    for root in (0..module.globals.len()).filter(|&g| late(g)) {
+        if state[root] != 0 {
+            continue;
+        }
+        state[root] = 1;
+        let mut path = vec![(root, 0)];
+        while let Some(&(g, next)) = path.last() {
+            let Some(&dep) = deps[g].get(next) else {
+                state[g] = 2;
+                order.push(g);
+                path.pop();
+                continue;
+            };
+            if let Some(top) = path.last_mut() {
+                top.1 += 1;
+            }
+            if state[dep] == 0 {
+                state[dep] = 1;
+                path.push((dep, 0));
+            }
+        }
+    }
+    order
+}
+
+fn uses(e: &Expr, reads: &mut Vec<usize>, calls: &mut Vec<usize>) {
+    match e.kind {
+        ExprKind::Var(Root::Global(g)) => reads.push(g),
+        ExprKind::Call(callee, _) => calls.push(callee),
+        _ => {}
+    }
+}

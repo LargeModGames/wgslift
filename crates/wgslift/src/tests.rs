@@ -389,3 +389,17 @@ fn a_default_parameter_value_ignores_the_locals_of_the_caller() {
     );
     assert!(output.wgsl.contains("vec4<f32>(f(k))"), "{}", output.wgsl);
 }
+
+#[test]
+fn a_static_local_is_set_before_a_global_value_calls_its_function() {
+    let output = translate_ok(
+        "float u;
+        float h() { static float s = u * 2; return s; }
+        static float g = h();
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { return g; }",
+        Options::default(),
+    );
+    let wgsl = &output.wgsl;
+    let (s, g) = (wgsl.find(" = uniforms.u * 2.0f"), wgsl.find(" = h();"));
+    assert!(s.is_some() && g.is_some() && s < g, "{wgsl}");
+}

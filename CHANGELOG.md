@@ -43,6 +43,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   is an error, as in fxc. It printed WGSL that did not validate.
 - `wgslift`: the default value of a parameter uses the names at its declaration.
   A local of the caller with the same name replaced a global in it.
+- `wgslift`: the values that the entry point sets in globals and `static` locals
+  come in dependency order. A global whose value called a function read that
+  function's `static` local before it was set.
 
 ## [0.1.1] - 2026-11-28
 
