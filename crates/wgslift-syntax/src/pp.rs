@@ -126,7 +126,8 @@ pub fn preprocess_files(
         over_budget: false,
     };
     for (name, value) in defines {
-        let text = format!("#define {name} {value}\n");
+        // A line break would end the directive and start a new line of source.
+        let text = format!("#define {name} {value}").replace(['\r', '\n'], " ") + "\n";
         let file = pp.files.add(format!("<define {name}>"), text);
         pp.run_file(file);
     }
@@ -1402,6 +1403,18 @@ mod tests {
             run("#define A 1 + 2\n#define A 1  /* */ +  2\n#define F(x) x\n#define F(x) x\nA"),
             "1 + 2"
         );
+    }
+
+    #[test]
+    fn a_line_break_in_a_predefined_value_stays_in_the_value() {
+        let mut files = SourceFiles::default();
+        let main = files.add("main", "LEVEL X");
+        let mut d = Vec::new();
+        let defines = [("LEVEL".to_string(), "1\r\n#define X 2".to_string())];
+        let tokens = preprocess(&mut files, main, &defines, &mut NoIncludes, &mut d);
+        assert!(d.is_empty(), "{d:?}");
+        let text: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(text, ["1", "#", "define", "X", "2", "X"]);
     }
 
     #[test]
