@@ -51,7 +51,7 @@ cargo test --workspace
 
 Also run any cargo command after you edit a `Cargo.toml`, so `Cargo.lock` updates. CI builds with `--locked` and fails on a stale lock.
 
-CI then runs clippy and the tests on Linux, Windows and macOS, and checks that the minimum Rust version still builds ([`ci.yml`](.github/workflows/ci.yml)).
+CI then runs clippy and the tests on Linux, Windows and macOS, checks that the minimum Rust version still builds and passes the tests, and checks that the docs build without warnings ([`ci.yml`](.github/workflows/ci.yml)).
 
 Add or update tests when you change behavior, and add a line under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) for a change users notice.
 
