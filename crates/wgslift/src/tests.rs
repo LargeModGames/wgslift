@@ -95,3 +95,15 @@ fn a_signed_shift_by_an_unsigned_amount_keeps_the_sign() {
         output.wgsl
     );
 }
+
+#[test]
+fn an_unsigned_literal_keeps_its_bits_as_an_int() {
+    let output = translate_ok(
+        "float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            int m = 0xFFFFFFFF;
+            return float4(m, 0, uv);
+        }",
+        Options::default(),
+    );
+    assert!(output.wgsl.contains("var m: i32 = -1i;"), "{}", output.wgsl);
+}

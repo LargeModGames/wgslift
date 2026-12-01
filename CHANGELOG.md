@@ -10,6 +10,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 - `wgslift`: a shift has the type of its left side, so `int >> uint` is an
   arithmetic shift that keeps the sign, as in HLSL.
+- `wgslift`: an unsigned literal that is converted to `int` keeps its bits:
+  `int m = 0xFFFFFFFF;` is -1, not 2147483647.
 
 ## [0.1.1] - 2026-11-28
 

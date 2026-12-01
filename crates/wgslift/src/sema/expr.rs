@@ -255,6 +255,12 @@ impl Analyzer<'_> {
             return v;
         }
         if let ExprKind::Literal(lit) = v.kind {
+            // Between `int` and `uint` the bits stay the same.
+            let lit = match (lit, to) {
+                (Literal::Int(i), Scalar::Uint) => Literal::Uint(i as u32),
+                (Literal::Uint(u), Scalar::Int) => Literal::Int(u as i32),
+                _ => lit,
+            };
             let as_f64 = match lit {
                 Literal::Bool(b) => f64::from(u8::from(b)),
                 Literal::Int(i) => f64::from(i),
