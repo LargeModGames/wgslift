@@ -16,7 +16,7 @@ pub const MAX_DEPTH: usize = 64;
 /// tree, `Drop` included, then stays within a small stack.
 pub const MAX_TREE_DEPTH: usize = 256;
 
-const KEYWORDS: [&str; 24] = [
+const KEYWORDS: [&str; 25] = [
     "if",
     "else",
     "for",
@@ -31,6 +31,7 @@ const KEYWORDS: [&str; 24] = [
     "return",
     "struct",
     "enum",
+    "namespace",
     "typedef",
     "cbuffer",
     "tbuffer",
@@ -171,6 +172,7 @@ pub fn parse_tokens(
         tokens,
         pos: 0,
         types: HashSet::new(),
+        path: Vec::new(),
         vars: Vec::new(),
         var_count: HashMap::new(),
         diagnostics,
@@ -194,8 +196,11 @@ pub fn parse_tokens(
 struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
-    /// Struct and typedef names declared so far.
+    /// Struct, typedef and enum names declared so far, also with the names of
+    /// the namespaces they are in, for example `S` and `N::S`.
     types: HashSet<String>,
+    /// The namespaces the parser is in, outermost first.
+    path: Vec<String>,
     /// The variables in scope, innermost last.
     vars: Vec<String>,
     /// How many variables in scope have each name.
@@ -379,10 +384,25 @@ impl Parser<'_> {
         }
     }
 
-    fn is_type(&self, t: Option<&Token>) -> bool {
-        t.is_some_and(|t| {
-            t.kind == TokenKind::Ident && (is_builtin_type(&t.text) || self.types.contains(&t.text))
-        })
+    fn is_type_name(&self, name: &str) -> bool {
+        is_builtin_type(name) || self.types.contains(name)
+    }
+
+    /// The name at `p` with its `::` parts, for example `N::M::x`, and the index
+    /// after it.
+    fn qualified_at(&self, mut p: usize) -> Option<(String, usize)> {
+        let is_name = |t: &Token| t.kind == TokenKind::Ident && !is_keyword(&t.text);
+        let mut name = self.tokens.get(p).filter(|t| is_name(t))?.text.clone();
+        p += 1;
+        while let (Some(sep), Some(next)) = (self.tokens.get(p), self.tokens.get(p + 1)) {
+            if !sep.is(Punct::ColonColon) || !is_name(next) {
+                break;
+            }
+            name.push_str("::");
+            name.push_str(&next.text);
+            p += 2;
+        }
+        Some((name, p))
     }
 
     /// If the tokens at `p` name a type, the index after the name, before any `<`.
@@ -392,7 +412,19 @@ impl Parser<'_> {
             let int = self.tokens.get(p + 1).is_some_and(|n| n.is_word("int"));
             return Some(p + 1 + usize::from(int));
         }
-        self.is_type(Some(t)).then_some(p + 1)
+        let (name, end) = self.qualified_at(p)?;
+        self.is_type_name(&name).then_some(end)
+    }
+
+    /// Records the name of a struct, typedef or enum, also with the names of the
+    /// enclosing namespaces.
+    fn declare_type(&mut self, name: &str) {
+        let mut qualified = name.to_string();
+        self.types.insert(qualified.clone());
+        for outer in self.path.iter().rev() {
+            qualified = format!("{outer}::{qualified}");
+            self.types.insert(qualified.clone());
+        }
     }
 
     /// The name of a type. `unsigned int` and `unsigned` are `uint`; `signed int`
@@ -408,10 +440,17 @@ impl Parser<'_> {
                 span: self.since(start),
             });
         }
-        self.ident().map_err(|_| {
+        let mut name = self.ident().map_err(|_| {
             self.diagnostics.pop();
             self.expected("a type")
-        })
+        })?;
+        while self.at(Punct::ColonColon) {
+            self.pos += 1;
+            let part = self.ident()?;
+            name.name = format!("{}::{}", name.name, part.name);
+            name.span = name.span.to(part.span);
+        }
+        Ok(name)
     }
 
     fn declare(&mut self, name: &str) {
@@ -495,14 +534,11 @@ impl Parser<'_> {
                 break;
             }
         }
-        let Some(t) = self.tokens.get(p) else {
+        let Some((name, end)) = self.qualified_at(p) else {
             return false;
         };
-        if t.kind != TokenKind::Ident || is_keyword(&t.text) {
-            return false;
-        }
-        p += 1;
-        if is_template_type(&t.text) && self.tokens.get(p).is_some_and(|n| n.is(Punct::Lt)) {
+        p = end;
+        if is_template_type(&name) && self.tokens.get(p).is_some_and(|n| n.is(Punct::Lt)) {
             // Skip the template arguments: `vector<float, 2> v` declares, but
             // `vector<float, 2>(1, 2)` constructs.
             let Some(end) = self.after_template_args(p) else {
@@ -576,6 +612,11 @@ impl Parser<'_> {
             items.push(Item::Enum(def));
             return Ok(());
         }
+        if self.at_word("namespace") {
+            let namespace = self.namespace()?;
+            items.push(Item::Namespace(namespace));
+            return Ok(());
+        }
         if self.at_word("cbuffer") || self.at_word("tbuffer") {
             let buffer = self.buffer()?;
             items.push(Item::Buffer(buffer));
@@ -630,12 +671,38 @@ impl Parser<'_> {
         let start = self.here();
         self.pos += 1;
         let name = self.ident()?;
-        self.types.insert(name.name.clone());
+        self.declare_type(&name.name);
         self.expect(Punct::LBrace)?;
         let fields = self.members()?;
         Ok(StructDef {
             name,
             fields,
+            span: self.since(start),
+        })
+    }
+
+    /// `namespace [Name] { items }`.
+    fn namespace(&mut self) -> PResult<Namespace> {
+        let start = self.here();
+        self.pos += 1;
+        let name = if self.at(Punct::LBrace) {
+            None
+        } else {
+            Some(self.ident()?)
+        };
+        self.expect(Punct::LBrace)?;
+        if let Some(name) = &name {
+            self.path.push(name.name.clone());
+        }
+        let mut items = Vec::new();
+        let parsed = self.nested(|p| p.body_list(|p| p.item(&mut items)));
+        if name.is_some() {
+            self.path.pop();
+        }
+        parsed?;
+        Ok(Namespace {
+            name,
+            items,
             span: self.since(start),
         })
     }
@@ -675,7 +742,7 @@ impl Parser<'_> {
         let mut names = Vec::new();
         loop {
             let name = self.ident()?;
-            self.types.insert(name.name.clone());
+            self.declare_type(&name.name);
             let array = self.array_dims()?;
             names.push((name, array));
             if !self.eat(Punct::Comma) {
@@ -699,7 +766,7 @@ impl Parser<'_> {
         let scoped = self.eat_word("class");
         let name = if scoped || !(self.at(Punct::LBrace) || self.at(Punct::Colon)) {
             let name = self.ident()?;
-            self.types.insert(name.name.clone());
+            self.declare_type(&name.name);
             Some(name)
         } else {
             None
@@ -1453,16 +1520,19 @@ impl Parser<'_> {
     /// `(type)` comes next: a type name in parentheses. A variable in scope hides
     /// a type of the same name.
     fn at_cast(&self) -> bool {
-        if !self.at(Punct::LParen)
-            || self
-                .peek_at(1)
-                .is_some_and(|t| self.var_count.contains_key(&t.text))
-        {
+        if !self.at(Punct::LParen) {
             return false;
         }
         let Some(end) = self.type_at(self.pos + 1) else {
             return false;
         };
+        if end == self.pos + 2
+            && self
+                .peek_at(1)
+                .is_some_and(|t| self.var_count.contains_key(&t.text))
+        {
+            return false;
+        }
         match self.tokens.get(end) {
             Some(t) if t.is(Punct::RParen) => true,
             // `(vector<float, 2>)x` casts, `(vector<float, 2>(1, 2))` constructs.
@@ -1560,13 +1630,13 @@ impl Parser<'_> {
             }
             return self.node(ExprKind::Literal(literal), span, 0);
         }
-        if t.kind != TokenKind::Ident || is_keyword(&t.text) {
+        let Some((name, end)) = self.qualified_at(self.pos) else {
             return Err(self.expected("an expression"));
-        }
-        let next = self.peek_at(1);
+        };
+        let next = self.tokens.get(end);
         let constructor = next.is_some_and(|n| n.is(Punct::LParen))
-            || (next.is_some_and(|n| n.is(Punct::Lt)) && is_template_type(&t.text));
-        if constructor && self.is_type(Some(&t)) {
+            || (next.is_some_and(|n| n.is(Punct::Lt)) && is_template_type(&name));
+        if constructor && self.is_type_name(&name) {
             let ty = self.type_ref()?;
             let ty_depth = self.tree_depth;
             if !self.at(Punct::LParen) {
@@ -1577,8 +1647,9 @@ impl Parser<'_> {
             let depth = ty_depth.max(self.tree_depth);
             return self.node(ExprKind::Construct(Box::new(ty), args), span, depth);
         }
-        self.pos += 1;
-        self.node(ExprKind::Ident(t.text), span, 0)
+        self.pos = end;
+        let span = self.since(span);
+        self.node(ExprKind::Ident(name), span, 0)
     }
 }
 

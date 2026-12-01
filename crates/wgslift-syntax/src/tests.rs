@@ -886,3 +886,88 @@ fn bad_enums_are_errors() {
     assert_eq!(errors("enum E { A = };\nfloat x;").len(), 1);
     assert_eq!(errors("enum E { A }\nfloat x;").len(), 1);
 }
+
+#[test]
+fn namespaces_and_qualified_names() {
+    let text = "namespace N {\n\
+          static const float k = 2;\n\
+          struct S { float a; };\n\
+          enum class E { A, B };\n\
+          float f(float x) { S s = (S)0; return x * k + (float)E::A; }\n\
+          namespace M { typedef float4 V; float g() { return 1; } }\n\
+        }\n\
+        namespace { float hidden; }\n\
+        N::S s;\n\
+        N::M::V v;\n\
+        float h() { N::S t = (N::S)0; return N::f(N::k) + N::M::g() + (float)N::E::B; }\n\
+        float4 c() { return N::M::V(1, 2, 3, 4); }";
+    let parsed = parse("t.hlsl", text, Options::default());
+    assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
+    let items = &parsed.unit.items;
+    let Item::Namespace(n) = &items[0] else {
+        panic!()
+    };
+    assert_eq!(n.name.as_ref().unwrap().name, "N");
+    assert_eq!(n.items.len(), 5);
+    assert!(matches!(&n.items[4], Item::Namespace(m) if m.items.len() == 2));
+    let Item::Namespace(unnamed) = &items[1] else {
+        panic!()
+    };
+    assert!(unnamed.name.is_none());
+    let Item::Variable(s) = &items[2] else {
+        panic!()
+    };
+    assert_eq!(s.ty.name.name, "N::S");
+    assert_eq!(parsed.files.text(s.ty.span), "N::S");
+    let Item::Variable(v) = &items[3] else {
+        panic!()
+    };
+    assert_eq!(v.ty.name.name, "N::M::V");
+    let ret = |i: usize| {
+        let Item::Function(f) = &items[i] else {
+            panic!()
+        };
+        let stmts = &f.body.as_ref().unwrap().stmts;
+        let StmtKind::Return(Some(e)) = &stmts.last().unwrap().kind else {
+            panic!()
+        };
+        (sexpr(e), parsed.files.text(e.span).to_string())
+    };
+    assert_eq!(
+        ret(4).0,
+        "(Add (Add (call N::f N::k) (call N::M::g )) (cast float N::E::B))"
+    );
+    assert_eq!(
+        ret(5),
+        (
+            "(new N::M::V 1 2 3 4)".to_string(),
+            "N::M::V(1, 2, 3, 4)".to_string()
+        )
+    );
+    let Item::Function(h) = &items[4] else {
+        panic!()
+    };
+    let StmtKind::Var(t) = &h.body.as_ref().unwrap().stmts[0].kind else {
+        panic!()
+    };
+    let Some(Initializer::Expr(e)) = &t.declarators[0].init else {
+        panic!()
+    };
+    assert_eq!(sexpr(e), "(cast N::S 0)");
+}
+
+#[test]
+fn errors_in_a_namespace_stay_inside_it() {
+    let parsed = parse(
+        "t.hlsl",
+        "namespace N { float x float y; float z; }\nfloat w;",
+        Options::default(),
+    );
+    assert_eq!(parsed.diagnostics.len(), 1, "{:?}", parsed.diagnostics);
+    assert_eq!(parsed.unit.items.len(), 2);
+    assert!(matches!(&parsed.unit.items[0], Item::Namespace(n) if n.items.len() == 1));
+    assert_eq!(errors("namespace N { float x;").len(), 1);
+    let depth = 20_000;
+    let text = format!("{}{}", "namespace a { ".repeat(depth), "}".repeat(depth));
+    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
+}

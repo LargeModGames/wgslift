@@ -34,12 +34,26 @@ pub enum Item {
     Buffer(BufferBlock),
     /// An `enum` or `enum class` definition.
     Enum(EnumDef),
+    /// `namespace Name { items }`.
+    Namespace(Namespace),
+}
+
+/// `namespace Name { items }`. The items can refer to each other without the
+/// namespace name; from outside, their names are written `Name::x`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Namespace {
+    /// The namespace's name; `None` for `namespace { ... }`.
+    pub name: Option<Ident>,
+    /// The items in source order.
+    pub items: Vec<Item>,
+    /// The whole namespace.
+    pub span: Span,
 }
 
 /// A type as written, for example `float4`, `vector<float, 3>` or `MyStruct`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeRef {
-    /// The type's name.
+    /// The type's name. A qualified name keeps its `::`, for example `N::T`.
     pub name: Ident,
     /// Arguments in `<>`, for example `float` and `3` in `vector<float, 3>`.
     pub args: Vec<TypeArg>,
@@ -505,7 +519,7 @@ pub enum BinaryOp {
 pub enum ExprKind {
     /// A literal.
     Literal(Literal),
-    /// A name.
+    /// A name. A qualified name keeps its `::`, for example `N::f` or `E::A`.
     Ident(String),
     /// A prefix or postfix operator.
     Unary(UnaryOp, Box<Expr>),
