@@ -973,7 +973,11 @@ impl Eval<'_> {
                 Value { bits: !v.bits, ..v }
             }
             TokenKind::Punct(Punct::LParen) => {
-                let v = self.ternary();
+                // As in C++, a comma is an operator inside parentheses only.
+                let mut v = self.ternary();
+                while self.eat(Punct::Comma) {
+                    v = self.ternary();
+                }
                 if self.eat(Punct::RParen) {
                     v
                 } else {
@@ -1353,6 +1357,15 @@ mod tests {
             run("#if -7 / 2 == -3 && -7 % 2 == -1 && 1 << 99 != 0\nyes\n#endif"),
             "yes"
         );
+    }
+
+    #[test]
+    fn a_comma_in_parentheses_in_if_gives_its_right_operand() {
+        assert_eq!(
+            run("#if (0, 2) == 2 && (1, 0 ? 0 : 3) == 3\nyes\n#endif"),
+            "yes"
+        );
+        assert_eq!(errors("#if 1, 2\n#endif").len(), 1);
     }
 
     #[test]
