@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wgslift playground</title>
+<style>
+  :root {
+    --bg: #fafaf9; --panel: #ffffff; --text: #1c1917; --muted: #78716c;
+    --line: #e7e5e4; --ok: #15803d; --bad: #b91c1c; --accent: #4338ca;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0c0a09; --panel: #1c1917; --text: #f5f5f4; --muted: #a8a29e;
+      --line: #292524; --ok: #4ade80; --bad: #f87171; --accent: #a5b4fc;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, sans-serif; }
+  header, main { max-width: 1400px; margin: 0 auto; padding: 16px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: baseline; }
+  h1 { font-size: 20px; margin: 0; }
+  header p { margin: 0; color: var(--muted); }
+  a { color: var(--accent); }
+  .options { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+  label { color: var(--muted); }
+  input, select { font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 800px) { .panes { grid-template-columns: 1fr; } }
+  .pane { display: flex; flex-direction: column; min-width: 0; }
+  .pane h2 { font-size: 13px; font-weight: 600; text-transform: uppercase;
+    letter-spacing: .05em; color: var(--muted); margin: 0 0 6px; }
+  textarea, pre { font: 13px/1.45 ui-monospace, Consolas, monospace; margin: 0;
+    background: var(--panel); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 12px; height: 60vh; overflow: auto; tab-size: 4; }
+  textarea { width: 100%; resize: vertical; }
+  #status { margin: 12px 0; font-weight: 600; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  #messages { height: auto; max-height: 30vh; white-space: pre-wrap; }
+  details pre { height: auto; max-height: 40vh; }
+  summary { cursor: pointer; color: var(--muted); margin: 8px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>wgslift playground</h1>
+  <p>HLSL to WGSL in your browser. Nothing leaves this page.
+    <a href="https://github.com/LargeModGames/wgslift">Source</a></p>
+</header>
+<main>
+  <div class="options">
+    <label>Entry point <input id="entry" value="main" size="12"></label>
+    <label>Dialect
+      <select id="dialect">
+        <option value="d3d9">Direct3D 9</option>
+        <option value="modern">Modern</option>
+      </select>
+    </label>
+  </div>
+  <div class="panes">
+    <div class="pane">
+      <h2>HLSL</h2>
+      <textarea id="source" spellcheck="false">sampler2D tex;
+float time;
+
+float4 main(float2 uv : TEXCOORD0) : COLOR0
+{
+    float2 wave = uv + 0.02 * sin(uv.yx * 20 + time);
+    return tex2D(tex, wave) * float4(1, 0.9, 0.8, 1);
+}
+</textarea>
+    </div>
+    <div class="pane">
+      <h2>WGSL</h2>
+      <pre id="wgsl"></pre>
+    </div>
+  </div>
+  <div id="status">Loading...</div>
+  <pre id="messages" hidden></pre>
+  <details>
+    <summary>Reflection</summary>
+    <pre id="reflection"></pre>
+  </details>
+</main>
+<script type="module">
+  import init, { translate } from "./pkg/wgslift_playground.js";
+
+  const $ = (id) => document.getElementById(id);
+  await init();
+
+  function run() {
+    const result = JSON.parse(translate($("source").value, $("entry").value,
+      $("dialect").value === "modern"));
+    $("wgsl").textContent = result.wgsl ?? "";
+    $("reflection").textContent = result.reflection
+      ? JSON.stringify(result.reflection, null, 2) : "";
+    const messages = [...result.diagnostics];
+    if (result.naga) messages.push(result.naga);
+    $("messages").hidden = messages.length === 0;
+    $("messages").textContent = messages.join("\n\n");
+    const status = $("status");
+    if (result.wgsl === null) {
+      status.textContent = "The translation failed.";
+      status.className = "bad";
+    } else if (result.naga) {
+      status.textContent = "naga rejects the WGSL. Please report this shader.";
+      status.className = "bad";
+    } else {
+      status.textContent = "naga accepts the WGSL.";
+      status.className = "ok";
+    }
+  }
+
+  let timer;
+  const later = () => { clearTimeout(timer); timer = setTimeout(run, 150); };
+  $("source").addEventListener("input", later);
+  $("entry").addEventListener("input", later);
+  $("dialect").addEventListener("change", run);
+  run();
+</script>
+</body>
+</html>

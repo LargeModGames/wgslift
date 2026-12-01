@@ -7,12 +7,12 @@ High-level requirements yet to be implemented:
 - [x] Direct3D 9 pixel shaders
 - [ ] Direct3D 9 vertex shaders
 - [ ] `.fx` Effects files
-- [ ] A command-line tool
+- [x] A command-line tool
 - [ ] Shader model 4 and 5: cbuffers, texture objects, structured buffers
 - [ ] Compute shaders
 - [ ] Shader model 6: HLSL 2021 templates, wave intrinsics, 16-bit floats
 - [ ] Bevy asset loader
-- [ ] Browser playground
+- [x] Browser playground
 
 This table shows what WebGPU can run, what is implemented already, and why.
 

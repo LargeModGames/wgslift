@@ -8,6 +8,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Added
 
+- A browser playground in `playground/`: wgslift compiled to WebAssembly, with naga
+  validation, published to GitHub Pages by the `Playground` workflow.
 - `wgslift-cli`: the `wgslift` command translates an HLSL file to WGSL. It shows
   each error with its source line, checks the WGSL with naga (`--validate`) and
   writes the reflection as JSON (`--reflect`).

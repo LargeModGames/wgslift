@@ -38,6 +38,8 @@ Tell us the wgslift version and paste the error. Add the shader when you may sha
 | `crates/wgslift/src/wgsl/` | The WGSL writer and the reflection of bindings and the entry point |
 | `crates/wgslift/examples/milkdrop_translate.rs` | Translates every shader in a folder of MilkDrop presets and checks the WGSL with naga and, with `--tint`, with Tint |
 | `fuzz/` | Fuzz targets for `cargo fuzz`, outside the workspace |
+| `playground/` | The browser playground: wgslift as WebAssembly and one HTML page, outside the workspace |
+| `crates/wgslift-cli/` | The `wgslift` command |
 | `.github/workflows/` | CI |
 
 ## Before you open a PR
