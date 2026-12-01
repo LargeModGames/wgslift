@@ -417,8 +417,7 @@ fn a_groupshared_global_is_a_clear_error() {
     let source = "groupshared float cache[64];
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { return cache[0]; }";
     let error = translate("test.hlsl", source, Options::default())
-        .err()
-        .expect("an error")
+        .expect_err("an error")
         .to_string();
     assert!(
         error.contains("`groupshared` needs a compute shader"),
