@@ -59,6 +59,22 @@ impl Parsed {
 /// diagnostics.
 pub fn parse(name: &str, text: &str, options: Options<'_>) -> Parsed {
     let mut files = SourceFiles::default();
+    let (unit, diagnostics) = parse_into(&mut files, name, text, options);
+    Parsed {
+        unit,
+        files,
+        diagnostics,
+    }
+}
+
+/// Like [`parse`], but adds the files to `files`, so the spans of several parses
+/// share one file table.
+pub fn parse_into(
+    files: &mut SourceFiles,
+    name: &str,
+    text: &str,
+    options: Options<'_>,
+) -> (TranslationUnit, Vec<Diagnostic>) {
     let main = files.add(name, text);
     let mut diagnostics = Vec::new();
     let mut no_includes = NoIncludes;
@@ -72,7 +88,7 @@ pub fn parse(name: &str, text: &str, options: Options<'_>) -> Parsed {
     }
     sources.push(main);
     let tokens = pp::preprocess_files(
-        &mut files,
+        files,
         &sources,
         &options.defines,
         includes,
@@ -80,11 +96,7 @@ pub fn parse(name: &str, text: &str, options: Options<'_>) -> Parsed {
     );
     let eof = Span::new(main, text.len(), text.len());
     let unit = parser::parse_tokens(tokens, eof, &mut diagnostics);
-    Parsed {
-        unit,
-        files,
-        diagnostics,
-    }
+    (unit, diagnostics)
 }
 
 #[cfg(test)]

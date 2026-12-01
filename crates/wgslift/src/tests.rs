@@ -452,3 +452,24 @@ fn sized_scalar_type_names_map_to_wgsl_types() {
     );
     assert!(output.wgsl.contains("var b: vec2<u32>"), "{}", output.wgsl);
 }
+
+#[test]
+fn an_error_in_a_predeclared_item_names_its_own_file() {
+    let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(); }";
+    for (decl, line) in [
+        ("float f() { return missing; }", "<predeclared f>:1:20"),
+        ("float f() { return 1 +; }", "<predeclared f>:1:"),
+    ] {
+        let error = translate(
+            "test.hlsl",
+            source,
+            Options {
+                predeclare: vec![("f".to_string(), decl.to_string())],
+                ..Default::default()
+            },
+        )
+        .expect_err("an error")
+        .to_string();
+        assert!(error.contains(line), "{error}");
+    }
+}

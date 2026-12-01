@@ -182,21 +182,19 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         if declared.contains(decl_name.as_str()) {
             continue;
         }
-        let extra = wgslift_syntax::parse(
+        let (unit, extra) = wgslift_syntax::parse_into(
+            &mut files,
             &format!("<predeclared {decl_name}>"),
             decl,
             Default::default(),
         );
-        for d in extra.diagnostics {
+        for d in extra {
             diagnostics.push(Diagnostic::error(
                 d.span,
                 format!("in the predeclared `{decl_name}`: {}", d.message),
             ));
         }
-        units.push(extra.unit);
-        // A predeclared unit has its own file table; its spans only matter for its
-        // own errors, which are reported above.
-        files.add(format!("<predeclared {decl_name}>"), decl.clone());
+        units.push(unit);
     }
     let failed = |diagnostics: Vec<Diagnostic>, files: SourceFiles| Failed { diagnostics, files };
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {

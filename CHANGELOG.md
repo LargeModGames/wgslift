@@ -6,6 +6,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ## [Unreleased]
 
+### Added
+
+- `wgslift-syntax`: `parse_into` parses into an existing `SourceFiles`, so the
+  spans of several parses share one file table.
+
 ### Fixed
 
 - `wgslift`: a shift has the type of its left side, so `int >> uint` is an
@@ -78,6 +83,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift-syntax`: a second semantic or `packoffset` on one declarator, a
   character that is not valid HLSL, and numbers such as `1.5u` or `1e+x` are
   errors. Adjacent string literals join into one string.
+- `wgslift`: an error inside a `predeclare` item names the item's own file and
+  line. It named the main file at a wrong line.
 
 ## [0.1.1] - 2026-11-28
 
