@@ -54,6 +54,12 @@
 <main>
   <div class="options">
     <label>Entry point <input id="entry" value="main" size="12"></label>
+    <label>Stage
+      <select id="stage">
+        <option value="pixel">Pixel</option>
+        <option value="vertex">Vertex</option>
+      </select>
+    </label>
     <label>Dialect
       <select id="dialect">
         <option value="d3d9">Direct3D 9</option>
@@ -94,7 +100,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR0
 
   function run() {
     const result = JSON.parse(translate($("source").value, $("entry").value,
-      $("dialect").value === "modern"));
+      $("dialect").value === "modern", $("stage").value === "vertex"));
     $("wgsl").textContent = result.wgsl ?? "";
     $("reflection").textContent = result.reflection
       ? JSON.stringify(result.reflection, null, 2) : "";
@@ -120,6 +126,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR0
   $("source").addEventListener("input", later);
   $("entry").addEventListener("input", later);
   $("dialect").addEventListener("change", run);
+  $("stage").addEventListener("change", run);
   run();
 </script>
 </body>

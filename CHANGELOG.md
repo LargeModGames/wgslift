@@ -18,6 +18,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift-cli`: the `wgslift` command translates an HLSL file to WGSL. It shows
   each error with its source line, checks the WGSL with naga (`--validate`) and
   writes the reflection as JSON (`--reflect`).
+  `--stage vertex` translates a vertex shader.
 - `wgslift-syntax`: `parse_into` parses into an existing `SourceFiles`, so the
   spans of several parses share one file table.
 - `wgslift-syntax`: the tokens `::`, `->` and `...` (`Punct::ColonColon`,

@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use wgslift::syntax::{Diagnostic, IncludeResolver, SourceFiles};
-use wgslift::{Dialect, Options};
+use wgslift::{Dialect, Options, Stage};
 
 const USAGE: &str = "\
-usage: wgslift <input.hlsl> [-o <out.wgsl>] [--entry <name>] [--dialect d3d9|modern]
+usage: wgslift <input.hlsl> [-o <out.wgsl>] [--entry <name>] [--stage pixel|vertex] [--dialect d3d9|modern]
                [-D <name>[=<value>]]... [-I <dir>]... [--group <n>] [--loop-limit <n>]
                [--validate] [--reflect <file.json>|-]";
 
@@ -16,6 +16,7 @@ struct Args {
     input: PathBuf,
     output: Option<PathBuf>,
     entry: Option<String>,
+    vertex: bool,
     modern: bool,
     defines: Vec<(String, String)>,
     include_dirs: Vec<PathBuf>,
@@ -37,6 +38,13 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         match arg.as_str() {
             "-o" => args.output = Some(value()?.into()),
             "--entry" => args.entry = Some(value()?),
+            "--stage" => {
+                args.vertex = match value()?.as_str() {
+                    "pixel" => false,
+                    "vertex" => true,
+                    other => return Err(format!("unknown stage `{other}`")),
+                }
+            }
             "--dialect" => {
                 args.modern = match value()?.as_str() {
                     "d3d9" => false,
@@ -131,6 +139,11 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
         dirs: args.include_dirs.clone(),
     };
     let mut options = Options {
+        stage: if args.vertex {
+            Stage::Vertex
+        } else {
+            Stage::Fragment
+        },
         dialect: if args.modern {
             Dialect::modern()
         } else {
@@ -261,6 +274,8 @@ mod tests {
             "out.wgsl",
             "--entry",
             "ps",
+            "--stage",
+            "vertex",
             "--dialect",
             "modern",
             "-D",
@@ -280,7 +295,7 @@ mod tests {
         .unwrap();
         assert_eq!(a.input, PathBuf::from("in.hlsl"));
         assert_eq!(a.entry.as_deref(), Some("ps"));
-        assert!(a.modern && a.validate);
+        assert!(a.vertex && a.modern && a.validate);
         assert_eq!(
             a.defines,
             [("A".into(), "2".into()), ("B".into(), "1".into())]

@@ -1,13 +1,18 @@
 //! The browser playground: wgslift compiled to WebAssembly.
 
 use wasm_bindgen::prelude::wasm_bindgen;
-use wgslift::{Dialect, Options};
+use wgslift::{Dialect, Options, Stage};
 
 /// Translates `source` and returns JSON with `wgsl`, `reflection`, `diagnostics`
 /// and `naga`: the naga validation error, or null when naga accepts the WGSL.
 #[wasm_bindgen]
-pub fn translate(source: &str, entry: &str, modern: bool) -> String {
+pub fn translate(source: &str, entry: &str, modern: bool, vertex: bool) -> String {
     let options = Options {
+        stage: if vertex {
+            Stage::Vertex
+        } else {
+            Stage::Fragment
+        },
         entry_point: entry.to_string(),
         dialect: if modern {
             Dialect::modern()
@@ -60,6 +65,7 @@ mod tests {
             "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return uv.xyxy; }",
             "main",
             false,
+            false,
         );
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(value["wgsl"].as_str().unwrap().contains("@fragment"));
@@ -68,7 +74,7 @@ mod tests {
 
     #[test]
     fn an_error_comes_back_as_a_diagnostic() {
-        let json = super::translate("float4 main() : COLOR0 { return x; }", "main", true);
+        let json = super::translate("float4 main() : COLOR0 { return x; }", "main", true, false);
         let value: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(value["wgsl"].is_null());
         assert!(
