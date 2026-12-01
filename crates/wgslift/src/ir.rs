@@ -70,6 +70,8 @@ pub struct Global {
     pub span: Span,
     /// A uniform matrix, or array of them, stored column by column.
     pub column_major: bool,
+    /// The pixel-shader slot of its `register(...)`, such as `s1` or `c4`.
+    pub register: Option<String>,
 }
 
 /// How a parameter passes its value.

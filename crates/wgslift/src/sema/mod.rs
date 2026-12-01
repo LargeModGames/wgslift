@@ -707,6 +707,7 @@ impl Analyzer<'_> {
                 column_major: space == Space::Uniform
                     && v.modifiers.contains(&Modifier::ColumnMajor)
                     && matches!(element(&ty), Type::Matrix { .. }),
+                register: pixel_register(&d.bindings),
             };
             match (&d.init, space) {
                 (Some(ast::Initializer::SamplerState(..)), Space::Resource) | (None, _) => {}
@@ -753,6 +754,7 @@ impl Analyzer<'_> {
                     }),
                     span: d.span,
                     column_major: false,
+                    register: None,
                 });
                 self.globals.insert(name, index);
                 continue;
@@ -1715,4 +1717,14 @@ pub(crate) fn used_structs(module: &ir::Module) -> Vec<bool> {
         }
     }
     used
+}
+
+/// The slot of the first `register(...)` without a profile or with a pixel-shader
+/// profile.
+fn pixel_register(bindings: &ast::Bindings) -> Option<String> {
+    bindings
+        .registers
+        .iter()
+        .find(|r| r.profile.as_ref().is_none_or(|p| p.name.starts_with("ps")))
+        .map(|r| r.slot.name.clone())
 }

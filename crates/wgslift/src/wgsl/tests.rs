@@ -111,6 +111,7 @@ fn glob(name: &str, ty: Type, space: Space) -> Global {
         entry_init: None,
         span: Span::new(FileId(0), 0, 0),
         column_major: false,
+        register: None,
     }
 }
 

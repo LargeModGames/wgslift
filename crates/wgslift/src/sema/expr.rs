@@ -234,6 +234,7 @@ impl Analyzer<'_> {
                 entry_init,
                 span: Span::new(FileId(0), 0, 0),
                 column_major: false,
+                register: None,
             });
             return Expr {
                 kind: ExprKind::Var(Root::Global(g)),

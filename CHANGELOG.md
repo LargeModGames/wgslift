@@ -19,6 +19,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   in another bind group, and `Reflection::group` reports it. The default is 0.
 - `wgslift`: the optional `serde` feature derives `Serialize` and `Deserialize` for
   `Reflection` and its parts.
+- `wgslift`: `TextureBinding::register` and `UniformMember::register` report the slot
+  of a `register(...)`, such as `s2` or `c4`, for a host that maps Direct3D 9 slots.
+  The binding numbers stay wgslift's own.
 - `wgslift`: a uniform matrix with `column_major` is stored column by column, as fxc
   packs it, and read through `transpose()`. A matrix without the keyword stays
   row-major.

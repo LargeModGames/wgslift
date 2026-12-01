@@ -618,3 +618,16 @@ fn a_column_major_uniform_matrix_is_stored_by_columns() {
     let m = buffer.members.iter().find(|u| u.name == "m").expect("m");
     assert_eq!(m.size, 48);
 }
+
+#[test]
+fn the_reflection_reports_register_slots() {
+    let output = translate_ok(
+        "float4 k : register(c4); sampler2D s : register(ps_3_0, s2) : register(vs_3_0, s0);
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { return tex2D(s, uv) * k; }",
+        Options::default(),
+    );
+    let reflection = output.reflection;
+    assert_eq!(reflection.textures[0].register.as_deref(), Some("s2"));
+    let members = reflection.uniform_buffer.expect("uniforms").members;
+    assert_eq!(members[0].register.as_deref(), Some("c4"));
+}

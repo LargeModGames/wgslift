@@ -272,6 +272,7 @@ impl Analyzer<'_> {
                     entry_init,
                     span: d.span,
                     column_major: false,
+                    register: None,
                 });
                 let scope = self.state().scopes.last_mut().expect("one scope at least");
                 scope.insert(d.name.name.clone(), Root::Global(g));

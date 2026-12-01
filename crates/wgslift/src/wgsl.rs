@@ -238,6 +238,7 @@ impl<'m> Printer<'m> {
                 dim,
                 texture_binding: binding,
                 sampler_binding: binding + 1,
+                register: g.register.clone(),
             });
             binding += 2;
         }

@@ -113,13 +113,15 @@ impl Uniforms {
         let mut reflected = Vec::new();
         for ((g, name), m) in members.iter().zip(&laid.0) {
             plan.member_line(&mut text, name, m, names);
-            reflected.push(plan.reflect(
+            let mut member = plan.reflect(
                 module,
                 &module.globals[*g].name,
                 (m.offset, m.size),
                 &m.repr,
                 names,
-            ));
+            );
+            member.register = module.globals[*g].register.clone();
+            reflected.push(member);
             plan.globals.insert(*g, m.repr.clone());
         }
         text.push_str("}\n\n");
@@ -312,6 +314,7 @@ impl Uniforms {
             wgsl_type: self.stored(repr, names),
             stride,
             members,
+            register: None,
         }
     }
 

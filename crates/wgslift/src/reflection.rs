@@ -57,6 +57,8 @@ pub struct UniformMember {
     /// For an array, its element, unnamed at offset 0; for a struct, its fields.
     /// Offsets are from the start of this value.
     pub members: Vec<UniformMember>,
+    /// For a top-level uniform, the slot of its `register(...)`, such as `c4`.
+    pub register: Option<String>,
 }
 
 /// One HLSL sampler, which becomes a WGSL texture and a WGSL sampler.
@@ -72,6 +74,9 @@ pub struct TextureBinding {
     pub texture_binding: u32,
     /// The binding number of the sampler in `Reflection::group`.
     pub sampler_binding: u32,
+    /// The slot of its `register(...)`, such as `s1`, for a host that maps Direct3D 9
+    /// sampler slots.
+    pub register: Option<String>,
 }
 
 /// One input or output of the entry point.
