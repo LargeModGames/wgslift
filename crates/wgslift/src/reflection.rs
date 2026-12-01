@@ -1,6 +1,6 @@
 //! What a host needs to run the translated module: bindings and interface.
 //!
-//! Every binding is in `@group(0)`. The uniform buffer, when there is one, is
+//! Every binding is in `Reflection::group` (`Options::group`). The uniform buffer, when there is one, is
 //! binding 0; each texture and sampler pair takes the next two bindings.
 
 use crate::types::SamplerDim;
@@ -13,6 +13,8 @@ pub struct Reflection {
     /// `Options::entry_point` when that name is a WGSL keyword or collides with a
     /// generated name.
     pub entry_point: String,
+    /// The bind group of the uniform buffer, the textures and the samplers.
+    pub group: u32,
     /// The uniform buffer, when the shader has uniforms.
     pub uniform_buffer: Option<UniformBuffer>,
     /// The texture and sampler pairs, in binding order.
@@ -27,7 +29,7 @@ pub struct Reflection {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct UniformBuffer {
-    /// The binding number in group 0.
+    /// The binding number in `Reflection::group`.
     pub binding: u32,
     /// The size in bytes, a multiple of 16.
     pub size: u32,
@@ -62,9 +64,9 @@ pub struct TextureBinding {
     pub name: String,
     /// The texture dimension.
     pub dim: SamplerDim,
-    /// The binding number of the texture in group 0.
+    /// The binding number of the texture in `Reflection::group`.
     pub texture_binding: u32,
-    /// The binding number of the sampler in group 0.
+    /// The binding number of the sampler in `Reflection::group`.
     pub sampler_binding: u32,
 }
 

@@ -30,6 +30,7 @@ fn print_valid(module: &Module) -> (String, Reflection) {
             stage: Stage::Fragment,
             uniformity: Uniformity::DirectiveOff,
             loop_limit: None,
+            group: 0,
         },
     );
     validate(&text);
@@ -206,6 +207,7 @@ fn keep_uniformity_prints_no_directive() {
             stage: Stage::Fragment,
             uniformity: Uniformity::Keep,
             loop_limit: None,
+            group: 0,
         },
     );
     validate(&text);

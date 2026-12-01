@@ -12,6 +12,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   spans of several parses share one file table.
 - `wgslift-syntax`: the tokens `::`, `->` and `...` (`Punct::ColonColon`,
   `Punct::Arrow`, `Punct::Ellipsis`).
+- `wgslift`: `Options::group` puts the uniform buffer, the textures and the samplers
+  in another bind group, and `Reflection::group` reports it. The default is 0.
 
 ### Changed
 

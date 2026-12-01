@@ -26,12 +26,14 @@ pub(crate) struct PrintOptions {
     pub uniformity: Uniformity,
     /// The loop budget of one invocation.
     pub loop_limit: Option<u32>,
+    /// The bind group of every resource.
+    pub group: u32,
 }
 
 /// Prints `module` as WGSL and reports its bindings and interface.
 pub(crate) fn print(module: &ir::Module, options: &PrintOptions) -> (String, Reflection) {
     let Stage::Fragment = options.stage;
-    Printer::new(module, options.loop_limit).print(options.uniformity)
+    Printer::new(module, options.loop_limit, options.group).print(options.uniformity)
 }
 
 /// The WGSL names of everything at module scope.
@@ -57,10 +59,11 @@ struct Printer<'m> {
     module: &'m ir::Module,
     names: Names,
     uniforms: Uniforms,
+    group: u32,
 }
 
 impl<'m> Printer<'m> {
-    fn new(module: &'m ir::Module, loop_limit: Option<u32>) -> Printer<'m> {
+    fn new(module: &'m ir::Module, loop_limit: Option<u32>, group: u32) -> Printer<'m> {
         let mut namer = Namer::default();
         let structs: Vec<String> = module.structs.iter().map(|s| namer.name(&s.name)).collect();
         let fields: Vec<Vec<String>> = module
@@ -116,6 +119,7 @@ impl<'m> Printer<'m> {
             &mut namer,
             &uniform_struct,
             &uniform_var,
+            group,
         );
         Printer {
             module,
@@ -131,6 +135,7 @@ impl<'m> Printer<'m> {
                 module: namer,
             },
             uniforms,
+            group,
         }
     }
 
@@ -151,6 +156,7 @@ impl<'m> Printer<'m> {
         let mut reflection = Reflection {
             entry_point: self.names.wrapper.clone(),
             uniform_buffer: self.uniforms.reflection.take(),
+            group: self.group,
             ..Reflection::default()
         };
         if uniformity == Uniformity::DirectiveOff {
@@ -217,12 +223,13 @@ impl<'m> Printer<'m> {
             };
             let _ = writeln!(
                 out,
-                "@group(0) @binding({binding}) var {}: {texture};",
-                self.names.globals[i]
+                "@group({}) @binding({binding}) var {}: {texture};",
+                self.group, self.names.globals[i]
             );
             let _ = writeln!(
                 out,
-                "@group(0) @binding({}) var {}: sampler;\n",
+                "@group({}) @binding({}) var {}: sampler;\n",
+                self.group,
                 binding + 1,
                 self.names.samplers[i]
             );

@@ -97,6 +97,8 @@ pub struct Options<'a> {
     /// all loops. When the budget is spent, every loop exits. Use it for untrusted
     /// shaders: a loop that never ends can hang the GPU.
     pub loop_limit: Option<u32>,
+    /// The bind group of the uniform buffer, the textures and the samplers.
+    pub group: u32,
 }
 
 impl Default for Options<'_> {
@@ -110,6 +112,7 @@ impl Default for Options<'_> {
             predeclare: Vec::new(),
             includes: None,
             loop_limit: None,
+            group: 0,
         }
     }
 }
@@ -161,6 +164,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         predeclare,
         includes,
         loop_limit,
+        group,
     } = options;
     let parsed = wgslift_syntax::parse(
         name,
@@ -217,6 +221,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
             stage,
             uniformity: dialect.uniformity,
             loop_limit,
+            group,
         },
     );
     Ok(Output {

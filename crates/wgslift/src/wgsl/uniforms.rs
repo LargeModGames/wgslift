@@ -93,6 +93,7 @@ impl Uniforms {
         namer: &mut Namer,
         struct_name: &str,
         var_name: &str,
+        group: u32,
     ) -> Uniforms {
         let mut plan = Uniforms::default();
         if members.is_empty() {
@@ -119,7 +120,7 @@ impl Uniforms {
         text.push_str("}\n\n");
         let _ = writeln!(
             text,
-            "@group(0) @binding(0) var<uniform> {var_name}: {struct_name};\n"
+            "@group({group}) @binding(0) var<uniform> {var_name}: {struct_name};\n"
         );
         plan.decls.push_str(&text);
         plan.reflection = Some(UniformBuffer {

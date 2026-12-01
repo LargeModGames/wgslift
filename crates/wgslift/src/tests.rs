@@ -495,3 +495,23 @@ fn an_unused_struct_is_not_printed() {
     assert!(!output.wgsl.contains("Unused"), "{}", output.wgsl);
     assert!(output.wgsl.contains("struct Used"), "{}", output.wgsl);
 }
+
+#[test]
+fn every_resource_goes_in_the_chosen_bind_group() {
+    let output = translate_ok(
+        "float k; sampler2D s;
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { return tex2D(s, uv) * k; }",
+        Options {
+            group: 2,
+            ..Default::default()
+        },
+    );
+    assert_eq!(output.reflection.group, 2);
+    assert_eq!(
+        output.wgsl.matches("@group(2)").count(),
+        3,
+        "{}",
+        output.wgsl
+    );
+    assert!(!output.wgsl.contains("@group(0)"), "{}", output.wgsl);
+}
