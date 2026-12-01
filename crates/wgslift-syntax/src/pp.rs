@@ -727,7 +727,7 @@ impl Preprocessor<'_> {
                 token.expanded_from = Some(site);
                 out.push(PpToken {
                     token,
-                    hide: left.hide,
+                    hide: intersect(&left.hide, &right.hide),
                 });
             }
             _ => {
@@ -1164,6 +1164,14 @@ mod tests {
             run("#define ONE 1\n#define CAT(a, b) a ## b\nCAT(ONE, 2)"),
             "ONE2"
         );
+    }
+
+    #[test]
+    fn a_pasted_token_hides_only_the_macros_both_halves_hide() {
+        // `f` came out of `foo`, `oo` did not: the pasted `foo` expands again,
+        // inside `CAT`, so its `CAT` stays a name.
+        let text = "#define CAT(a, b) a ## b\n#define foo CAT(f,\nfoo oo) oo)";
+        assert_eq!(run(text), "CAT ( f , oo )");
     }
 
     #[test]
