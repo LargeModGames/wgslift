@@ -873,13 +873,23 @@ impl Parser<'_> {
                     None
                 };
                 self.expect(Punct::RParen)?;
-                bindings.packoffset = Some(PackOffset {
-                    slot,
-                    component,
-                    span: self.since(start),
-                });
+                let span = self.since(start);
+                if bindings.packoffset.is_some() {
+                    self.error(span, "a declaration can have only one `packoffset`");
+                } else {
+                    bindings.packoffset = Some(PackOffset {
+                        slot,
+                        component,
+                        span,
+                    });
+                }
             } else {
-                bindings.semantic = Some(self.word()?);
+                let semantic = self.word()?;
+                if bindings.semantic.is_some() {
+                    self.error(semantic.span, "a declaration can have only one semantic");
+                } else {
+                    bindings.semantic = Some(semantic);
+                }
             }
         }
         Ok(bindings)

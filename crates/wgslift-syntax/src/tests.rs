@@ -653,6 +653,16 @@ fn register_spaces_and_one_register_per_profile() {
 }
 
 #[test]
+fn a_second_semantic_or_packoffset_is_an_error() {
+    let e = errors(
+        "float4 c : COLOR0 : register(c0) : COLOR1;\ncbuffer B { float a : packoffset(c0) : packoffset(c1); };\nfloat d;",
+    );
+    assert_eq!(e.len(), 2, "{e:#?}");
+    assert!(e[0].starts_with("t.hlsl:1:36"), "{e:#?}");
+    assert!(e[1].starts_with("t.hlsl:2:40"), "{e:#?}");
+}
+
+#[test]
 fn a_split_double_close_belongs_to_both_type_spans() {
     let parsed = parse(
         "t.hlsl",
