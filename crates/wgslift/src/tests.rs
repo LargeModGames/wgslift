@@ -715,3 +715,80 @@ fn a_long_padded_uniform_array_is_copied_through_one_helper() {
     assert!(wgsl.contains("unwrap_uniform_array(uniforms.a)"), "{wgsl}");
     assert!(!wgsl.contains("uniforms.a[15].v"), "{wgsl}");
 }
+
+#[test]
+fn enumerators_are_integer_constants_in_values_cases_and_array_sizes() {
+    let source = "enum Mode { Off, Dim = 3, Bright, Max = Bright * 2 };
+    enum class Axis : uint { X = 1, Y };
+    static const float weights[Max] = { 1, 2, 3, 4, 5, 6, 7, 8 };
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+        enum { Local = 2 };
+        Mode m = Bright;
+        int i = (int)uv.x;
+        float r = 0;
+        switch (i) {
+        case Off: r = 1; break;
+        case Mode::Dim: r = weights[Local]; break;
+        case (int)Axis::Y: r = Axis::X; break;
+        default: r = m; break;
+        }
+        return float4(r, m, Mode::Max, Local);
+    }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    for needle in [
+        "array<f32, 8>",
+        "case 3i",
+        "case 2i",
+        "m: i32 = 4i",
+        "8.0f, 2.0f",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
+    }
+}
+
+#[test]
+fn a_scoped_enumerator_needs_its_enum_name() {
+    let source = "enum class E { A };
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { return A; }";
+    let error = translate("test.hlsl", source, Options::default())
+        .expect_err("an error")
+        .to_string();
+    assert!(error.contains("unknown name `A`"), "{error}");
+}
+
+#[test]
+fn an_enum_rejects_a_bad_type_and_a_value_out_of_range() {
+    for (source, message) in [
+        (
+            "enum E : float { A };",
+            "the type of an enum must be `int` or `uint`",
+        ),
+        (
+            "enum E : uint { A = -1 };",
+            "the value -1 of `A` does not fit in `uint`",
+        ),
+        (
+            "enum E { A = 2147483647, B };",
+            "the value 2147483648 of `B` does not fit in `int`",
+        ),
+    ] {
+        let source = format!("{source} float4 main() : COLOR0 {{ return 0; }}");
+        let error = translate("test.hlsl", &source, Options::default())
+            .expect_err("an error")
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn an_enumerator_cannot_be_written() {
+    let source = "enum E { A };
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { A = 2; return 0; }";
+    let error = translate("test.hlsl", source, Options::default())
+        .expect_err("an error")
+        .to_string();
+    assert!(
+        error.contains("`A` is an enumerator and cannot be written"),
+        "{error}"
+    );
+}

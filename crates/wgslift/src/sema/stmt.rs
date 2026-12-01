@@ -17,7 +17,7 @@ impl Analyzer<'_> {
         for s in stmts {
             self.stmt(s, &mut out);
         }
-        self.state().scopes.pop();
+        self.pop_scope();
         out
     }
 
@@ -87,7 +87,7 @@ impl Analyzer<'_> {
                 }
                 let result = self.loop_stmt(cond.as_ref(), step.as_ref(), body, s.span);
                 if own_scope {
-                    self.state().scopes.pop();
+                    self.pop_scope();
                 }
                 outer.push(result?);
                 if own_scope {
@@ -151,6 +151,7 @@ impl Analyzer<'_> {
                 out.extend(self.take_pre());
                 out.push(Stmt::Return(value));
             }
+            K::Enum(e) => self.declare_enum(e, ""),
             _ => return Err(self.error(s.span, "this statement is not supported")),
         }
         Ok(())

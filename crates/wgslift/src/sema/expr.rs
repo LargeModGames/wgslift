@@ -8,6 +8,7 @@ use wgslift_syntax::ast::{self, BinaryOp as AstBinary, ExprKind as K, UnaryOp as
 use wgslift_syntax::{FileId, Span};
 
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
+use super::scope::enumerator;
 use super::{Analyzer, R, Reported, intrinsic_out_args, intrinsics, is_const_expr, zero};
 use crate::ir::{
     Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, ParamDir, Place, Root, Space, Stmt,
@@ -622,6 +623,9 @@ impl Analyzer<'_> {
     }
 
     fn ident(&mut self, name: &str, span: Span) -> R<Expr> {
+        if let Some((v, s)) = self.local_enumerator(name) {
+            return Ok(enumerator(v, s));
+        }
         let scoped = self.lookup_scoped(name);
         if let Some(Root::Local(id)) = scoped {
             let ty = self.func.as_ref().expect("in a function").locals[id]
@@ -641,6 +645,9 @@ impl Analyzer<'_> {
                 kind: ExprKind::Var(Root::Global(g)),
                 ty: self.module.globals[g].ty.clone(),
             });
+        }
+        if let Some(&(v, s)) = self.enumerators.get(name) {
+            return Ok(enumerator(v, s));
         }
         if self.functions.contains_key(name) {
             return Err(self.error(span, format!("`{name}` is a function, not a value")));
@@ -1197,6 +1204,13 @@ impl Analyzer<'_> {
                         ty: global.ty.clone(),
                         swizzle: None,
                     }
+                } else if self.local_enumerator(name).is_some()
+                    || self.enumerators.contains_key(name)
+                {
+                    return Err(self.error(
+                        e.span,
+                        format!("`{name}` is an enumerator and cannot be written"),
+                    ));
                 } else {
                     return Err(self.error(e.span, format!("unknown name `{name}`")));
                 }
@@ -1597,8 +1611,10 @@ impl Analyzer<'_> {
                 let default = p.default.clone().expect("checked by fits()");
                 // Names in the value are the ones of the declaration, not the caller's locals.
                 let scopes = std::mem::replace(&mut self.state().scopes, vec![Default::default()]);
+                let names = std::mem::take(&mut self.state().local_names);
                 let v = self.expr(&default);
                 self.state().scopes = scopes;
+                self.state().local_names = names;
                 let v = v?;
                 call_args.push(Arg::Value(self.convert(v, &p.ty, span, false)));
                 continue;

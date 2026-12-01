@@ -8,6 +8,7 @@
 mod expr;
 mod intrinsics;
 mod lowerer;
+mod scope;
 mod stmt;
 #[cfg(test)]
 mod tests;
@@ -52,6 +53,12 @@ pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
                     .iter()
                     .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
             ),
+            Item::Enum(e) => {
+                names.extend(e.name.iter().map(|n| n.name.as_str()));
+                if !e.scoped {
+                    names.extend(e.enumerators.iter().map(|x| x.name.name.as_str()));
+                }
+            }
             _ => {}
         }
     }
@@ -73,6 +80,8 @@ pub(crate) fn analyze(
         types: HashMap::new(),
         globals: HashMap::new(),
         constants: HashMap::new(),
+        enumerators: HashMap::new(),
+        open_enum: Vec::new(),
         functions: HashMap::new(),
         signatures: Vec::new(),
         func: None,
@@ -101,6 +110,7 @@ pub(crate) fn analyze(
         match item {
             Item::Struct(s) => a.declare_struct(s),
             Item::Typedef(t) => a.declare_typedef(t),
+            Item::Enum(e) => a.declare_enum(e, ""),
             _ => {}
         }
     }
@@ -197,6 +207,8 @@ pub(crate) struct FnState {
     /// The number of `switch` statements around the current statement, inside the
     /// innermost loop.
     pub switches: usize,
+    /// The types and enumerators declared in the open scopes.
+    pub local_names: Vec<scope::LocalName>,
 }
 
 pub(crate) struct Analyzer<'a> {
@@ -210,6 +222,10 @@ pub(crate) struct Analyzer<'a> {
     pub globals: HashMap<String, usize>,
     /// The source values of `const` globals, for `const_int` before globals exist.
     pub constants: HashMap<String, ast::Expr>,
+    /// The global enumerators, with their values and types.
+    pub enumerators: HashMap<String, (i64, Scalar)>,
+    /// The enumerators of the enum that is being declared, by their plain names.
+    pub open_enum: Vec<(String, i64)>,
     /// Function names, with the indexes of their overloads.
     pub functions: HashMap<String, Vec<usize>>,
     /// The signatures, by function index.
@@ -233,6 +249,9 @@ impl Analyzer<'_> {
 
     pub fn resolve_type(&mut self, t: &ast::TypeRef) -> R<Type> {
         let name = t.name.name.as_str();
+        if let Some(ty) = self.local_type(name) {
+            return Ok(ty);
+        }
         if let Some(ty) = self.types.get(name) {
             return Ok(ty.clone());
         }
@@ -342,14 +361,13 @@ impl Analyzer<'_> {
                 let c = self.const_int(c)?;
                 self.const_int(if c != 0 { a } else { b })?
             }
-            ast::ExprKind::Cast(ty, x)
-                if matches!(ty.name.name.as_str(), "int" | "uint" | "dword" | "bool") =>
-            {
+            ast::ExprKind::Cast(ty, x) => {
+                let to = self.resolve_type(ty)?;
                 let x = self.const_int(x)?;
-                if ty.name.name == "bool" {
-                    i64::from(x != 0)
-                } else {
-                    x
+                match to {
+                    Type::Scalar(Scalar::Bool) => i64::from(x != 0),
+                    Type::Scalar(Scalar::Int | Scalar::Uint) => x,
+                    _ => return Err(self.error(e.span, "expected a constant integer")),
                 }
             }
             ast::ExprKind::Binary(op, a, b) => {
@@ -378,6 +396,15 @@ impl Analyzer<'_> {
                 value.ok_or_else(|| self.error(e.span, "expected a constant integer"))?
             }
             ast::ExprKind::Ident(name) => {
+                if let Some(&(_, v)) = self.open_enum.iter().rev().find(|(n, _)| n == name) {
+                    return Ok(v);
+                }
+                if let Some((v, _)) = self
+                    .local_enumerator(name)
+                    .or_else(|| self.enumerators.get(name).copied())
+                {
+                    return Ok(v);
+                }
                 // Taken out during its own evaluation, so a cycle is an error.
                 let Some(init) = self.constants.remove(name) else {
                     return Err(self.error(e.span, "expected a constant integer"));
@@ -789,6 +816,7 @@ impl Analyzer<'_> {
             ret: sig.ret.clone(),
             loops: 0,
             switches: 0,
+            local_names: Vec::new(),
         };
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
