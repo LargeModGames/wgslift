@@ -16,7 +16,7 @@ name = "wgslift"
 path = "src/main.rs"
 
 [dependencies]
-wgslift = { path = "../wgslift", version = "0.1.1", features = ["serde"] }
+wgslift = { path = "../wgslift", version = "0.2.0", features = ["serde"] }
 naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
 serde_json = "1"
 

@@ -19,7 +19,7 @@ preset collection, 15,892 translate to WGSL that both naga and Tint accept. The 
 that fail are not valid HLSL. Vertex shaders translate too. Later shader models come next.
 
 ```toml
-wgslift = "0.1"
+wgslift = "0.2"
 ```
 
 ```rust
