@@ -3,7 +3,7 @@
 //! Macro expansion uses hide sets: a token that came out of macro `M` is never
 //! expanded as `M` again, so recursive macros stop.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use crate::diagnostic::Diagnostic;
@@ -108,6 +108,7 @@ pub fn preprocess_files(
         diagnostics,
         include_depth: 0,
         included: 0,
+        once: HashSet::new(),
         expansion_depth: 0,
         work: 0,
         over_budget: false,
@@ -133,6 +134,8 @@ struct Preprocessor<'a> {
     include_depth: usize,
     /// Files included so far, counting repeats.
     included: usize,
+    /// The names of the files that had `#pragma once`.
+    once: HashSet<String>,
     expansion_depth: usize,
     work: usize,
     over_budget: bool,
@@ -268,6 +271,11 @@ impl Preprocessor<'_> {
                 };
                 self.error(span, format!("#error {text}").trim_end().to_string());
             }
+            "pragma" if rest.first().is_some_and(|t| t.is_word("once")) => {
+                if let Some(file) = self.files.get(span.file) {
+                    self.once.insert(file.name.clone());
+                }
+            }
             "line" | "pragma" => {}
             _ => self.error(name_token.span, format!("unknown directive `#{name}`")),
         }
@@ -400,6 +408,7 @@ impl Preprocessor<'_> {
             .map(|f| f.name.clone())
             .unwrap_or_default();
         match self.includes.resolve(&path, angled, &includer) {
+            Ok((name, _)) if self.once.contains(&name) => {}
             Ok((name, text)) => {
                 let file = self.files.add(name, text);
                 self.include_depth += 1;
@@ -1271,6 +1280,7 @@ mod tests {
             match (path, angled) {
                 ("common.h", false) => Ok((path.into(), format!("#define FROM \"{includer}\"\n"))),
                 ("loop.h", true) => Ok((path.into(), "#include <loop.h>\n".into())),
+                ("once.h", false) => Ok((path.into(), "#pragma once\nx\n".into())),
                 ("twice.h", false) => Ok((
                     path.into(),
                     "#include \"twice.h\"\n#include \"twice.h\"\n".into(),
@@ -1295,6 +1305,13 @@ mod tests {
             .filter(|d| d.message.contains("files are included"))
             .count();
         assert_eq!(count, 1, "{:?}", d.len());
+    }
+
+    #[test]
+    fn a_header_with_pragma_once_is_included_only_once() {
+        let (out, d) = run_with("#include \"once.h\"\n#include \"once.h\"\ny", &mut Files);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(out, "x y");
     }
 
     #[test]
