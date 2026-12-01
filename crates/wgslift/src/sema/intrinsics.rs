@@ -686,7 +686,7 @@ fn modf(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Exp
     let (x, ip) = (args.next().unwrap(), args.next().unwrap());
     let place = out_place(cx, "modf", &ip)?;
     let x = float_input(cx, "modf", x, span)?;
-    let x = cx.temp(x);
+    let x = literal_or_temp(cx, x);
     let whole = cx.temp(call("trunc", vec![x.clone()], x.ty.clone()));
     let stored = cx.coerce(whole.clone(), &ip.value.ty, ip.span);
     cx.emit(Stmt::Assign(place, stored), ip.span);
@@ -706,7 +706,7 @@ fn sincos(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<E
     let cos_place = out_place(cx, "sincos", &c);
     let (sin_place, cos_place) = (sin_place?, cos_place?);
     let x = float_input(cx, "sincos", x, span)?;
-    let x = cx.temp(x);
+    let x = literal_or_temp(cx, x);
     for (wgsl, place, out) in [("sin", sin_place, s), ("cos", cos_place, c)] {
         let value = call(wgsl, vec![x.clone()], x.ty.clone());
         let value = cx.coerce(value, &out.value.ty, out.span);
@@ -1078,7 +1078,7 @@ fn frexp(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Ex
     let (x, e) = (args.next().unwrap(), args.next().unwrap());
     let place = out_place(cx, "frexp", &e)?;
     let x = float_input(cx, "frexp", x, span)?;
-    let x = cx.temp(x);
+    let x = literal_or_temp(cx, x);
     let ty = x.ty.clone();
     let zero = splat(zero(Scalar::Float), &ty);
     let one = splat(Expr::float(1.0), &ty);
@@ -1143,6 +1143,15 @@ fn color_to_ubyte4(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
     Expr {
         kind: ExprKind::Convert(Box::new(scaled)),
         ty: Type::Vector(Scalar::Int, 4),
+    }
+}
+
+/// The value itself when it is a literal, otherwise a temp: an `out` argument can
+/// be the same variable, so a variable is read before the store.
+fn literal_or_temp(cx: &mut dyn Lowerer, value: Expr) -> Expr {
+    match value.kind {
+        ExprKind::Literal(_) => value,
+        _ => cx.temp(value),
     }
 }
 

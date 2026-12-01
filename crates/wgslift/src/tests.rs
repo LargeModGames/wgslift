@@ -590,3 +590,12 @@ fn every_tex_function_of_shader_model_3_prints_valid_wgsl() {
         output.wgsl
     );
 }
+
+#[test]
+fn modf_reads_its_input_before_it_writes_the_same_variable() {
+    let output = translate_ok(
+        "float4 main(float2 uv : TEXCOORD0) : COLOR0 { float f = uv.x * 3; float r = modf(f, f); float s = modf(2.5, f); return float4(r, s, f, 1); }",
+        Options::default(),
+    );
+    assert!(output.wgsl.contains("trunc(2.5f)"), "{}", output.wgsl);
+}
