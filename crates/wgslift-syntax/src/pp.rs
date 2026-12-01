@@ -597,9 +597,12 @@ impl Preprocessor<'_> {
                 }
             };
             let mut body = self.substitute(&mac, &args, &hide, site);
-            // The replacement takes over the space before the macro name.
+            // The replacement takes over the space before the macro name. An empty
+            // replacement gives it to the next token.
             if let Some(first) = body.first_mut() {
                 first.token.space_before = t.token.space_before;
+            } else if let Some(next) = input.front_mut() {
+                next.token.space_before |= t.token.space_before;
             }
             for token in body.into_iter().rev() {
                 input.push_front(token);
@@ -1244,6 +1247,12 @@ mod tests {
     fn a_macro_call_keeps_the_space_before_it() {
         let text = "#define S(x) #x\n#define STR(x) S(x)\n#define X a\nSTR(float X) STR(X+X)";
         assert_eq!(run(text), r#""float a" "a+a""#);
+    }
+
+    #[test]
+    fn an_empty_expansion_keeps_the_space_before_the_call() {
+        let text = "#define E()\n#define S(x) #x\n#define STR(x) S(x)\nSTR(a E()b) STR(a E() b)";
+        assert_eq!(run(text), r#""a b" "a b""#);
     }
 
     #[test]
