@@ -845,3 +845,40 @@ fn a_namespaced_name_needs_its_namespace_outside() {
         .to_string();
     assert!(error.contains("unknown function `f`"), "{error}");
 }
+
+#[test]
+fn a_derived_struct_has_the_fields_of_its_base_first() {
+    let source = "struct Base { float a; };
+    namespace N { struct Derived : Base { float b; }; }
+    struct Last : N::Derived { float c; };
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+        Last d = { uv.x, uv.y, 2 };
+        d.a += 1;
+        return float4(d.a, d.b, d.c, 1);
+    }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    assert!(
+        wgsl.contains("struct Last {\n    a: f32,\n    b: f32,\n    c: f32,\n}"),
+        "{wgsl}"
+    );
+}
+
+#[test]
+fn a_base_must_be_a_struct_without_the_same_fields() {
+    for (source, message) in [
+        (
+            "struct S : float2 { float a; };",
+            "a struct can derive only from a struct",
+        ),
+        (
+            "struct B { float a; }; struct S : B { float a; };",
+            "the field `a` is also in the base struct",
+        ),
+    ] {
+        let source = format!("{source} float4 main() : COLOR0 {{ return 0; }}");
+        let error = translate("test.hlsl", &source, Options::default())
+            .expect_err("an error")
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+}

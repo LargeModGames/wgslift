@@ -469,6 +469,16 @@ impl Analyzer<'_> {
 
     fn declare_struct(&mut self, s: &ast::StructDef) {
         let mut fields = Vec::new();
+        if let Some(base) = &s.base {
+            match self.resolve_type(base) {
+                Ok(Type::Struct(b)) => fields.clone_from(&self.module.structs[b].fields),
+                Ok(_) => {
+                    self.error(base.span, "a struct can derive only from a struct");
+                }
+                Err(_) => {}
+            }
+        }
+        let inherited = fields.len();
         for decl in &s.fields {
             let Ok(base) = self.resolve_type(&decl.ty) else {
                 continue;
@@ -479,6 +489,11 @@ impl Analyzer<'_> {
                 };
                 if matches!(element(&ty), Type::Sampler(_)) {
                     self.error(d.span, "samplers in structs are not supported");
+                    continue;
+                }
+                if fields[..inherited].iter().any(|f| f.name == d.name.name) {
+                    let message = format!("the field `{}` is also in the base struct", d.name.name);
+                    self.error(d.name.span, message);
                     continue;
                 }
                 fields.push(ir::Field {
