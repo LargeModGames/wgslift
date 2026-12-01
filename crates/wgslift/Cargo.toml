@@ -13,6 +13,11 @@ categories = ["graphics", "rendering", "compilers"]
 
 [dependencies]
 wgslift-syntax = { path = "../wgslift-syntax", version = "0.1.1" }
+serde = { version = "1", optional = true, features = ["derive"] }
+
+[features]
+# Serialize and Deserialize for `Reflection` and its parts.
+serde = ["dep:serde"]
 
 [dev-dependencies]
 naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }

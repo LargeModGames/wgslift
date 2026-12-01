@@ -30,6 +30,7 @@ impl Scalar {
 
 /// The dimension of a sampler. A plain `sampler` gets its dimension from its use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum SamplerDim {
     /// `sampler1D`

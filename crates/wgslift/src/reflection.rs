@@ -7,6 +7,7 @@ use crate::types::SamplerDim;
 
 /// The bindings and entry-point interface of a translated module.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct Reflection {
     /// The WGSL name of the `@fragment` function. It differs from
@@ -27,6 +28,7 @@ pub struct Reflection {
 
 /// The uniform buffer: one WGSL struct that holds every uniform.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct UniformBuffer {
     /// The binding number in `Reflection::group`.
@@ -39,6 +41,7 @@ pub struct UniformBuffer {
 
 /// One uniform in the uniform buffer.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct UniformMember {
     /// The HLSL name.
@@ -58,6 +61,7 @@ pub struct UniformMember {
 
 /// One HLSL sampler, which becomes a WGSL texture and a WGSL sampler.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct TextureBinding {
     /// The HLSL name of the sampler.
@@ -72,6 +76,7 @@ pub struct TextureBinding {
 
 /// One input or output of the entry point.
 #[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct IoBinding {
     /// The HLSL name of the parameter or field.
