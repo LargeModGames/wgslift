@@ -339,3 +339,19 @@ fn a_case_label_twice_or_out_of_range_is_an_error() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn an_overload_with_an_out_parameter_needs_a_place_and_converts_back() {
+    translate_ok(
+        "void f(out float x) { x = 1; }
+        void f(float2 x) { }
+        void g(out float2 v) { v = 1; }
+        void g(out float v) { v = 2; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            f(1.0);
+            float4 c = 0; g(c);
+            return c;
+        }",
+        Options::default(),
+    );
+}

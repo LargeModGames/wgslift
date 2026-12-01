@@ -1530,15 +1530,27 @@ impl Analyzer<'_> {
                     let arg = self.overload_arg(a, writes)?;
                     lowered.push(Some((arg, self.pending_len())));
                 }
-                let types: Vec<Type> = lowered.iter().flatten().map(|(a, _)| a.ty()).collect();
+                // An `out` value converts from the parameter to the argument, which
+                // must be a place.
+                let cost = |p: &super::SigParam, a: &CallArg| {
+                    let t = a.ty();
+                    match p.dir {
+                        ParamDir::In => conversion_cost(&t, &p.ty),
+                        _ if !matches!(a, CallArg::Place(_)) => None,
+                        ParamDir::Out => conversion_cost(&p.ty, &t),
+                        ParamDir::InOut => conversion_cost(&t, &p.ty)
+                            .zip(conversion_cost(&p.ty, &t))
+                            .map(|(x, y)| x.max(y)),
+                    }
+                };
                 let costs: Vec<Option<Vec<u32>>> = many
                     .iter()
                     .map(|&f| {
                         let params = &self.signatures[f].params;
                         params
                             .iter()
-                            .zip(&types)
-                            .map(|(p, t)| conversion_cost(t, &p.ty))
+                            .zip(lowered.iter().flatten())
+                            .map(|(p, (a, _))| cost(p, a))
                             .collect()
                     })
                     .collect();

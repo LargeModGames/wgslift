@@ -36,6 +36,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   was dropped and the input read as 0 without a message.
 - `wgslift`: a `case` label that appears twice, a second `default`, and a label
   outside the 32-bit range are errors. They printed WGSL that did not validate.
+- `wgslift`: overload resolution checks that an `out` or `inout` argument is a
+  variable, and converts an `out` value from the parameter to the argument. It
+  chose an overload that failed later, or called a valid call ambiguous.
 
 ## [0.1.1] - 2026-11-28
 
