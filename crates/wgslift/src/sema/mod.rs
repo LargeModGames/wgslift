@@ -1478,6 +1478,12 @@ fn scalar_math(name: &str, args: &[f32]) -> Option<f32> {
 fn prune(module: ir::Module) -> ir::Module {
     let mut used_functions = vec![false; module.functions.len()];
     let mut used_globals = vec![false; module.globals.len()];
+    // A value that calls a function can have effects, so its global stays.
+    for (g, global) in module.globals.iter().enumerate() {
+        if global.entry_init.as_ref().is_some_and(has_call) {
+            used_globals[g] = true;
+        }
+    }
     let mut stack = vec![module.entry];
     // Globals that are reached through other globals' values are found as well.
     while let Some(f) = stack.pop() {

@@ -95,6 +95,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `static const int K = -1;` is a valid `case` label.
 - `wgslift`: a `case` that ends in a block with a `break`, as in
   `case 0: { r = 1; break; }`, no longer gives a false fallthrough error.
+- `wgslift`: a global or `static` local whose value calls a function keeps that
+  call, also when nothing reads the variable. The call was dropped with its effects.
 - `wgslift`: a 1D texture sample with a level prints `textureSample`, because WGSL
   has no `textureSampleLevel` for `texture_1d`.
 - `wgslift`: a write to a local or a parameter no longer counts as a write to

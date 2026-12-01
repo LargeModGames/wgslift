@@ -1128,3 +1128,17 @@ fn a_private_global_that_nothing_reads_is_dropped() {
     assert!(wgsl.contains("kept"), "{wgsl}");
     assert!(wgsl.contains("bump()"), "{wgsl}");
 }
+
+#[test]
+fn a_global_whose_value_calls_a_function_keeps_the_call() {
+    let output = translate_ok(
+        "static float kept;
+        float bump() { kept += 1; return kept; }
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            static float once = bump();
+            return kept;
+        }",
+        Options::default(),
+    );
+    assert!(output.wgsl.contains("bump()"), "{}", output.wgsl);
+}
