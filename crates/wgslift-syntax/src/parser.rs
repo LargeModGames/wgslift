@@ -876,22 +876,25 @@ impl Parser<'_> {
         Ok(bindings)
     }
 
-    /// Skips an annotation block `<...>` and returns its span.
+    /// Skips an annotation block `<...>` and returns its span. Each entry ends in
+    /// `;`, so only a `>` where an entry would start closes the block.
     fn annotations(&mut self) -> PResult<Span> {
         let start = self.here();
         self.pos += 1;
-        let mut depth = 1usize;
+        let mut depth = 0usize;
+        let mut entry_start = true;
         while let Some(t) = self.peek() {
-            match t.kind {
-                TokenKind::Punct(Punct::Lt) => depth += 1,
-                TokenKind::Punct(Punct::Gt) => depth -= 1,
-                TokenKind::Punct(Punct::Shr) => depth = depth.saturating_sub(2),
+            let kind = t.kind;
+            self.pos += 1;
+            match kind {
+                TokenKind::Punct(Punct::Gt) if entry_start => return Ok(self.since(start)),
+                TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::LBrace) => depth += 1,
+                TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => {
+                    depth = depth.saturating_sub(1);
+                }
                 _ => {}
             }
-            self.pos += 1;
-            if depth == 0 {
-                return Ok(self.since(start));
-            }
+            entry_start = depth == 0 && kind == TokenKind::Punct(Punct::Semi);
         }
         Err(self.expected("`>` to close the annotations"))
     }

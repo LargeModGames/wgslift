@@ -255,6 +255,24 @@ float4 f(VSOut v, uniform float k = 2, float) : SV_Target { palette p; color c =
 }
 
 #[test]
+fn a_greater_than_inside_an_annotation_entry_does_not_close_it() {
+    let unit = ok(
+        "float a < bool b = (1 > 0); int c = 2 > 1; vector<float, 2> v = 1; > = 0.5;\nfloat z < > ;",
+    );
+    assert_eq!(unit.items.len(), 2);
+    let Item::Variable(a) = &unit.items[0] else {
+        panic!()
+    };
+    assert!(matches!(
+        &a.declarators[0].init,
+        Some(Initializer::Expr(Expr {
+            kind: ExprKind::Literal(Literal::Float(_)),
+            ..
+        }))
+    ));
+}
+
+#[test]
 fn statements() {
     let stmts = body(
         "void f() { ; { } while (a) a--; do { b++; } while (b < 3); \
