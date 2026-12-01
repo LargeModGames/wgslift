@@ -29,7 +29,7 @@ pub fn translate(source: &str, entry: &str, modern: bool, vertex: bool) -> Strin
                 "wgsl": output.wgsl,
                 "reflection": output.reflection,
                 "diagnostics": output.diagnostics.iter()
-                    .map(|d| d.display(&output.files).to_string())
+                    .map(|d| d.render(&output.files).to_string())
                     .collect::<Vec<_>>(),
                 "naga": naga,
             })
@@ -38,7 +38,7 @@ pub fn translate(source: &str, entry: &str, modern: bool, vertex: bool) -> Strin
             "wgsl": null,
             "reflection": null,
             "diagnostics": failed.diagnostics.iter()
-                .map(|d| d.display(&failed.files).to_string())
+                .map(|d| d.render(&failed.files).to_string())
                 .collect::<Vec<_>>(),
             "naga": null,
         }),

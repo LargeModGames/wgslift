@@ -49,6 +49,8 @@ pub struct SourceFile {
     line_starts: Vec<u32>,
     /// The `#line` directives of the file, in offset order.
     line_marks: Vec<LineMark>,
+    /// The `#include` directive that opened the file.
+    pub(crate) included_from: Option<Span>,
 }
 
 /// From `offset` on, the physical line `physical` is numbered `line` in `name`.
@@ -70,6 +72,7 @@ impl SourceFile {
             text,
             line_starts,
             line_marks: Vec::new(),
+            included_from: None,
         }
     }
 
@@ -89,13 +92,28 @@ impl SourceFile {
             .line_starts
             .partition_point(|start| *start <= offset)
             .max(1);
-        let column = offset - self.line_starts[line - 1] + 1;
-        (line, column as usize)
+        let start = self.line_starts[line - 1] as usize;
+        let before = self.text.get(start..offset as usize).unwrap_or("");
+        (line, before.chars().count() + 1)
     }
 
     fn mark(&self, offset: u32) -> Option<&LineMark> {
         let n = self.line_marks.partition_point(|m| m.offset <= offset);
         n.checked_sub(1).map(|n| &self.line_marks[n])
+    }
+
+    /// The `#include` directive that opened the file, if one did.
+    pub fn included_from(&self) -> Option<Span> {
+        self.included_from
+    }
+
+    /// The text of the physical line around a byte offset, and the offset where
+    /// that line starts.
+    pub fn line_text(&self, offset: u32) -> (&str, u32) {
+        let line = self.line_starts.partition_point(|s| *s <= offset).max(1);
+        let start = self.line_starts[line - 1];
+        let rest = self.text.get(start as usize..).unwrap_or("");
+        (rest.lines().next().unwrap_or(""), start)
     }
 
     /// The file name at a byte offset: the last name `#line` gave, or `name`.

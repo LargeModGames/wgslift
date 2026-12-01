@@ -483,6 +483,9 @@ impl Preprocessor<'_> {
             Ok((name, _)) if self.once.contains(&name) => {}
             Ok((name, text)) => {
                 let file = self.files.add(name, text);
+                if let Some(f) = self.files.get_mut(file) {
+                    f.included_from = Some(span);
+                }
                 self.include_depth += 1;
                 self.run_file(file);
                 self.include_depth -= 1;
@@ -763,7 +766,7 @@ impl Preprocessor<'_> {
                         self.error(
                             site,
                             format!(
-                                "macro `{name}` takes at least {} arguments, not {}",
+                                "macro `{name}` takes at least {} argument(s), not {}",
                                 params - 1,
                                 args.len()
                             ),
@@ -774,7 +777,7 @@ impl Preprocessor<'_> {
                         self.error(
                             site,
                             format!(
-                                "macro `{name}` takes {params} arguments, not {}",
+                                "macro `{name}` takes {params} argument(s), not {}",
                                 args.len()
                             ),
                         );

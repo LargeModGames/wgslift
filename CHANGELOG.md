@@ -8,6 +8,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Added
 
+- `wgslift-syntax`: `Diagnostic::render` shows the source line with carets under the
+  span and the `#include` chain of its file. `Diagnostic` now implements `Display`
+  and `std::error::Error`, and `SourceFile` has `included_from` and `line_text`.
 - `wgslift-syntax`: character literals such as `'a'` are one token and have their
   character code in `#if` (`TokenKind::Char`).
 - `wgslift-syntax`: variadic macros with `__VA_ARGS__`, the built-in macros
@@ -57,6 +60,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Changed
 
+- `wgslift-syntax`: columns count characters, not bytes, so a column after
+  non-ASCII text is right.
 - **Breaking:** the public enums of `wgslift-syntax` and `wgslift::SamplerDim` are
   `#[non_exhaustive]`, so new HLSL syntax can add variants without a break. A
   `match` on them outside the crate needs a `_` arm.

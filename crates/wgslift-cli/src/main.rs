@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use wgslift::syntax::{Diagnostic, IncludeResolver, SourceFiles};
+use wgslift::syntax::IncludeResolver;
 use wgslift::{Dialect, Options, Stage};
 
 const USAGE: &str = "\
@@ -100,31 +100,6 @@ impl IncludeResolver for Includes {
     }
 }
 
-/// A diagnostic, then its source line with carets under the span.
-fn render(d: &Diagnostic, files: &SourceFiles) -> String {
-    let mut out = d.display(files).to_string();
-    let Some(file) = files.get(d.span.file) else {
-        return out;
-    };
-    let start = (d.span.start as usize).min(file.text.len());
-    let line_start = file.text[..start].rfind('\n').map_or(0, |i| i + 1);
-    let line = file.text[line_start..].lines().next().unwrap_or("");
-    let line_number = file.text[..line_start].matches('\n').count() + 1;
-    let before = &line[..(start - line_start).min(line.len())];
-    let pad: String = before
-        .chars()
-        .map(|c| if c == '\t' { '\t' } else { ' ' })
-        .collect();
-    let width = (d.span.end as usize)
-        .saturating_sub(start)
-        .clamp(1, (line.len() - before.len()).max(1));
-    out.push_str(&format!(
-        "\n{line_number:>5} | {line}\n      | {pad}{}",
-        "^".repeat(width)
-    ));
-    out
-}
-
 /// The result of one translation, for the caller to print and write.
 #[derive(Debug, Default)]
 struct Run {
@@ -165,7 +140,7 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
                 messages: failed
                     .diagnostics
                     .iter()
-                    .map(|d| render(d, &failed.files))
+                    .map(|d| d.render(&failed.files).to_string())
                     .collect(),
                 failed: true,
                 ..Run::default()
@@ -176,7 +151,7 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
         messages: output
             .diagnostics
             .iter()
-            .map(|d| render(d, &output.files))
+            .map(|d| d.render(&output.files).to_string())
             .collect(),
         reflection: args.reflect.is_some().then(|| {
             serde_json::to_string_pretty(&output.reflection).expect("the reflection is JSON")
