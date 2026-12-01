@@ -12,6 +12,7 @@ Early development: the API can change between releases.
 - `wgslift-syntax`: the preprocessor, the lexer and the parser.
 - `wgslift`: type checking, the HLSL intrinsics, and a WGSL writer with a reflection
   of the uniform buffer, the textures and the entry point.
+- `wgslift-cli`: the `wgslift` command.
 
 Direct3D 9 pixel shaders translate today. Of the 15,895 shaders in a large MilkDrop
 preset collection, 15,892 translate to WGSL that both naga and Tint accept. The 3
@@ -40,6 +41,17 @@ match wgslift::translate("main.hlsl", source, options) {
 `Dialect::d3d9_legacy()` (the default) follows the Direct3D 9 compiler: for example,
 `pow`, `log` and `sqrt` use the absolute value of their input, 0 times infinity is 0,
 and a shader may write to a uniform.
+`Dialect::modern()` drops these rules.
+
+## Command line
+
+```bash
+cargo install wgslift-cli
+wgslift shader.hlsl -o shader.wgsl --validate --reflect shader.json
+```
+
+`--validate` checks the WGSL with naga, `--reflect` writes the bindings as JSON, and
+`wgslift` without arguments lists the other options.
 
 wgslift is not affiliated with Microsoft. HLSL is used here only to name the language
 that wgslift reads.
