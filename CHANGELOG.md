@@ -46,6 +46,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: the values that the entry point sets in globals and `static` locals
   come in dependency order. A global whose value called a function read that
   function's `static` local before it was set.
+- `wgslift`: a `groupshared` global is a clear error until compute shaders are
+  supported. It became a uniform.
 
 ## [0.1.1] - 2026-11-28
 

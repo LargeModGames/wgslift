@@ -636,6 +636,13 @@ impl Analyzer<'_> {
         };
         let is_static = v.modifiers.contains(&Modifier::Static);
         let is_const = v.modifiers.contains(&Modifier::Const);
+        if v.modifiers.contains(&Modifier::Groupshared) {
+            self.error(
+                v.span,
+                "`groupshared` needs a compute shader, which is not supported yet",
+            );
+            return;
+        }
         let is_uniform = in_buffer || v.modifiers.contains(&Modifier::Uniform);
         for d in &v.declarators {
             let Ok(ty) = self.array_type(base.clone(), &d.array, d.span) else {

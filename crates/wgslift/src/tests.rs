@@ -403,3 +403,17 @@ fn a_static_local_is_set_before_a_global_value_calls_its_function() {
     let (s, g) = (wgsl.find(" = uniforms.u * 2.0f"), wgsl.find(" = h();"));
     assert!(s.is_some() && g.is_some() && s < g, "{wgsl}");
 }
+
+#[test]
+fn a_groupshared_global_is_a_clear_error() {
+    let source = "groupshared float cache[64];
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { return cache[0]; }";
+    let error = translate("test.hlsl", source, Options::default())
+        .err()
+        .expect("an error")
+        .to_string();
+    assert!(
+        error.contains("`groupshared` needs a compute shader"),
+        "{error}"
+    );
+}
