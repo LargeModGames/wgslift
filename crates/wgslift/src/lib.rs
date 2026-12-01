@@ -67,6 +67,17 @@ impl Dialect {
             uniformity: Uniformity::DirectiveOff,
         }
     }
+
+    /// Standard HLSL arithmetic and scoping, without the Direct3D 9 behaviours.
+    pub fn modern() -> Dialect {
+        Dialect {
+            abs_domain_math: false,
+            legacy_multiply: false,
+            writable_globals: false,
+            for_init_outer_scope: false,
+            uniformity: Uniformity::DirectiveOff,
+        }
+    }
 }
 
 impl Default for Dialect {

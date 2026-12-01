@@ -14,6 +14,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `Punct::Arrow`, `Punct::Ellipsis`).
 - `wgslift`: `Options::group` puts the uniform buffer, the textures and the samplers
   in another bind group, and `Reflection::group` reports it. The default is 0.
+- `wgslift`: `Dialect::modern()`, standard HLSL arithmetic and scoping without the
+  Direct3D 9 behaviours.
 
 ### Changed
 

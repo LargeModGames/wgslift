@@ -515,3 +515,25 @@ fn every_resource_goes_in_the_chosen_bind_group() {
     );
     assert!(!output.wgsl.contains("@group(0)"), "{}", output.wgsl);
 }
+
+#[test]
+fn the_modern_dialect_has_no_direct3d_9_behaviour() {
+    let source = "float k;
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { return float4(uv * k, pow(uv.x, k), 1); }";
+    let output = translate_ok(
+        source,
+        Options {
+            dialect: Dialect::modern(),
+            ..Default::default()
+        },
+    );
+    assert!(!output.wgsl.contains("select("), "{}", output.wgsl);
+    assert!(!output.wgsl.contains("abs("), "{}", output.wgsl);
+    let written = "float k;
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 { k = uv.x; return k; }";
+    let options = Options {
+        dialect: Dialect::modern(),
+        ..Default::default()
+    };
+    assert!(translate("test.hlsl", written, options).is_err());
+}
