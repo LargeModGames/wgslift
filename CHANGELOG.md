@@ -8,6 +8,14 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Added
 
+- `wgslift`: enums and `enum class`, global or local, with `int` or `uint` values, in
+  expressions, `case` labels and array sizes.
+- `wgslift`: namespaces, nested and unnamed included. A name inside a namespace
+  finds its own namespace first, and the WGSL name of `N::x` is `N_x`.
+- `wgslift`: struct bases, methods (called as `obj.m()`, with fields as plain names
+  or `this.x`), static fields and methods, nested types (`O::I`), and structs,
+  typedefs and enums defined inside a function. A derived object can call the
+  methods of its bases. A chain of more than 16 bases is an error.
 - `wgslift-syntax`: `Diagnostic::render` shows the source line with carets under the
   span and the `#include` chain of its file. `Diagnostic` now implements `Display`
   and `std::error::Error`, and `SourceFile` has `included_from` and `line_text`.
