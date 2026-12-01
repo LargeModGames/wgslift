@@ -473,3 +473,14 @@ fn an_error_in_a_predeclared_item_names_its_own_file() {
         assert!(error.contains(line), "{error}");
     }
 }
+
+#[test]
+fn a_local_with_the_name_of_a_uniform_keeps_its_name() {
+    let output = translate_ok(
+        "float time;
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { float t2 = time; { float time = uv.x * t2; return time; } }",
+        Options::default(),
+    );
+    assert!(output.wgsl.contains("let time: f32 = "), "{}", output.wgsl);
+    assert!(output.wgsl.contains("uniforms.time"), "{}", output.wgsl);
+}

@@ -19,6 +19,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `#[non_exhaustive]`, so new HLSL syntax can add variants without a break. A
   `match` on them outside the crate needs a `_` arm.
 - `wgslift`: a local that the shader never writes prints as `let`, not `var`.
+- `wgslift`: uniforms take their WGSL names only among the uniform fields, so a
+  local or function with the name of a uniform, such as `time`, keeps its name.
 
 ### Fixed
 

@@ -1005,7 +1005,7 @@ fn reserved_and_colliding_names_are_renamed() {
         "var<private> storage_: f32;",
         "const main: vec3f_ = vec3f_();",
         "    uniforms: f32,",
-        "var<uniform> uniforms_1: Uniforms;",
+        "var<uniform> uniforms: Uniforms;",
         "let filter_: f32 = 0.0f;",
         "let mod_: f32 = 1.0f;",
         "let ref_: f32 = 2.0f;",

@@ -73,8 +73,13 @@ impl<'m> Printer<'m> {
             .collect();
         let mut globals = Vec::new();
         let mut samplers = Vec::new();
+        // Uniforms are fields of one struct, so they take no names from module scope.
+        let mut uniform_fields = Namer::members();
         for g in &module.globals {
-            if g.space == Space::Resource {
+            if g.space == Space::Uniform {
+                globals.push(uniform_fields.name(&g.name));
+                samplers.push(String::new());
+            } else if g.space == Space::Resource {
                 globals.push(namer.name(&format!("{}_texture", g.name)));
                 samplers.push(namer.name(&format!("{}_sampler", g.name)));
             } else {
