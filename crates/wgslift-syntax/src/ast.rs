@@ -279,13 +279,19 @@ pub struct Param {
     pub span: Span,
 }
 
-/// `struct Name { fields };`
+/// `struct Name : Base { members };`
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDef {
     /// The struct's name.
     pub name: Ident,
+    /// The base struct after `:`.
+    pub base: Option<TypeRef>,
     /// The fields, as declarations.
     pub fields: Vec<VarDecl>,
+    /// The member functions, with their bodies.
+    pub methods: Vec<Function>,
+    /// The structs, enums and typedefs declared inside, in source order.
+    pub nested: Vec<Item>,
     /// The whole definition.
     pub span: Span,
 }
@@ -437,6 +443,15 @@ pub enum StmtKind {
     Return(Option<Expr>),
     /// A local enum.
     Enum(EnumDef),
+    /// A local struct, with the variables declared after it.
+    Struct {
+        /// The definition.
+        def: Box<StructDef>,
+        /// The variables in `struct S { ... } a, b;`.
+        vars: Option<VarDecl>,
+    },
+    /// A local typedef.
+    Typedef(Typedef),
 }
 
 /// One `case`/`default` label group and its statements.

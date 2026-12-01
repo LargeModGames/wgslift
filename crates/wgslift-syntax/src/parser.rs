@@ -199,7 +199,7 @@ struct Parser<'a> {
     /// Struct, typedef and enum names declared so far, also with the names of
     /// the namespaces they are in, for example `S` and `N::S`.
     types: HashSet<String>,
-    /// The namespaces the parser is in, outermost first.
+    /// The namespaces and structs the parser is in, outermost first.
     path: Vec<String>,
     /// The variables in scope, innermost last.
     vars: Vec<String>,
@@ -580,26 +580,11 @@ impl Parser<'_> {
         let start = self.here();
         if self.at_word("struct") {
             let def = self.struct_def()?;
-            let ty = TypeRef {
-                name: def.name.clone(),
-                args: Vec::new(),
-                span: def.name.span,
-            };
+            let vars = self.struct_vars(start, &def);
             items.push(Item::Struct(def));
-            if self.eat(Punct::Semi) {
-                return Ok(());
+            if let Some(decl) = vars? {
+                items.push(Item::Variable(decl));
             }
-            let first = self.ident()?;
-            let declarators = self.declarators(first, &ty)?;
-            self.expect(Punct::Semi)?;
-            let decl = VarDecl {
-                modifiers: Vec::new(),
-                ty,
-                declarators,
-                span: self.since(start),
-            };
-            self.declare_all(&decl);
-            items.push(Item::Variable(decl));
             return Ok(());
         }
         if self.at_word("typedef") {
@@ -672,13 +657,93 @@ impl Parser<'_> {
         self.pos += 1;
         let name = self.ident()?;
         self.declare_type(&name.name);
+        let base = if self.eat(Punct::Colon) {
+            Some(self.type_ref()?)
+        } else {
+            None
+        };
         self.expect(Punct::LBrace)?;
-        let fields = self.members()?;
-        Ok(StructDef {
+        let mut def = StructDef {
             name,
-            fields,
+            base,
+            fields: Vec::new(),
+            methods: Vec::new(),
+            nested: Vec::new(),
+            span: start,
+        };
+        // The fields are in scope in the methods.
+        let mark = self.vars.len();
+        self.path.push(def.name.name.clone());
+        let parsed = self.nested(|p| p.body_list(|p| p.member(&mut def)));
+        self.path.pop();
+        self.end_scope(mark);
+        parsed?;
+        def.span = self.since(start);
+        Ok(def)
+    }
+
+    /// The variables after a struct definition, through the `;`.
+    fn struct_vars(&mut self, start: Span, def: &StructDef) -> PResult<Option<VarDecl>> {
+        if self.eat(Punct::Semi) {
+            return Ok(None);
+        }
+        let ty = TypeRef {
+            name: def.name.clone(),
+            args: Vec::new(),
+            span: def.name.span,
+        };
+        let first = self.ident()?;
+        let declarators = self.declarators(first, &ty)?;
+        self.expect(Punct::Semi)?;
+        let decl = VarDecl {
+            modifiers: Vec::new(),
+            ty,
+            declarators,
             span: self.since(start),
-        })
+        };
+        self.declare_all(&decl);
+        Ok(Some(decl))
+    }
+
+    /// One field, method, struct, enum or typedef in a struct body.
+    fn member(&mut self, def: &mut StructDef) -> PResult<()> {
+        let start = self.here();
+        if self.at_word("struct") {
+            let inner = self.struct_def()?;
+            let vars = self.struct_vars(start, &inner);
+            def.nested.push(Item::Struct(inner));
+            def.fields.extend(vars?);
+            return Ok(());
+        }
+        if self.at_word("enum") {
+            def.nested.push(Item::Enum(self.enum_def()?));
+            return Ok(());
+        }
+        if self.at_word("typedef") {
+            def.nested.push(Item::Typedef(self.typedef()?));
+            return Ok(());
+        }
+        let modifiers = self.modifiers();
+        let ty = self.type_ref()?;
+        let name = self.ident()?;
+        if self.at(Punct::LParen) {
+            let mark = self.vars.len();
+            let method = self.function(start, Vec::new(), modifiers, ty, name);
+            self.end_scope(mark);
+            def.methods.push(method?);
+            return Ok(());
+        }
+        let declarators = self.declarators(name, &ty)?;
+        self.expect(Punct::Semi)?;
+        let decl = VarDecl {
+            modifiers,
+            ty,
+            declarators,
+            span: self.since(start),
+        };
+        self.declare_all(&decl);
+        def.fields.push(decl);
+        Ok(())
     }
 
     /// `namespace [Name] { items }`.
@@ -729,7 +794,7 @@ impl Parser<'_> {
         Ok(list)
     }
 
-    /// The declarations of a struct or buffer body, through the `}`.
+    /// The declarations of a buffer body, through the `}`.
     fn members(&mut self) -> PResult<Vec<VarDecl>> {
         self.body_list(Self::var_decl)
     }
@@ -1190,6 +1255,8 @@ impl Parser<'_> {
             "switch" => self.switch_stmt(),
             "break" | "continue" | "discard" | "return" => self.jump_stmt(),
             "enum" => Ok(StmtKind::Enum(self.enum_def()?)),
+            "typedef" => Ok(StmtKind::Typedef(self.typedef()?)),
+            "struct" => self.local_struct(),
             _ => self.simple_stmt(),
         }
     }
@@ -1245,6 +1312,13 @@ impl Parser<'_> {
         };
         self.expect(Punct::Semi)?;
         Ok(kind)
+    }
+
+    fn local_struct(&mut self) -> PResult<StmtKind> {
+        let start = self.here();
+        let def = Box::new(self.struct_def()?);
+        let vars = self.struct_vars(start, &def)?;
+        Ok(StmtKind::Struct { def, vars })
     }
 
     /// A declaration or an expression statement.

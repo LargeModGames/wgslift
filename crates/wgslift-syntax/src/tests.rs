@@ -971,3 +971,94 @@ fn errors_in_a_namespace_stay_inside_it() {
     let text = format!("{}{}", "namespace a { ".repeat(depth), "}".repeat(depth));
     assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
 }
+
+#[test]
+fn struct_bases_methods_and_nested_types() {
+    let text = "struct B { float a; };\n\
+        struct D : B {\n\
+          float b;\n\
+          static float k;\n\
+          float sum() { return a + b; }\n\
+          void set(float v) { this.a = v; }\n\
+        };\n\
+        struct O { struct I { float x; } i; enum K { K0 }; typedef float2 F; F f; I j; };\n\
+        O::I oi;\n\
+        O::F of;\n\
+        float g(D d) { return ((D)d).sum() + d.sum(); }";
+    let unit = ok(text);
+    let Item::Struct(d) = &unit.items[1] else {
+        panic!()
+    };
+    assert_eq!(d.base.as_ref().unwrap().name.name, "B");
+    assert_eq!(d.fields.len(), 2);
+    assert_eq!(d.fields[1].modifiers, [Modifier::Static]);
+    let methods: Vec<&str> = d.methods.iter().map(|m| m.name.name.as_str()).collect();
+    assert_eq!(methods, ["sum", "set"]);
+    assert!(d.methods[0].body.is_some());
+    let Item::Struct(o) = &unit.items[2] else {
+        panic!()
+    };
+    assert!(matches!(
+        &o.nested[..],
+        [Item::Struct(_), Item::Enum(_), Item::Typedef(_)]
+    ));
+    let fields: Vec<&str> = o
+        .fields
+        .iter()
+        .map(|f| f.declarators[0].name.name.as_str())
+        .collect();
+    assert_eq!(fields, ["i", "f", "j"]);
+    assert_eq!(o.fields[0].ty.name.name, "I");
+    let tys: Vec<&str> = unit.items[3..5]
+        .iter()
+        .map(|i| match i {
+            Item::Variable(v) => v.ty.name.name.as_str(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(tys, ["O::I", "O::F"]);
+}
+
+#[test]
+fn structs_and_typedefs_inside_a_function() {
+    let stmts = body(
+        "void f() { struct L { float x; }; struct M { float y; } m, n; typedef float3 T; \
+         L l; T t = (T)0; m.y = 1; }",
+    );
+    assert!(matches!(&stmts[0].kind, StmtKind::Struct { def, vars: None } if def.name.name == "L"));
+    let StmtKind::Struct {
+        vars: Some(vars), ..
+    } = &stmts[1].kind
+    else {
+        panic!()
+    };
+    assert_eq!(vars.declarators.len(), 2);
+    assert_eq!(vars.ty.name.name, "M");
+    assert!(matches!(&stmts[2].kind, StmtKind::Typedef(t) if t.names[0].0.name == "T"));
+    assert!(matches!(&stmts[3].kind, StmtKind::Var(v) if v.ty.name.name == "L"));
+    let StmtKind::Var(t) = &stmts[4].kind else {
+        panic!()
+    };
+    let Some(Initializer::Expr(e)) = &t.declarators[0].init else {
+        panic!()
+    };
+    assert_eq!(sexpr(e), "(cast T 0)");
+}
+
+#[test]
+fn an_error_in_a_method_stays_inside_the_struct() {
+    let parsed = parse(
+        "t.hlsl",
+        "struct S { float f() { x = ; return 1; } float g; };\nfloat z;",
+        Options::default(),
+    );
+    assert_eq!(parsed.diagnostics.len(), 1, "{:?}", parsed.diagnostics);
+    assert_eq!(parsed.unit.items.len(), 2);
+    let Item::Struct(s) = &parsed.unit.items[0] else {
+        panic!()
+    };
+    assert_eq!((s.methods.len(), s.fields.len()), (1, 1));
+    let depth = 20_000;
+    let text = format!("{}{}", "struct a { ".repeat(depth), "};".repeat(depth));
+    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
+}
