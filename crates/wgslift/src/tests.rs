@@ -484,3 +484,14 @@ fn a_local_with_the_name_of_a_uniform_keeps_its_name() {
     assert!(output.wgsl.contains("let time: f32 = "), "{}", output.wgsl);
     assert!(output.wgsl.contains("uniforms.time"), "{}", output.wgsl);
 }
+
+#[test]
+fn an_unused_struct_is_not_printed() {
+    let output = translate_ok(
+        "struct Unused { float a; }; struct Used { float b; };
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 { Used u; u.b = uv.x; return u.b; }",
+        Options::default(),
+    );
+    assert!(!output.wgsl.contains("Unused"), "{}", output.wgsl);
+    assert!(output.wgsl.contains("struct Used"), "{}", output.wgsl);
+}

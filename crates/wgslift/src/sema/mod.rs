@@ -1682,3 +1682,32 @@ fn uses(e: &Expr, reads: &mut Vec<usize>, calls: &mut Vec<usize>) {
         _ => {}
     }
 }
+
+/// The structs that a global, a function or an expression of `module` uses,
+/// directly or through the fields of other structs.
+pub(crate) fn used_structs(module: &ir::Module) -> Vec<bool> {
+    let mut types: Vec<Type> = Vec::new();
+    for g in &module.globals {
+        types.push(g.ty.clone());
+        for value in g.init.iter().chain(&g.entry_init) {
+            visit_expr(value, &mut |e| types.push(e.ty.clone()));
+        }
+    }
+    for f in &module.functions {
+        types.push(f.ret.clone());
+        types.extend(f.locals.iter().map(|l| l.ty.clone()));
+        visit_block(&f.body, &mut |e| types.push(e.ty.clone()), &mut |_| {});
+    }
+    let mut used = vec![false; module.structs.len()];
+    while let Some(ty) = types.pop() {
+        match ty {
+            Type::Array(elem, _) => types.push(*elem),
+            Type::Struct(s) if !used[s] => {
+                used[s] = true;
+                types.extend(module.structs[s].fields.iter().map(|f| f.ty.clone()));
+            }
+            _ => {}
+        }
+    }
+    used
+}

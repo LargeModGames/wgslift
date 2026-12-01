@@ -177,7 +177,11 @@ impl<'m> Printer<'m> {
     }
 
     fn print_structs(&self, out: &mut String) {
+        let used = crate::sema::used_structs(self.module);
         for (i, s) in self.module.structs.iter().enumerate() {
+            if !used[i] {
+                continue;
+            }
             let _ = writeln!(out, "struct {} {{", self.names.structs[i]);
             if s.fields.is_empty() {
                 out.push_str("    pad: u32,\n");

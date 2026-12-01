@@ -21,6 +21,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: a local that the shader never writes prints as `let`, not `var`.
 - `wgslift`: uniforms take their WGSL names only among the uniform fields, so a
   local or function with the name of a uniform, such as `time`, keeps its name.
+- `wgslift`: a struct that the translated shader does not use is not printed.
 
 ### Fixed
 
