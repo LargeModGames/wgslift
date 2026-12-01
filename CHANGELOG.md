@@ -55,6 +55,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `int16_t`, `uint16_t`, `min12int`, `int64_t`, `uint64_t` and `float64_t` map to
   WGSL types. The parser accepted them, but they were unknown types. The 64-bit
   ones are 32-bit in WGSL and give a warning, as `double` does.
+- `wgslift`: an `SV_` semantic that wgslift does not support yet, such as
+  `SV_SampleIndex` or `SV_Coverage`, is a clear error. It became a plain location.
 
 ## [0.1.1] - 2026-11-28
 

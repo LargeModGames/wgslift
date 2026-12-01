@@ -1514,6 +1514,19 @@ fn io_problems(
         {
             out.push(format!("`{name}` with the semantic {s} must be a scalar"));
         }
+        (Some(s), _)
+            if {
+                let upper = s.to_ascii_uppercase();
+                let base = upper.trim_end_matches(|c: char| c.is_ascii_digit());
+                base.starts_with("SV_")
+                    && !matches!(
+                        base,
+                        "SV_POSITION" | "SV_ISFRONTFACE" | "SV_DEPTH" | "SV_TARGET"
+                    )
+            } =>
+        {
+            out.push(format!("the semantic {s} of `{name}` is not supported yet"));
+        }
         (Some(_), Type::Scalar(_) | Type::Vector(..)) => {}
         (Some(_), _) if output => {
             out.push(format!(

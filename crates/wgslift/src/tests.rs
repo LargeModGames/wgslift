@@ -296,6 +296,14 @@ fn an_entry_value_without_a_semantic_is_an_error() {
             "float4 main(float2 face : VFACE) : COLOR0 { return face.xyxy; }",
             "must be a scalar",
         ),
+        (
+            "float4 main(uint i : SV_SampleIndex) : SV_Target { return i; }",
+            "the semantic SV_SampleIndex of `i` is not supported yet",
+        ),
+        (
+            "float4 main(float2 uv : TEXCOORD0, out float d : SV_DepthGreaterEqual) : SV_Target0 { d = 0; return uv.xyxy; }",
+            "is not supported yet",
+        ),
     ] {
         let error = translate("test.hlsl", source, Options::default())
             .err()
