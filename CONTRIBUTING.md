@@ -37,6 +37,7 @@ Tell us the wgslift version and paste the error. Add the shader when you may sha
 | `crates/wgslift/src/sema/` | Type checking, the HLSL intrinsics, and the lowering to the typed IR (`ir.rs`) |
 | `crates/wgslift/src/wgsl/` | The WGSL writer and the reflection of bindings and the entry point |
 | `crates/wgslift/examples/milkdrop_translate.rs` | Translates every shader in a folder of MilkDrop presets and checks the WGSL with naga and, with `--tint`, with Tint |
+| `fuzz/` | Fuzz targets for `cargo fuzz`, outside the workspace |
 | `.github/workflows/` | CI |
 
 ## Before you open a PR
@@ -54,6 +55,19 @@ Also run any cargo command after you edit a `Cargo.toml`, so `Cargo.lock` update
 CI then runs clippy and the tests on Linux, Windows and macOS, checks that the minimum Rust version still builds and passes the tests, and checks that the docs build without warnings ([`ci.yml`](.github/workflows/ci.yml)).
 
 Add or update tests when you change behavior, and add a line under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) for a change users notice.
+
+## Fuzz
+
+The parser and the translator take untrusted shaders. To fuzz them, install a nightly
+toolchain and `cargo install cargo-fuzz`, then run from the repository root:
+
+```bash
+cargo +nightly fuzz run parse
+cargo +nightly fuzz run translate
+```
+
+The `translate` target also checks that each successful translation is WGSL that
+naga accepts. The `Fuzz` workflow runs both targets for five minutes every week.
 
 ## Test shaders and other translators
 
