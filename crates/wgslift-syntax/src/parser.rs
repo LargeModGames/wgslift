@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
-use crate::lexer::{Punct, Token, TokenKind};
+use crate::lexer::{Punct, Token, TokenKind, is_valid_number};
 use crate::span::Span;
 
 /// The deepest nesting of expressions and statements the parser accepts.
@@ -1457,6 +1457,9 @@ impl Parser<'_> {
             _ => None,
         };
         if let Some(literal) = literal {
+            if matches!(t.kind, TokenKind::Int | TokenKind::Float) && !is_valid_number(&t.text) {
+                self.error(span, format!("`{}` is not a valid number", t.text));
+            }
             self.pos += 1;
             return self.node(ExprKind::Literal(literal), span, 0);
         }

@@ -364,12 +364,18 @@ fn scan_number(b: &[u8], mut i: usize) -> (usize, bool) {
         } else {
             i + 1
         };
-        if at(digits).is_ascii_digit() {
-            float = true;
-            i = digits;
+        float = true;
+        i = digits;
+        if at(i).is_ascii_digit() {
             while at(i).is_ascii_digit() {
                 i += 1;
             }
+        } else {
+            // A bad exponent stays in the number, for the parser to report.
+            while is_ident_continue(at(i)) {
+                i += 1;
+            }
+            return (i, float);
         }
     }
     while matches!(at(i), b'f' | b'F' | b'h' | b'H' | b'l' | b'L' | b'u' | b'U') {
@@ -377,6 +383,30 @@ fn scan_number(b: &[u8], mut i: usize) -> (usize, bool) {
         i += 1;
     }
     (i, float)
+}
+
+/// A number token has digits after its exponent and a suffix that HLSL accepts
+/// for its kind.
+pub(crate) fn is_valid_number(text: &str) -> bool {
+    let int_suffix = |s: &str| matches!(s, "" | "u" | "l" | "ul" | "lu" | "ll" | "ull" | "llu");
+    let lower = text.to_ascii_lowercase();
+    if let Some(hex) = lower.strip_prefix("0x") {
+        let digits = hex.trim_end_matches(['u', 'l']);
+        return int_suffix(&hex[digits.len()..]);
+    }
+    let body = lower.trim_end_matches(['f', 'h', 'l', 'u']);
+    let suffix = &lower[body.len()..];
+    if let Some((_, exponent)) = body.split_once('e') {
+        let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+    }
+    if body.contains(['.', 'e']) || suffix.contains(['f', 'h']) {
+        matches!(suffix, "" | "f" | "h" | "l")
+    } else {
+        int_suffix(suffix)
+    }
 }
 
 /// Scans a string from the quote at `i` to its closing quote or the end of the line.
@@ -421,6 +451,20 @@ mod tests {
         ];
         let expected: Vec<_> = expected.iter().map(|(k, s)| (*k, s.to_string())).collect();
         assert_eq!(k, expected);
+    }
+
+    #[test]
+    fn a_malformed_exponent_stays_in_the_number() {
+        let k = kinds("1e+x 2e 3E-;");
+        let expected = [
+            (TokenKind::Float, "1e+x"),
+            (TokenKind::Float, "2e"),
+            (TokenKind::Float, "3E-"),
+            (TokenKind::Punct(Punct::Semi), ";"),
+        ];
+        let expected: Vec<_> = expected.iter().map(|(k, s)| (*k, s.to_string())).collect();
+        assert_eq!(k, expected);
+        assert!(!is_valid_number("1e+x") && is_valid_number("1e-3f"));
     }
 
     #[test]
