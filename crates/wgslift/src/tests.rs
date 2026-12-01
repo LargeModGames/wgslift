@@ -1038,3 +1038,34 @@ fn a_local_struct_cannot_have_methods() {
         "{error}"
     );
 }
+
+#[test]
+fn a_method_call_names_the_struct_and_counts_the_arguments_without_the_object() {
+    for (call, message) in [
+        ("x.get()", "the struct `B` has no method `get`"),
+        ("y.get(2)", "no method `get` takes 1 arguments"),
+    ] {
+        let source = format!(
+            "struct A {{ float a; float get() {{ return a; }} }};
+            struct B {{ float b; }};
+            float4 main(float2 uv : TEXCOORD0) : COLOR0 {{
+                B x = {{ uv.x }}; A y = {{ uv.y }};
+                return {call};
+            }}"
+        );
+        let error = translate("test.hlsl", &source, Options::default())
+            .expect_err("an error")
+            .to_string();
+        assert!(error.contains(message), "{error}");
+    }
+}
+
+#[test]
+fn a_long_chain_of_method_calls_lowers_each_object_once() {
+    let chain = ".next()".repeat(100);
+    let source = format!(
+        "struct S {{ float v; S next() {{ S s = {{ v + 1 }}; return s; }} }};
+        float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ S s = {{ uv.x }}; return s{chain}.v; }}"
+    );
+    translate_ok(&source, Options::default());
+}

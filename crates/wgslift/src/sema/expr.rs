@@ -1438,12 +1438,7 @@ impl Analyzer<'_> {
         let name = match &callee.kind {
             K::Ident(name) => name,
             K::Member(object, method) if self.methods.contains_key(&method.name) => {
-                let overloads = self.methods[&method.name].clone();
-                let with_object: Vec<ast::Expr> = std::iter::once(object.as_ref())
-                    .chain(args)
-                    .cloned()
-                    .collect();
-                return self.user_call(&method.name, &overloads, &with_object, span);
+                return self.method_call(object, method, args, span);
             }
             _ => {
                 return Err(self.error(callee.span, "methods and indirect calls are not supported"));
@@ -1461,7 +1456,7 @@ impl Analyzer<'_> {
         }
         if let Some(overloads) = key.and_then(|k| self.functions.get(&k).cloned()) {
             if !overloads.iter().any(|&f| self.signatures[f].method) {
-                return self.user_call(name, &overloads, args, span);
+                return self.user_call(name, &overloads, args, None, span);
             }
             // A method of the object of the current method.
             if self.this_struct.is_none() {
@@ -1470,13 +1465,17 @@ impl Analyzer<'_> {
                     format!("`{name}` is a method; call it on an object"),
                 ));
             }
+            if !self.method_fits(&overloads, args.len()) {
+                let message = format!("no method `{name}` takes {} arguments", args.len());
+                return Err(self.error(span, message));
+            }
             let this = ast::Expr {
                 kind: K::Ident("this".to_string()),
                 span: callee.span,
             };
             let with_object: Vec<ast::Expr> =
                 std::iter::once(this).chain(args.iter().cloned()).collect();
-            return self.user_call(name, &overloads, &with_object, span);
+            return self.user_call(name, &overloads, &with_object, None, span);
         }
         let outs = intrinsic_out_args(name, args.len()).unwrap_or(&[]);
         let mut lowered = Vec::new();
@@ -1540,6 +1539,69 @@ impl Analyzer<'_> {
         }
     }
 
+    /// A call `object.method(args)` of a method of the object's struct.
+    fn method_call(
+        &mut self,
+        object: &ast::Expr,
+        method: &ast::Ident,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> R<Expr> {
+        let mut overloads = self.methods[&method.name].clone();
+        // Lowered once, as a place only when a method can write it.
+        let writes = overloads.iter().any(|&f| self.writes_param(f, 0));
+        let receiver = if writes && self.writable_root(object) {
+            CallArg::Place(self.place(object)?)
+        } else {
+            CallArg::Value(self.expr(object)?)
+        };
+        let ty = receiver.ty();
+        overloads.retain(|&f| self.signatures[f].params[0].ty == ty);
+        if overloads.is_empty() {
+            let message = match ty {
+                Type::Struct(s) => format!(
+                    "the struct `{}` has no method `{}`",
+                    self.module.structs[s].name, method.name
+                ),
+                other => format!("{} has no methods", type_name(&other)),
+            };
+            return Err(self.error(method.span, message));
+        }
+        if !self.method_fits(&overloads, args.len()) {
+            let message = format!("no method `{}` takes {} arguments", method.name, args.len());
+            return Err(self.error(span, message));
+        }
+        let with_object: Vec<ast::Expr> = std::iter::once(object).chain(args).cloned().collect();
+        self.user_call(&method.name, &overloads, &with_object, Some(receiver), span)
+    }
+
+    /// The variable at the root of the place `e` names can be written.
+    fn writable_root(&self, e: &ast::Expr) -> bool {
+        let Some(name) = super::root_name(e) else {
+            return false;
+        };
+        let private = |g: usize| self.module.globals[g].space == Space::Private;
+        match self.lookup_scoped(name) {
+            Some(Root::Local(_)) => true,
+            Some(Root::Global(g)) => private(g),
+            None => {
+                self.this_field(name).is_some()
+                    || self
+                        .resolve_name(name, |n| self.globals.contains_key(n))
+                        .is_some_and(|k| private(self.globals[&k]))
+            }
+        }
+    }
+
+    /// Some method in `overloads` takes `count` arguments after its object.
+    fn method_fits(&self, overloads: &[usize], count: usize) -> bool {
+        overloads.iter().any(|&f| {
+            let params = &self.signatures[f].params;
+            let required = params.iter().filter(|p| p.default.is_none()).count();
+            (required..=params.len()).contains(&(count + 1))
+        })
+    }
+
     /// A call argument: a place when the parameter writes it, otherwise a value.
     fn call_arg(&mut self, a: &ast::Expr, writes: bool) -> R<CallArg> {
         if writes {
@@ -1588,11 +1650,13 @@ impl Analyzer<'_> {
         result.map(|t| (t, added))
     }
 
+    /// A call of a user function. `receiver` is the first argument, already lowered.
     fn user_call(
         &mut self,
         name: &str,
         overloads: &[usize],
         args: &[ast::Expr],
+        receiver: Option<CallArg>,
         span: Span,
     ) -> R<Expr> {
         let fits = |sig: &super::Signature| {
@@ -1606,14 +1670,17 @@ impl Analyzer<'_> {
             .collect();
         // With more than one candidate the arguments are lowered once, before the
         // choice, and what each parameter adds goes in where its argument ended.
-        let mut lowered: Vec<Option<(CallArg, usize)>> = Vec::new();
+        let mut lowered: Vec<Option<(CallArg, usize)>> = receiver
+            .map(|r| Some((r, self.pending_len())))
+            .into_iter()
+            .collect();
         let index = match candidates.as_slice() {
             [] => {
                 return Err(self.error(span, format!("no `{name}` takes {} arguments", args.len())));
             }
             [one] => *one,
             many => {
-                for (i, a) in args.iter().enumerate() {
+                for (i, a) in args.iter().enumerate().skip(lowered.len()) {
                     let writes = many.iter().any(|&f| {
                         self.signatures[f]
                             .params
