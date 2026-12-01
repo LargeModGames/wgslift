@@ -356,7 +356,7 @@ impl Preprocessor<'_> {
                 return;
             }
         }
-        let body_params = body
+        let body_params: Vec<Option<usize>> = body
             .iter()
             .map(|t| {
                 (t.kind == TokenKind::Ident)
@@ -364,6 +364,14 @@ impl Preprocessor<'_> {
                     .flatten()
             })
             .collect();
+        if params.is_some()
+            && body.iter().enumerate().any(|(i, t)| {
+                t.is(Punct::Hash) && body_params.get(i + 1).copied().flatten().is_none()
+            })
+        {
+            self.error(span, "`#` must be followed by a macro parameter");
+            return;
+        }
         let next_id = self.ids.len() as u32;
         self.ids.entry(name.text.clone()).or_insert(next_id);
         let mac = Macro {
@@ -1172,6 +1180,14 @@ mod tests {
         // inside `CAT`, so its `CAT` stays a name.
         let text = "#define CAT(a, b) a ## b\n#define foo CAT(f,\nfoo oo) oo)";
         assert_eq!(run(text), "CAT ( f , oo )");
+    }
+
+    #[test]
+    fn a_hash_without_a_parameter_in_a_function_like_macro_is_an_error() {
+        let e = errors("#define F(x) # 1\n#define G(x) x #\nF(2) G(2)");
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e[0].contains("`#` must be followed by a macro parameter"));
+        assert_eq!(run("#define H # 1\nH"), "# 1");
     }
 
     #[test]
