@@ -51,6 +51,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: a constant integer, for an array size or a `case` label, can use
   `~`, `!`, `&`, `|`, `^`, `&&`, `||`, comparisons, `?:`, `true`, `false` and casts
   to `int`, `uint` and `bool`.
+- `wgslift`: the sized type names `int32_t`, `uint32_t`, `float32_t`, `float16_t`,
+  `int16_t`, `uint16_t`, `min12int`, `int64_t`, `uint64_t` and `float64_t` map to
+  WGSL types. The parser accepted them, but they were unknown types. The 64-bit
+  ones are 32-bit in WGSL and give a warning, as `double` does.
 
 ## [0.1.1] - 2026-11-28
 

@@ -432,3 +432,16 @@ fn a_constant_integer_can_use_bit_logic_comparison_and_choice() {
         Options::default(),
     );
 }
+
+#[test]
+fn sized_scalar_type_names_map_to_wgsl_types() {
+    let output = translate_ok(
+        "float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+            int32_t a = uv.x; uint32_t2 b = 1; float32_t c = 2; float16_t d = 3;
+            min12int e = 4; int16_t f = 5; uint16_t g = 6; int64_t h = 7; float64_t i = 8;
+            return a + b.x + c + d + e + f + g + h + i;
+        }",
+        Options::default(),
+    );
+    assert!(output.wgsl.contains("var b: vec2<u32>"), "{}", output.wgsl);
+}

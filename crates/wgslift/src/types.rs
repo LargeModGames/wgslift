@@ -73,9 +73,9 @@ pub enum Type {
 pub enum Precision {
     /// The type is exact.
     Exact,
-    /// `half` or a `min16` type, which is 32-bit in WGSL. This is safe.
+    /// A 16-bit or minimum-precision type, which is 32-bit in WGSL. This is safe.
     Raised,
-    /// `double`, which is 32-bit in WGSL. Precision is lost.
+    /// A 64-bit type, which is 32-bit in WGSL. Precision is lost.
     Lowered,
 }
 
@@ -111,7 +111,7 @@ impl Type {
         if let Some(dim) = sampler {
             return Some((Type::Sampler(dim), Precision::Exact));
         }
-        const SCALARS: [(&str, Scalar, Precision); 11] = [
+        const SCALARS: [(&str, Scalar, Precision); 21] = [
             ("bool", Scalar::Bool, Precision::Exact),
             ("int", Scalar::Int, Precision::Exact),
             ("uint", Scalar::Uint, Precision::Exact),
@@ -119,10 +119,20 @@ impl Type {
             ("float", Scalar::Float, Precision::Exact),
             ("half", Scalar::Float, Precision::Raised),
             ("double", Scalar::Float, Precision::Lowered),
+            ("float64_t", Scalar::Float, Precision::Lowered),
             ("min16float", Scalar::Float, Precision::Raised),
             ("min10float", Scalar::Float, Precision::Raised),
             ("min16int", Scalar::Int, Precision::Raised),
             ("min16uint", Scalar::Uint, Precision::Raised),
+            ("min12int", Scalar::Int, Precision::Raised),
+            ("int16_t", Scalar::Int, Precision::Raised),
+            ("uint16_t", Scalar::Uint, Precision::Raised),
+            ("float16_t", Scalar::Float, Precision::Raised),
+            ("int32_t", Scalar::Int, Precision::Exact),
+            ("uint32_t", Scalar::Uint, Precision::Exact),
+            ("float32_t", Scalar::Float, Precision::Exact),
+            ("int64_t", Scalar::Int, Precision::Lowered),
+            ("uint64_t", Scalar::Uint, Precision::Lowered),
         ];
         let dim = |c: u8| (b'1'..=b'4').contains(&c).then_some(c - b'0');
         SCALARS.iter().find_map(|&(prefix, scalar, precision)| {
