@@ -57,6 +57,27 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   ones are 32-bit in WGSL and give a warning, as `double` does.
 - `wgslift`: an `SV_` semantic that wgslift does not support yet, such as
   `SV_SampleIndex` or `SV_Coverage`, is a clear error. It became a plain location.
+- `wgslift-syntax`: a backslash-newline joins lines everywhere, also inside a
+  name, a number, an operator or a string. `#define F\` + newline + `(x)` stays a
+  function-like macro. Spans still point at the source as written.
+- `wgslift-syntax`: `#pragma once` works, `#include MACRO` is macro-expanded, and a
+  `<...>` file name keeps its spaces and any `//` inside it.
+- `wgslift-syntax`: `#if` accepts the comma operator inside parentheses.
+- `wgslift-syntax`: a macro redefined with a different body or parameter list gives
+  a warning. A `#` in a function-like macro that is not followed by a parameter is
+  an error, and so is a `#x` string that ends in a stray `\`.
+- `wgslift-syntax`: a line break in an `Options::defines` name or value becomes a
+  space, so it can no longer add directives.
+- `wgslift-syntax`: a macro that expands to nothing keeps its leading space, and a
+  token made by `##` hides only the macros that both halves hide.
+- `wgslift-syntax`: `(vector<float, 2>(1, 2)).y` parses as a constructor, and a
+  variable with the name of a type hides that type in its scope, so
+  `(texture) + 1` is an addition.
+- `wgslift-syntax`: a `>` inside an annotation value no longer closes the
+  annotation, and a technique with annotations gives one error, not a list.
+- `wgslift-syntax`: a second semantic or `packoffset` on one declarator, a
+  character that is not valid HLSL, and numbers such as `1.5u` or `1e+x` are
+  errors. Adjacent string literals join into one string.
 
 ## [0.1.1] - 2026-11-28
 
