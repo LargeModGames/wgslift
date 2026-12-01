@@ -742,7 +742,7 @@ fn every_expression_prints_valid_wgsl() {
         "var n: i32 = i32(-2147483648);",
         "var u: u32 = 7u;",
         "var b: bool = true;",
-        "var s: S = S(v.xy);",
+        "let s: S = S(v.xy);",
         "array<f32, 2>(1e-7f, 3e20f)",
         "vec3<i32>(-3i)",
         "vec2<bool>(v.xy)",
@@ -1006,15 +1006,15 @@ fn reserved_and_colliding_names_are_renamed() {
         "const main: vec3f_ = vec3f_();",
         "    uniforms: f32,",
         "var<uniform> uniforms_1: Uniforms;",
-        "var filter_: f32 = 0.0f;",
-        "var mod_: f32 = 1.0f;",
-        "var ref_: f32 = 2.0f;",
-        "var sampler_: f32 = 3.0f;",
-        "var vec2_: f32 = 4.0f;",
-        "var v__x: f32 = 5.0f;",
-        "var v_: f32 = 6.0f;",
-        "var a: f32 = 7.0f;",
-        "var a_1: f32 = a;",
+        "let filter_: f32 = 0.0f;",
+        "let mod_: f32 = 1.0f;",
+        "let ref_: f32 = 2.0f;",
+        "let sampler_: f32 = 3.0f;",
+        "let vec2_: f32 = 4.0f;",
+        "let v__x: f32 = 5.0f;",
+        "let v_: f32 = 6.0f;",
+        "let a: f32 = 7.0f;",
+        "let a_1: f32 = a;",
         "fn uniform__1() -> vec4<f32> {",
         "fn uniform_() -> FragmentOutput {",
     ] {
@@ -1075,7 +1075,7 @@ fn an_empty_struct_gets_a_member() {
     };
     let (text, _) = print_valid(&module);
     assert!(text.contains("struct Empty {\n    pad: u32,\n}"), "{text}");
-    assert!(text.contains("var e: Empty = Empty();"), "{text}");
+    assert!(text.contains("let e: Empty = Empty();"), "{text}");
 }
 
 #[test]

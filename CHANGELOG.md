@@ -18,6 +18,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - **Breaking:** the public enums of `wgslift-syntax` and `wgslift::SamplerDim` are
   `#[non_exhaustive]`, so new HLSL syntax can add variants without a break. A
   `match` on them outside the crate needs a `_` arm.
+- `wgslift`: a local that the shader never writes prints as `let`, not `var`.
 
 ### Fixed
 

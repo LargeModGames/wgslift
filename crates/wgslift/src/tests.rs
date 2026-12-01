@@ -105,7 +105,7 @@ fn an_unsigned_literal_keeps_its_bits_as_an_int() {
         }",
         Options::default(),
     );
-    assert!(output.wgsl.contains("var m: i32 = -1i;"), "{}", output.wgsl);
+    assert!(output.wgsl.contains("let m: i32 = -1i;"), "{}", output.wgsl);
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn a_vector_template_without_a_size_keeps_its_scalar_type() {
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { vector<int> v = int4(uv.x, 1, 2, 3); return v; }",
         Options::default(),
     );
-    assert!(output.wgsl.contains("var v: vec4<i32>"), "{}", output.wgsl);
+    assert!(output.wgsl.contains("let v: vec4<i32>"), "{}", output.wgsl);
 }
 
 #[test]
@@ -450,7 +450,7 @@ fn sized_scalar_type_names_map_to_wgsl_types() {
         }",
         Options::default(),
     );
-    assert!(output.wgsl.contains("var b: vec2<u32>"), "{}", output.wgsl);
+    assert!(output.wgsl.contains("let b: vec2<u32>"), "{}", output.wgsl);
 }
 
 #[test]

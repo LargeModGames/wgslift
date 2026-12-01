@@ -26,6 +26,9 @@ pub(super) struct Body<'p, 'm> {
     local_types: Vec<Type>,
     /// Locals that are pointer parameters.
     pointer: Vec<bool>,
+    /// In a function, the locals that it assigns or passes by pointer; the others
+    /// with a value are `let`.
+    written: Option<HashSet<usize>>,
     namer: Namer,
     /// `let` lines that must come before the statement being printed.
     lets: Vec<String>,
@@ -54,6 +57,7 @@ impl<'p, 'm> Body<'p, 'm> {
             locals: Vec::new(),
             local_types: Vec::new(),
             pointer: Vec::new(),
+            written: None,
             namer: p.names.module.clone(),
             lets: Vec::new(),
             hoist: "let",
@@ -72,6 +76,9 @@ impl<'p, 'm> Body<'p, 'm> {
             .collect();
         body.local_types = func.locals.iter().map(|l| l.ty.clone()).collect();
         body.pointer = vec![false; func.locals.len()];
+        let mut written = HashSet::new();
+        written_locals(&func.body, &mut written);
+        body.written = Some(written);
         let mut params = Vec::new();
         let mut copies = Vec::new();
         for param in &func.params {
@@ -161,7 +168,11 @@ impl<'p, 'm> Body<'p, 'm> {
                 let text = match init {
                     Some(e) => {
                         let value = self.top(e);
-                        format!("var {}: {ty} = {value};", self.locals[*id])
+                        let keyword = match &self.written {
+                            Some(written) if !written.contains(id) => "let",
+                            _ => "var",
+                        };
+                        format!("{keyword} {}: {ty} = {value};", self.locals[*id])
                     }
                     None => format!("var {}: {ty};", self.locals[*id]),
                 };
@@ -570,6 +581,60 @@ pub(super) fn literal_text(literal: Literal) -> (String, bool) {
             let text = format!("{f:?}f");
             let primary = !text.starts_with('-');
             (text, primary)
+        }
+    }
+}
+
+/// The locals that `block` assigns or passes by pointer.
+fn written_locals(block: &Block, out: &mut HashSet<usize>) {
+    let expr = |e: &Expr, out: &mut HashSet<usize>| {
+        crate::sema::visit_expr(e, &mut |e| {
+            if let ExprKind::Call(_, args) = &e.kind {
+                for arg in args {
+                    if let Arg::Ref(id) = arg {
+                        out.insert(*id);
+                    }
+                }
+            }
+        });
+    };
+    for stmt in block {
+        match stmt {
+            Stmt::Local { init, .. } => init.iter().for_each(|e| expr(e, out)),
+            Stmt::Assign(place, value) => {
+                if let Root::Local(id) = place.root {
+                    out.insert(id);
+                }
+                for access in &place.path {
+                    if let Access::Index(i) = access {
+                        expr(i, out);
+                    }
+                }
+                expr(value, out);
+            }
+            Stmt::Eval(e) | Stmt::Return(Some(e)) => expr(e, out),
+            Stmt::If(cond, a, b) => {
+                expr(cond, out);
+                written_locals(a, out);
+                written_locals(b, out);
+            }
+            Stmt::Loop {
+                body,
+                continuing,
+                break_if,
+            } => {
+                written_locals(body, out);
+                written_locals(continuing, out);
+                break_if.iter().for_each(|e| expr(e, out));
+            }
+            Stmt::Switch(value, cases) => {
+                expr(value, out);
+                for (_, body) in cases {
+                    written_locals(body, out);
+                }
+            }
+            Stmt::Block(b) => written_locals(b, out),
+            Stmt::Return(None) | Stmt::Break | Stmt::Continue | Stmt::Discard => {}
         }
     }
 }
