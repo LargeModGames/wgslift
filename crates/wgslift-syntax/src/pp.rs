@@ -20,6 +20,8 @@ pub const MAX_INCLUDE_DEPTH: usize = 32;
 pub const MAX_INCLUDES: usize = 4096;
 /// The deepest nesting of macro arguments that are expanded inside other arguments.
 const MAX_EXPANSION_DEPTH: usize = 64;
+const VA_ARGS: &str = "__VA_ARGS__";
+const VA_ARGS_ERROR: &str = "`__VA_ARGS__` can only be in the body of a variadic macro";
 
 /// Finds the text of a file that `#include` names.
 pub trait IncludeResolver {
@@ -47,6 +49,8 @@ impl IncludeResolver for NoIncludes {
 struct Macro {
     /// The number of parameters of a function-like macro; `None` for object-like.
     params: Option<usize>,
+    /// The last parameter is `...`, named `__VA_ARGS__` in the body.
+    variadic: bool,
     body: Vec<Token>,
     /// For each body token, the index of the parameter it names.
     body_params: Vec<Option<usize>>,
@@ -56,6 +60,7 @@ impl Macro {
     /// The two definitions are identical as C requires for a redefinition.
     fn same_as(&self, other: &Macro) -> bool {
         self.params == other.params
+            && self.variadic == other.variadic
             && self.body_params == other.body_params
             && self.body.len() == other.body.len()
             && self.body.iter().zip(&other.body).all(|(a, b)| {
@@ -198,6 +203,9 @@ impl Preprocessor<'_> {
                 self.emit(pending);
                 self.directive(line, &mut conds);
             } else if conds.last().is_none_or(|c| c.active) {
+                if let Some(t) = line.iter().find(|t| t.is_word(VA_ARGS)) {
+                    self.error(t.span, VA_ARGS_ERROR);
+                }
                 pending.extend(line.iter().cloned().map(PpToken::new));
             }
             i = end;
@@ -297,8 +305,13 @@ impl Preprocessor<'_> {
             self.error(span, "`#define` needs a macro name");
             return;
         };
+        if name.text == VA_ARGS {
+            self.error(span, VA_ARGS_ERROR);
+            return;
+        }
         let mut body_start = 1;
         let mut params = None;
+        let mut variadic = false;
         if rest
             .get(1)
             .is_some_and(|t| t.is(Punct::LParen) && !t.space_before)
@@ -309,6 +322,19 @@ impl Preprocessor<'_> {
                 match rest.get(i) {
                     Some(t) if t.is(Punct::RParen) && list.is_empty() => {
                         i += 1;
+                        break;
+                    }
+                    Some(t) if t.is_word(VA_ARGS) => {
+                        self.error(span, VA_ARGS_ERROR);
+                        return;
+                    }
+                    Some(t)
+                        if t.is(Punct::Ellipsis)
+                            && rest.get(i + 1).is_some_and(|n| n.is(Punct::RParen)) =>
+                    {
+                        list.push(VA_ARGS.to_string());
+                        variadic = true;
+                        i += 2;
                         break;
                     }
                     Some(t) if t.kind == TokenKind::Ident => {
@@ -326,10 +352,7 @@ impl Preprocessor<'_> {
                         }
                     }
                     _ => {
-                        self.error(
-                            span,
-                            "a bad parameter list in `#define` (variadic macros are not supported)",
-                        );
+                        self.error(span, "a bad parameter list in `#define`");
                         return;
                     }
                 }
@@ -345,6 +368,10 @@ impl Preprocessor<'_> {
             || body.last().is_some_and(|t| t.is(Punct::HashHash))
         {
             self.error(span, "`##` cannot be at the start or end of a macro");
+            return;
+        }
+        if !variadic && body.iter().any(|t| t.is_word(VA_ARGS)) {
+            self.error(span, VA_ARGS_ERROR);
             return;
         }
         let mut index = HashMap::new();
@@ -374,6 +401,7 @@ impl Preprocessor<'_> {
         self.ids.entry(name.text.clone()).or_insert(next_id);
         let mac = Macro {
             params: params.map(|p| p.len()),
+            variadic,
             body,
             body_params,
         };
@@ -585,7 +613,8 @@ impl Preprocessor<'_> {
                         out.push(t);
                         continue;
                     }
-                    let Some((mut args, close)) = collect_args(&mut input) else {
+                    let limit = if mac.variadic { params } else { usize::MAX };
+                    let Some((mut args, close)) = collect_args(&mut input, limit) else {
                         self.error(
                             site,
                             format!("the call of macro `{name}` has no closing `)`"),
@@ -594,6 +623,20 @@ impl Preprocessor<'_> {
                     };
                     if params == 0 && args.len() == 1 && args[0].is_empty() {
                         args.clear();
+                    }
+                    if mac.variadic && args.len() + 1 == params {
+                        args.push(Vec::new());
+                    }
+                    if mac.variadic && args.len() != params {
+                        self.error(
+                            site,
+                            format!(
+                                "macro `{name}` takes at least {} arguments, not {}",
+                                params - 1,
+                                args.len()
+                            ),
+                        );
+                        continue;
                     }
                     if args.len() != params {
                         self.error(
@@ -767,7 +810,11 @@ impl Preprocessor<'_> {
 }
 
 /// Takes `( args )` from the front of `input`. Returns the arguments and the `)`.
-fn collect_args(input: &mut VecDeque<PpToken>) -> Option<(Vec<Vec<PpToken>>, PpToken)> {
+/// The commas after the first `limit - 1` stay in the last argument.
+fn collect_args(
+    input: &mut VecDeque<PpToken>,
+    limit: usize,
+) -> Option<(Vec<Vec<PpToken>>, PpToken)> {
     input.pop_front();
     let mut args = vec![Vec::new()];
     let mut depth = 1;
@@ -779,7 +826,7 @@ fn collect_args(input: &mut VecDeque<PpToken>) -> Option<(Vec<Vec<PpToken>>, PpT
             if depth == 0 {
                 return Some((args, t));
             }
-        } else if t.token.is(Punct::Comma) && depth == 1 {
+        } else if t.token.is(Punct::Comma) && depth == 1 && args.len() < limit {
             args.push(Vec::new());
             continue;
         }
@@ -1301,7 +1348,40 @@ mod tests {
         assert_eq!(errors("#if 1\n#else\n#else\n#endif").len(), 1);
         assert_eq!(errors("#define F(a) a\nF(1, 2)").len(), 1);
         assert_eq!(errors("#define F(a) a\nF(1").len(), 1);
-        assert_eq!(errors("#define F(a, ...) a").len(), 1);
+    }
+
+    #[test]
+    fn variadic_macros_take_the_rest_of_the_arguments_with_their_commas() {
+        assert_eq!(
+            run("#define F(fmt, ...) g(fmt, __VA_ARGS__)\nF(a, b, (c, d), e)"),
+            "g ( a , b , ( c , d ) , e )"
+        );
+        assert_eq!(
+            run("#define G(...) [__VA_ARGS__]\nG() G(1) G(1,2)"),
+            "[ ] [ 1 ] [ 1 , 2 ]"
+        );
+        assert_eq!(
+            run("#define S(...) #__VA_ARGS__\nS(a,b ,  c)"),
+            "\"a,b , c\""
+        );
+        assert_eq!(run("#define F(x, ...) x __VA_ARGS__\nF(1) F()"), "1");
+        assert_eq!(
+            run("#define F(x, ...) x\n#define F(x, ...) x\n#define H(...) 1\nH"),
+            "H"
+        );
+    }
+
+    #[test]
+    fn va_args_outside_a_variadic_macro_is_an_error() {
+        assert_eq!(errors("#define F(x) __VA_ARGS__").len(), 1);
+        assert_eq!(errors("#define A __VA_ARGS__").len(), 1);
+        assert_eq!(errors("#define F(__VA_ARGS__) 1").len(), 1);
+        assert_eq!(errors("#define __VA_ARGS__ 1").len(), 1);
+        assert_eq!(errors("x __VA_ARGS__ y").len(), 1);
+        assert_eq!(errors("#define F(..., x) x").len(), 1);
+        assert_eq!(errors("#define F(x, y, ...) x\nF(1)").len(), 1);
+        let (_, d) = run_with("#define F(x, ...) x\n#define F(x) x", &mut NoIncludes);
+        assert_eq!(d.len(), 1, "{d:?}");
     }
 
     #[test]
