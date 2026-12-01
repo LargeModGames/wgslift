@@ -5,6 +5,9 @@ A translator from HLSL to WGSL, written in Rust. It needs no C++ toolchain.
 wgslift lifts HLSL shaders, starting with the Direct3D 9 era (shader models 2 and 3),
 into WGSL for `wgpu` and WebGPU.
 
+Try it in your browser in the [wgslift playground](https://largemodgames.github.io/wgslift/).
+It translates while you type and checks the WGSL with naga.
+
 ## Status
 
 Early development: the API can change between releases.
