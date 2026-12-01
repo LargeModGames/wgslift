@@ -1461,6 +1461,16 @@ impl Parser<'_> {
                 self.error(span, format!("`{}` is not a valid number", t.text));
             }
             self.pos += 1;
+            if let Literal::Str(mut text) = literal {
+                // Adjacent strings are one string, as in C.
+                while let Some(next) = self.peek().filter(|t| t.kind == TokenKind::Str) {
+                    text.pop();
+                    text.push_str(&next.text[1..]);
+                    self.pos += 1;
+                }
+                let span = self.since(span);
+                return self.node(ExprKind::Literal(Literal::Str(text)), span, 0);
+            }
             return self.node(ExprKind::Literal(literal), span, 0);
         }
         if t.kind != TokenKind::Ident || is_keyword(&t.text) {

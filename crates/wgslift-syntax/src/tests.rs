@@ -667,6 +667,24 @@ fn numbers_with_a_bad_suffix_or_exponent_are_errors() {
 }
 
 #[test]
+fn adjacent_strings_join_into_one() {
+    let parsed = parse(
+        "t.hlsl",
+        "string s = \"a\" \"b\"\n\"\";",
+        Options::default(),
+    );
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    let Item::Variable(s) = &parsed.unit.items[0] else {
+        panic!()
+    };
+    let Some(Initializer::Expr(e)) = &s.declarators[0].init else {
+        panic!()
+    };
+    assert_eq!(e.kind, ExprKind::Literal(Literal::Str("\"ab\"".into())));
+    assert_eq!(parsed.files.text(e.span), "\"a\" \"b\"\n\"\"");
+}
+
+#[test]
 fn a_stray_character_is_reported_as_itself() {
     assert_eq!(
         errors("float x = 1 @;\n#if 0\n$\n#endif\n#define S(x) #x\nstring s = S($);"),
