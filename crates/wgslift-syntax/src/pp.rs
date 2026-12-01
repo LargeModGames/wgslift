@@ -385,6 +385,15 @@ impl Preprocessor<'_> {
     }
 
     fn include(&mut self, rest: &[Token], span: Span) {
+        let expanded: Vec<Token>;
+        let rest = match rest.first() {
+            Some(t) if t.kind == TokenKind::Str || t.is(Punct::Lt) => rest,
+            _ => {
+                let tokens = rest.iter().cloned().map(PpToken::new).collect();
+                expanded = self.expand(tokens).into_iter().map(|t| t.token).collect();
+                &expanded
+            }
+        };
         let (path, angled) = match rest.first() {
             Some(t) if t.kind == TokenKind::Str => {
                 match t.text.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
@@ -396,14 +405,29 @@ impl Preprocessor<'_> {
                 }
             }
             Some(t) if t.is(Punct::Lt) => {
-                let Some(close) = rest.iter().position(|t| t.is(Punct::Gt)) else {
+                let path = if t.expanded_from.is_none() {
+                    // The name as written: `//` and spaces in it are part of it.
+                    let text = self.files.get(t.span.file).map_or("", |f| &f.text);
+                    let line = text.get(t.span.end as usize..).unwrap_or("");
+                    let line = &line[..line.find('\n').unwrap_or(line.len())];
+                    line.find('>').map(|end| line[..end].to_string())
+                } else {
+                    rest.iter().position(|t| t.is(Punct::Gt)).map(|close| {
+                        let mut path = String::new();
+                        for (i, t) in rest[1..close].iter().enumerate() {
+                            if i > 0 && t.space_before {
+                                path.push(' ');
+                            }
+                            path.push_str(&t.text);
+                        }
+                        path
+                    })
+                };
+                let Some(path) = path else {
                     self.error(span, "`#include <` has no closing `>`");
                     return;
                 };
-                (
-                    rest[1..close].iter().map(|t| t.text.as_str()).collect(),
-                    true,
-                )
+                (path, true)
             }
             _ => {
                 self.error(span, "`#include` needs a file name in quotes or `<>`");
@@ -1308,6 +1332,7 @@ mod tests {
                 ("common.h", false) => Ok((path.into(), format!("#define FROM \"{includer}\"\n"))),
                 ("loop.h", true) => Ok((path.into(), "#include <loop.h>\n".into())),
                 ("once.h", false) => Ok((path.into(), "#pragma once\nx\n".into())),
+                ("sys.h" | "my dir//sys.h", true) => Ok((path.into(), "sys\n".into())),
                 ("twice.h", false) => Ok((
                     path.into(),
                     "#include \"twice.h\"\n#include \"twice.h\"\n".into(),
@@ -1332,6 +1357,22 @@ mod tests {
             .filter(|d| d.message.contains("files are included"))
             .count();
         assert_eq!(count, 1, "{:?}", d.len());
+    }
+
+    #[test]
+    fn an_include_name_from_a_macro_is_expanded() {
+        let text = "#define H \"common.h\"\n#define S <sys.h>\n#include H\n#include S\nFROM";
+        let (out, d) = run_with(text, &mut Files);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(out, "sys \"main\"");
+    }
+
+    #[test]
+    fn an_angled_include_name_keeps_its_text_as_written() {
+        let (out, d) = run_with("#include <my dir//sys.h> // note\n", &mut Files);
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(out, "sys");
+        assert_eq!(errors("#include <sys.h").len(), 1);
     }
 
     #[test]
