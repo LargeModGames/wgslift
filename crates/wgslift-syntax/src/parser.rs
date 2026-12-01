@@ -153,10 +153,19 @@ type PResult<T> = Result<T, Stop>;
 /// Parses preprocessed tokens into a syntax tree. `eof` is where an error at the end
 /// of the input points: the end of the main file.
 pub fn parse_tokens(
-    tokens: Vec<Token>,
+    mut tokens: Vec<Token>,
     eof: Span,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> TranslationUnit {
+    tokens.retain(|t| {
+        if t.kind == TokenKind::Other {
+            diagnostics.push(Diagnostic::error(
+                t.site(),
+                format!("unexpected character `{}`", t.text),
+            ));
+        }
+        t.kind != TokenKind::Other
+    });
     let mut parser = Parser {
         tokens,
         pos: 0,

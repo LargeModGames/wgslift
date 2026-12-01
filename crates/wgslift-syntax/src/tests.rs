@@ -653,6 +653,14 @@ fn register_spaces_and_one_register_per_profile() {
 }
 
 #[test]
+fn a_stray_character_is_reported_as_itself() {
+    assert_eq!(
+        errors("float x = 1 @;\n#if 0\n$\n#endif\n#define S(x) #x\nstring s = S($);"),
+        ["t.hlsl:1:13: error: unexpected character `@`"]
+    );
+}
+
+#[test]
 fn a_second_semantic_or_packoffset_is_an_error() {
     let e = errors(
         "float4 c : COLOR0 : register(c0) : COLOR1;\ncbuffer B { float a : packoffset(c0) : packoffset(c1); };\nfloat d;",
