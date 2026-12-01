@@ -375,7 +375,7 @@ fn techniques_and_stray_tokens_are_errors() {
     let e = errors("technique11 T < string s = \"x\"; int n = 1; > { pass P { } }\nfloat x;");
     assert_eq!(e.len(), 1, "{e:#?}");
     assert_eq!(errors("void f() { else x; }").len(), 1);
-    assert_eq!(errors("[unroll] float x;").len(), 1);
+    assert_eq!(errors("[unroll] typedef float x;").len(), 1);
     assert_eq!(errors("void f() {").len(), 1);
 }
 
@@ -1061,4 +1061,86 @@ fn an_error_in_a_method_stays_inside_the_struct() {
     let depth = 20_000;
     let text = format!("{}{}", "struct a { ".repeat(depth), "};".repeat(depth));
     assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
+}
+
+#[test]
+fn attributes_on_globals_buffers_structs_fields_and_parameters() {
+    let text = "[[vk::binding(0, 1)]] Texture2D tex : register(t0);\n\
+        [[vk::binding(X, Y), vk::counter_binding(Z)]] RWStructuredBuffer<float> buf;\n\
+        [[vk::push_constant]] cbuffer PC { [[vk::offset(4)]] float a; };\n\
+        [[vk::constant_id(1)]] const bool flag = true;\n\
+        [[vk::image_format(\"rgba8\")]] RWTexture2D<float4> img;\n\
+        struct VSInput { [[vk::location(0)]] float4 pos : POSITION; };\n\
+        struct [raypayload] Payload { float4 color; };\n\
+        [[vk::location(1)]] float4 main([[vk::location(2)]] in float4 t : TEXCOORD) : TEXCOORD { return t; }";
+    let parsed = parse("t.hlsl", text, Options::default());
+    assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
+    let items = &parsed.unit.items;
+    let attrs = |a: &[Attribute]| -> Vec<(String, usize, String)> {
+        a.iter()
+            .map(|a| {
+                (
+                    a.name.name.clone(),
+                    a.args.len(),
+                    parsed.files.text(a.span).to_string(),
+                )
+            })
+            .collect()
+    };
+    let var = |i: usize| match &items[i] {
+        Item::Variable(v) => v,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        attrs(&var(0).attributes),
+        [("vk::binding".into(), 2, "[[vk::binding(0, 1)]]".into())]
+    );
+    assert_eq!(
+        attrs(&var(1).attributes),
+        [
+            ("vk::binding".into(), 2, "vk::binding(X, Y)".into()),
+            (
+                "vk::counter_binding".into(),
+                1,
+                "vk::counter_binding(Z)".into()
+            ),
+        ]
+    );
+    let Item::Buffer(pc) = &items[2] else {
+        panic!()
+    };
+    assert_eq!(pc.attributes[0].name.name, "vk::push_constant");
+    assert_eq!(pc.members[0].attributes[0].name.name, "vk::offset");
+    assert_eq!(var(3).attributes[0].name.name, "vk::constant_id");
+    assert_eq!(var(3).modifiers, [Modifier::Const]);
+    assert_eq!(var(4).attributes[0].args.len(), 1);
+    let Item::Struct(input) = &items[5] else {
+        panic!()
+    };
+    assert_eq!(input.fields[0].attributes[0].name.name, "vk::location");
+    let Item::Struct(payload) = &items[6] else {
+        panic!()
+    };
+    assert_eq!(
+        attrs(&payload.attributes),
+        [("raypayload".into(), 0, "[raypayload]".into())]
+    );
+    assert_eq!(payload.name.name, "Payload");
+    let Item::Function(main) = &items[7] else {
+        panic!()
+    };
+    assert_eq!(main.attributes[0].name.name, "vk::location");
+    assert_eq!(main.params[0].attributes[0].name.name, "vk::location");
+    assert_eq!(main.params[0].modifiers, [Modifier::In]);
+}
+
+#[test]
+fn attributes_where_they_are_not_allowed_are_errors() {
+    assert_eq!(
+        errors("[[vk::binding(0)]] typedef float F;\nfloat x;").len(),
+        1
+    );
+    assert_eq!(errors("[unroll] struct S { float a; };\nfloat x;").len(), 1);
+    assert_eq!(errors("[[vk::binding(0)] float x;\nfloat y;").len(), 1);
+    assert_eq!(errors("[[a b]] float x;\nfloat y;").len(), 1);
 }

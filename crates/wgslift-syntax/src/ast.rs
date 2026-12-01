@@ -177,6 +177,8 @@ pub struct Bindings {
 /// One declaration statement: modifiers, a type and one or more names.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VarDecl {
+    /// Attributes before the declaration, for example `[[vk::binding(0)]]`.
+    pub attributes: Vec<Attribute>,
     /// Keywords before the type.
     pub modifiers: Vec<Modifier>,
     /// The type of all declarators.
@@ -228,14 +230,16 @@ pub struct StateAssignment {
     pub span: Span,
 }
 
-/// An attribute in `[]`, for example `[unroll]` or `[numthreads(8, 8, 1)]`.
+/// An attribute in `[]` or `[[]]`, for example `[unroll]`, `[numthreads(8, 8, 1)]`
+/// or `[[vk::binding(0, 1)]]`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Attribute {
-    /// The attribute's name.
+    /// The attribute's name. A qualified name keeps its `::`, for example `vk::binding`.
     pub name: Ident,
     /// Its arguments, if it has parentheses.
     pub args: Vec<Expr>,
-    /// The whole attribute, with the brackets.
+    /// The whole attribute, with the brackets when it is alone in them. In
+    /// `[[a, b]]`, each span covers only the name and the arguments.
     pub span: Span,
 }
 
@@ -263,6 +267,8 @@ pub struct Function {
 /// A function parameter.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
+    /// Attributes before the parameter, for example `[[vk::location(0)]]`.
+    pub attributes: Vec<Attribute>,
     /// Keywords such as `in`, `out`, `inout` and `uniform`.
     pub modifiers: Vec<Modifier>,
     /// The type.
@@ -282,6 +288,8 @@ pub struct Param {
 /// `struct Name : Base { members };`
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDef {
+    /// Attributes after `struct`, for example `[raypayload]`.
+    pub attributes: Vec<Attribute>,
     /// The struct's name.
     pub name: Ident,
     /// The base struct after `:`.
@@ -348,6 +356,8 @@ pub enum BufferKind {
 /// `cbuffer Name : register(b0) { members };`
 #[derive(Debug, Clone, PartialEq)]
 pub struct BufferBlock {
+    /// Attributes before the block, for example `[[vk::push_constant]]`.
+    pub attributes: Vec<Attribute>,
     /// `cbuffer` or `tbuffer`.
     pub kind: BufferKind,
     /// The block's name.

@@ -578,6 +578,8 @@ impl Parser<'_> {
             return Ok(());
         }
         let start = self.here();
+        let attributes = self.attributes()?;
+        self.no_attributes_before_type(&attributes)?;
         if self.at_word("struct") {
             let def = self.struct_def()?;
             let vars = self.struct_vars(start, &def);
@@ -603,7 +605,7 @@ impl Parser<'_> {
             return Ok(());
         }
         if self.at_word("cbuffer") || self.at_word("tbuffer") {
-            let buffer = self.buffer()?;
+            let buffer = self.buffer(start, attributes)?;
             items.push(Item::Buffer(buffer));
             return Ok(());
         }
@@ -622,7 +624,6 @@ impl Parser<'_> {
             }
             return Err(stop);
         }
-        let attributes = self.attributes()?;
         let modifiers = self.modifiers();
         let ty = self.type_ref()?;
         let name = self.ident()?;
@@ -633,15 +634,10 @@ impl Parser<'_> {
             items.push(Item::Function(function?));
             return Ok(());
         }
-        if let Some(a) = attributes.first() {
-            return Err(self.error(
-                a.span,
-                "attributes are only allowed on functions and statements",
-            ));
-        }
         let declarators = self.declarators(name, &ty)?;
         self.expect(Punct::Semi)?;
         let decl = VarDecl {
+            attributes,
             modifiers,
             ty,
             declarators,
@@ -655,6 +651,7 @@ impl Parser<'_> {
     fn struct_def(&mut self) -> PResult<StructDef> {
         let start = self.here();
         self.pos += 1;
+        let attributes = self.attributes()?;
         let name = self.ident()?;
         self.declare_type(&name.name);
         let base = if self.eat(Punct::Colon) {
@@ -664,6 +661,7 @@ impl Parser<'_> {
         };
         self.expect(Punct::LBrace)?;
         let mut def = StructDef {
+            attributes,
             name,
             base,
             fields: Vec::new(),
@@ -696,6 +694,7 @@ impl Parser<'_> {
         let declarators = self.declarators(first, &ty)?;
         self.expect(Punct::Semi)?;
         let decl = VarDecl {
+            attributes: Vec::new(),
             modifiers: Vec::new(),
             ty,
             declarators,
@@ -705,9 +704,25 @@ impl Parser<'_> {
         Ok(Some(decl))
     }
 
+    /// Reports attributes before `struct`, `typedef`, `enum` or `namespace`.
+    fn no_attributes_before_type(&mut self, attributes: &[Attribute]) -> PResult<()> {
+        match attributes.first() {
+            Some(a)
+                if ["struct", "typedef", "enum", "namespace"]
+                    .iter()
+                    .any(|w| self.at_word(w)) =>
+            {
+                Err(self.error(a.span, "attributes are not allowed here"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// One field, method, struct, enum or typedef in a struct body.
     fn member(&mut self, def: &mut StructDef) -> PResult<()> {
         let start = self.here();
+        let attributes = self.attributes()?;
+        self.no_attributes_before_type(&attributes)?;
         if self.at_word("struct") {
             let inner = self.struct_def()?;
             let vars = self.struct_vars(start, &inner);
@@ -728,7 +743,7 @@ impl Parser<'_> {
         let name = self.ident()?;
         if self.at(Punct::LParen) {
             let mark = self.vars.len();
-            let method = self.function(start, Vec::new(), modifiers, ty, name);
+            let method = self.function(start, attributes, modifiers, ty, name);
             self.end_scope(mark);
             def.methods.push(method?);
             return Ok(());
@@ -736,6 +751,7 @@ impl Parser<'_> {
         let declarators = self.declarators(name, &ty)?;
         self.expect(Punct::Semi)?;
         let decl = VarDecl {
+            attributes,
             modifiers,
             ty,
             declarators,
@@ -875,8 +891,7 @@ impl Parser<'_> {
         })
     }
 
-    fn buffer(&mut self) -> PResult<BufferBlock> {
-        let start = self.here();
+    fn buffer(&mut self, start: Span, attributes: Vec<Attribute>) -> PResult<BufferBlock> {
         let kind = if self.eat_word("cbuffer") {
             BufferKind::Constant
         } else {
@@ -892,6 +907,7 @@ impl Parser<'_> {
         }
         self.eat(Punct::Semi);
         Ok(BufferBlock {
+            attributes,
             kind,
             name,
             bindings,
@@ -942,6 +958,7 @@ impl Parser<'_> {
 
     fn param(&mut self) -> PResult<Param> {
         let start = self.here();
+        let attributes = self.attributes()?;
         let modifiers = self.modifiers();
         let ty = self.type_ref()?;
         let name = match self.peek() {
@@ -959,6 +976,7 @@ impl Parser<'_> {
             None
         };
         Ok(Param {
+            attributes,
             modifiers,
             ty,
             name,
@@ -969,23 +987,42 @@ impl Parser<'_> {
         })
     }
 
+    /// Attributes in `[]`, and lists of them in `[[]]`.
     fn attributes(&mut self) -> PResult<Vec<Attribute>> {
         let mut attributes = Vec::new();
         while self.at(Punct::LBracket) {
             let start = self.here();
             self.pos += 1;
-            let name = self.word()?;
-            let args = if self.at(Punct::LParen) {
-                self.call_args()?
-            } else {
-                Vec::new()
-            };
+            let double = self.eat(Punct::LBracket);
+            let first = attributes.len();
+            loop {
+                let mut name = self.word()?;
+                while self.eat(Punct::ColonColon) {
+                    let part = self.word()?;
+                    name.name = format!("{}::{}", name.name, part.name);
+                    name.span = name.span.to(part.span);
+                }
+                let args = if self.at(Punct::LParen) {
+                    self.call_args()?
+                } else {
+                    Vec::new()
+                };
+                attributes.push(Attribute {
+                    span: self.since(name.span),
+                    name,
+                    args,
+                });
+                if !(double && self.eat(Punct::Comma)) {
+                    break;
+                }
+            }
             self.expect(Punct::RBracket)?;
-            attributes.push(Attribute {
-                name,
-                args,
-                span: self.since(start),
-            });
+            if double {
+                self.expect(Punct::RBracket)?;
+            }
+            if let [alone] = &mut attributes[first..] {
+                alone.span = self.since(start);
+            }
         }
         Ok(attributes)
     }
@@ -994,12 +1031,14 @@ impl Parser<'_> {
 
     fn var_decl(&mut self) -> PResult<VarDecl> {
         let start = self.here();
+        let attributes = self.attributes()?;
         let modifiers = self.modifiers();
         let ty = self.type_ref()?;
         let first = self.ident()?;
         let declarators = self.declarators(first, &ty)?;
         self.expect(Punct::Semi)?;
         Ok(VarDecl {
+            attributes,
             modifiers,
             ty,
             declarators,
