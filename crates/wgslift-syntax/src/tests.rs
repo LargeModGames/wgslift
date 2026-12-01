@@ -97,6 +97,43 @@ fn a_template_constructor_in_parentheses_is_not_a_cast() {
 }
 
 #[test]
+fn a_variable_that_hides_a_type_name_is_not_a_cast() {
+    let stmts = body(
+        "void f(float sampler) { float texture = 1; x = (texture) + 1; y = (sampler) * 2; \
+         { float S = 1; z = (S) - 1; } }",
+    );
+    let exprs: Vec<String> = stmts[1..]
+        .iter()
+        .map(|s| match &s.kind {
+            StmtKind::Expr(e) => sexpr(e),
+            StmtKind::Block(b) => match &b.stmts[1].kind {
+                StmtKind::Expr(e) => sexpr(e),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(
+        exprs,
+        [
+            "(= None x (Add texture 1))",
+            "(= None y (Mul sampler 2))",
+            "(= None z (Sub S 1))",
+        ]
+    );
+    let unit = ok("struct S { float a; };\nfloat4 texture;\n\
+         float f() { return (texture).x; }\nfloat g() { float S = 1; return (S) - 1; }\n\
+         S h(float y) { return (S)y; }");
+    let Item::Function(h) = &unit.items[4] else {
+        panic!()
+    };
+    let StmtKind::Return(Some(e)) = &h.body.as_ref().unwrap().stmts[0].kind else {
+        panic!()
+    };
+    assert_eq!(sexpr(e), "(cast S y)");
+}
+
+#[test]
 fn template_types_split_a_double_close() {
     let unit = ok("Texture2D<vector<float, 4>> tex; vector<float, 2 + 1> v;");
     let Item::Variable(var) = &unit.items[0] else {

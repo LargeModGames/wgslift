@@ -3,7 +3,7 @@
 //! After an error the parser skips to the end of the statement or item and goes
 //! on, so one run reports all independent errors.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
@@ -161,6 +161,8 @@ pub fn parse_tokens(
         tokens,
         pos: 0,
         types: HashSet::new(),
+        vars: Vec::new(),
+        var_count: HashMap::new(),
         diagnostics,
         depth: 0,
         tree_depth: 0,
@@ -184,6 +186,10 @@ struct Parser<'a> {
     pos: usize,
     /// Struct and typedef names declared so far.
     types: HashSet<String>,
+    /// The variables in scope, innermost last.
+    vars: Vec<String>,
+    /// How many variables in scope have each name.
+    var_count: HashMap<String, usize>,
     diagnostics: &'a mut Vec<Diagnostic>,
     depth: usize,
     /// The depth of the expression tree that was built last.
@@ -369,6 +375,30 @@ impl Parser<'_> {
         })
     }
 
+    fn declare(&mut self, name: &str) {
+        self.vars.push(name.to_string());
+        *self.var_count.entry(name.to_string()).or_default() += 1;
+    }
+
+    fn declare_all(&mut self, decl: &VarDecl) {
+        for d in &decl.declarators {
+            self.declare(&d.name.name);
+        }
+    }
+
+    /// Ends the scopes opened since `vars` had `mark` names.
+    fn end_scope(&mut self, mark: usize) {
+        while self.vars.len() > mark {
+            let name = self.vars.pop().expect("longer than mark");
+            if let Some(count) = self.var_count.get_mut(&name) {
+                *count -= 1;
+                if *count == 0 {
+                    self.var_count.remove(&name);
+                }
+            }
+        }
+    }
+
     /// Parses a type. Leaves the depth of its deepest expression argument in `tree_depth`.
     fn type_ref(&mut self) -> PResult<TypeRef> {
         let name = self.ident().map_err(|_| {
@@ -490,12 +520,14 @@ impl Parser<'_> {
             let first = self.ident()?;
             let declarators = self.declarators(first, &ty)?;
             self.expect(Punct::Semi)?;
-            items.push(Item::Variable(VarDecl {
+            let decl = VarDecl {
                 modifiers: Vec::new(),
                 ty,
                 declarators,
                 span: self.since(start),
-            }));
+            };
+            self.declare_all(&decl);
+            items.push(Item::Variable(decl));
             return Ok(());
         }
         if self.at_word("typedef") {
@@ -519,8 +551,10 @@ impl Parser<'_> {
         let ty = self.type_ref()?;
         let name = self.ident()?;
         if self.at(Punct::LParen) {
-            let function = self.function(start, attributes, modifiers, ty, name)?;
-            items.push(Item::Function(function));
+            let mark = self.vars.len();
+            let function = self.function(start, attributes, modifiers, ty, name);
+            self.end_scope(mark);
+            items.push(Item::Function(function?));
             return Ok(());
         }
         if let Some(a) = attributes.first() {
@@ -531,12 +565,14 @@ impl Parser<'_> {
         }
         let declarators = self.declarators(name, &ty)?;
         self.expect(Punct::Semi)?;
-        items.push(Item::Variable(VarDecl {
+        let decl = VarDecl {
             modifiers,
             ty,
             declarators,
             span: self.since(start),
-        }));
+        };
+        self.declare_all(&decl);
+        items.push(Item::Variable(decl));
         Ok(())
     }
 
@@ -617,6 +653,9 @@ impl Parser<'_> {
         let bindings = self.bindings()?;
         self.expect(Punct::LBrace)?;
         let members = self.members()?;
+        for member in &members {
+            self.declare_all(member);
+        }
         self.eat(Punct::Semi);
         Ok(BufferBlock {
             kind,
@@ -675,6 +714,9 @@ impl Parser<'_> {
             Some(t) if t.kind == TokenKind::Ident && !is_keyword(&t.text) => Some(self.ident()?),
             _ => None,
         };
+        if let Some(name) = &name {
+            self.declare(&name.name);
+        }
         let array = self.array_dims()?;
         let bindings = self.bindings()?;
         let default = if self.eat(Punct::Eq) {
@@ -908,6 +950,7 @@ impl Parser<'_> {
     fn block(&mut self) -> PResult<Block> {
         let start = self.here();
         self.expect(Punct::LBrace)?;
+        let mark = self.vars.len();
         let mut stmts = Vec::new();
         while !self.at(Punct::RBrace) {
             if self.peek().is_none() {
@@ -923,6 +966,7 @@ impl Parser<'_> {
             }
         }
         self.pos += 1;
+        self.end_scope(mark);
         Ok(Block {
             stmts,
             span: self.since(start),
@@ -1023,7 +1067,9 @@ impl Parser<'_> {
     /// A declaration or an expression statement.
     fn simple_stmt(&mut self) -> PResult<StmtKind> {
         if self.at_declaration() {
-            return Ok(StmtKind::Var(self.var_decl()?));
+            let decl = self.var_decl()?;
+            self.declare_all(&decl);
+            return Ok(StmtKind::Var(decl));
         }
         let expr = self.expr()?;
         self.expect(Punct::Semi)?;
@@ -1041,11 +1087,14 @@ impl Parser<'_> {
         self.pos += 1;
         self.expect(Punct::LParen)?;
         let start = self.here();
+        let mark = self.vars.len();
         let init = if self.eat(Punct::Semi) {
             None
         } else {
             let kind = if self.at_declaration() {
-                StmtKind::Var(self.var_decl()?)
+                let decl = self.var_decl()?;
+                self.declare_all(&decl);
+                StmtKind::Var(decl)
             } else {
                 let expr = self.expr()?;
                 self.expect(Punct::Semi)?;
@@ -1070,6 +1119,7 @@ impl Parser<'_> {
         };
         self.expect(Punct::RParen)?;
         let body = Box::new(self.stmt()?);
+        self.end_scope(mark);
         Ok(StmtKind::For {
             init,
             cond,
@@ -1284,9 +1334,15 @@ impl Parser<'_> {
         Ok(inner)
     }
 
-    /// `(type)` comes next: a type name in parentheses.
+    /// `(type)` comes next: a type name in parentheses. A variable in scope hides
+    /// a type of the same name.
     fn at_cast(&self) -> bool {
-        if !self.at(Punct::LParen) || !self.is_type(self.peek_at(1)) {
+        if !self.at(Punct::LParen)
+            || !self.is_type(self.peek_at(1))
+            || self
+                .peek_at(1)
+                .is_some_and(|t| self.var_count.contains_key(&t.text))
+        {
             return false;
         }
         match self.peek_at(2) {
