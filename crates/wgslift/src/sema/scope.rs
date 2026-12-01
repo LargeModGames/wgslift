@@ -46,24 +46,42 @@ pub(crate) struct Flat {
     pub method_of: Option<String>,
 }
 
-/// The items and the items of the namespaces in them, in source order.
+/// An entry of the work list of `flatten`.
+enum Work {
+    Item(Item),
+    /// A struct whose nested items are done.
+    Struct(ast::StructDef),
+}
+
+/// The items, the items of the namespaces in them and the types nested in
+/// structs, in source order. A struct comes after its nested types, and its
+/// static fields and methods come after it.
 pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
     let mut out = Vec::new();
-    // A stack of its own: namespaces nest as deep as the parser lets them.
+    // A stack of its own: namespaces and structs nest as deep as the parser lets them.
+    let items: Vec<Work> = items.into_iter().map(Work::Item).collect();
     let mut stack = vec![(String::new(), items.into_iter())];
     while let Some((scope, rest)) = stack.last_mut() {
-        let Some(item) = rest.next() else {
+        let Some(work) = rest.next() else {
             stack.pop();
             continue;
         };
         let scope = scope.clone();
+        let item = match work {
+            Work::Struct(s) => {
+                struct_members(s, &mut out);
+                continue;
+            }
+            Work::Item(item) => item,
+        };
         let item = match item {
             Item::Namespace(ns) => {
                 let inner = match &ns.name {
                     Some(n) => qualify(&scope, &n.name),
                     None => scope,
                 };
-                stack.push((inner, ns.items.into_iter()));
+                let items: Vec<Work> = ns.items.into_iter().map(Work::Item).collect();
+                stack.push((inner, items.into_iter()));
                 continue;
             }
             Item::Variable(mut v) => {
@@ -89,24 +107,9 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             Item::Struct(mut s) => {
                 s.name.name = qualify(&scope, &s.name.name);
                 let path = s.name.name.clone();
-                let methods = std::mem::take(&mut s.methods);
-                out.push(Flat {
-                    item: Item::Struct(s),
-                    scope: path.clone(),
-                    method_of: None,
-                });
-                for mut f in methods {
-                    f.name.name = qualify(&path, &f.name.name);
-                    let method_of = (!f.modifiers.contains(&Modifier::Static)).then(|| {
-                        f.params.insert(0, this_param(&path, f.name.span));
-                        path.clone()
-                    });
-                    out.push(Flat {
-                        item: Item::Function(f),
-                        scope: path.clone(),
-                        method_of,
-                    });
-                }
+                let nested = std::mem::take(&mut s.nested).into_iter().map(Work::Item);
+                let items: Vec<Work> = nested.chain([Work::Struct(s)]).collect();
+                stack.push((path, items.into_iter()));
                 continue;
             }
             // An enum is qualified when it is declared.
@@ -119,6 +122,35 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
         });
     }
     out
+}
+
+/// A struct with a qualified name, then its static fields as globals and its
+/// methods as functions.
+fn struct_members(mut s: ast::StructDef, out: &mut Vec<Flat>) {
+    let path = s.name.name.clone();
+    let methods = std::mem::take(&mut s.methods);
+    let (statics, fields) = std::mem::take(&mut s.fields)
+        .into_iter()
+        .partition(|v| v.modifiers.contains(&Modifier::Static));
+    s.fields = fields;
+    let flat = |item, method_of| Flat {
+        item,
+        scope: path.clone(),
+        method_of,
+    };
+    out.push(flat(Item::Struct(s), None));
+    for mut v in statics {
+        qualify_declarators(&mut v, &path);
+        out.push(flat(Item::Variable(v), None));
+    }
+    for mut f in methods {
+        f.name.name = qualify(&path, &f.name.name);
+        let method_of = (!f.modifiers.contains(&Modifier::Static)).then(|| {
+            f.params.insert(0, this_param(&path, f.name.span));
+            path.clone()
+        });
+        out.push(flat(Item::Function(f), method_of));
+    }
 }
 
 /// The parameter that holds the object of a method of the struct `path`.

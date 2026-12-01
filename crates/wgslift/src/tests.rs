@@ -966,3 +966,36 @@ fn a_method_that_writes_its_object_needs_a_writable_one() {
         assert!(error.contains(message), "{error}");
     }
 }
+
+#[test]
+fn nested_types_and_static_members_of_a_struct_are_reachable() {
+    let source = "struct Outer {
+        enum Kind { Flat, Round };
+        struct Inner { float v; } inner;
+        typedef float2 Pair;
+        static const int Count = 2;
+        Pair pair;
+        Kind kind;
+        float weights[Count];
+        float first() { Inner i = inner; return i.v + Count + Round; }
+    };
+    struct Child : Outer { Inner extra; float more() { return extra.v * Count; } };
+    float4 main(float2 uv : TEXCOORD0) : COLOR0 {
+        Outer::Inner i = { uv.x };
+        Outer o = { uv.x, uv, Outer::Round, 1, 2 };
+        Outer::Pair p = o.pair;
+        Child c;
+        c.extra = i;
+        return float4(o.first() + c.more(), p, Outer::Count);
+    }";
+    let wgsl = translate_ok(source, Options::default()).wgsl;
+    for needle in [
+        "struct Outer_Inner {",
+        "inner: Outer_Inner,",
+        "weights: array<f32, 2>,",
+        "fn Outer_first(this_: Outer) -> f32",
+        "fn Child_more(this_: Child) -> f32",
+    ] {
+        assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
+    }
+}
