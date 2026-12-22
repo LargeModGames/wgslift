@@ -32,38 +32,36 @@ pub(super) fn lower(
     }
 }
 
-/// The class of a float from its bits. A comparison such as `x != x` is not enough:
-/// WGSL may assume that no value is NaN, and Vulkan drivers do.
+/// The class of a float from its bits, without the sign. A comparison such as `x != x`
+/// is not enough: WGSL may assume that no value is NaN, and Vulkan drivers do. The sign
+/// is shifted out: NVIDIA drivers join two masked tests (`bits & 0x7f800000`) into a
+/// wrong one.
 pub(super) fn classify(
     cx: &mut dyn Lowerer,
     name: &str,
     args: Vec<IntrinsicArg>,
     span: Span,
 ) -> Option<Expr> {
-    const EXPONENT: u32 = 0x7f80_0000;
-    let (mask, op, limit) = match name {
-        "isnan" => (0x7fff_ffff, BinaryOp::Gt, EXPONENT),
-        "isinf" => (0x7fff_ffff, BinaryOp::Eq, EXPONENT),
-        "isfinite" => (EXPONENT, BinaryOp::Ne, EXPONENT),
-        _ => (EXPONENT, BinaryOp::Lt, 0x7f00_0000),
+    const INFINITY: u32 = 0xff00_0000;
+    const MIN_NORMAL: u32 = 0x0100_0000;
+    let (op, limit) = match name {
+        "isnan" => (BinaryOp::Gt, INFINITY),
+        "isinf" => (BinaryOp::Eq, INFINITY),
+        "isfinite" => (BinaryOp::Lt, INFINITY),
+        _ => (BinaryOp::Lt, INFINITY - MIN_NORMAL),
     };
     let (shape, scalar) = common(cx, name, &args, Elem::Float, span)?;
     let values = fit(cx, args, shape, scalar);
     Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
         let uints = ty.with_scalar(Scalar::Uint);
+        let all = |bits| splat(uint(bits), &uints);
         let bits = bitcast(p.pop().unwrap(), Scalar::Uint);
-        let of = |op, a, b| binary(op, a, splat(uint(b), &uints), uints.clone());
-        let mut bits = of(BinaryOp::And, bits, mask);
+        let mut bits = binary(BinaryOp::Shl, bits, all(1), uints.clone());
         if name == "isnormal" {
-            // The exponent 0 of a zero or a denormal wraps to a large number.
-            bits = of(BinaryOp::Sub, bits, 0x0080_0000);
+            // A zero or a denormal wraps to a large number.
+            bits = binary(BinaryOp::Sub, bits, all(MIN_NORMAL), uints.clone());
         }
-        binary(
-            op,
-            bits,
-            splat(uint(limit), &uints),
-            ty.with_scalar(Scalar::Bool),
-        )
+        binary(op, bits, all(limit), ty.with_scalar(Scalar::Bool))
     }))
 }
 

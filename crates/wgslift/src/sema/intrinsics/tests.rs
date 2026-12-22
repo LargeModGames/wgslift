@@ -628,24 +628,20 @@ fn all_and_any_compare_numbers_with_zero() {
 
 #[test]
 fn the_classes_of_floats_test_the_bits() {
-    let mut cx = Mock::legacy();
+    let mut cx = Mock::modern();
     let x = local(0, float(2));
     let uints = Type::vector(Scalar::Uint, 2);
     let of = |op, a, b| binary(op, a, splat(uint(b), &uints), uints.clone());
-    let bits = |mask| of(BinaryOp::And, bitcast(x.clone(), Scalar::Uint), mask);
-    let exponent = 0x7f80_0000;
+    let bits = of(BinaryOp::Shl, bitcast(x.clone(), Scalar::Uint), 1);
+    let infinity = 0xff00_0000;
+    let normal = of(BinaryOp::Sub, bits.clone(), 0x0100_0000);
     for (name, op, value, limit) in [
-        ("isnan", BinaryOp::Gt, bits(0x7fff_ffff), exponent),
-        ("isinf", BinaryOp::Eq, bits(0x7fff_ffff), exponent),
-        ("isfinite", BinaryOp::Ne, bits(exponent), exponent),
-        (
-            "isnormal",
-            BinaryOp::Lt,
-            of(BinaryOp::Sub, bits(exponent), 0x0080_0000),
-            0x7f00_0000,
-        ),
+        ("isnan", BinaryOp::Gt, &bits, infinity),
+        ("isinf", BinaryOp::Eq, &bits, infinity),
+        ("isfinite", BinaryOp::Lt, &bits, infinity),
+        ("isnormal", BinaryOp::Lt, &normal, 0xfe00_0000),
     ] {
-        let expected = binary(op, value, splat(uint(limit), &uints), bools(2));
+        let expected = binary(op, value.clone(), splat(uint(limit), &uints), bools(2));
         assert_eq!(done(&mut cx, name, vec![x.clone()]), expected, "{name}");
     }
     assert!(cx.warnings.is_empty() && cx.stmts.is_empty());
