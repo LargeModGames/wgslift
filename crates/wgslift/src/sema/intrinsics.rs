@@ -76,7 +76,7 @@ pub(crate) fn lower(
             "modf" => modf(cx, args, span),
             "sincos" => sincos(cx, args, span),
             "clip" => clip(cx, args, span),
-            _ => unreachable!("`{name}` has an argument count but no lowering"),
+            _ => bits::lower(cx, name, args, span),
         }
     };
     match result {
@@ -89,16 +89,20 @@ pub(crate) fn lower(
 /// How many arguments an intrinsic takes; `None` for a name that is not one.
 fn argument_counts(name: &str) -> Option<&'static [usize]> {
     Some(match name {
-        "D3DCOLORtoUBYTE4" | "abs" | "acos" | "all" | "any" | "asin" | "atan" | "ceil" | "clip"
-        | "cos" | "cosh" | "ddx" | "ddx_coarse" | "ddx_fine" | "ddy" | "ddy_coarse"
-        | "ddy_fine" | "degrees" | "determinant" | "exp" | "exp2" | "floor" | "frac" | "fwidth"
-        | "isfinite" | "isinf" | "isnan" | "isnormal" | "length" | "log" | "log10" | "log2"
-        | "normalize" | "radians" | "rcp" | "round" | "rsqrt" | "saturate" | "sign" | "sin"
-        | "sinh" | "sqrt" | "tan" | "tanh" | "transpose" | "trunc" => &[1],
-        "and" | "atan2" | "cross" | "distance" | "dot" | "dst" | "fmod" | "frexp" | "ldexp"
-        | "max" | "min" | "modf" | "mul" | "or" | "pow" | "reflect" | "step" => &[2],
-        "clamp" | "dot2add" | "faceforward" | "fma" | "lerp" | "lit" | "mad" | "refract"
-        | "select" | "sincos" | "smoothstep" => &[3],
+        "D3DCOLORtoUBYTE4" | "abs" | "acos" | "all" | "any" | "asfloat" | "asfloat16" | "asin"
+        | "asint" | "asint16" | "asuint" | "asuint16" | "atan" | "ceil" | "clip" | "cos"
+        | "cosh" | "countbits" | "ddx" | "ddx_coarse" | "ddx_fine" | "ddy" | "ddy_coarse"
+        | "ddy_fine" | "degrees" | "determinant" | "exp" | "exp2" | "f16tof32" | "f32tof16"
+        | "firstbithigh" | "firstbitlow" | "floor" | "frac" | "fwidth" | "isfinite" | "isinf"
+        | "isnan" | "isnormal" | "length" | "log" | "log10" | "log2" | "normalize"
+        | "pack_clamp_s8" | "pack_clamp_u8" | "pack_s8" | "pack_u8" | "radians" | "rcp"
+        | "reversebits" | "round" | "rsqrt" | "saturate" | "sign" | "sin" | "sinh" | "sqrt"
+        | "tan" | "tanh" | "transpose" | "trunc" | "unpack_s8s16" | "unpack_s8s32"
+        | "unpack_u8u16" | "unpack_u8u32" => &[1],
+        "AddUint64" | "and" | "atan2" | "cross" | "distance" | "dot" | "dst" | "fmod" | "frexp"
+        | "ldexp" | "max" | "min" | "modf" | "mul" | "or" | "pow" | "reflect" | "step" => &[2],
+        "clamp" | "dot2add" | "dot4add_i8packed" | "dot4add_u8packed" | "faceforward" | "fma"
+        | "lerp" | "lit" | "mad" | "msad4" | "refract" | "select" | "sincos" | "smoothstep" => &[3],
         "tex1D" | "tex2D" | "tex3D" | "texCUBE" => &[2, 4],
         "tex1Dgrad" | "tex2Dgrad" | "tex3Dgrad" | "texCUBEgrad" => &[4],
         "tex1Dbias" | "tex1Dlod" | "tex1Dproj" | "tex2Dbias" | "tex2Dlod" | "tex2Dproj"

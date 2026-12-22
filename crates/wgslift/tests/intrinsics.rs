@@ -69,6 +69,118 @@ fn check_errors(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn the_bits_of_a_number_are_counted() {
+    check(&[
+        (
+            "return float4(countbits(255u), countbits(uint2(0,0xffffffff)), countbits(-2));",
+            [8., 0., 32., 31.],
+        ),
+        (
+            "int2 a=int2(16,-17); uint2 h=firstbithigh(a); return float4(h, firstbithigh(0x80000001u), firstbithigh(1u));",
+            [4., 4., 31., 0.],
+        ),
+        (
+            "return float4(firstbithigh(int(0))==0xffffffff, firstbithigh(int(-1))==0xffffffff, firstbithigh(0u)==0xffffffff, firstbitlow(0u)==0xffffffff);",
+            [1.; 4],
+        ),
+        (
+            "return float4(firstbitlow(48u), firstbitlow(int(-8)), firstbitlow(uint2(1,0x80000000)));",
+            [4., 3., 0., 31.],
+        ),
+        (
+            "uint2 r=reversebits(uint2(3,0x10000)); return float4(r>>16, r&0xffff);",
+            [49152., 0., 0., 32768.],
+        ),
+        (
+            "return float4(countbits(7.9), firstbithigh(-16.5), firstbitlow(12.0), countbits(true));",
+            [3., 3., 2., 1.],
+        ),
+        (
+            "return float4(countbits(uint2x2(1,3,7,15)));",
+            [1., 2., 3., 4.],
+        ),
+    ]);
+}
+
+#[test]
+fn the_bits_of_a_number_are_read_as_another_type() {
+    check(&[
+        (
+            "return float4(asfloat(0x40490000), asfloat(int2(0x3f800000,0xc0000000)), asfloat(1.5));",
+            [3.140625, 1., -2., 1.5],
+        ),
+        (
+            "uint2 b=asuint(float2(1.5,-3)); return float4(b>>16, b&0xffff);",
+            [16320., 49216., 0., 0.],
+        ),
+        (
+            "int2 b=asint(float2(-1,0.5)); return float4(b>>16, asint(7u), asuint(int(-1))>>16);",
+            [-16512., 16128., 7., 65535.],
+        ),
+        (
+            "float2x2 m=asfloat(uint2x2(0x3f800000,0x40000000,0x40400000,0x40800000)); return float4(m);",
+            [1., 2., 3., 4.],
+        ),
+        (
+            "int2x2 m=asint(float2x2(1,2,3,4)); return float4(m[0]>>20,m[1]>>20);",
+            [1016., 1024., 1028., 1032.],
+        ),
+    ]);
+}
+
+#[test]
+fn half_floats_round_toward_zero() {
+    check(&[
+        (
+            "return float4(f32tof16(1.0), f32tof16(float2(-2.5,65504)), f32tof16(0.0));",
+            [15360., 49408., 31743., 0.],
+        ),
+        (
+            "return float4(f32tof16(float4(1.0009765,70000,1e-7,-65520)));",
+            [15360., 31743., 1., 64511.],
+        ),
+        (
+            "return float4(f32tof16(float4(1.0015,-1.0015,65519,3e-5)));",
+            [15361., 48129., 31743., 503.],
+        ),
+        (
+            "return float4(f32tof16(uint2x2(1,2,3,4)));",
+            [15360., 16384., 16896., 17408.],
+        ),
+        (
+            "return f16tof32(uint4(0x3c00,0xc100,0x7bff,0x0001)) * float4(1,1,1,16777216);",
+            [1., -2.5, 65504., 1.],
+        ),
+        (
+            "return f16tof32(uint4(0xabcd3c00,0x8000,0,0x4248));",
+            [1., 0., 0., 3.140625],
+        ),
+    ]);
+}
+
+#[test]
+fn the_class_of_a_float_comes_from_its_bits() {
+    let x = "float4 x=asfloat(uint4(0x7fc00000,0xff800000,0x3f800000,0x00000001));";
+    let is = |name| format!("{x} return float4({name}(x));");
+    // The results of FXC with `/Gis`, and the DXIL specification for `isnormal`.
+    let dialects = [Dialect::d3d11(), Dialect::modern()];
+    check_in(
+        &dialects,
+        &[
+            (&is("isnan"), [1., 0., 0., 0.]),
+            (&is("isinf"), [0., 1., 0., 0.]),
+            (&is("isfinite"), [0., 0., 1., 1.]),
+            (&is("isnormal"), [0., 0., 1., 0.]),
+            ("return float4(isnan(float2x2(1,2,3,4)));", [0.; 4]),
+            (
+                "return float4(isfinite(1),isinf(uint(2)),isnan(true),isfinite(int(3)));",
+                [1., 0., 0., 1.],
+            ),
+        ],
+    );
+}
+
+#[test]
 fn select_and_or_work_by_component() {
     check(&[
         (
@@ -238,11 +350,31 @@ fn an_out_argument_can_be_shorter_and_of_another_type() {
 }
 
 #[test]
+fn msad4_sums_the_differences_of_bytes() {
+    // The results of FXC; DXC does not fold `msad4`.
+    check(&[
+        (
+            "return float4(msad4(0xff00ff01, uint2(0x04030201,0x08070605), uint4(1,2,3,4)));",
+            [505.; 4],
+        ),
+        (
+            "return float4(msad4(0x10203040, uint2(0xffeeddcc,0x01020304), 0));",
+            [758., 582., 422., 278.],
+        ),
+    ]);
+}
+
+#[test]
 fn a_wrong_call_names_the_intrinsic_and_the_reason() {
     check_errors(&[
         ("return sin(1, 2);", "`sin` takes 1 argument, found 2"),
         ("return lerp(1, 2);", "`lerp` takes 3 arguments, found 2"),
         ("return isnan();", "`isnan` takes 1 argument, found 0"),
+        ("return asfloat(true);", "`asfloat` does not take a bool"),
+        (
+            "return asint(bool2(1,0)).x;",
+            "`asint` does not take a bool",
+        ),
         (
             "return cross(float2(1,2), float3(1,2,3)).x;",
             "`cross` takes float3 here, not float2",
@@ -254,6 +386,10 @@ fn a_wrong_call_names_the_intrinsic_and_the_reason() {
         (
             "return lit(float2(1,2), 1, 1);",
             "`lit` takes float here, not float2",
+        ),
+        (
+            "return pack_u8(uint3(1,2,3));",
+            "`pack_u8` takes uint4 here, not uint3",
         ),
         (
             "return length(float1x3(1,2,3));",
@@ -278,6 +414,10 @@ fn a_wrong_call_names_the_intrinsic_and_the_reason() {
         (
             "float3 w; return modf(float2(1,2), w).x;",
             "the float2 of `modf` does not fill this float3",
+        ),
+        (
+            "return AddUint64(uint3(1,2,3), 1).x;",
+            "`AddUint64` takes a uint2 or a uint4",
         ),
     ]);
 }

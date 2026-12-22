@@ -697,6 +697,38 @@ fn math(fun: M, args: &[V]) -> V {
             let flip = dot(&floats(&args[1]), &floats(&args[2])) >= 0.0;
             return scaled(&all(), if flip { -1.0 } else { 1.0 });
         }
+        M::Dot4U8Packed | M::Dot4I8Packed => {
+            let signed = fun == M::Dot4I8Packed;
+            let (a, b) = (bytes(&args[0], signed), bytes(&args[1], signed));
+            let sum = a.iter().zip(&b).map(|(a, b)| a * b).sum::<i32>();
+            return V::S(if signed { S::I(sum) } else { S::U(sum as u32) });
+        }
+        M::Unpack4xU8 => {
+            let parts = bytes(&args[0], false).into_iter();
+            return V::Vector(parts.map(|b| S::U(b as u32)).collect());
+        }
+        M::Unpack4xI8 => {
+            let parts = bytes(&args[0], true).into_iter();
+            return V::Vector(parts.map(S::I).collect());
+        }
+        M::Pack4xU8 | M::Pack4xI8 | M::Pack4xU8Clamp | M::Pack4xI8Clamp => {
+            let parts = scalars(&args[0]).into_iter().map(|s| match (fun, s) {
+                (M::Pack4xU8Clamp, S::U(u)) => u.min(255) as u8,
+                (M::Pack4xI8Clamp, S::I(i)) => i.clamp(-128, 127) as u8,
+                (_, S::U(u)) => u as u8,
+                (_, S::I(i)) => i as u8,
+                other => panic!("{other:?}"),
+            });
+            let parts: Vec<u8> = parts.collect();
+            let parts = parts.try_into().expect("four components");
+            return V::S(S::U(u32::from_le_bytes(parts)));
+        }
+        M::Unpack2x16float => {
+            let V::S(S::U(x)) = args[0] else {
+                panic!("{fun:?} of {args:?}");
+            };
+            return V::Vector(vec![S::F(half(x as u16)), S::F(half((x >> 16) as u16))]);
+        }
         M::Transpose | M::Determinant => {
             let V::Many(columns) = &args[0] else {
                 panic!("{fun:?} of {args:?}");
@@ -711,6 +743,30 @@ fn math(fun: M, args: &[V]) -> V {
         _ => {}
     }
     zip(&refs, &|s| scalar_math(fun, s))
+}
+
+/// The bytes of a uint, from the low one.
+fn bytes(v: &V, signed: bool) -> Vec<i32> {
+    let V::S(S::U(x)) = v else {
+        panic!("the bytes of {v:?}");
+    };
+    let byte = |b| match signed {
+        true => i32::from(b as i8),
+        false => i32::from(b),
+    };
+    x.to_le_bytes().map(byte).to_vec()
+}
+
+/// The value of a 16-bit float.
+fn half(bits: u16) -> f32 {
+    let mantissa = f32::from(bits & 0x3ff);
+    let size = match i32::from(bits >> 10 & 31) {
+        0 => mantissa * 2f32.powi(-24),
+        31 if mantissa == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        e => (1024.0 + mantissa) * 2f32.powi(e - 25),
+    };
+    if bits >> 15 == 1 { -size } else { size }
 }
 
 fn determinant(m: &[Vec<f32>]) -> f32 {
