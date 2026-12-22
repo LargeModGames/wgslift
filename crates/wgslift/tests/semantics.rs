@@ -1521,3 +1521,29 @@ fn a_constant_can_be_out_of_range_in_code_that_never_runs() {
         ),
     ]);
 }
+
+#[test]
+fn modern_warns_when_the_order_of_the_arguments_matters() {
+    let cases = [
+        ("f(i,1)+f(i,2)", 0),
+        ("max(f(i,1),f(i,2))", 1),
+        ("max(f(i,1),i)", 1),
+        ("max(f(i,1),2)", 0),
+        ("f(i,i)", 0),
+    ];
+    for (value, count) in cases {
+        let source = format!(
+            "float f(inout int a,int b){{a+=b;return a;}} \
+             float4 main():SV_Target{{int i=1; return {value};}}"
+        );
+        for (dialect, count) in [(Dialect::modern(), count), (Dialect::d3d11(), 0)] {
+            let options = Options {
+                dialect,
+                ..Options::default()
+            };
+            let output = translate("test.hlsl", &source, options).expect("a translation");
+            let warnings: Vec<_> = output.diagnostics.iter().map(|d| &d.message).collect();
+            assert_eq!(warnings.len(), count, "{value} {warnings:?}");
+        }
+    }
+}

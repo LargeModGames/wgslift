@@ -403,7 +403,7 @@ impl Analyzer<'_> {
                     }
                     _ if raw => self.raw_method(object, name, template, args, writable, span)?,
                     "Load" => {
-                        let [index] = self.arguments(args, [&Type::INT], span)?;
+                        let [index] = self.converted(args, [&Type::INT], span)?;
                         Some(object.at(index))
                     }
                     "Append" | "Consume" | "IncrementCounter" | "DecrementCounter" if writable => {
@@ -421,7 +421,7 @@ impl Analyzer<'_> {
     }
 
     /// The values of `args`, converted to `types`.
-    fn arguments<const N: usize>(
+    fn converted<const N: usize>(
         &mut self,
         args: &[ast::Expr],
         types: [&Type; N],
@@ -430,7 +430,7 @@ impl Analyzer<'_> {
         if args.len() != N {
             return Err(self.count_error(args.len(), span));
         }
-        let values = self.operands(&args.iter().collect::<Vec<_>>())?;
+        let values = self.arguments(args, span)?;
         let values = values.into_iter().zip(types).zip(args);
         let values: Vec<Expr> = values
             .map(|((v, ty), a)| self.convert(v, ty, a.span, false))
@@ -560,7 +560,7 @@ impl Analyzer<'_> {
                 "WGSL has no LOD clamp and no status of a texture access",
             ));
         }
-        let mut values = self.operands(&args.iter().collect::<Vec<_>>())?.into_iter();
+        let mut values = self.arguments(args, span)?.into_iter();
         let mut next = || values.next().expect("checked");
         let sampler = next();
         let position = next();
@@ -747,7 +747,7 @@ impl Analyzer<'_> {
                 format!("`Load` does not take {} arguments here", args.len()),
             ));
         }
-        let mut values = self.operands(&args.iter().collect::<Vec<_>>())?.into_iter();
+        let mut values = self.arguments(args, span)?.into_iter();
         let first = values.next().expect("checked");
         let with_level = !t.writable() && !t.multisampled;
         let scalar = match first.ty.scalar().map(Scalar::base) {
@@ -929,7 +929,7 @@ impl Analyzer<'_> {
             ty,
         };
         if let Some(plain) = words(name, "Load") {
-            let [address] = self.arguments(args, [&Type::UINT], span)?;
+            let [address] = self.converted(args, [&Type::UINT], span)?;
             return Ok(Some(part(address, templated.unwrap_or(plain))));
         }
         if !writable {
@@ -1009,11 +1009,11 @@ impl Analyzer<'_> {
         let up = matches!(name, "Append" | "IncrementCounter");
         let value = match name {
             "Append" => {
-                let [value] = self.arguments(args, [element], span)?;
+                let [value] = self.converted(args, [element], span)?;
                 Some(self.reuse(value))
             }
             _ => {
-                let [] = self.arguments(args, [], span)?;
+                let [] = self.converted(args, [], span)?;
                 None
             }
         };

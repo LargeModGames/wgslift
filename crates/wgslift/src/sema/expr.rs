@@ -225,7 +225,9 @@ impl Effects {
                         }
                         // The function can write a resource that it gets.
                         Arg::Value(v) => {
-                            if let (Type::Resource(_), ExprKind::Var(root)) = (&v.ty, &v.kind) {
+                            if let (Type::Resource(r), ExprKind::Var(root)) = (&v.ty, &v.kind)
+                                && r.writable()
+                            {
                                 self.writes.insert(*root);
                             }
                         }
@@ -251,11 +253,14 @@ impl Effects {
             let any = |set: &HashSet<Root>| set.iter().any(|r| matches!(r, Root::Global(_)));
             e.unknown || any(&e.reads) || any(&e.writes)
         };
-        !self.reads.is_disjoint(&later.writes)
-            || !self.writes.is_disjoint(&later.writes)
-            || !self.writes.is_disjoint(&later.reads)
-            || (self.unknown && global(later))
-            || (later.unknown && global(self))
+        self.shares(later) || (self.unknown && global(later)) || (later.unknown && global(self))
+    }
+
+    /// One of the two writes a variable that the other one uses.
+    fn shares(&self, other: &Effects) -> bool {
+        !self.reads.is_disjoint(&other.writes)
+            || !self.writes.is_disjoint(&other.writes)
+            || !self.writes.is_disjoint(&other.reads)
     }
 }
 
@@ -950,6 +955,47 @@ impl Analyzer<'_> {
         };
         if value.iter().all(|c| is_true(c) != needed) {
             self.doubts.drain(doubts);
+        }
+    }
+
+    /// The arguments of a method of a resource.
+    pub fn arguments(&mut self, args: &[ast::Expr], span: Span) -> R<Vec<Expr>> {
+        let start = self.pending_len();
+        let mut values = Vec::new();
+        for e in args {
+            values.push((self.expr(e)?, self.pending_len()));
+        }
+        let parts = values.iter().map(|(v, mark)| (vec![v], *mark));
+        self.warn_order(start, parts.collect(), span);
+        self.settle(values.iter_mut().map(|(v, mark)| (v, *mark)));
+        Ok(values.into_iter().map(|(v, _)| v).collect())
+    }
+
+    /// Warns when the values of the arguments depend on the order in which they run: the
+    /// outputs of dxc for DXIL and SPIR-V differ then. Each argument has its values and the
+    /// number of pending statements after it.
+    fn warn_order(&mut self, start: usize, args: Vec<(Vec<&Expr>, usize)>, span: Span) {
+        let Some(state) = self.func.as_ref().filter(|_| !self.dialect.fxc) else {
+            return;
+        };
+        let mut start = start;
+        let mut before: Vec<Effects> = Vec::new();
+        let mut shared = false;
+        for (values, mark) in args {
+            let mut effects = Effects::default();
+            effects.add_block(&state.pre[start..mark], &self.module, &self.effects);
+            for v in values {
+                effects.add(Effects::of_value(v, &self.module, &self.effects));
+            }
+            start = mark;
+            shared |= before.iter().any(|b| b.shares(&effects));
+            before.push(effects);
+        }
+        if shared {
+            let message = "an argument changes a variable that another argument uses; the \
+                arguments run from first to last, as in fxc and in dxc for SPIR-V, but dxc \
+                for DXIL runs them from last to first";
+            self.warning(span, message);
         }
     }
 
@@ -2902,7 +2948,7 @@ impl Analyzer<'_> {
         }
         let outs = intrinsic_out_args(name, args.len()).unwrap_or(&[]);
         let mut lowered = Vec::new();
-        let mut marks = Vec::new();
+        let mut marks = vec![self.pending_len()];
         let mut write_back = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let (value, place) = if outs.contains(&i) {
@@ -2960,7 +3006,8 @@ impl Analyzer<'_> {
         }
     }
 
-    /// Calls an intrinsic. `marks` tells where each argument ended.
+    /// Calls an intrinsic. `marks` tells where the first argument started and where each
+    /// one ended.
     fn intrinsic(
         &mut self,
         name: &str,
@@ -2969,6 +3016,10 @@ impl Analyzer<'_> {
         marks: Vec<usize>,
         span: Span,
     ) -> R<Expr> {
+        let parts = args.iter().zip(&marks[1..]);
+        let parts = parts.map(|(a, mark)| (vec![&a.value], *mark)).collect();
+        self.warn_order(marks[0], parts, span);
+        let marks = marks.into_iter().skip(1);
         self.settle(args.iter_mut().zip(marks).map(|(a, m)| (&mut a.value, m)));
         let count = args.len();
         let scalars = args.iter().zip(source).filter_map(|(a, e)| {
@@ -3383,7 +3434,7 @@ impl Analyzer<'_> {
     }
 
     /// The call of the function `index`, and the copies to its `out` arguments. `marks`
-    /// are the numbers of pending statements after each argument.
+    /// are the numbers of pending statements before the first and after each argument.
     fn finish_call(
         &mut self,
         index: usize,
@@ -3394,6 +3445,20 @@ impl Analyzer<'_> {
     ) -> R<Expr> {
         let ret = self.signatures[index].ret.clone();
         let end = self.pending_len();
+        let mut targets = outputs.iter_mut();
+        let parts = call_args.iter().zip(&marks[1..]).map(|(arg, mark)| {
+            let values = match arg {
+                Arg::Value(v) => vec![v],
+                Arg::Ref(_) => {
+                    let output = targets.next().expect("an output for each reference");
+                    output.target.indexes().map(|i| &*i).collect()
+                }
+            };
+            (values, *mark)
+        });
+        let parts = parts.collect();
+        self.warn_order(marks[0], parts, span);
+        let marks = marks.into_iter().skip(1);
         let late = outputs.iter().filter(|o| o.late);
         let mut late: Vec<Expr> = late.map(|o| self.read(&o.target)).collect();
         // A method reads its object after the arguments.
@@ -3512,6 +3577,7 @@ impl Analyzer<'_> {
         let intrinsic = intrinsics::takes(name, args.len())
             && intrinsic_out_args(name, args.len()).is_none()
             && !candidates.iter().any(|&f| self.signatures[f].method);
+        let start = self.pending_len();
         // With more than one candidate the arguments are lowered once, before the
         // choice, and what each parameter adds goes in where its argument ended.
         let mut lowered: Vec<Option<(CallArg, usize)>> = receiver
@@ -3548,7 +3614,7 @@ impl Analyzer<'_> {
                 match self.choose(name, &candidates, args, &lowered, intrinsic, span)? {
                     Some(index) => index,
                     None => {
-                        let (mut values, mut marks) = (Vec::new(), Vec::new());
+                        let (mut values, mut marks) = (Vec::new(), vec![start]);
                         for ((arg, mark), a) in lowered.into_iter().flatten().zip(args) {
                             values.push(IntrinsicArg {
                                 value: match arg {
@@ -3571,7 +3637,7 @@ impl Analyzer<'_> {
         self.use_function(index);
         let sig = self.signatures[index].clone();
         let mut call_args = Vec::new();
-        let mut marks = Vec::new();
+        let mut marks = vec![start];
         let mut outputs = Vec::new();
         let mut shift = 0;
         for (i, p) in sig.params.iter().enumerate() {

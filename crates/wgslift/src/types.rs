@@ -212,6 +212,17 @@ pub enum Resource {
     },
 }
 
+impl Resource {
+    /// The shader can write it.
+    pub(crate) fn writable(&self) -> bool {
+        match self {
+            Resource::Texture(t) => t.writable(),
+            Resource::Sampler { .. } => false,
+            Resource::Buffer { writable, .. } => *writable,
+        }
+    }
+}
+
 /// A type. Vectors have 2 to 4 components: HLSL `float1` is the scalar `float`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
