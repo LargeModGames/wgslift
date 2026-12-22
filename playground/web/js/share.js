@@ -71,15 +71,12 @@ export async function readLink(hash) {
   if (kind[0] === "e" && !rest) return { id: name };
   const data = await unpack(rest ?? name).catch(() => null);
   if (!isObject(data)) throw new Error("This link is not complete, so this is an example.");
-  if (kind === "shader") {
-    // The form of the first page.
-    return {
-      id: null, values: {}, files: checkFiles({ "shader.hlsl": data.source }),
-      options: checkOptions({ ...data, formats: data.texture_formats }),
-    };
-  }
-  return {
-    id: kind === "e" ? name : null, files: checkFiles(data.files),
-    values: checkValues(data.values), options: checkOptions(data.options),
+  // The form of the first page.
+  const old = kind === "shader" && { files: { "shader.hlsl": data.source }, options: { ...data, formats: data.texture_formats } };
+  const { files, values, options } = old || data;
+  const link = {
+    id: kind === "e" ? name : null, files: checkFiles(files), values: checkValues(values), options: checkOptions(options),
   };
+  if (!link.id && !Object.keys(link.files).length) throw new Error("There is no shader in this link, so this is an example.");
+  return link;
 }

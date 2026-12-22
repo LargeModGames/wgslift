@@ -180,7 +180,7 @@ table { border-spacing: 0; font: 370 12px/20px var(--mono); font-stretch: 75%; f
 th { font-weight: 370; text-align: left; color: var(--muted); }
 th, td { padding: 0 24px 0 0; white-space: nowrap; }
 
-.bar { display: flex; align-items: center; min-height: var(--bar); padding: 0 6px; background: var(--void); }
+.bar { container-type: inline-size; display: flex; align-items: center; min-height: var(--bar); padding: 0 6px; background: var(--void); }
 .bar button { min-width: 32px; padding: 0 8px; justify-content: center; }
 .transport { display: flex; flex: 1; align-items: center; min-width: 0; }
 .transport .num { padding: 0 8px; white-space: nowrap; }
@@ -189,6 +189,8 @@ th, td { padding: 0 24px 0 0; white-space: nowrap; }
 .size select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
 .size:has(:focus-visible) { outline: 2px solid var(--text); }
 @media (hover: hover) { .size:hover { color: var(--text); background: var(--raised); } }
+@container (max-width: 270px) { .size { display: none; } }
+@container (max-width: 480px) { #rate, #cost, .held:not([hidden]) ~ .size { display: none; } }
 .notice { display: flex; flex-wrap: wrap; flex: 1; align-items: center; gap: 2px 8px; padding: 4px 8px; }
 .notice p { flex: 0 1 auto; margin-right: 4px; }
 .notice button { height: 28px; border: 1px solid var(--edge); }
@@ -313,7 +315,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
 }
 .compare .wgsl { border-right: 1px solid var(--line); }
 .compare .controls, .compare .panel { grid-area: c; border: 0; }
-.compare #rate, .compare #cost, .compare .lift { display: none; }
+.compare .lift { display: none; }
 
 /* ---- 1024 ---- */
 
@@ -385,7 +387,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
 
 @media (max-width: 599px) {
   .tabs button { padding: 0 11px; }
-  #reset, #rate, #cost, #length, .held:not([hidden]) ~ .size { display: none; }
+  #reset, #length { display: none; }
   .gallery a { grid-template-columns: 128px minmax(0, 1fr); gap: 12px; }
   .gallery img, .gallery .none { width: 128px; height: 72px; }
   .help dl { grid-template-columns: 120px minmax(0, 1fr); }

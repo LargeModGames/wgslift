@@ -1,21 +1,25 @@
-// node test.mjs [flag of Chrome]...: opens site/ in a private headless Chrome and runs
-// every example. CHROME is the path of the browser, when it is not in a usual place.
+// node test.mjs [flag of Chrome]...: opens site/ in a private headless Chrome and uses the
+// page as a visitor does. Without an adapter for WebGPU it checks what works then.
+// CHROME is the path of the browser, when it is not in a usual place, SITE another folder
+// than site/, and SHOTS a folder for pictures of the page.
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { deflateRawSync, gzipSync } from "node:zlib";
 
-const site = join(import.meta.dirname, "site");
+const site = process.env.SITE ?? join(import.meta.dirname, "site");
 const types = {
   ".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".wasm": "application/wasm",
+  ".json": "application/json", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2",
 };
 const server = createServer((request, response) => {
   const path = new URL(request.url, "http://localhost").pathname;
   const file = join(site, path === "/" ? "index.html" : path);
   if (!existsSync(file)) return response.writeHead(404).end();
-  response.writeHead(200, { "content-type": types[extname(file)] }).end(readFileSync(file));
+  response.writeHead(200, { "content-type": types[extname(file)] ?? "text/plain" }).end(readFileSync(file));
 }).listen(0, "127.0.0.1");
 await new Promise((done) => server.once("listening", done));
 const origin = `http://127.0.0.1:${server.address().port}/`;
@@ -36,6 +40,11 @@ process.on("exit", () => browser.kill());
 
 const problems = [];
 const problem = (text) => (problems.push(text), console.log(`FAIL ${text}`));
+const same = (name, value, expected) => {
+  if (JSON.stringify(value) !== JSON.stringify(expected)) {
+    problem(`${name}: ${JSON.stringify(value)}, expected ${JSON.stringify(expected)}`);
+  }
+};
 
 async function connect() {
   const file = join(profile, "DevToolsActivePort");
@@ -54,8 +63,10 @@ async function connect() {
     if (method === "Runtime.exceptionThrown") {
       problem(`exception: ${params.exceptionDetails.exception?.description ?? params.exceptionDetails.text}`);
     }
-    if (method === "Log.entryAdded" && params.entry.level === "error") problem(`log: ${params.entry.text}`);
-    if (method === "Network.requestWillBeSent" && !/^data:/.test(params.request.url)
+    if (method === "Log.entryAdded" && params.entry.level === "error") {
+      problem(`log: ${params.entry.text} ${params.entry.url ?? ""}`);
+    }
+    if (method === "Network.requestWillBeSent" && /^(http|ws)/.test(params.request.url)
       && !params.request.url.startsWith(origin)) problem(`request to ${params.request.url}`);
   };
   let last = 0;
@@ -65,32 +76,45 @@ async function connect() {
   });
   const run = async (expression) => {
     const { result, exceptionDetails } = await send("Runtime.evaluate", {
-      expression, awaitPromise: true, returnByValue: true,
+      expression, awaitPromise: true, returnByValue: true, userGesture: true,
     });
-    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description);
+    if (exceptionDetails) throw new Error(`${exceptionDetails.exception?.description} in ${expression}`);
     return result.value;
   };
   return { send, run };
 }
 
-// Runs in the page: the checks and what the preview shows.
-const state = () => {
-  const check = (name) => {
-    const box = document.getElementById(`check-${name}`);
-    return [box.dataset.state, box.querySelector("dd").textContent];
-  };
-  const canvas = document.getElementById("canvas");
-  const { x, y, width, height } = canvas.getBoundingClientRect();
-  return {
-    translation: check("translation"), naga: check("naga"), browser: check("browser"),
-    preview: check("preview"), clip: canvas.hidden ? null : { x, y, width, height, scale: 1 },
-    changed: document.querySelectorAll("#results td span:not(.same)").length,
-    messages: document.querySelectorAll("#messages button").length,
-  };
-};
+// ---- In the page ----
 
-// Runs in the page: the largest difference between two texels of a PNG in one channel.
-const contrast = async (png) => {
+// Before each load. `mode` takes WebGPU or its adapter away.
+const prepare = (mode, storage) => `{
+  globalThis.devices = [];
+  if (${JSON.stringify(mode)} === "no-webgpu") delete Navigator.prototype.gpu;
+  else if (${JSON.stringify(mode)} === "no-adapter") {
+    if (globalThis.GPU) GPU.prototype.requestAdapter = async () => null;
+  } else if (globalThis.GPUAdapter) {
+    const { requestDevice } = GPUAdapter.prototype;
+    GPUAdapter.prototype.requestDevice = async function (...settings) {
+      const device = await requestDevice.apply(this, settings);
+      devices.push(device);
+      return device;
+    };
+  }
+  if (location.protocol === "http:" && ${JSON.stringify(storage)}) {
+    localStorage.clear();
+    for (const [key, value] of Object.entries(${JSON.stringify(storage)})) {
+      localStorage.setItem("wgslift:" + key, JSON.stringify(value));
+    }
+  }
+  addEventListener("securitypolicyviolation", (e) =>
+    console.error(e.violatedDirective, e.sourceFile, e.lineNumber, e.columnNumber, e.sample, e.target.outerHTML));
+  globalThis.$ = (selector) => document.querySelector(selector);
+  globalThis.texts = (selector) => [...document.querySelectorAll(selector)].map((e) => e.value ?? e.textContent);
+  globalThis.shown = (selector) => !!$(selector)?.checkVisibility();
+}`;
+
+// The largest difference between two texels of a PNG in one channel.
+const difference = async (png) => {
   const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0));
   const image = await createImageBitmap(new Blob([bytes]));
   const context = new OffscreenCanvas(image.width, image.height).getContext("2d");
@@ -102,123 +126,279 @@ const contrast = async (png) => {
   }));
 };
 
+// The pairs of colors with a contrast below 4.5 for a text, or below 3 for a mark.
+const contrast = () => {
+  const context = new OffscreenCanvas(1, 1).getContext("2d");
+  const light = (name) => {
+    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`);
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((x) => x / 255)
+      .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const pairs = [
+    ["text code muted lamp warn error", "void bench raised", 4.5],
+    ["code comment keyword type number lamp", "bench lit lit-new wrong", 4.5],
+    ["code comment keyword type number lamp", "select", 3],
+    ["number-line", "bench lit", 4.5], ["edge thread", "void bench", 3],
+  ];
+  return pairs.flatMap(([texts, grounds, least]) => texts.split(" ").flatMap((text) =>
+    grounds.split(" ").map((ground) => {
+      const [high, low] = [light(text), light(ground)].sort((a, b) => b - a);
+      return [text, ground, Math.round((high + 0.05) / (low + 0.05) * 100) / 100, least];
+    }))).filter(([, , ratio, least]) => ratio < least);
+};
+
+// ---- The files ----
+
+function weigh() {
+  const list = (folder) => readdirSync(join(site, folder), { recursive: true })
+    .map((name) => join(folder, String(name))).filter((name) => extname(name));
+  const size = (names) => names.reduce((sum, name) => sum + gzipSync(readFileSync(join(site, name)), { level: 9 }).length, 0);
+  const own = size(list("js"));
+  const wasm = size(["pkg/wgslift_playground_bg.wasm"]);
+  const all = own + wasm + size(["index.html", ...list("css"), ...list("vendor"), ...list("fonts").filter((n) => /2$/.test(n))]);
+  console.log(`gzip: own JavaScript ${own}, module ${wasm}, all without examples ${all} bytes`);
+  // The engine has its own budget.
+  const page = size(list("js").filter((name) => !/gpu/.test(name)));
+  if (page > 40_000) problem(`the JavaScript of the page has ${page} bytes`);
+  const told = /Loading the compiler, ([\d.]+) MB/.exec(readFileSync(join(site, "js/main.js"), "utf8"))[1];
+  if (Math.abs(told - wasm / 1e6) > 0.1) problem(`the page says ${told} MB for the module of ${wasm} bytes`);
+}
+
+// ---- The tests ----
+
+const pack = (value) => deflateRawSync(JSON.stringify(value)).toString("base64url");
+const free = (source, options) => ({ files: { "shader.hlsl": source }, values: {}, options });
+const PIXEL = "float4 main(float4 p : SV_Position) : SV_Target { return float4(frac(p.xy / 64), 0.5, 1); }";
 const compute = (globals, code) =>
   `${globals}; [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) { ${code} }`;
-const pixel = (globals, value) => `${globals} float4 main() : SV_Target { return ${value}; }`;
-const targets = [...Array(8).keys()];
-const inputs = `texts("#controls input")`;
-
-// A name, a stage, a source, an expression in the page after the checks, and its value.
-// Each case starts with the state that the one before it leaves.
-const cases = [
-  ["exact numbers", "compute", compute("uint big = 4294967295; RWStructuredBuffer<float> o",
-    "o[0] = 1234567; o[1] = 0.1; o[2] = big == 4294967295;"),
-  `[texts("#results span").slice(0, 3), ${inputs}.at(-1)]`, [["1234567", "0.1", "1"], "4294967295"]],
-  ["changes outside of the table", "compute",
-    compute("RWStructuredBuffer<uint> o", "if (id.x > 5) o[20 + id.x] = 1;"),
-    `texts("#results .note")[0].split(". ").at(-1)`,
-    "Not in the table: 2 changed values, the first in element 26."],
-  ["an array of buffers", "compute",
-    compute("RWStructuredBuffer<uint> o[2]", "o[0][0] = 3; o[1][0] = 7;"),
-    `texts("#tables tr td:first-child").slice(0, 2)`, ["o[0]", "o[1]"]],
-  ["no result of the shader before", "pixel", pixel("float k = -3;", "k"), `texts("#results *")`, []],
-  ["a slider with its value", "pixel", pixel("float k = -3;", "k"), inputs, ["-3", "-3"]],
-  ["a value of the user", "pixel", pixel("float k = -3;", "k"),
-    `(controls.querySelector(".slider :last-child").value = 7,
-      controls.querySelector(".slider :last-child").dispatchEvent(new Event("input")), ${inputs})`,
-    ["7", "7"]],
-  ["another type for it", "pixel", pixel("float2 k = 2;", "k.xyxy"), inputs, ["2", "2"]],
-  ["8 color targets", "pixel",
-    `struct O { ${targets.map((i) => `float4 c${i} : SV_Target${i};`).join(" ")} };
-    O main() { return (O)1; }`, `texts("#image option").length`, 8],
-  ["an array of arrays", "pixel",
-    pixel("struct L { float3 p; float r; }; cbuffer C { L l[2][3]; }", "l[1][1].r"),
-    `texts("#tables .table:nth-child(2) td:is(:first-child, :last-child)")`,
-    ["l", "L[2][3]", "l[0][0].p", "float3", "l[0][0].r", "float"]],
-  ["a long comment", "pixel", `/* a\nfloat4 b; */ ${pixel("", "1")}`,
-    `texts("#editor .text i")[0]`, "/* a\nfloat4 b; */"],
-  ["a format from the menu", "compute", compute("RWTexture2D<float4> image", "image[id.xy] = 1;"),
-    `(() => {
-      const menu = tables.querySelector("select");
-      menu.value = "rgba8unorm";
-      menu.dispatchEvent(new Event("change"));
-      return [menu.isConnected, document.activeElement.value];
-    })()`, [false, "rgba8unorm"]],
-  ["a multisampled texture", "pixel",
-    pixel("Texture2DMS<float4> t; float samples() { uint w, h, n; t.GetDimensions(w, h, n); return n; }",
-      "t.Load(0, 0) * samples()"), `texts("#check-preview dd")`, ["draws 512 x 288"]],
-  ["a type that it does not fit", "compute",
-    compute("RWTexture2D<uint4> image", "image[id.xy] = 1;"), `texts("#tables select")`, ["rgba32uint"]],
-  ["the shader of the user after an example", "pixel", pixel("/* mine */", "1"),
-    `(pick("lighting"), pick(""), source.value.slice(0, 10))`, "/* mine */"],
-];
 
 async function test({ send, run }) {
   for (const domain of ["Runtime", "Log", "Network", "Page"]) await send(`${domain}.enable`);
-  await send("Page.navigate", { url: origin });
-  const until = async (condition) => {
+  const until = async (name, condition) => {
     for (let i = 0; i < 300; i++) {
       if (await run(condition)) return true;
       await sleep(100);
     }
+    problem(`${name}: no \`${condition}\` after 30 s`);
     return false;
   };
-  const idle = `document.querySelector("[data-state]") && !document.querySelector("[data-state=busy]")`;
-  await until(idle);
-  const adapter = await run(`navigator.gpu?.requestAdapter()
-    .then((a) => (a ? a.info.vendor + " " + a.info.architecture : "none"))`);
-  console.log(`adapter: ${adapter}`);
-  const examples = await run(`[...document.querySelectorAll("#example option")].map((o) => o.value).filter(Boolean)`);
-  if (examples.length < 9) problem(`only ${examples.length} examples`);
-  await run(`
-    globalThis.pick = (name) => {
-      example.value = name;
-      example.dispatchEvent(new Event("input", { bubbles: true }));
-    };
-    globalThis.texts = (selector) =>
-      [...document.querySelectorAll(selector)].map((e) => e.value ?? e.textContent)`);
-  for (const name of examples) {
-    await run(`pick("${name}")`);
-    if (!await until(idle)) problem(`${name}: no end after 30 s`);
-    const s = await run(`(${state})()`);
-    console.log(`${name}: ${[s.translation, s.naga, s.browser, s.preview].map((x) => x[1]).join(" | ")}`);
-    if (name === "errors") {
-      if (s.translation[0] !== "error" || s.messages < 2) problem(`${name}: no diagnostics`);
+  let script;
+  // Opens the page. `storage` null keeps what the browser has.
+  const open = async (hash = "", { mode = "", storage = {} } = {}) => {
+    if (script) await send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script });
+    ({ identifier: script } = await send("Page.addScriptToEvaluateOnNewDocument", { source: prepare(mode, storage) }));
+    await send("Page.navigate", { url: "about:blank" });
+    await send("Page.navigate", { url: origin + hash });
+    await until(`open ${hash}`, `!!globalThis.$?.("#translated")?.className`);
+  };
+  const size = (width, height) => send("Emulation.setDeviceMetricsOverride",
+    { width, height, deviceScaleFactor: 1, mobile: width < 800 });
+  const picture = async () => {
+    const clip = await run(`(({ x, y, width, height }) => ({ x, y, width, height, scale: 1 }))($("#canvas").getBoundingClientRect())`);
+    return (await send("Page.captureScreenshot", { clip })).data;
+  };
+  const shot = async (name) => process.env.SHOTS && writeFileSync(join(process.env.SHOTS, `${name}.png`),
+    Buffer.from((await send("Page.captureScreenshot")).data, "base64"));
+  const press = async (key, modifiers = 0, code = key) => {
+    const keyCode = { Tab: 9, Enter: 13, Escape: 27, " ": 32, F8: 119, ArrowRight: 39, ArrowDown: 40 }[key]
+      ?? key.toUpperCase().charCodeAt(0);
+    const event = { key, code, modifiers, windowsVirtualKeyCode: keyCode };
+    const text = key === "Enter" ? { text: "\r" } : key.length === 1 && !(modifiers & 7) ? { text: key } : {};
+    await send("Input.dispatchKeyEvent", { type: text.text ? "keyDown" : "rawKeyDown", ...event, ...text });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  };
+  const [ALT, CTRL, SHIFT] = [1, process.platform === "darwin" ? 4 : 2, 8];
+  const write = async (text) => {
+    await run(`$("#source").shadowRoot.querySelector(".cm-content").focus()`);
+    await send("Input.insertText", { text });
+  };
+  const good = `$("#translated").className === "good"`;
+  const runs = `!$("#canvas").matches(".waiting") && shown("#transport") && $("#time").textContent !== "00:00.0"`;
+
+  await size(1440, 900);
+  await open();
+  await until("translate", good);
+  const adapter = await run(`navigator.gpu?.requestAdapter().then((a) => (a ? a.info.vendor + " " + a.info.architecture : ""))`);
+  const gpu = !!adapter || !!process.env.SITE;
+  console.log(`adapter: ${adapter || "none"}`);
+
+  // The layout at each width.
+  for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [320, 568], [844, 390]]) {
+    await size(width, height);
+    await open();
+    await until(`${width}: the picture`, gpu ? runs : `shown("#poster") && shown("#notice")`);
+    const tabs = await run(`[...document.querySelectorAll("[role=tab]")].filter((t) => t.checkVisibility()).map((t) => t.id)`);
+    const layouts = width < 900 ? ["picture"] : ["picture", "compare"];
+    for (const layout of layouts) {
+      if (layout === "compare") await run(`$("[data-layout=compare]").click()`);
+      for (const tab of tabs) {
+        await run(`$("#${tab}").checkVisibility() && $("#${tab}").click()`);
+        await sleep(60);
+        const [wide, bottom, right] = await run(`(() => {
+          const { bottom, right, width } = $(".frame").getBoundingClientRect();
+          return [document.documentElement.scrollWidth, width ? bottom : Infinity, right];
+        })()`);
+        if (wide > width) problem(`${width} ${layout} ${tab}: the page is ${wide} px wide`);
+        if (bottom > height || right > width) problem(`${width} ${layout} ${tab}: the picture ends at ${right}, ${bottom}`);
+      }
+      await run(`$("#${tabs[0]}").checkVisibility() && $("#${tabs[0]}").click()`);
+      await sleep(200);
+      await shot(`${width}-${layout}`);
+    }
+  }
+  await size(1440, 900);
+
+  // The colors of both themes.
+  for (const theme of ["dark", "light"]) {
+    await open("", { storage: { look: { theme } } });
+    for (const [text, ground, ratio] of await run(`(${contrast})()`)) {
+      problem(`${theme}: --${text} on --${ground} has a contrast of ${ratio}`);
+    }
+  }
+
+  // All examples.
+  const examples = await run(`fetch("examples/index.json").then((r) => r.json()).then((l) => l.map((e) => e.id))`);
+  for (const id of examples) {
+    await open(`#e=${id}`);
+    if (!await until(id, good)) continue;
+    const [title, wgsl] = await run(`[$("#pick").innerText, $("#length").textContent]`);
+    if (!/\d+ lines/.test(wgsl)) problem(`${id}: no WGSL`);
+    if (!gpu) continue;
+    await until(id, `${runs} || shown("#notice")`);
+    const text = await run(`$("#notice").innerText`);
+    console.log(`${id}: ${title}, ${await run(`$("#status").innerText.replaceAll("\\n", ", ")`)} ${text}`);
+    if (text) {
+      if (!/does not have it|draws nothing/.test(text)) problem(`${id}: ${text}`);
       continue;
     }
-    if (s.translation[0] !== "ok") problem(`${name}: translation`);
-    if (s.naga[0] !== "ok") problem(`${name}: naga`);
-    if (/^not checked: this device/.test(s.browser[1])) continue; // It does not have a feature.
-    if (s.browser[0] !== "ok") problem(`${name}: this browser`);
-    if (name === "transform") continue; // A vertex shader has no preview.
-    if (s.preview[0] !== "ok") problem(`${name}: preview`);
-    if (s.clip) {
-      const { data } = await send("Page.captureScreenshot", { clip: s.clip });
-      const difference = await run(`(${contrast})("${data}")`);
-      if (difference < 32) problem(`${name}: the image has one color`);
-    } else if (!s.changed) problem(`${name}: no value changed`);
+    await sleep(500);
+    if (!await run(`shown("#values table")`) && await run(`(${difference})("${await picture()}")`) < 32) {
+      problem(`${id}: the picture has one color`);
+    }
   }
-  for (const [name, shaderStage, code, expression, expected] of cases) {
-    // The button translates without a delay.
-    await run(`stage.value = "${shaderStage}"; dialect.value = "d3d11";
-      source.value = ${JSON.stringify(code)}; again.click()`);
-    if (!await until(idle)) problem(`${name}: no end after 30 s`);
-    const { translation, browser } = await run(`(${state})()`);
-    if (translation[0] !== "ok" || browser[0] === "error") problem(`${name}: ${translation}, ${browser}`);
-    const value = JSON.stringify(await run(expression));
-    if (value !== JSON.stringify(expected)) problem(`${name}: ${value}`);
+
+  // An error keeps the picture and the last WGSL. Undo brings all back.
+  await open(`#e=${examples[0]}`);
+  if (gpu) await until("run", runs);
+  await write("nope nope;");
+  await until("an error", `$("#translated").className === "bad" && shown("#strip")`);
+  same("the place of an error", await run(`$("#problem b").textContent.split(":")[0]`), "1");
+  same("the old WGSL", await run(`!!$("#output").shadowRoot.querySelector(".stale")`), true);
+  if (gpu) {
+    same("last good frame", await run(`shown("#held")`), true);
+    if (await run(`(${difference})("${await picture()}")`) < 32) problem("an error clears the picture");
   }
-  // A link that holds no shader.
-  await run(`location.hash = "shader=q64FAA"; new Promise((done) => setTimeout(done, 500))`);
-  const [, text] = (await run(`(${state})()`)).translation;
-  if (!text.startsWith("The link is not complete")) problem(`a wrong link: ${text}`);
+  await shot("error");
+  await press("z", CTRL);
+  await until("undo", good);
+  same("no message", await run(`shown("#strip")`), false);
+
+  // Only the keyboard.
+  await press("Escape");
+  await press("Tab");
+  same("Escape and Tab leave the editor", await run(`document.activeElement.id !== "source"`), true);
+  await press("4", ALT, "Digit4");
+  same("Alt 4", await run(`[shown("#panel-bindings"), document.activeElement.id]`), [true, "panel-bindings"]);
+  await press("c", ALT, "KeyC");
+  same("Alt C", await run(`document.documentElement.classList.contains("compare")`), true);
+  await press("p", ALT, "KeyP");
+  await press("?", SHIFT, "Slash");
+  same("the list of keys", await run(`$("#help").open`), true);
+  await press("Escape");
+  await run(`$("#pick").focus()`);
+  await press("Enter");
+  same("the gallery", await run(`shown("#gallery")`), true);
+  await shot("gallery");
+  await run(`$("#gallery a[aria-current=true]").focus()`);
+  await press("ArrowDown");
+  await press("Enter");
+  await until("another example", `location.hash === "#e=${examples[1]}" && !shown("#gallery")`);
+
+  // Links. A shader from a link does not run before the click.
+  const link = `#s=${pack(free(PIXEL, { stage: "pixel" }))}`;
+  await open(link);
+  await until("a link", good);
+  await sleep(600);
+  same("a link asks", await run(`[shown("#ask"), devices.length, texts("#transport button:enabled")]`), [true, 0, []]);
+  await shot("link");
+  await run(`$("#run").click()`);
+  same("after the click", await run(`shown("#ask")`), false);
+  if (gpu) await until("the click runs it", runs);
+  await open(link, { storage: null });
+  same("the next time", await run(`shown("#ask")`), false);
+  await open(`#shader=${pack({ stage: "pixel", dialect: "d3d11", entry: "main", target: "webgpu", bounds_checks: true, loop_limit: null, source: PIXEL })}`);
+  await until("an old link", good);
+  same("an old link", await run(`[shown("#ask"), $("#open-options").innerText.trim()]`), [true, "Direct3D 11, pixel"]);
+  await open(`#example=${examples[1]}`);
+  same("an old link of an example", await run(`[shown("#ask"), $("#gallery [aria-current=true]").getAttribute("href")]`),
+    [false, `#e=${examples[1]}`]);
+  await open("#s=q64FAA");
+  same("a wrong link", await run(`$("#translated").textContent`), "There is no shader in this link, so this is an example.");
+
+  // Without WebGPU.
+  for (const [mode, text] of [["no-webgpu", "This browser has no WebGPU"], ["no-adapter", "no graphics card"]]) {
+    if (process.env.SITE) break; // The test double does not ask the browser.
+    await open("", { mode });
+    await until(mode, `shown("#notice")`);
+    same(mode, await run(`[shown("#poster"), $("#notice").innerText.includes("${text}"), $("#translated").className]`),
+      [true, true, "good"]);
+    await shot(mode);
+  }
+  if (!gpu) return;
+
+  // Step, restart, and the same picture again.
+  await open("#own", { storage: { own: free(`float time; ${PIXEL.replace("0.5", "frac(time)")}`, {}) } });
+  await until("play", runs);
+  const time = () => run(`$("#time").textContent`);
+  await run(`$("#play").click()`);
+  await sleep(200);
+  const still = await time();
+  await sleep(300);
+  same("pause", await time(), still);
+  const restart = async () => {
+    await run(`$("#restart").click()`);
+    for (let i = 0; i < 7; i++) {
+      await run(`$("#step").click()`);
+      await sleep(50);
+    }
+    await sleep(200);
+    return picture();
+  };
+  await run(`$("#scale").value = "0.5"; $("#scale").dispatchEvent(new Event("change"))`);
+  const first = await restart();
+  same("7 steps of 1/60 s", await time(), "00:00.1");
+  if (await restart() !== first) problem("restart gives another picture");
+
+  // The numbers of a compute shader, exact.
+  await open("#own", { storage: { own: free(compute("uint big = 4294967295; RWStructuredBuffer<float> o",
+    "o[0] = 1234567; o[1] = 0.1; o[2] = big == 4294967295;"), {}) } });
+  await until("values", `shown("#values table")`);
+  if (!process.env.SITE) {
+    same("exact numbers", await run(`[texts("#values td:nth-child(2)").slice(0, 3), texts("#panel-controls input").at(0)]`),
+      [["1234567", "0.1", "1"], "4294967295"]);
+  }
+  await shot("values");
+
+  // The device goes away. Nothing starts again before the click.
+  await open();
+  await until("run", runs);
+  await run(`devices[0].destroy()`);
+  await until("lost", `$("#notice").innerText.startsWith("The graphics device was lost.")`);
+  await write("/**/");
+  await sleep(800);
+  same("nothing starts by itself", await run(`devices.length`), 1);
+  await run(`$("#notice button").click()`);
+  await until("run again", `devices.length === 2 && shown("#transport")`);
 }
 
 let session;
 try {
+  weigh();
   await Promise.race([
     connect().then((it) => test((session = it))),
-    sleep(180_000, null, { ref: false }).then(() => problem("no end after 180 s")),
+    sleep(600_000, null, { ref: false }).then(() => problem("no end after 600 s")),
   ]);
 } catch (error) {
   problem(error.stack);

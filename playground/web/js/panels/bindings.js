@@ -127,6 +127,13 @@ export function showBindings(pass, actions) {
       i.name, i.semantic, Number.isInteger(i.location) ? `@location(${i.location})` : `@builtin(${i.builtin})`,
       [i.wgslType, i.interpolation].filter(Boolean).join(", "),
     ])))] : []);
+  // The page shows the first target. The others have only this view.
+  const targets = pass.stage !== "pixel" ? [] : reflection.outputs.filter((o) => o.location > 0).map((o) => {
+    const view = element("canvas", { width: 160, height: 90 });
+    views.push([o.semantic, view]);
+    return element("div", { className: "binding" }, view,
+      element("div", {}, element("b", { className: "mono", textContent: o.semantic })));
+  });
   const needs = [
     ...(reflection.workgroupSize ? [`Workgroup of ${reflection.workgroupSize.join(" x ")}.`] : []),
     ...reflection.features.map((f) => `Needs the feature ${f}.`),
@@ -138,7 +145,7 @@ export function showBindings(pass, actions) {
   json.onclick = () => actions.json(json, JSON.stringify(reflection, null, 2));
   box.replaceChildren(
     ...(rows.length ? rows : [element("p", { className: "hint", textContent: "This entry point has no bindings." })]),
-    ...io("Inputs", reflection.inputs), ...io("Outputs", reflection.outputs),
+    ...io("Inputs", reflection.inputs), ...io("Outputs", reflection.outputs), ...targets,
     element("h2", { textContent: "Device" }), element("p", { className: "dim", textContent: needs.join(" ") }), json,
   );
 }

@@ -459,10 +459,6 @@ function showPicture() {
   $("ask").lastElementChild.textContent = session.free ? "" : `${changed.join(", ") || "Options"}, changed from ${example.title}`;
   const recorded = $("poster").hidden ? "" : "Recorded picture. ";
   if (trusted && gpuProblem) notice(recorded + REASONS[gpuProblem]);
-  else if (trusted && blocked) notice(recorded + blocked);
-  else if (trusted && errorsOf().length && programSession !== session) {
-    notice(messages[0].bug ? `${recorded}The shader does not run.` : "The shader runs when it has no errors.");
-  }
   else if (trusted && stopped) {
     const slow = stopped.reason === "slow";
     const text = slow ? `One frame took ${(stopped.milliseconds / 1000).toFixed(1)} s, so it stopped.`
@@ -471,6 +467,10 @@ function showPicture() {
       setScale("0.5");
       again();
     }]] : []), ["Run again", again]);
+  } else if (trusted && blocked) {
+    notice(recorded + blocked);
+  } else if (trusted && errorsOf().length && programSession !== session) {
+    notice(messages[0].bug ? `${recorded}The shader does not run.` : "The shader runs when it has no errors.");
   } else {
     $("notice").hidden = true;
     $("transport").hidden = false;

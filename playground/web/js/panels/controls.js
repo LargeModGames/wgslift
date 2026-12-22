@@ -1,15 +1,6 @@
-import { $, element } from "../dom.js";
+import { $, element, shortFloat } from "../dom.js";
 
 const box = $("panel-controls");
-
-// The shortest number that gives the same f32, so 0.1 is not 0.10000000149.
-export function shortFloat(x) {
-  for (let digits = 1; digits < 9; digits++) {
-    const short = Number(x.toPrecision(digits));
-    if (Math.fround(short) === Math.fround(x)) return short;
-  }
-  return x;
-}
 
 const hex = (list) => `#${list.slice(0, 3).map((x) =>
   Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0")).join("")}`;

@@ -19,6 +19,15 @@ export function icon(name) {
   return svg;
 }
 
+// The shortest number that gives the same f32, so 0.1 is not 0.10000000149.
+export function shortFloat(x) {
+  for (let digits = 1; digits < 9; digits++) {
+    const short = Number(x.toPrecision(digits));
+    if (Math.fround(short) === Math.fround(x)) return short;
+  }
+  return x;
+}
+
 export const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const calm = matchMedia("(prefers-reduced-motion: reduce)");
 export const narrow = matchMedia("(max-width: 899px)");
