@@ -64,6 +64,10 @@ impl Component {
     }
 }
 
+/// Each call computes the default values again, and they can call functions that have
+/// default values.
+const MAX_DEFAULT_VALUES: usize = 16384;
+
 /// A value of type `to` from its scalar components, in HLSL order.
 pub(crate) fn from_scalars(parts: Vec<Expr>, to: &Type) -> Expr {
     match to {
@@ -2428,6 +2432,10 @@ impl Analyzer<'_> {
             let Some(a) = args.get(i) else {
                 if p.dir != ParamDir::In {
                     return Err(self.error(span, "an `out` parameter needs an argument"));
+                }
+                self.default_values += 1;
+                if self.default_values > MAX_DEFAULT_VALUES {
+                    return Err(self.error(span, "too many default values of parameters"));
                 }
                 let default = p.default.clone().expect("checked by fits()");
                 // Names in the value are the ones of the declaration, not the caller's locals.

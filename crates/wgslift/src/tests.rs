@@ -1251,3 +1251,16 @@ fn the_last_overload_with_a_body_is_the_entry_point() {
     let wgsl = main(&format!("{two}{seven}{declared}"));
     assert!(wgsl.contains("main_2(input.x)"), "{wgsl}");
 }
+
+#[test]
+fn nested_default_values_have_a_limit() {
+    let mut source = "float g0() { return 1; }\n".to_string();
+    for i in 1..=18 {
+        let below = i - 1;
+        source += &format!("float g{i}(float a = g{below}() + g{below}()) {{ return a; }}\n");
+    }
+    let main = |n: u32| format!("{source} float4 main() : COLOR0 {{ return g{n}(); }}");
+    assert!(translate("test.hlsl", &main(5), Options::default()).is_ok());
+    let failed = translate("test.hlsl", &main(18), Options::default()).unwrap_err();
+    assert!(failed.to_string().contains("too many default values"));
+}

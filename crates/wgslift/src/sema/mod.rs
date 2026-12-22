@@ -105,6 +105,7 @@ pub(crate) fn analyze(
         enumerators: HashMap::new(),
         folding: false,
         copied_stmts: 0,
+        default_values: 0,
         open_enum: Vec::new(),
         functions: HashMap::new(),
         signatures: Vec::new(),
@@ -377,6 +378,8 @@ pub(crate) struct Analyzer<'a> {
     pub folding: bool,
     /// The statements that `case`s copied from the ones they fall into, for the limit.
     pub copied_stmts: usize,
+    /// The default values that calls used, for the limit.
+    pub default_values: usize,
     /// The global enumerators, with their values and types.
     pub enumerators: HashMap<String, (i64, Scalar)>,
     /// The enumerators of the enum that is being declared, by their plain names.
