@@ -32,7 +32,8 @@ that is not a name goes into a `let` first, so it runs once.
 
 ## Exact
 
-These hold for all dialects that have the feature.
+These hold for all dialects that have the feature, except for infinities and NaNs in
+`d3d9`: see the small differences under [Approximate](#approximate).
 
 | HLSL | WGSL |
 | --- | --- |
@@ -197,7 +198,7 @@ Small differences that are left:
 - In `d3d9`, comparisons with an infinity or a NaN. Direct3D 9 subtracts the two values, so
   `inf == inf` is false there, and `<`, `>` and `!=` are true for a NaN.
 - In `d3d9`, 0 times infinity inside of `lerp`, `cross`, `refract` and `faceforward`. WGSL
-  has a function for each, and it gives NaN where Direct3D 9 has 0 for the product.
+  has a function for each, and the product in it is NaN, where Direct3D 9 has 0.
 - `a % b` on floats in `d3d9` and `d3d11`. FXC divides first and WGSL does not, so the last
   bits differ: by 2e-6 at most for numbers up to 16. In `d3d9`, `a % 0` is NaN, and 0 in
   Direct3D 9. `fmod` does not have these differences.
