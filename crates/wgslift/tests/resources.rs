@@ -652,6 +652,18 @@ fn a_storage_texture_gets_its_format_and_access() {
 }
 
 #[test]
+fn a_format_that_webgpu_cannot_read_and_write_is_an_error() {
+    let source = "RWTexture2D<float2> v; [numthreads(1, 1, 1)] void main() { v[uint2(0, 0)] = v[uint2(1, 1)]; }";
+    let error = error(source, Stage::Compute);
+    assert!(
+        error.contains(
+            "`v` is read and written, which WebGPU does not allow with the format rg32float"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_call_in_a_stored_value_does_not_move_the_target() {
     let globals = "RWStructuredBuffer<uint> b; static uint n = 0; uint next() { return n++; }";
     let store = compute(globals, "b[n] = next() + 100;").wgsl;

@@ -98,6 +98,29 @@ pub(super) fn usage(module: &Module) -> Vec<Usage> {
     usage
 }
 
+/// The formats with which WebGPU lets a shader read and write a texture. The ones after the
+/// first three need `texture-formats-tier2`.
+const READ_WRITE: [TextureFormat; 18] = [
+    TextureFormat::R32Float,
+    TextureFormat::R32Sint,
+    TextureFormat::R32Uint,
+    TextureFormat::R8Unorm,
+    TextureFormat::R8Uint,
+    TextureFormat::R8Sint,
+    TextureFormat::R16Uint,
+    TextureFormat::R16Sint,
+    TextureFormat::R16Float,
+    TextureFormat::Rgba8Unorm,
+    TextureFormat::Rgba8Uint,
+    TextureFormat::Rgba8Sint,
+    TextureFormat::Rgba16Uint,
+    TextureFormat::Rgba16Sint,
+    TextureFormat::Rgba16Float,
+    TextureFormat::Rgba32Uint,
+    TextureFormat::Rgba32Sint,
+    TextureFormat::Rgba32Float,
+];
+
 /// The format that holds a texel of type `ty` exactly.
 fn default_format(ty: &Type) -> TextureFormat {
     use TextureFormat as F;
@@ -283,9 +306,16 @@ impl Lower {
                 (true, false) => StorageAccess::Read,
                 _ => StorageAccess::Write,
             };
-            use TextureFormat as F;
-            let in_core = matches!(format, F::R32Float | F::R32Sint | F::R32Uint);
-            if access == StorageAccess::ReadWrite && !in_core {
+            let in_core = READ_WRITE[..3].contains(&format);
+            if access == StorageAccess::ReadWrite && !READ_WRITE.contains(&format) {
+                let message = format!(
+                    "`{}` is read and written, which WebGPU does not allow with the format {}; \
+                     choose one such as rgba32float",
+                    g.name,
+                    format.name()
+                );
+                self.diagnostics.push(Diagnostic::error(g.span, message));
+            } else if access == StorageAccess::ReadWrite && !in_core {
                 let message = format!(
                     "`{}` is read and written with the format {}, which needs the WebGPU \
                      feature `texture-formats-tier2`",
