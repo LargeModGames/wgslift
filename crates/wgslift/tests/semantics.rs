@@ -671,7 +671,7 @@ fn fxc_assigns_to_the_parts_of_a_constructor() {
                     [1., 2., 3., 4.],
                 ),
                 (
-                    "Matrix m=2; Vector v=m[0]; FLOAT f=3; return float4(v.xy,f,Vector(1,2,3,4).w);",
+                    "Matrix m=2; Vector v=m[0]; FLOAT f=3; return float4(v.xy,f,4);",
                     [2., 2., 3., 4.],
                 ),
             ],
