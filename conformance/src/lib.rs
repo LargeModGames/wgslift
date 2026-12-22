@@ -5,6 +5,8 @@ pub mod case;
 pub mod compare;
 pub mod data;
 pub mod directive;
+pub mod layout;
+pub mod translate;
 
 /// The folder of `dxcompiler.dll` and `dxil.dll`: `WGSLIFT_DXC_DIR`, or the newest
 /// Windows SDK.
