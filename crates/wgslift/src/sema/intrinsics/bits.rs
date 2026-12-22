@@ -8,6 +8,7 @@ use super::{
     vectors, zero,
 };
 use crate::ir::{BinaryOp, Expr, ExprKind, Literal};
+use crate::sema::expr::type_name;
 use crate::sema::has_call;
 use crate::sema::lowerer::{IntrinsicArg, Lowerer};
 use crate::types::{Scalar, Type};
@@ -241,6 +242,11 @@ fn reinterpret_half(
 /// The functions on four bytes in a uint.
 fn packed(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>) -> Option<Expr> {
     let (int4, uint4) = (Type::Vector(Scalar::Int, 4), Type::Vector(Scalar::Uint, 4));
+    if name.starts_with("pack_clamp") && args[0].value.ty.scalar() != Some(Scalar::Int) {
+        let found = type_name(&args[0].value.ty);
+        cx.error(args[0].span, format!("`{name}` takes int4, not {found}"));
+        return None;
+    }
     let mut args = args.into_iter();
     let mut next = |cx: &mut dyn Lowerer, ty: &Type| {
         let a = args.next().expect("the argument count is checked");

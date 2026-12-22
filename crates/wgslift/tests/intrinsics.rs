@@ -470,6 +470,14 @@ fn a_wrong_call_names_the_intrinsic_and_the_reason() {
             "`pack_u8` takes uint4 here, not uint3",
         ),
         (
+            "uint4 u=1; return pack_clamp_u8(u);",
+            "`pack_clamp_u8` takes int4, not uint4",
+        ),
+        (
+            "return pack_clamp_s8(1.5);",
+            "`pack_clamp_s8` takes int4, not float",
+        ),
+        (
             "return length(float1x3(1,2,3));",
             "`length` does not take a matrix",
         ),
