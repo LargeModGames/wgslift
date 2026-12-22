@@ -1,0 +1,294 @@
+# Semantics
+
+How wgslift translates HLSL, and how close the result is to Direct3D. This page is for a
+graphics programmer who compares a WGSL module with the HLSL that it came from.
+[features.md](features.md) lists what works at all.
+
+Each part of HLSL is in one of five classes:
+
+1. [Exact](#exact): WGSL has an operation with the same result.
+2. [Exact by emulation](#exact-by-emulation): WGSL has another rule, so wgslift prints a
+   longer form that gives the result of Direct3D.
+3. [Approximate](#approximate): the result can differ, and you choose by an option or by
+   what you write.
+4. [Unsupported](#unsupported): an error, or dropped.
+5. [Undefined in HLSL](#undefined-in-hlsl): Direct3D promises nothing either.
+
+"Exact" is about the operation, not about the last bit. Direct3D and WGSL both let a
+compiler fuse, reorder and approximate float operations. The
+[conformance suite](../conformance/README.md) compares results with FXC and DXC on
+Direct3D, and names a tolerance where the last bits differ.
+
+The class depends on the dialect:
+
+| Name on this page | `Dialect` | Reference |
+| --- | --- | --- |
+| `d3d9` | `d3d9_legacy()`, the default | FXC, `vs_3_0` and `ps_3_0` |
+| `d3d11` | `d3d11()` | FXC, shader models 4 and 5 |
+| `modern` | `modern()` | DXC, shader model 6, HLSL 2021 |
+
+The WGSL on this page is shortened: `a`, `b` and `x` stand for expressions. An operand
+that is not a name goes into a `let` first, so it runs once.
+
+## Exact
+
+These hold for all dialects that have the feature.
+
+| HLSL | WGSL |
+| --- | --- |
+| `+ - *` on integers, `& \| ^ ~`, `<<`, `>>` | the same operators; both wrap, and both use the lower 5 bits of a shift |
+| `+ - *` on floats, in `d3d11` and `modern` | the same operators |
+| `<`, `<=`, `>`, `>=`, `==` | the same operators, false for a NaN |
+| `a % b` on floats | `a % b`, with the sign of `a` |
+| `a / b`, `a % b` on ints with `b != 0` | the same operators; both truncate |
+| `sin`, `cos`, `exp`, `exp2`, `floor`, `ceil`, `trunc`, `frac`, `min`, `max`, `step`, `saturate`, `cross`, `reflect` | the function with the same purpose |
+| `lerp`, `mad`, `rcp` | `mix(a, b, x)`, `a * b + c`, `1.0 / x` |
+| `round` in `d3d11` and `modern` | `round`: halves go to the even number |
+| `mul(m, v)`, `mul(v, m)` | `*`, with the operands in the order that the layout of the matrix needs |
+| `if`, `for`, `while`, `do`, `break`, `continue`, `discard`, `clip` | `if`, `loop`, `discard` |
+| `Sample`, `SampleBias`, `SampleLevel`, `SampleGrad`, `Gather`, `tex2D`, `tex2Dlod` and the others | `textureSample`, `textureSampleBias`, `textureSampleLevel`, `textureSampleGrad`, `textureGather` |
+| `SampleCmp`, `SampleCmpLevelZero` | `textureSampleCompare`, `textureSampleCompareLevel` |
+| `InterlockedAdd` and the others on an int or a uint | `atomicAdd` and the others |
+| `WaveActiveSum`, `WavePrefixSum`, `QuadReadAcrossX` and the others | `subgroupAdd`, `subgroupExclusiveAdd`, `quadSwapX` and the others |
+| `SV_DispatchThreadID`, `SV_GroupID`, `SV_GroupThreadID`, `SV_GroupIndex` | the built-in values of a compute shader |
+
+Direct3D and WebGPU have the same clip space, with a depth from 0 to 1, and the same
+origin of a texture, at the top left. wgslift flips nothing.
+
+## Exact by emulation
+
+### Floats
+
+| HLSL | Dialect | WGSL |
+| --- | --- | --- |
+| `a * b`, where 0 times infinity or NaN is 0 | `d3d9` | `select(a * b, 0.0, (a == 0.0) \| (b == 0.0))`, left out where a factor cannot be infinite |
+| `a / b`, compiled as `a * rcp(b)` | `d3d9` | `select(a / b, 0.0, (a == 0.0) \| (abs(b) > 3.4028234e38))` |
+| `dot`, `mul`, `normalize` | `d3d9` | the same tests for each product |
+| `pow(x, y)` | `d3d9` | `select(pow(abs(x), y), 1.0, y == 0.0)` |
+| `pow` with one constant integer exponent from -4 to 6, or 8 | all | multiplications, which keep the sign of the base |
+| `sqrt`, `rsqrt`, `log`, `log2`, `log10` | `d3d9` | the function of `abs(x)` |
+| `round` | `d3d9` | `floor(x + 0.5)`: halves go up |
+| `fmod(a, b)` | all | `(q - trunc(q)) * b` with `q = a / b`, which rounds as Direct3D does. `%` rounds in another place |
+| `a != b`, and a float as a condition | `d3d11`, `modern` | `!(a == b)`, which is true for a NaN also on Vulkan |
+| `isnan`, `isinf`, `isfinite`, `isnormal` | `d3d11`, `modern` | tests of the bits, because WGSL compilers may assume that no NaN exists |
+| `isnan`, `isfinite` | `d3d9` | `false` and `true`, as FXC compiles them |
+| `frexp` | `d3d9` | `ceil(log2(abs(x)))` and a division |
+| `frexp` | `d3d11`, `modern` | the bits of the exponent; the mantissa is not negative, as in FXC and DXC |
+| `ldexp(x, e)` | all | `x * exp2(e)`, because `e` is a float |
+| `clamp(x, low, high)` | all | `min(max(x, low), high)`, which gives `high` when `low` is above it |
+| `smoothstep` | all | the formula with a test for equal edges, which make it a step |
+| `lit` | all | `select` for each component, with `<` or `<=` as the compiler of the dialect |
+| `f32tof16` | `d3d11`, `modern` | bit operations that round toward zero, because `pack2x16float` differs between back ends |
+| An infinity or a NaN in a constant | `d3d11`, `modern` | a `bitcast` of a private variable, because WGSL has no such constant |
+| An infinity or a NaN in a constant | `d3d9` | the largest float, or 0 |
+
+### Integers
+
+| HLSL | Dialect | WGSL |
+| --- | --- | --- |
+| `a / b`, `a % b` on uints | `d3d11`, `modern` | `select(a / b, 0xffffffff, b == 0)`, the result of Direct3D for 0. WGSL gives `a` and 0 |
+| `sign` of a uint | all | `min(x, 1)` |
+| Plain numbers such as `1 << 31` | all | folded with 32 bits in `d3d9` and `d3d11`, as in FXC, and with 64 bits in `modern`, as in DXC |
+| `msad4`, `AddUint64` | `modern`, and `msad4` in `d3d11` | additions and packed bytes |
+| `bool` in a buffer | all | a `u32`. A read tests for 0; a write stores 1, as DXC does. FXC stores 0xffffffff |
+
+### Expressions and functions
+
+| HLSL | Dialect | WGSL |
+| --- | --- | --- |
+| `&&`, `\|\|`, `?:` | `d3d9`, `d3d11` | `&`, `\|` and `select`: all operands run |
+| `&&`, `\|\|`, `?:` | `modern` | an `if` when an operand has a side effect, else as above |
+| `x + (x = 5)`, `g * f()` | all | `let` before the side effect, so the operands run from left to right |
+| Assignments, `++`, `--` and the comma in an expression | all | statements before the expression |
+| `out` and `inout` | all | pointers to a copy. The copies go back after the call, in the order of the parameters |
+| Overloads, default arguments, methods, namespaces | all that have them | functions with other names, and the arguments written out |
+| A `case` that falls into the next one | all | a copy of the code of the next `case` |
+| A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first |
+| A uniform that the shader writes | `d3d9` | a private copy that starts with the value of the host |
+| Swizzles as targets, `m._m00_m11 = v` | all | one assignment for each component |
+| Functions with resources as parameters | all | a copy of the function for each set of resources |
+| Matrices with one row or one column, and matrices of ints and bools | all | an array of rows |
+
+### Buffers
+
+| HLSL | Dialect | WGSL |
+| --- | --- | --- |
+| `cbuffer`, `ConstantBuffer<T>` and `$Globals` | `d3d11`, `modern` | a uniform buffer each. Every member lies at its Direct3D offset: members that share 16 bytes become one vector, and `bitcast` reads them |
+| All uniforms | `d3d9` | one uniform buffer with the offsets of WGSL. The reflection has each offset, and the `c` register of a source that names one |
+| A matrix in a buffer | `d3d11`, `modern` | columns, unless the source says `row_major` |
+| A matrix in a buffer | `d3d9` | rows, unless the source says `column_major`. This is not the default of FXC |
+| `StructuredBuffer<float3>` | `d3d11`, `modern` | `array<array<f32, 3>>`, because a `vec3f` takes 16 bytes |
+| `ByteAddressBuffer` | `d3d11`, `modern` | `array<u32>` with the address divided by 4 |
+| `Append`, `Consume`, `IncrementCounter`, `DecrementCounter` | `d3d11`, `modern` | an atomic in a second storage buffer (`BindingKind::Counter`), which the host creates and resets |
+| A read past the end gives 0, a write there does nothing | `d3d11`, `modern` | a test of `arrayLength`, `textureDimensions` and `textureNumLevels`. See [`bounds_checks`](#options-that-change-results) |
+| `InterlockedCompareExchange` | `d3d11`, `modern` | a loop around `atomicCompareExchangeWeak`, which can fail for no reason |
+| `InterlockedExchange` on a float | `modern` | `atomicExchange` of the bits |
+
+### Textures
+
+| HLSL | Dialect | WGSL |
+| --- | --- | --- |
+| The layer of an array texture, a float | `d3d11`, `modern` | `i32(round(layer))` |
+| A texture that a comparison sampler reads | `d3d11`, `modern` | `texture_depth_2d` and the other depth textures; `Sample` gives a scalar |
+| `GatherRed` with four offsets | `d3d11`, `modern` | four gathers |
+| `Texture1DArray` | `d3d11`, `modern` | a 2D array texture of height 1 |
+| An array of textures | `d3d11`, `modern` | one binding for each element. A computed index becomes a `switch` |
+| A sample offset that is constant after the loop is unrolled | `d3d11`, `modern` | the unrolled loop |
+| `tex2Dproj` | `d3d9`, `d3d11` | a division by `w` before the sample |
+| `ddx`, `ddy`, `fwidth` | all | `dpdxCoarse`, `dpdyCoarse`, `fwidthCoarse`: one derivative for each 2x2 quad |
+
+### Inputs and outputs
+
+| HLSL | Dialect | WGSL |
+| --- | --- | --- |
+| `SV_Position` in a pixel shader | `d3d11`, `modern` | `1.0 / position.w` as `w`. WebGPU has the inverse |
+| `VPOS` | `d3d9` | `position.xy - 0.5`: Direct3D 9 counts pixels, WebGPU gives their centers |
+| `VFACE` | `d3d9` | `1.0` or `-1.0` from `front_facing` |
+| A pixel output with fewer than 4 components | all | 4 components. The missing ones are 0, 0 and 1; Direct3D leaves them undefined |
+| Matrices, arrays and structs as inputs and outputs | all | one `@location` for each vector |
+| `linear`, `centroid`, `sample`, `noperspective`, `nointerpolation` | `d3d11`, `modern` | `@interpolate` |
+
+A vertex and a pixel shader that are translated on their own fit together through their
+semantics. `TEXCOORDn` has `@location(n)` and `COLORn` has `@location(n + 8)`; every other
+semantic takes the first free location, in the order of the declarations. When the two
+stages declare other semantics in another order, set `Options::locations` in both.
+
+### Compute
+
+| HLSL | WGSL |
+| --- | --- |
+| `GroupMemoryBarrierWithGroupSync` | `workgroupBarrier()` |
+| `DeviceMemoryBarrierWithGroupSync` | `storageBarrier()` |
+| `AllMemoryBarrierWithGroupSync` | both |
+| `WaveIsFirstLane()` | `subgroupExclusiveAdd(1u) == 0u` |
+| `WaveReadLaneAt` | `subgroupShuffle`, because the index of `subgroupBroadcast` must be constant |
+| `WaveActiveAllEqual` | a comparison with `subgroupBroadcastFirst`, and `subgroupAll` |
+
+## Approximate
+
+wgslift warns about each of these, except where the table says so.
+
+| What | Dialect | What happens | What you can do |
+| --- | --- | --- | --- |
+| `double`, `int64_t`, `uint64_t` | `d3d11`, `modern` | 32 bits, so less range and precision | split the value in the source |
+| `float16_t`, `int16_t`, `uint16_t` | `modern` | 32 bits. `(int16_t)40000` stays 40000 | mask the integers in the source |
+| `half`, `min16float` and the other minimum types | all | 32 bits, without a warning: HLSL allows it | |
+| `GroupMemoryBarrier` and the others without `WithGroupSync` | `d3d11`, `modern` | they also wait for the other threads. In a branch that only some threads take, WGSL forbids them: Tint and Chrome reject the module, naga does not | use the form `WithGroupSync` where all threads pass |
+| An offset of `Gather` that is computed or outside of -8 to 7, and any offset on a 1D texture | `d3d11`, `modern` | the position moves by the offset, which can round to another texel | use `Load` |
+| The mip levels of a 1D texture | all | WebGPU allows one level, so bias and gradients have no effect. No warning | use a 2D texture of height 1 |
+| `precise` | `d3d11`, `modern` | no effect, without a warning: WGSL has no such word | |
+| Formats of `RWTexture2D<float4>` and the others | `d3d11`, `modern` | the format that holds a texel exactly, such as `rgba32float`. No warning | name the format of the texture with `[[vk::image_format]]` or `Options::texture_formats` |
+| Products that can be 0 times infinity | `d3d9` | exact by default, faster with [`input_limit`](#options-that-change-results) | |
+
+Small differences that are left:
+
+- `smoothstep(y, 0, x)` with a `y` that is exactly 0 at run time, and `smoothstep` with
+  minus infinity as both edges.
+- `isinf` is true in `ps_3_0` also above 2^126, where `rcp` gives 0. In wgslift it is true
+  for an infinity only.
+- In `modern`, `&&`, `||` and `?:` in the value of a global variable run all operands. It
+  matters only when an operand has a side effect.
+- In `modern`, a function of the shader with the name and the parameters of an intrinsic
+  is called, with a warning. DXC calls the intrinsic.
+- In `modern`, plain numbers that give more than 32 bits, such as `5000000000 * 2`, are an
+  error. DXC converts the 64-bit result.
+- In `modern`, `cond ? 3000000000 : -1` converts both numbers to a uint, so the second one
+  is 4294967295. DXC converts each number on its own, so it is -1.
+- A constant infinity or NaN in arithmetic can give another result on Vulkan, because WGSL
+  compilers may assume that none exists.
+
+## Unsupported
+
+Code without a WGSL form is an error, but only when the entry point needs it. A file that
+also holds a geometry shader translates as long as you ask for its pixel shader.
+[features.md](features.md) has the list and the messages.
+
+Dropped without a message, because the result is the same or Direct3D has them only as
+hints: `[unroll]`, `[loop]`, `[flatten]`, `[branch]`, `[fastopt]`, `[RootSignature]`, the
+state in `sampler_state` and in effect files, and annotations. Set the filter and the
+address modes of a sampler in the host.
+
+`[earlydepthstencil]` is also dropped without a message, and it does change the result:
+a pixel that fails the depth test still writes to an `RWStructuredBuffer`.
+
+Direct3D 9 draws a pixel half a pixel away from where Direct3D 10 and WebGPU draw it.
+wgslift does not correct this. A port of a Direct3D 9 renderer drops the half-pixel offset
+from its vertices, as a port to Direct3D 10 does.
+
+## Undefined in HLSL
+
+Do not depend on these: the two Direct3D compilers, or two GPUs, can already differ.
+
+| What | wgslift |
+| --- | --- |
+| Float to int conversion of a NaN or of a value out of range. Direct3D 11 and 12 give 0 and the nearest int | `i32(x)`; on wgpu the largest value was 2147483520, and a NaN gave -2147483648 |
+| `a / b` and `a % b` on ints with `b == 0`. A constant 0 is an error | the WGSL operator, which gives `a` and 0 |
+| The order of the arguments of a call. FXC goes from left to right, DXC from right to left | from left to right |
+| The order of the indexes in `a[f()][g()]` | from right to left, as DXC |
+| A variable without a value, also `groupshared` | WGSL sets it to 0 |
+| Derivatives, and samples without a level, in a branch that only some pixels of a quad take | the same freedom. See `uniformity` below |
+| `atan2(0, 0)` | `atan2`, which gave 0, pi/2 or NaN on different back ends |
+| A computed index past the end of a local array, a vector or a matrix | WGSL uses some element of the same array, or skips the write |
+
+An index past the end of a `cbuffer` gives 0 in Direct3D 11. WGSL reads some element of the
+array, and `bounds_checks` has no effect on uniform buffers.
+
+`SV_VertexID` and `SV_InstanceID` do not count the first vertex and the first instance of
+a draw call in Direct3D. `vertex_index` and `instance_index` do. The values are the same
+when both start at 0.
+
+## Differences between WebGPU implementations
+
+The WGSL specification leaves more open than Direct3D does. These are differences that we
+saw between naga 30 on Vulkan, naga 30 on Direct3D 12, and Chrome 159 on Direct3D 12, all
+on Windows. Other versions and GPUs can behave differently.
+
+| What | Seen | What wgslift does |
+| --- | --- | --- |
+| `x != x` for a NaN | false on Vulkan with naga | prints `!(x == x)`, and tests bits in `isnan` |
+| `position.w` in a pixel shader | `1 / w`, but `w` in naga 30 on Direct3D 12 (from the changelog of naga 31, which fixes it; not run here) | prints `1.0 / position.w`, so the value is wrong there when `w` is not 1 |
+| Uniformity | Tint and Chrome reject a sample in a non-uniform branch, naga does not check | prints `diagnostic(off, derivative_uniformity);` |
+| `enable subgroups;` | needed by Tint and Chrome, an error in naga | [`Options::target`](#options-that-change-results) |
+| `(a + b) - a` | reassociated by naga on Vulkan and Direct3D 12, not by Chrome | nothing; FXC and DXC also reassociate |
+| `tanh(100)` | NaN when wgpu uses FXC, else 1 | nothing |
+| Pack functions with a value above 65504 | infinity on Vulkan, 65504 on Direct3D 12 | `f32tof16` uses bit operations |
+| `m[i] = v` with a computed `i` on a local `mat2x2f`, `mat2x3f` or `mat2x4f` | wrote column 0 in Chrome on one GPU | nothing yet |
+| Lanes of a wave in a pixel shader | the size and the layout differ for each GPU, also in Direct3D | nothing |
+| Statements inside of each other | Tint stops at 127 levels | nothing |
+
+A shader can need more than the default limits of WebGPU: a compute shader in Direct3D may
+have 1024 threads in a group and 32768 bytes of `groupshared` memory, and WebGPU promises
+256 and 16384. `Reflection::limits` and `Reflection::features` have what the shader needs;
+request that from the adapter.
+
+## Options that change results
+
+| Field of `Options` | Default | Effect |
+| --- | --- | --- |
+| `bounds_checks` | `true` | Tests each index of a texture and a storage buffer. With `false` the module is shorter, and an index past the end reads or writes another element of the same resource, or does nothing |
+| `input_limit` | `None` | A promise about the uniforms, inputs and texels: none is a NaN or larger than the limit. `d3d9` then prints a plain `a * b` where the product of the limits cannot be infinite. A wrong promise brings back NaN where Direct3D 9 has 0. No effect in the other dialects |
+| `loop_limit` | `None` | The most loop passes of one invocation, summed over all loops. When they are used up, every loop ends and the shader goes on with the values that it has |
+| `target` | `WebGpu` | `Naga` leaves out `enable subgroups;`. With a `[numthreads(x, y, z)]` where `y` or `z` is above 1, naga has no index of the lane, so the shader counts the lanes that start, with a warning. This is the same when the wave is full |
+| `texture_formats` | none | The format of an `RWTexture`. A format with fewer bits rounds, as in Direct3D |
+| `locations`, `bindings`, `group` | | Only the numbers of the interface. The values stay the same |
+
+Each field of `Dialect` switches one rule. Start with a constructor and change a field when
+the source needs it:
+
+```rust
+let mut dialect = wgslift::Dialect::d3d11();
+dialect.short_circuit = true;
+```
+
+| Field of `Dialect` | `d3d9` | `d3d11` | `modern` | When it is on |
+| --- | --- | --- | --- | --- |
+| `abs_domain_math` | on | off | off | `pow`, `sqrt`, `rsqrt` and the logarithms take `abs(x)` |
+| `legacy_multiply` | on | off | off | 0 times anything is 0 |
+| `legacy_intrinsics` | on | off | off | `round`, `isnan`, `isfinite`, `lit` and `frexp` as in shader model 3 |
+| `short_circuit` | off | off | on | `&&`, `\|\|` and `?:` skip the operands that they do not need |
+| `writable_globals` | on | off | off | the shader may assign to a uniform. Without it, that is an error |
+| `for_init_outer_scope` | on | on | off | the variable of a `for` stays visible after the loop |
+| `constant_buffers` | off | on | on | a uniform buffer for each `cbuffer`, with the offsets of Direct3D 10 |
+| `column_major` | off | on | on | buffers hold matrices by columns |
+| `fxc` | on | on | off | the preprocessor and plain numbers as in FXC |
+| `uniformity` | `DirectiveOff` | `DirectiveOff` | `DirectiveOff` | `Keep` leaves out the `diagnostic` line, so Tint and Chrome can reject the module |
