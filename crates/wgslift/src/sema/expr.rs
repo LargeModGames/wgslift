@@ -946,7 +946,8 @@ impl Analyzer<'_> {
         if matches!(e.kind, K::Unary(..) | K::Binary(..))
             && let Some(Number::Float(f)) = literal_number(e)
         {
-            return Ok(Expr::float(f as f32));
+            // The sign of a computed NaN depends on the machine.
+            return Ok(Expr::float(if f.is_nan() { f32::NAN } else { f as f32 }));
         }
         match &e.kind {
             K::Literal(lit) => self.literal(lit, e.span),

@@ -356,11 +356,15 @@ impl<'p, 'm> Body<'p, 'm> {
         let p = self.p;
         match &e.kind {
             ExprKind::Literal(Literal::Float(f)) if !f.is_finite() => {
-                let bits = p.names.special_floats.as_ref().expect("a name");
+                let special = p.names.special_floats.as_ref().expect("a name");
+                let bits = match f.to_bits() {
+                    0x7f80_0000 | 0xff80_0000 => "x".to_string(),
+                    0x7fc0_0000 => "y".to_string(),
+                    bits => format!("x | {:#x}u", bits & !0x7f80_0000),
+                };
                 let sign = if *f < 0.0 { "-" } else { "" };
-                let part = if f.is_nan() { "y" } else { "x" };
                 (
-                    format!("{sign}bitcast<f32>({bits}.{part})"),
+                    format!("{sign}bitcast<f32>({special}.{bits})"),
                     sign.is_empty(),
                 )
             }

@@ -137,6 +137,24 @@ fn the_bits_of_a_number_are_read_as_another_type() {
 }
 
 #[test]
+fn a_constant_nan_keeps_its_bits() {
+    let dialects = [Dialect::d3d11(), Dialect::modern()];
+    check_in(
+        &dialects,
+        &[
+            (
+                "float4 e=float4(asfloat(0xffffffffu),asfloat(0x7f800001u),asfloat(0xff812345u),asfloat(-1u)); return float4(asuint(e)>>16);",
+                [65535., 32640., 65409., 65535.],
+            ),
+            (
+                "float4 e=float4(asfloat(0x7fc00000u),0.0/0.0,sqrt(-1.0),1.0/0.0); return float4(asuint(e)>>16);",
+                [32704., 32704., 32704., 32640.],
+            ),
+        ],
+    );
+}
+
+#[test]
 fn half_floats_round_toward_zero() {
     check(&[
         (

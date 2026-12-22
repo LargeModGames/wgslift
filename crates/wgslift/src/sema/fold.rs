@@ -278,7 +278,7 @@ impl Folder<'_> {
                 let (left, right) = (left?, right?);
                 if *op == BinaryOp::MatMul {
                     let floats = mat_mul(&a.ty, &b.ty, &left.floats()?, &right.floats()?)?;
-                    floats.into_iter().map(Literal::Float).collect()
+                    floats.into_iter().map(computed).collect()
                 } else {
                     let one = |i| binary(*op, left.at(i)?, right.at(i)?, valid);
                     (0..n).map(one).collect::<Option<_>>()?
@@ -430,6 +430,12 @@ fn float(c: Literal) -> Option<f32> {
     }
 }
 
+/// The result of a computation. The bits of its NaN depend on the machine that runs
+/// this code, so all are one; only `asfloat` gives another NaN.
+fn computed(f: f32) -> Literal {
+    Literal::Float(if f.is_nan() { f32::NAN } else { f })
+}
+
 /// The conversion of a component, where a float saturates to the integer range.
 fn convert(c: Literal, to: Scalar, valid: &mut bool) -> Literal {
     let number = match c {
@@ -506,7 +512,7 @@ fn binary(op: BinaryOp, a: Literal, b: Literal, valid: &mut bool) -> Option<Lite
         return Some(Literal::Bool(b));
     }
     Some(match (a, b) {
-        (Literal::Float(a), Literal::Float(b)) => Literal::Float(match op {
+        (Literal::Float(a), Literal::Float(b)) => computed(match op {
             BinaryOp::Add => a + b,
             BinaryOp::Sub => a - b,
             BinaryOp::Mul => a * b,
@@ -629,11 +635,11 @@ fn builtin(name: &str, args: &[Value], n: usize, valid: &mut bool) -> Option<Vec
     }
     let floats: Vec<Vec<f32>> = args.iter().map(Value::floats).collect::<Option<_>>()?;
     if let Some(v) = vector_math(name, &floats) {
-        return Some(v.into_iter().map(Literal::Float).collect());
+        return Some(v.into_iter().map(computed).collect());
     }
     lanes(&mut |c| {
         let c: Vec<f32> = c.iter().map(|c| float(*c)).collect::<Option<_>>()?;
-        scalar_math(name, &c).map(Literal::Float)
+        scalar_math(name, &c).map(computed)
     })
 }
 
