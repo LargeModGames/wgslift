@@ -50,8 +50,14 @@ const INTRINSICS: &str = "abort abs acos all any asdouble asfloat asfloat16 asin
 const ATTRIBUTES: &str = "unroll loop branch flatten fastopt allow_uav_condition call forcecase \
     earlydepthstencil numthreads RootSignature WaveSize instance clipplanes noinline shader isolate";
 
+const SEMANTICS: &str = "SV_Barycentrics SV_ClipDistance SV_Coverage SV_CullDistance SV_CullPrimitive \
+    SV_Depth SV_DepthGreaterEqual SV_DepthLessEqual SV_DispatchThreadID SV_GroupID SV_GroupIndex \
+    SV_GroupThreadID SV_InnerCoverage SV_InstanceID SV_IsFrontFace SV_Position SV_PrimitiveID \
+    SV_RenderTargetArrayIndex SV_SampleIndex SV_ShadingRate SV_StartInstanceLocation \
+    SV_StartVertexLocation SV_StencilRef SV_Target SV_VertexID SV_ViewID SV_ViewportArrayIndex";
+
 /// Words with their own row and category.
-const KEYWORDS: [(&str, &str); 35] = [
+const KEYWORDS: [(&str, &str); 34] = [
     ("groupshared", "storage"),
     ("globallycoherent", "storage"),
     ("precise", "storage"),
@@ -85,7 +91,6 @@ const KEYWORDS: [(&str, &str); 35] = [
     ("sizeof", "syntax"),
     ("goto", "syntax"),
     ("compile", "effects"),
-    ("technique", "effects"),
     ("asm", "effects"),
 ];
 
@@ -106,8 +111,20 @@ fn numeric(word: &str) -> Option<(&str, &str)> {
     } else {
         word.split_at(digit)
     };
-    let scalar = ["float", "int", "uint", "bool", "half", "double"].contains(&base)
-        || base.starts_with("min");
+    let scalar = [
+        "float",
+        "int",
+        "uint",
+        "bool",
+        "half",
+        "double",
+        "min16float",
+        "min10float",
+        "min16int",
+        "min12int",
+        "min16uint",
+    ]
+    .contains(&base);
     let shaped = matches!(
         shape.as_bytes(),
         [b'1'..=b'4'] | [b'1'..=b'4', b'x', b'1'..=b'4']
@@ -124,7 +141,11 @@ pub fn is_language_word(word: &str) -> bool {
         || listed(ATTRIBUTES, base)
         || KEYWORDS.iter().any(|(k, _)| *k == base)
         || numeric(base).is_some()
-        || ["float", "int", "uint", "bool", "void", "register", "struct"].contains(&base)
+        || [
+            "float", "int", "uint", "bool", "void", "register", "struct", "uniform", "const",
+            "static", "in", "out", "pass", "_t",
+        ]
+        .contains(&base)
         || ["SV_", "Wave", "Quad", "Interlocked"]
             .iter()
             .any(|p| base.starts_with(p))
@@ -163,6 +184,8 @@ fn declaration(
     let toks = &toks[decl.tokens.clone()];
     let at = |i: usize| toks.get(i).map_or("", |t| t.text.as_str());
     let before = |i: usize| i.checked_sub(1).map_or("", at);
+    // `matrix m` or `Texture2D<float> t`, and not a variable with the name `Texture`.
+    let names_type = |i: usize| toks.get(i + 1).is_some_and(|t| t.word || t.text == "<");
     let mut add = |category: &'static str, name: &str| {
         out.insert((category, name.to_string()));
     };
@@ -182,7 +205,7 @@ fn declaration(
         match word {
             "<" if resource.is_some() => angle += 1,
             ">" if resource.is_some() => angle -= 1,
-            _ if t.word && listed(RESOURCES, word) => {
+            _ if t.word && listed(RESOURCES, word) && names_type(i) => {
                 add("resource", word);
                 resource = Some(word);
                 angle = 0;
@@ -225,7 +248,13 @@ fn declaration(
                 "%" => add("syntax", "%"),
                 "<<" | ">>" => add("syntax", "shift"),
                 "~" => add("syntax", "~"),
-                _ if word.starts_with('"') => add("syntax", "string literal"),
+                // Not the argument of an attribute, also when it is in parts.
+                _ if word.starts_with('"')
+                    && !["(", ","].contains(&before(i))
+                    && !before(i).starts_with('"') =>
+                {
+                    add("syntax", "string literal")
+                }
                 _ => {}
             }
             continue;
@@ -247,7 +276,10 @@ fn declaration(
         if before(i) == ":" && (word.starts_with("SV_") || word.starts_with("sv_")) {
             let name = word.trim_end_matches(|c: char| c.is_ascii_digit());
             let index = &word[name.len()..];
-            add("semantic", name);
+            let known = SEMANTICS
+                .split_ascii_whitespace()
+                .find(|s| s.eq_ignore_ascii_case(name));
+            add("semantic", known.unwrap_or(name));
             if name.eq_ignore_ascii_case("SV_Target") && !["", "0"].contains(&index) {
                 add("semantic", "SV_Target1 and higher");
             }
@@ -274,7 +306,7 @@ fn declaration(
         if let Some((_, category)) = KEYWORDS.iter().find(|(k, _)| *k == word) {
             add(category, word);
         }
-        if listed(TYPES, word) {
+        if listed(TYPES, word) && (names_type(i) || call) {
             add("type", word);
         }
         if let Some((base, shape)) = numeric(word) {
@@ -404,7 +436,7 @@ fn reads(toks: &[Tok], open: usize) -> bool {
     false
 }
 
-/// The preprocessor features of a file as written.
+/// The preprocessor and effect features of a file as written.
 fn directives(toks: &[Tok]) -> BTreeSet<Feature> {
     let mut out = BTreeSet::new();
     for (i, t) in toks.iter().enumerate() {
@@ -422,6 +454,9 @@ fn directives(toks: &[Tok]) -> BTreeSet<Feature> {
             }
             "##" => {
                 out.insert(("preprocessor", "##".to_string()));
+            }
+            "technique" | "technique10" | "technique11" => {
+                out.insert(("effects", format!("{} in the file", t.text)));
             }
             "__VA_ARGS__" => {
                 out.insert(("preprocessor", "__VA_ARGS__".to_string()));
@@ -571,11 +606,23 @@ mod tests {
     }
 
     #[test]
+    fn a_name_that_is_also_a_type() {
+        let text = "Texture2D<float> Texture; float matrix; \
+                    float main() : sv_target { return Texture.Load(matrix); }";
+        has(
+            text,
+            &["Texture2D.Load", "SV_Target"],
+            &["Texture", "matrix"],
+        );
+    }
+
+    #[test]
     fn numeric_types() {
         assert_eq!(numeric("float4x3"), Some(("float", "4x3")));
         assert_eq!(numeric("min16float2"), Some(("min16float", "2")));
         assert_eq!(numeric("min16float"), None);
         assert_eq!(numeric("float16_t"), None);
         assert_eq!(numeric("color1"), None);
+        assert_eq!(numeric("minmax2"), None);
     }
 }
