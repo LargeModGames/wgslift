@@ -579,12 +579,14 @@ function startBrowser(result, options) {
 let output = "";
 let outputMessages = [];
 
-function showDiagnostics(diagnostics) {
+function showDiagnostics({ diagnostics, errors, warnings }) {
   const text = $("source").value;
   showMarks(text, diagnostics);
   showCode($("editor"), text,
     diagnostics.filter(isPlaced).map((d) => ({ ...d, line: physicalLine(text, d.start) })));
-  showMessages($("messages"), diagnostics, selectSource);
+  const more = errors + warnings - diagnostics.length;
+  const rest = more ? [{ severity: "", message: count(more, "more message") }] : [];
+  showMessages($("messages"), [...diagnostics, ...rest], selectSource);
 }
 
 function update() {
@@ -611,18 +613,15 @@ function update() {
     if (trap) loadTranslator();
     return fail();
   }
-  showDiagnostics(result.diagnostics);
-  const errors = result.diagnostics.filter((d) => d.severity === "error").length;
+  showDiagnostics(result);
+  const warnings = result.warnings ? `, ${count(result.warnings, "warning")}` : "";
   if (result.wgsl === null) {
-    // The translator gives the first 100 messages.
-    const more = result.diagnostics.length === 100 ? " or more" : "";
-    check("translation", "error", count(errors, "error") + more);
+    check("translation", "error", count(result.errors, "error") + warnings);
     return fail();
   }
   document.body.classList.remove("stale");
-  const warnings = result.diagnostics.length;
   check("translation", "ok", `${result.milliseconds < 0.1 ? "less than 0.1"
-    : result.milliseconds.toFixed(1)} ms${warnings ? `, ${count(warnings, "warning")}` : ""}`);
+    : result.milliseconds.toFixed(1)} ms${warnings}`);
   check("naga", result.naga ? "error" : "ok", result.naga ? "rejects the WGSL" : "accepts the WGSL");
   outputMessages = result.naga ? [{ rendered: result.naga }] : [];
   showCode($("output"), result.wgsl);
