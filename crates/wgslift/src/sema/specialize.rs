@@ -290,6 +290,7 @@ impl Specializer<'_> {
         let args: Vec<&Expr> = match &e.kind {
             ExprKind::Builtin(_, args) => args.iter().collect(),
             ExprKind::Index(x, _) => vec![&**x],
+            ExprKind::Sample { sampler, .. } => vec![&**sampler],
             ExprKind::Call(_, args) => args
                 .iter()
                 .filter_map(|a| match a {
@@ -418,10 +419,8 @@ impl Specializer<'_> {
             _ => value(v),
         };
         match &mut inner.kind {
-            ExprKind::Builtin(_, args) => args.iter_mut().for_each(whole),
-            ExprKind::Index(x, i) => {
-                whole(x);
-                whole(i);
+            ExprKind::Builtin(..) | ExprKind::Index(..) | ExprKind::Sample { .. } => {
+                children_mut(&mut inner, &mut whole);
             }
             ExprKind::Call(_, args) => {
                 for arg in args.iter_mut() {
@@ -436,7 +435,7 @@ impl Specializer<'_> {
                     }
                 }
             }
-            _ => unreachable!("a call or a texel"),
+            _ => unreachable!("a call, a sample or a texel"),
         }
         let mut selector = None;
         let mut cases: Vec<(Vec<Option<i64>>, Block)> = Vec::new();

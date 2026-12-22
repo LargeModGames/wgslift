@@ -3,14 +3,13 @@
 use wgslift_syntax::Span;
 
 use crate::ir::{Expr, Literal, Place, Stmt};
-use crate::types::{SamplerDim, Type};
+use crate::types::Type;
 use crate::{Dialect, Stage};
 
 /// One argument of an intrinsic call, already lowered to the IR.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct IntrinsicArg {
-    /// The value. A sampler argument is `ExprKind::Var(Root::Global(index))` with
-    /// a `Type::Sampler` type.
+    /// The value.
     pub value: Expr,
     /// The place, when the argument can be assigned: the `out` arguments of
     /// `modf` and `sincos` need it.
@@ -59,9 +58,4 @@ pub(crate) trait Lowerer {
     /// Adds a statement before the current statement, for example a `discard`.
     /// Outside a function it reports an error at `span`.
     fn emit(&mut self, stmt: Stmt, span: Span);
-
-    /// Records that sampler global `global` is used with dimension `dim`. A plain
-    /// `sampler` takes the dimension of its first use. Returns false after an
-    /// error when the dimension conflicts.
-    fn use_sampler(&mut self, global: usize, dim: SamplerDim, span: Span) -> bool;
 }

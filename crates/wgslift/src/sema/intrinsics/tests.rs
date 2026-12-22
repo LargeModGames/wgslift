@@ -2,6 +2,7 @@ use wgslift_syntax::FileId;
 
 use super::*;
 use crate::Dialect;
+use crate::ir::Root;
 
 /// Temps start here, so they never clash with the locals a test passes in.
 const TEMP: usize = 100;
@@ -12,8 +13,6 @@ struct Mock {
     errors: Vec<String>,
     warnings: Vec<String>,
     locals: usize,
-    samplers: Vec<(usize, SamplerDim)>,
-    sampler_ok: bool,
 }
 
 impl Mock {
@@ -24,8 +23,6 @@ impl Mock {
             errors: Vec::new(),
             warnings: Vec::new(),
             locals: TEMP,
-            samplers: Vec::new(),
-            sampler_ok: true,
         }
     }
 
@@ -108,11 +105,6 @@ impl Lowerer for Mock {
 
     fn emit(&mut self, stmt: Stmt, _span: Span) {
         self.stmts.push(stmt);
-    }
-
-    fn use_sampler(&mut self, global: usize, dim: SamplerDim, _span: Span) -> bool {
-        self.samplers.push((global, dim));
-        self.sampler_ok
     }
 }
 
@@ -850,10 +842,10 @@ fn clip_discards_when_any_component_is_below_zero() {
     assert_eq!(cx.stmts, [Stmt::If(cond, vec![Stmt::Discard], Vec::new())]);
 }
 
-fn sampled(sampler: usize, coords: Expr, kind: Sample) -> Expr {
+fn sampled(index: usize, dim: SamplerDim, coords: Expr, kind: Sample) -> Expr {
     Expr {
         kind: ExprKind::Sample {
-            sampler,
+            sampler: Box::new(sampler(index, dim)),
             coords: Box::new(coords),
             kind,
         },
@@ -872,12 +864,11 @@ fn plain_tex_functions_sample_with_their_dimension() {
     for (name, dim, size) in table {
         let mut cx = Mock::legacy();
         let t = local(0, float(size));
-        let expected = sampled(2, t.clone(), Sample::Plain);
+        let expected = sampled(2, dim, t.clone(), Sample::Plain);
         assert_eq!(
             done(&mut cx, name, vec![sampler(2, SamplerDim::Any), t]),
             expected
         );
-        assert_eq!(cx.samplers, [(2, dim)], "{name}");
     }
 }
 
@@ -888,12 +879,12 @@ fn tex2d_with_gradients_and_tex2dgrad_sample_with_gradients() {
         let (t, dx, dy) = (local(0, float(2)), local(1, float(2)), local(2, float(2)));
         let expected = sampled(
             0,
+            SamplerDim::D2,
             t.clone(),
             Sample::Grad(Box::new(dx.clone()), Box::new(dy.clone())),
         );
         let args = vec![sampler(0, SamplerDim::D2), t, dx, dy];
         assert_eq!(done(&mut cx, name, args), expected, "{name}");
-        assert_eq!(cx.samplers, [(0, SamplerDim::D2)]);
     }
 }
 
@@ -918,13 +909,12 @@ fn lod_and_bias_functions_take_w_as_the_level_or_bias() {
         } else {
             Sample::Bias(w)
         };
-        let expected = sampled(1, coords, kind);
+        let expected = sampled(1, dim, coords, kind);
         assert_eq!(
             done(&mut cx, name, vec![sampler(1, dim), t]),
             expected,
             "{name}"
         );
-        assert_eq!(cx.samplers, [(1, dim)], "{name}");
     }
 }
 
@@ -934,7 +924,12 @@ fn tex2dproj_divides_by_w() {
     let t = local(0, float(4));
     let xy = swizzle(t.clone(), vec![0, 1], float(2));
     let w = splat(swizzle(t.clone(), vec![3], Type::FLOAT), &float(2));
-    let expected = sampled(0, binary(BinaryOp::Div, xy, w, float(2)), Sample::Plain);
+    let expected = sampled(
+        0,
+        SamplerDim::D2,
+        binary(BinaryOp::Div, xy, w, float(2)),
+        Sample::Plain,
+    );
     assert_eq!(
         done(&mut cx, "tex2Dproj", vec![sampler(0, SamplerDim::D2), t]),
         expected
@@ -945,7 +940,12 @@ fn tex2dproj_divides_by_w() {
 fn tex_coordinates_are_coerced_to_the_dimension() {
     let mut cx = Mock::legacy();
     let t = local(0, float(4));
-    let expected = sampled(0, swizzle(t.clone(), vec![0, 1], float(2)), Sample::Plain);
+    let expected = sampled(
+        0,
+        SamplerDim::D2,
+        swizzle(t.clone(), vec![0, 1], float(2)),
+        Sample::Plain,
+    );
     assert_eq!(
         done(&mut cx, "tex2D", vec![sampler(0, SamplerDim::D2), t]),
         expected
@@ -963,13 +963,10 @@ fn tex_coordinates_are_coerced_to_the_dimension() {
 }
 
 #[test]
-fn tex_functions_need_a_sampler_global_of_a_matching_dimension() {
+fn tex_functions_need_a_sampler_of_a_matching_dimension() {
     let mut cx = Mock::legacy();
     let t = local(1, float(2));
     failed(&mut cx, "tex2D", vec![local(0, float(2)), t.clone()]);
     let mut cx = Mock::legacy();
-    cx.sampler_ok = false;
-    let args = vec![sampler(0, SamplerDim::D3), t];
-    assert_eq!(lowered(&mut cx, "tex2D", args), Lowered::Failed);
-    assert_eq!(cx.samplers, [(0, SamplerDim::D2)]);
+    failed(&mut cx, "tex2D", vec![sampler(0, SamplerDim::D3), t]);
 }

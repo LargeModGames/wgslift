@@ -324,7 +324,12 @@ impl Folder<'_> {
                 }
                 return None;
             }
-            ExprKind::Sample { coords, kind, .. } => {
+            ExprKind::Sample {
+                sampler,
+                coords,
+                kind,
+            } => {
+                part(self, sampler);
                 part(self, coords);
                 match kind {
                     crate::ir::Sample::Plain => {}

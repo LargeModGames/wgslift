@@ -825,7 +825,7 @@ impl Analyzer<'_> {
     }
 
     /// The sampler object `value`. A plain `sampler` takes the kind of its use.
-    fn sampler(&mut self, value: Expr, comparison: bool, span: Span) -> R<Expr> {
+    pub fn sampler(&mut self, value: Expr, comparison: bool, span: Span) -> R<Expr> {
         let wanted = Type::Resource(Box::new(Resource::Sampler { comparison }));
         if value.ty == wanted {
             return Ok(value);

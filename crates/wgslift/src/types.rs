@@ -47,6 +47,18 @@ pub enum SamplerDim {
     Any,
 }
 
+impl SamplerDim {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            SamplerDim::D1 => "sampler1D",
+            SamplerDim::D2 => "sampler2D",
+            SamplerDim::D3 => "sampler3D",
+            SamplerDim::Cube => "samplerCUBE",
+            SamplerDim::Any => "sampler",
+        }
+    }
+}
+
 /// The shape of a Direct3D 10 texture object, without its array and sample counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextureShape {

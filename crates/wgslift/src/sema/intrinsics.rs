@@ -8,7 +8,7 @@ use wgslift_syntax::Span;
 use super::expr::{from_scalars, type_name};
 use super::has_call;
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
-use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt};
+use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Sample, Stmt};
 use crate::types::{SamplerDim, Scalar, Type};
 
 mod bits;
@@ -1066,19 +1066,16 @@ fn sample(
 ) -> Lowered {
     let mut args = args.into_iter();
     let s = args.next().unwrap();
-    let sampler = match (&s.value.kind, &s.value.ty) {
-        (ExprKind::Var(Root::Global(index)), Type::Sampler(_)) => *index,
-        _ => {
-            cx.error(
-                s.span,
-                format!("the first argument of `{name}` must be a sampler"),
-            );
-            return Lowered::Failed;
-        }
-    };
-    if !cx.use_sampler(sampler, dim, s.span) {
+    if !matches!(s.value.ty, Type::Sampler(d) if d == dim || d == SamplerDim::Any) {
+        let (dim, found) = (dim.name(), type_name(&s.value.ty));
+        let message = format!("the first argument of `{name}` must be a {dim}, not {found}");
+        cx.error(s.span, message);
         return Lowered::Failed;
     }
+    let sampler = Expr {
+        kind: s.value.kind,
+        ty: Type::Sampler(dim),
+    };
     let size = match dim {
         SamplerDim::D1 => 1,
         SamplerDim::D2 => 2,
@@ -1114,7 +1111,7 @@ fn sample(
     };
     Lowered::Done(Expr {
         kind: ExprKind::Sample {
-            sampler,
+            sampler: Box::new(sampler),
             coords: Box::new(coords),
             kind,
         },

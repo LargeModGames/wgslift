@@ -417,7 +417,7 @@ fn samplers_of_each_dimension_bind_a_texture_and_a_sampler() {
         for kind in kinds {
             let sample = e(
                 ExprKind::Sample {
-                    sampler: i,
+                    sampler: Box::new(global(i, Type::Sampler(*d))),
                     coords: Box::new(coords(*d)),
                     kind,
                 },

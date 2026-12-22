@@ -327,7 +327,7 @@ pub(crate) fn type_name(ty: &Type) -> String {
         } => format!("{}{rows}x{cols}", scalar(*s)),
         Type::Array(t, n) => format!("{}[{n}]", type_name(t)),
         Type::Struct(_) => "a struct".into(),
-        Type::Sampler(_) => "sampler".into(),
+        Type::Sampler(dim) => dim.name().into(),
         Type::Resource(r) => resource_name(r),
         Type::Atomic(s) => scalar(*s).into(),
     }
@@ -470,6 +470,9 @@ fn conversion_cost(arg: &Type, param: &Type, literal: bool) -> Option<Cost> {
     if arg == param {
         return Some(cost);
     }
+    if *arg == Type::Sampler(SamplerDim::Any) {
+        return is_sampler(param).then_some(cost);
+    }
     match (shape(arg)?, shape(param)?) {
         (a, p) if a == p => {}
         (Shape::Vector(n), Shape::Matrix(r, c)) | (Shape::Matrix(r, c), Shape::Vector(n))
@@ -487,6 +490,14 @@ fn conversion_cost(arg: &Type, param: &Type, literal: bool) -> Option<Cost> {
         _ => cost[2] = 1,
     }
     Some(cost)
+}
+
+fn is_sampler(ty: &Type) -> bool {
+    match ty {
+        Type::Sampler(_) => true,
+        Type::Resource(r) => matches!(**r, Resource::Sampler { .. }),
+        _ => false,
+    }
 }
 
 /// The sum of two costs.
@@ -694,6 +705,12 @@ impl Analyzer<'_> {
             }
         };
         match (v.ty.clone(), to) {
+            (Type::Sampler(SamplerDim::Any), Type::Sampler(_)) => v,
+            (Type::Sampler(SamplerDim::Any), Type::Resource(r))
+                if let Resource::Sampler { comparison } = **r =>
+            {
+                self.sampler(v.clone(), comparison, span).unwrap_or(v)
+            }
             (Type::Scalar(_), Type::Scalar(t)) => self.scalar_convert(v, *t),
             (Type::Scalar(_), Type::Vector(t, _)) => {
                 let s = self.scalar_convert(v, *t);
@@ -2659,30 +2676,5 @@ impl Lowerer for Analyzer<'_> {
 
     fn emit(&mut self, stmt: Stmt, span: Span) {
         self.emit_stmt(stmt, span);
-    }
-
-    fn use_sampler(&mut self, global: usize, dim: SamplerDim, span: Span) -> bool {
-        let Some(g) = self.module.globals.get_mut(global) else {
-            return false;
-        };
-        match g.ty {
-            Type::Sampler(SamplerDim::Any) => {
-                g.ty = Type::Sampler(dim);
-                true
-            }
-            Type::Sampler(current) if current == dim => true,
-            Type::Sampler(current) => {
-                let message = format!(
-                    "`{}` is used as a {current:?} and a {dim:?} sampler",
-                    g.name
-                );
-                Analyzer::error(self, span, message);
-                false
-            }
-            _ => {
-                Analyzer::error(self, span, "expected a sampler");
-                false
-            }
-        }
     }
 }

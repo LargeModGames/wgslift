@@ -454,10 +454,10 @@ pub enum ExprKind {
     /// `&x`: the address of a variable or a part of one, for a built-in function. Its
     /// type is the type of `x`.
     Address(Box<Expr>),
-    /// A texture sample through a sampler global.
+    /// A texture sample through a Direct3D 9 sampler.
     Sample {
-        /// The sampler global.
-        sampler: usize,
+        /// The sampler. Its type has the dimension that the function needs.
+        sampler: Box<Expr>,
         /// The coordinates.
         coords: Box<Expr>,
         /// How it samples.

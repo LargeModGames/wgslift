@@ -436,6 +436,9 @@ impl Lower {
             **buffer = self.cell(buffer).expect("a buffer").expr;
             return;
         }
+        if let ExprKind::Sample { .. } = e.kind {
+            return self.sample(e);
+        }
         children_mut(e, &mut |x| self.expr(x));
         match &mut e.kind {
             ExprKind::Builtin(name, _) if name.starts_with("texture") => self.texture_call(e),
@@ -455,7 +458,6 @@ impl Lower {
                 New::Global(new) => *g = new,
                 _ => unreachable!("read as memory or sampled"),
             },
-            ExprKind::Sample { .. } => self.sample(e),
             ExprKind::Binary(op @ BinaryOp::Ne, a, _)
                 if self.nan_differs && a.ty.scalar() == Some(Scalar::Float) =>
             {
@@ -526,9 +528,21 @@ impl Lower {
         else {
             return;
         };
-        let New::Combined(texture, sampler) = self.new[*sampler] else {
+        let ExprKind::Var(Root::Global(global)) = sampler.kind else {
+            unreachable!("a sampler variable");
+        };
+        let New::Combined(texture, sampler) = self.new[global] else {
             unreachable!("a sampler");
         };
+        self.expr(coords);
+        match kind {
+            Sample::Plain => {}
+            Sample::Level(x) | Sample::Bias(x) => self.expr(x),
+            Sample::Grad(a, b) => {
+                self.expr(a);
+                self.expr(b);
+            }
+        }
         let var = |g: usize| Expr::var(Root::Global(g), self.globals[g].ty.clone());
         let mut args = vec![var(texture), var(sampler), (**coords).clone()];
         let one_d = matches!(coords.ty, Type::Scalar(_));

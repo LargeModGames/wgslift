@@ -806,3 +806,53 @@ fn functions_of_the_other_stages_do_not_matter() {
         "{message}"
     );
 }
+
+#[test]
+fn direct3d_9_samplers_are_parameters_and_arrays() {
+    let source = "sampler2D a; sampler sky; sampler2D many[3]; sampler any[2];
+        float4 read(sampler2D t, float2 uv) { return tex2D(t, uv); }
+        float4 cube(samplerCUBE t, float3 d) { return texCUBE(t, d); }
+        float4 last(sampler2D t[3], float2 uv) { return tex2D(t[2], uv); }
+        float4 main(float3 p : TEXCOORD0) : COLOR0 {
+            float4 c = read(a, p.xy) + cube(sky, p) + texCUBE(any[1], p) + last(many, p.xy);
+            for (int i = 0; i < 3; i++) c += tex2D(many[i], p.xy);
+            return c;
+        }";
+    let (output, _) = valid(source, Options::default());
+    let wgsl = &output.wgsl;
+    for text in [
+        "var many_1_texture: texture_2d<f32>;",
+        "var any_1_texture: texture_cube<f32>;",
+        "return textureSample(sky_texture, sky_sampler, d);",
+        "return textureSample(many_2_texture, many_2_sampler, uv);",
+    ] {
+        assert!(wgsl.contains(text), "{text}\n{wgsl}");
+    }
+    assert!(!wgsl.contains("var any_0_"), "{wgsl}");
+}
+
+#[test]
+fn a_direct3d_9_sampler_has_one_dimension() {
+    let error = |body: &str| {
+        let source = format!(
+            "sampler s; sampler2D flat; float4 f(samplerCUBE t, float3 d) {{ return texCUBE(t, d); }}
+            float4 main(float3 p : TEXCOORD0) : COLOR0 {{ return {body}; }}"
+        );
+        match translate("test.hlsl", &source, Options::default()) {
+            Ok(output) => panic!("no error for {body}\n{}", output.wgsl),
+            Err(failed) => failed.to_string(),
+        }
+    };
+    for (body, message) in [
+        (
+            "tex2D(s, p.xy) + texCUBE(s, p)",
+            "`s` is used as a sampler2D and as a samplerCUBE",
+        ),
+        ("tex2D(s, p.xy) + f(s, p)", "`s` is used as a"),
+        ("texCUBE(flat, p)", "must be a samplerCUBE, not sampler2D"),
+        ("f(flat, p)", "cannot convert sampler2D to samplerCUBE"),
+    ] {
+        let found = error(body);
+        assert!(found.contains(message), "{body}: {found}");
+    }
+}

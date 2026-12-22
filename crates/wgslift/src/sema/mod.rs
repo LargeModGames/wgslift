@@ -236,11 +236,6 @@ pub(crate) fn analyze(
     }
     a.scope.clear();
     a.this_struct = None;
-    for global in &mut a.module.globals {
-        if global.ty == Type::Sampler(SamplerDim::Any) {
-            global.ty = Type::Sampler(SamplerDim::D2);
-        }
-    }
     let entry = a.entry?;
     a.module.entry = entry;
     a.report_stage_problems();
@@ -272,6 +267,7 @@ pub(crate) fn analyze(
     let mut module = prune(a.module);
     resolve_interface(&mut module, settings, a.diagnostics)?;
     check_stage(&module, settings.stage, a.diagnostics)?;
+    find_sampler_dims(&mut module, a.diagnostics)?;
     scope::mangle(&mut module);
     Some(module)
 }
@@ -1189,10 +1185,6 @@ impl Analyzer<'_> {
                 self.error(d.span, "nested arrays of resources are not supported");
                 continue;
             }
-            if matches!((&ty, element(&ty)), (Type::Array(..), Type::Sampler(_))) {
-                self.error(d.span, "arrays of samplers are not supported yet");
-                continue;
-            }
             let space = if is_resource(element(&ty)) {
                 Space::Resource
             } else if is_shared {
@@ -1554,6 +1546,34 @@ impl Analyzer<'_> {
     }
 }
 
+/// Gives each plain `sampler` the dimension of the functions that use it.
+fn find_sampler_dims(module: &mut ir::Module, diagnostics: &mut Vec<Diagnostic>) -> Option<()> {
+    let mut uses = Vec::new();
+    visit_module(module, &mut |e| {
+        if let ExprKind::Sample { sampler, .. } = &e.kind
+            && let (ExprKind::Var(Root::Global(g)), Type::Sampler(dim)) =
+                (&sampler.kind, &sampler.ty)
+        {
+            uses.push((*g, *dim));
+        }
+    });
+    let before = diagnostics.len();
+    for (g, dim) in uses {
+        let global = &mut module.globals[g];
+        match global.ty {
+            Type::Sampler(SamplerDim::Any) => global.ty = Type::Sampler(dim),
+            Type::Sampler(found) if found != dim => {
+                let (name, dim, found) = (&global.name, dim.name(), found.name());
+                let message = format!("`{name}` is used as a {found} and as a {dim}");
+                diagnostics.push(Diagnostic::error(global.span, message));
+                break;
+            }
+            _ => {}
+        }
+    }
+    (diagnostics.len() == before).then_some(())
+}
+
 /// Finds what carries each input and output of the entry point. Each one that code uses
 /// needs a semantic that WGSL has a form for.
 fn resolve_interface(
@@ -1789,7 +1809,6 @@ fn prune(module: ir::Module) -> ir::Module {
     let function_map = renumber(&used_functions);
     let remap = |e: &mut Expr| match &mut e.kind {
         ExprKind::Var(Root::Global(g)) => *g = global_map[*g].expect("used"),
-        ExprKind::Sample { sampler, .. } => *sampler = global_map[*sampler].expect("used"),
         ExprKind::Call(callee, _) => *callee = function_map[*callee].expect("used"),
         _ => {}
     };
@@ -1877,7 +1896,12 @@ pub(crate) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
                 }
             }
         }
-        ExprKind::Sample { coords, kind, .. } => {
+        ExprKind::Sample {
+            sampler,
+            coords,
+            kind,
+        } => {
+            f(sampler);
             f(coords);
             match kind {
                 ir::Sample::Plain => {}
@@ -1930,7 +1954,12 @@ pub(crate) fn children_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
                 }
             }
         }
-        ExprKind::Sample { coords, kind, .. } => {
+        ExprKind::Sample {
+            sampler,
+            coords,
+            kind,
+        } => {
+            f(sampler);
             f(coords);
             match kind {
                 ir::Sample::Plain => {}
@@ -2201,7 +2230,6 @@ pub(crate) fn entry_init_order(module: &ir::Module) -> Vec<usize> {
 fn uses(e: &Expr, reads: &mut Vec<usize>, calls: &mut Vec<usize>) {
     match e.kind {
         ExprKind::Var(Root::Global(g)) => reads.push(g),
-        ExprKind::Sample { sampler, .. } => reads.push(sampler),
         ExprKind::Call(callee, _) => calls.push(callee),
         _ => {}
     }
