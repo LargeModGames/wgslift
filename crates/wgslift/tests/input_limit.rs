@@ -1,6 +1,13 @@
 //! `Options::input_limit`: products without the zero rule of Direct3D 9.
 
-use wgslift::{Options, translate};
+use wgslift::{Dialect, Options, translate};
+
+fn d3d9<'a>() -> Options<'a> {
+    Options {
+        dialect: Dialect::d3d9_legacy(),
+        ..Options::default()
+    }
+}
 
 /// The number of products with the rule in a pixel shader with this body, where `t` is an
 /// input, `u` and `v` are uniforms and `x` is `u / v`, which can be infinite.
@@ -11,7 +18,7 @@ fn rules_with(globals: &str, body: &str, input_limit: Option<f32>) -> usize {
     );
     let options = Options {
         input_limit,
-        ..Options::default()
+        ..d3d9()
     };
     let output = translate("test.hlsl", &source, options).unwrap_or_else(|f| panic!("{f}"));
     let wgsl = &output.wgsl;
@@ -47,7 +54,7 @@ fn a_dot_without_the_rule_is_a_dot() {
     let source = "float3 u; float4 main(float3 t : TEXCOORD0) : COLOR0 { return dot(t, u); }";
     let options = Options {
         input_limit: Some(1e6),
-        ..Options::default()
+        ..d3d9()
     };
     let wgsl = translate("test.hlsl", source, options).unwrap().wgsl;
     assert!(wgsl.contains("dot(t, uniforms.u)"), "{wgsl}");

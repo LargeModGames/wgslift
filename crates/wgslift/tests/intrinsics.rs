@@ -7,6 +7,13 @@ mod interp;
 use interp::{Machine, S, scalars};
 use wgslift::{Dialect, Options, translate};
 
+fn d3d9<'a>() -> Options<'a> {
+    Options {
+        dialect: Dialect::d3d9_legacy(),
+        ..Options::default()
+    }
+}
+
 fn shader(body: &str, dialect: Dialect) -> Result<String, String> {
     let source = format!("float4 main() : SV_Target {{ {body} }}");
     let options = Options {
@@ -76,7 +83,7 @@ fn check_in(dialects: &[Dialect], cases: &[(&str, [f32; 4])]) {
 fn global(value: &str) -> Vec<f32> {
     let source =
         format!("static const float4 r = {value};\nfloat4 main() : SV_Target {{ return r; }}");
-    let translation = translate("test.hlsl", &source, Options::default()).expect(value);
+    let translation = translate("test.hlsl", &source, d3d9()).expect(value);
     evaluate(&translation.wgsl)
 }
 
@@ -522,7 +529,7 @@ fn the_calls_in_the_value_of_a_global_run_in_order() {
         ] {
             let source =
                 format!("static float k=1; float next(float by=1) {{ return k+=by; }} {source}");
-            let translation = translate("test.hlsl", &source, Options::default());
+            let translation = translate("test.hlsl", &source, d3d9());
             let wgsl = translation.unwrap_or_else(|e| panic!("{source}\n{e}")).wgsl;
             assert_eq!(evaluate(&wgsl), [expected; 4], "{source}\n{wgsl}");
         }

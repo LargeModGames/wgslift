@@ -1137,8 +1137,11 @@ fn float_literals_keep_their_value_and_type() {
 }
 
 fn translate_valid(source: &str) -> (String, Reflection) {
-    let output = crate::translate("test.hlsl", source, crate::Options::default())
-        .unwrap_or_else(|f| panic!("{f}"));
+    let options = crate::Options {
+        dialect: crate::Dialect::d3d9_legacy(),
+        ..Default::default()
+    };
+    let output = crate::translate("test.hlsl", source, options).unwrap_or_else(|f| panic!("{f}"));
     validate(&output.wgsl);
     (output.wgsl, output.reflection)
 }

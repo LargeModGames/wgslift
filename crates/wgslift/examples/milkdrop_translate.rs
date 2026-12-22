@@ -20,7 +20,7 @@ use std::time::Instant;
 use milkdrop::{ENTRY_POINT, PRELUDE, predeclared, shaders_of, until_last_brace, wrap};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use wgslift::syntax::Severity;
-use wgslift::{Options, translate};
+use wgslift::{Dialect, Options, translate};
 
 const USAGE: &str = "usage: milkdrop_translate <preset folder> [--tint <path>] [--show N] [--dump <dir>] [--repeat N]";
 
@@ -119,6 +119,7 @@ fn run(args: &Args) {
         (Groups::default(), Groups::default(), Groups::default());
     let options = || Options {
         entry_point: ENTRY_POINT.to_string(),
+        dialect: Dialect::d3d9_legacy(),
         prelude: Some(PRELUDE.to_string()),
         predeclare: predeclare.clone(),
         ..Default::default()

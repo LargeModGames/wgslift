@@ -1,4 +1,4 @@
-//! wgslift translates Direct3D 9 era HLSL shaders to WGSL.
+//! wgslift translates HLSL shaders to WGSL, from Direct3D 9 to shader model 6.
 //!
 //! The front end is the `wgslift-syntax` crate. This crate checks the types, lowers
 //! the program to a typed IR and prints WGSL.
@@ -140,8 +140,9 @@ impl Dialect {
 }
 
 impl Default for Dialect {
+    /// [`Dialect::modern`].
     fn default() -> Dialect {
-        Dialect::d3d9_legacy()
+        Dialect::modern()
     }
 }
 
@@ -151,7 +152,7 @@ pub struct Options<'a> {
     pub stage: Stage,
     /// The HLSL name of the entry-point function.
     pub entry_point: String,
-    /// The dialect switches.
+    /// How the source is read: by default as [`Dialect::modern`] says.
     pub dialect: Dialect,
     /// Macros defined before the source, as name and value.
     pub defines: Vec<(String, String)>,
@@ -198,7 +199,7 @@ impl Default for Options<'_> {
         Options {
             stage: Stage::Fragment,
             entry_point: "main".to_string(),
-            dialect: Dialect::d3d9_legacy(),
+            dialect: Dialect::default(),
             defines: Vec::new(),
             prelude: None,
             predeclare: Vec::new(),

@@ -6,6 +6,13 @@ mod interp;
 use interp::{Machine, S, scalars};
 use wgslift::{Dialect, Options, translate};
 
+fn d3d9<'a>() -> Options<'a> {
+    Options {
+        dialect: Dialect::d3d9_legacy(),
+        ..Options::default()
+    }
+}
+
 /// The four components that `float4 main()` with this body returns.
 fn run(globals: &str, body: &str, dialect: Dialect) -> Vec<f32> {
     let source = format!("{globals}\nfloat4 main() : SV_Target {{ {body} }}");
@@ -533,7 +540,7 @@ fn dxc_can_return_the_call_of_a_void_function() {
     let body = "f(2); int a = n; f(4); return float4(a, n, 0, 0);";
     let source = format!("{globals} float4 main() : SV_Target {{ {body} }}");
     assert_eq!(run(globals, body, Dialect::modern()), [2., 9., 0., 0.]);
-    let failed = translate("test.hlsl", &source, Options::default()).unwrap_err();
+    let failed = translate("test.hlsl", &source, d3d9()).unwrap_err();
     assert!(failed.to_string().contains("this function returns nothing"));
 }
 
@@ -566,9 +573,7 @@ fn a_buffer_can_use_the_constants_and_types_in_it() {
             float4 sum() { return s.last() + b[N - 1]; }
         };
         float4 main() : SV_Target { return sum() * N; }";
-    let wgsl = translate("test.hlsl", source, Options::default())
-        .unwrap()
-        .wgsl;
+    let wgsl = translate("test.hlsl", source, d3d9()).unwrap().wgsl;
     for text in ["    a: array<vec4<f32>, 3>", "    b: array<vec4<f32>, 3>"] {
         assert!(wgsl.contains(text), "no `{text}` in\n{wgsl}");
     }

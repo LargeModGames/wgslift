@@ -7,6 +7,13 @@ use wgslift::reflection::{
 };
 use wgslift::{Dialect, Options, Output, Stage, translate};
 
+fn d3d9<'a>() -> Options<'a> {
+    Options {
+        dialect: Dialect::d3d9_legacy(),
+        ..Options::default()
+    }
+}
+
 fn options(stage: Stage) -> Options<'static> {
     Options {
         stage,
@@ -834,7 +841,7 @@ fn direct3d_9_samplers_are_parameters_and_arrays() {
             for (int i = 0; i < 3; i++) c += tex2D(many[i], p.xy);
             return c;
         }";
-    let (output, _) = valid(source, Options::default());
+    let (output, _) = valid(source, d3d9());
     let wgsl = &output.wgsl;
     for text in [
         "var many_1_texture: texture_2d<f32>;",
@@ -854,7 +861,7 @@ fn a_direct3d_9_sampler_has_one_dimension() {
             "sampler s; sampler2D flat; float4 f(samplerCUBE t, float3 d) {{ return texCUBE(t, d); }}
             float4 main(float3 p : TEXCOORD0) : COLOR0 {{ return {body}; }}"
         );
-        match translate("test.hlsl", &source, Options::default()) {
+        match translate("test.hlsl", &source, d3d9()) {
             Ok(output) => panic!("no error for {body}\n{}", output.wgsl),
             Err(failed) => failed.to_string(),
         }

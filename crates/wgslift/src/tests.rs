@@ -1,6 +1,13 @@
 use super::*;
 use reflection::{BindingKind, Member, Register};
 
+fn d3d9<'a>() -> Options<'a> {
+    Options {
+        dialect: Dialect::d3d9_legacy(),
+        ..Options::default()
+    }
+}
+
 /// The uniforms outside a `cbuffer`.
 fn uniforms(reflection: &Reflection) -> &[Member] {
     let members = reflection.bindings.iter().find_map(|b| match &b.kind {
@@ -29,7 +36,7 @@ fn the_reflection_names_a_renamed_entry_point() {
         "float4 filter(float2 uv : TEXCOORD0) : COLOR0 { return uv.xyxy; }",
         Options {
             entry_point: "filter".to_string(),
-            ..Default::default()
+            ..d3d9()
         },
     );
     assert_eq!(output.reflection.entry_point, "filter_");
@@ -48,7 +55,7 @@ fn a_loop_limit_bounds_every_loop_with_one_budget() {
         source,
         Options {
             loop_limit: Some(5000),
-            ..Default::default()
+            ..d3d9()
         },
     );
     let wgsl = &output.wgsl;
@@ -65,7 +72,7 @@ fn a_loop_limit_bounds_every_loop_with_one_budget() {
 fn without_a_loop_limit_no_budget_is_printed() {
     let output = translate_ok(
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { float a = 0; while (a < 3) { a += 1; } return a; }",
-        Options::default(),
+        d3d9(),
     );
     assert!(!output.wgsl.contains("loop_budget"), "{}", output.wgsl);
 }
@@ -79,7 +86,7 @@ fn legacy_products_print_valid_wgsl() {
         float3 n = normalize(float3(uv / q1, q1));
         return float4(mul(m, v).xy / k + mul(r, v) + mul(v, r) + uv * q1 / v, dot(n, q1), n.x);
     }";
-    let output = translate_ok(source, Options::default());
+    let output = translate_ok(source, d3d9());
     assert!(output.wgsl.contains("select("), "{}", output.wgsl);
 }
 
@@ -90,14 +97,14 @@ fn a_constant_legacy_product_that_overflows_still_folds() {
     float4 main(float2 uv : TEXCOORD0) : COLOR0 {
         return float4(c * d * 2, e * 2, uv);
     }";
-    translate_ok(source, Options::default());
+    translate_ok(source, d3d9());
 }
 
 #[test]
 fn a_signed_shift_by_an_unsigned_amount_keeps_the_sign() {
     let output = translate_ok(
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { int x = uv.x; int y = x >> 1u; return y; }",
-        Options::default(),
+        d3d9(),
     );
     assert!(
         output.wgsl.contains("i32(x >> 1u)") || output.wgsl.contains("= x >> 1u;"),
@@ -113,7 +120,7 @@ fn an_unsigned_literal_keeps_its_bits_as_an_int() {
             int m = 0xFFFFFFFF;
             return float4(m, 0, uv);
         }",
-        Options::default(),
+        d3d9(),
     );
     assert!(output.wgsl.contains("let m: i32 = -1i;"), "{}", output.wgsl);
 }
@@ -126,7 +133,7 @@ fn a_ternary_on_a_matrix_prints_valid_wgsl() {
             float2x2 m = uv.x > 0 ? a : b;
             return float4(mul(m, uv), 0, 1);
         }",
-        Options::default(),
+        d3d9(),
     );
 }
 
@@ -142,7 +149,7 @@ fn a_constant_sizes_arrays_in_structs_typedefs_and_parameters() {
             Pair p = s.a;
             return first(p);
         }",
-        Options::default(),
+        d3d9(),
     );
 }
 
@@ -155,7 +162,7 @@ fn a_constant_with_arithmetic_or_a_sign_is_a_constant_integer() {
             int i = uv.x;
             switch (i) { case K: return a[0]; default: return a[1]; }
         }",
-        Options::default(),
+        d3d9(),
     );
 }
 
@@ -163,7 +170,7 @@ fn a_constant_with_arithmetic_or_a_sign_is_a_constant_integer() {
 fn constants_that_name_each_other_are_an_error() {
     let source = "static const int A = B; static const int B = A;
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { float a[A]; a[0] = uv.x; return a[0]; }";
-    assert!(translate("test.hlsl", source, Options::default()).is_err());
+    assert!(translate("test.hlsl", source, d3d9()).is_err());
 }
 
 #[test]
@@ -174,7 +181,7 @@ fn a_case_that_ends_in_a_block_with_a_break_does_not_fall_through() {
             switch (i) { case 0: { r = 1; break; } default: r = 2; break; }
             return r;
         }",
-        Options::default(),
+        d3d9(),
     );
 }
 
@@ -188,7 +195,7 @@ fn a_written_local_does_not_change_a_global_with_its_name() {
             float k = uv.y; k *= 2;
             return scale + k + get();
         }",
-        Options::default(),
+        d3d9(),
     );
     let members = uniforms(&output.reflection);
     assert!(members.iter().any(|u| u.name == "scale"), "{}", output.wgsl);
@@ -203,7 +210,7 @@ fn a_write_after_the_block_of_a_local_still_writes_the_global() {
             scale += 1;
             return scale;
         }",
-        Options::default(),
+        d3d9(),
     );
     assert!(
         output.wgsl.contains("private> scale: f32;"),
@@ -219,7 +226,7 @@ fn a_written_global_starts_with_the_value_of_the_host_when_it_is_read_first() {
             "float4 q; void set() {{ q = 1; }} float add() {{ q.y += 1; return q.x; }}
             float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ {body} return q; }}"
         );
-        let output = translate_ok(&source, Options::default());
+        let output = translate_ok(&source, d3d9());
         !uniforms(&output.reflection).is_empty()
     };
     assert!(has_uniform("q.x += uv.x;"));
@@ -245,7 +252,7 @@ fn a_global_that_a_function_overwrites_first_is_no_uniform() {
             "float4 q; {functions}
             float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ {body} return q; }}"
         );
-        let output = translate_ok(&source, Options::default());
+        let output = translate_ok(&source, d3d9());
         !uniforms(&output.reflection).is_empty()
     };
     let set = "void set(float a) { q = a; }";
@@ -269,7 +276,7 @@ fn a_global_that_a_function_overwrites_first_is_no_uniform() {
 fn a_vector_template_without_a_size_keeps_its_scalar_type() {
     let output = translate_ok(
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { vector<int> v = int4(uv.x, 1, 2, 3); return v; }",
-        Options::default(),
+        d3d9(),
     );
     assert!(output.wgsl.contains("let v: vec4<i32>"), "{}", output.wgsl);
 }
@@ -278,7 +285,7 @@ fn a_vector_template_without_a_size_keeps_its_scalar_type() {
 fn a_matrix_template_of_ints_is_a_matrix_of_ints() {
     let output = translate_ok(
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { matrix<int> m = uv.x; return m[1]; }",
-        Options::default(),
+        d3d9(),
     );
     assert!(
         output.wgsl.contains("array<vec4<i32>, 4>"),
@@ -320,7 +327,7 @@ fn a_wrong_use_of_a_sampler_is_a_clear_error() {
         "float4 f(sampler2D p[2], float2 uv) { return 0; }
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(0, uv); }",
     ] {
-        let error = translate("test.hlsl", source, Options::default())
+        let error = translate("test.hlsl", source, d3d9())
             .err()
             .unwrap_or_else(|| panic!("no error for {source}"))
             .to_string();
@@ -360,7 +367,7 @@ fn an_entry_value_without_a_semantic_is_an_error() {
             "`i` with the semantic SV_ClipDistance has no equivalent in WebGPU",
         ),
     ] {
-        let error = translate("test.hlsl", source, Options::default())
+        let error = translate("test.hlsl", source, d3d9())
             .err()
             .unwrap_or_else(|| panic!("no error for {source}"))
             .to_string();
@@ -395,7 +402,7 @@ fn a_case_label_twice_or_out_of_range_is_an_error() {
                 return r;
             }}"
         );
-        let error = translate("test.hlsl", &source, Options::default())
+        let error = translate("test.hlsl", &source, d3d9())
             .err()
             .unwrap_or_else(|| panic!("no error for {labels}"))
             .to_string();
@@ -415,7 +422,7 @@ fn an_overload_with_an_out_parameter_needs_a_place_and_converts_back() {
             float2 c = 0; g(c);
             return c.xyxy;
         }",
-        Options::default(),
+        d3d9(),
     );
 }
 
@@ -429,7 +436,7 @@ fn recursion_is_an_error() {
         float g(float x) { return f(x); }
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(uv.x); }",
     ] {
-        let error = translate("test.hlsl", source, Options::default())
+        let error = translate("test.hlsl", source, d3d9())
             .err()
             .unwrap_or_else(|| panic!("no error for {source}"))
             .to_string();
@@ -443,7 +450,7 @@ fn a_default_parameter_value_ignores_the_locals_of_the_caller() {
         "static const float k = 2;
         float f(float x = k) { return x; }
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { float k = uv.x; return f(); }",
-        Options::default(),
+        d3d9(),
     );
     assert!(
         output.wgsl.contains("const k: f32 = 2.0f;"),
@@ -460,7 +467,7 @@ fn a_static_local_is_set_before_a_global_value_calls_its_function() {
         float h() { static float s = u * 2; return s; }
         static float g = h();
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { return g; }",
-        Options::default(),
+        d3d9(),
     );
     let wgsl = &output.wgsl;
     let (s, g) = (wgsl.find(" = uniforms.u * 2.0f"), wgsl.find(" = h();"));
@@ -471,7 +478,7 @@ fn a_static_local_is_set_before_a_global_value_calls_its_function() {
 fn a_groupshared_global_is_a_clear_error() {
     let source = "groupshared float cache[64];
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { return cache[0]; }";
-    let error = translate("test.hlsl", source, Options::default())
+    let error = translate("test.hlsl", source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(
@@ -491,7 +498,7 @@ fn a_constant_integer_can_use_bit_logic_comparison_and_choice() {
             a[0] = uv.x; b[0] = uv.y; c[0] = 1;
             return a[0] + b[0] + c[0];
         }",
-        Options::default(),
+        d3d9(),
     );
 }
 
@@ -503,7 +510,7 @@ fn sized_scalar_type_names_map_to_wgsl_types() {
             min12int e = 4; int16_t f = 5; uint16_t g = 6; int64_t h = 7; float64_t i = 8;
             return a + b.x + c + d + e + f + g + h + i;
         }",
-        Options::default(),
+        d3d9(),
     );
     assert!(output.wgsl.contains("let b: vec2<u32>"), "{}", output.wgsl);
 }
@@ -541,7 +548,7 @@ fn an_error_in_a_predeclared_item_names_its_own_file() {
             source,
             Options {
                 predeclare: vec![("f".to_string(), decl.to_string())],
-                ..Default::default()
+                ..d3d9()
             },
         )
         .expect_err("an error")
@@ -555,7 +562,7 @@ fn a_local_with_the_name_of_a_uniform_keeps_its_name() {
     let output = translate_ok(
         "float time;
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { float t2 = time; { float time = uv.x * t2; return time; } }",
-        Options::default(),
+        d3d9(),
     );
     assert!(output.wgsl.contains("let time: f32 = "), "{}", output.wgsl);
     assert!(output.wgsl.contains("uniforms.time"), "{}", output.wgsl);
@@ -566,7 +573,7 @@ fn an_unused_struct_is_not_printed() {
     let output = translate_ok(
         "struct Unused { float a; }; struct Used { float b; };
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { Used u; u.b = uv.x; return u.b; }",
-        Options::default(),
+        d3d9(),
     );
     assert!(!output.wgsl.contains("Unused"), "{}", output.wgsl);
     assert!(output.wgsl.contains("struct Used"), "{}", output.wgsl);
@@ -577,10 +584,7 @@ fn every_resource_goes_in_the_chosen_bind_group() {
     let output = translate_ok(
         "float k; sampler2D s;
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { return tex2D(s, uv) * k; }",
-        Options {
-            group: 2,
-            ..Default::default()
-        },
+        Options { group: 2, ..d3d9() },
     );
     assert!(output.reflection.bindings.iter().all(|b| b.group == 2));
     assert_eq!(
@@ -641,7 +645,7 @@ fn the_other_direct3d_9_intrinsics_print_valid_wgsl() {
 #[test]
 fn noise_is_a_clear_error() {
     let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return noise(uv); }";
-    let error = translate("test.hlsl", source, Options::default())
+    let error = translate("test.hlsl", source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(error.contains("texture shaders"), "{error}");
@@ -658,7 +662,7 @@ fn every_tex_function_of_shader_model_3_prints_valid_wgsl() {
                 + tex3D(b, t.xyz, t.xyz, t.xyz) + texCUBEgrad(c, t.xyz, t.xyz, t.xyz)
                 + texCUBEproj(c, t) + texCUBE(c, t.xyz, t.xyz, t.xyz);
         }",
-        Options::default(),
+        d3d9(),
     );
     let count = |call: &str| output.wgsl.matches(call).count();
     let calls = ["Level", "Bias", "Grad"].map(|f| count(&format!("textureSample{f}(a_texture")));
@@ -669,7 +673,7 @@ fn every_tex_function_of_shader_model_3_prints_valid_wgsl() {
 fn modf_reads_its_input_before_it_writes_the_same_variable() {
     let output = translate_ok(
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { float f = uv.x * 3; float r = modf(f, f); float s = modf(2.5, f); return float4(r, s, f, 1); }",
-        Options::default(),
+        d3d9(),
     );
     assert!(output.wgsl.contains("trunc(2.5f)"), "{}", output.wgsl);
 }
@@ -682,7 +686,7 @@ fn a_column_major_uniform_matrix_is_stored_by_columns() {
             float3 v = mul(float4(uv, 0, 1), m) + m[1] + r[0];
             return float4(v + float3(a[1][0], 0), 1);
         }",
-        Options::default(),
+        d3d9(),
     );
     let wgsl = &output.wgsl;
     assert!(wgsl.contains("m: mat3x4<f32>,"), "{wgsl}");
@@ -698,7 +702,7 @@ fn the_reflection_reports_register_slots() {
     let output = translate_ok(
         "float4 k : register(c4); sampler2D s : register(ps_3_0, s2) : register(vs_3_0, s0);
         float4 main(float2 uv : TEXCOORD0) : COLOR0 { return tex2D(s, uv) * k; }",
-        Options::default(),
+        d3d9(),
     );
     let reflection = output.reflection;
     let slot = |r: Option<Register>| r.map(|r| r.to_string());
@@ -716,7 +720,7 @@ fn the_reflection_reports_register_slots() {
 fn vertex() -> Options<'static> {
     Options {
         stage: Stage::Vertex,
-        ..Default::default()
+        ..d3d9()
     }
 }
 
@@ -801,7 +805,7 @@ fn a_long_padded_uniform_array_is_copied_in_a_loop() {
             float x[16] = a; float y[16] = b; int i = uv.x * 16;
             return x[i] + y[i];
         }",
-        Options::default(),
+        d3d9(),
     );
     let wgsl = &output.wgsl;
     assert_eq!(wgsl.matches("fn read_").count(), 2, "{wgsl}");
@@ -827,7 +831,7 @@ fn enumerators_are_integer_constants_in_values_cases_and_array_sizes() {
         }
         return float4(r, m, Mode::Max, Local);
     }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     for needle in [
         "array<f32, 8>",
         "case 3i",
@@ -843,7 +847,7 @@ fn enumerators_are_integer_constants_in_values_cases_and_array_sizes() {
 fn a_scoped_enumerator_needs_its_enum_name() {
     let source = "enum class E { A };
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { return A; }";
-    let error = translate("test.hlsl", source, Options::default())
+    let error = translate("test.hlsl", source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(error.contains("unknown name `A`"), "{error}");
@@ -915,7 +919,7 @@ fn an_enum_can_have_the_values_of_uint() {
 fn an_enumerator_cannot_be_written() {
     let source = "enum E { A };
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { A = 2; return 0; }";
-    let error = translate("test.hlsl", source, Options::default())
+    let error = translate("test.hlsl", source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(
@@ -945,7 +949,7 @@ fn namespaces_qualify_their_names_and_see_their_own_names_first() {
         float a[Color::Green + Color::n] = { 1, 2, 3 };
         return float4(Color::total(p), twice(k), Color::k, a[Color::Red] + hidden);
     }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     for needle in [
         "struct Color_Pair",
         "fn Color_twice(",
@@ -963,7 +967,7 @@ fn namespaces_qualify_their_names_and_see_their_own_names_first() {
 fn a_global_that_a_namespaced_function_writes_is_private() {
     let source = "namespace N { float g; void bump() { g += 1; } }
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { N::bump(); return N::g; }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     assert!(wgsl.contains("var<private> N_g"), "{wgsl}");
 }
 
@@ -971,7 +975,7 @@ fn a_global_that_a_namespaced_function_writes_is_private() {
 fn a_namespaced_name_needs_its_namespace_outside() {
     let source = "namespace N { float f(float x) { return x; } }
     float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(uv.x); }";
-    let error = translate("test.hlsl", source, Options::default())
+    let error = translate("test.hlsl", source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(error.contains("unknown function `f`"), "{error}");
@@ -987,7 +991,7 @@ fn a_derived_struct_has_the_fields_of_its_base_first() {
         d.a += 1;
         return float4(d.a, d.b, d.c, 1);
     }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     assert!(
         wgsl.contains("struct Last {\n    a: f32,\n    b: f32,\n    c: f32,\n}"),
         "{wgsl}"
@@ -1007,7 +1011,7 @@ fn a_base_must_be_a_struct_without_the_same_fields() {
         ),
     ] {
         let source = format!("{source} float4 main() : COLOR0 {{ return 0; }}");
-        let error = translate("test.hlsl", &source, Options::default())
+        let error = translate("test.hlsl", &source, d3d9())
             .expect_err("an error")
             .to_string();
         assert!(error.contains(message), "{error}");
@@ -1030,7 +1034,7 @@ fn a_method_takes_its_object_by_value_unless_it_writes_a_field() {
         c.twice(uv.y);
         return float4(c.get(), fixed.get(), Counter::half(c.n), 1);
     }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     for needle in [
         "fn Counter_get(this_: Counter) -> f32",
         "fn Counter_add(this_: ptr<function, Counter>, x: f32)",
@@ -1063,7 +1067,7 @@ fn a_derived_struct_inherits_the_methods_of_its_base() {
         d.reset();
         return float4(t, d.sum(), b.twice(), 1);
     }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     for needle in [
         "fn Base_set(this_: ptr<function, Base>, v: f32)",
         "fn Derived_twice(this_: Derived) -> f32",
@@ -1120,7 +1124,7 @@ fn a_name_is_not_visible_before_its_declaration() {
         ),
     ] {
         let source = format!("float g() {{ {later} float4 main() : COLOR0 {{ return g(); }}");
-        let error = translate("test.hlsl", &source, Options::default())
+        let error = translate("test.hlsl", &source, d3d9())
             .expect_err("an error")
             .to_string();
         let message = format!("{message}, which is declared after this place");
@@ -1183,12 +1187,12 @@ fn a_definition_outside_must_match_its_declaration() {
             {definition}
             float4 main() : COLOR0 {{ return S::k; }}"
         );
-        let error = translate("test.hlsl", &source, Options::default()).expect_err(definition);
+        let error = translate("test.hlsl", &source, d3d9()).expect_err(definition);
         assert_eq!(error.diagnostics[0].message, message);
     }
     translate_ok(
         "struct S { static float k; float g(); }; float4 main() : COLOR0 { return 1; }",
-        Options::default(),
+        d3d9(),
     );
 }
 
@@ -1213,7 +1217,7 @@ fn nested_types_and_static_members_of_a_struct_are_reachable() {
         c.extra = i;
         return float4(o.first() + c.more(), p, Outer::Count);
     }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     for needle in [
         "struct Outer_Inner {",
         "inner: Outer_Inner,",
@@ -1240,7 +1244,7 @@ fn a_function_can_define_local_structs_and_typedefs() {
         }
         return float4(fill.tint * fill.power, key.power);
     }";
-    let wgsl = translate_ok(source, Options::default()).wgsl;
+    let wgsl = translate_ok(source, d3d9()).wgsl;
     for needle in [
         "struct Light {\n    tint: vec3<f32>,",
         "struct Light_1 {\n    only: f32,",
@@ -1253,7 +1257,7 @@ fn a_function_can_define_local_structs_and_typedefs() {
 fn a_local_struct_cannot_have_methods() {
     let source =
         "float4 main() : COLOR0 { struct S { float a; float get() { return a; } }; return 0; }";
-    let error = translate("test.hlsl", source, Options::default())
+    let error = translate("test.hlsl", source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(
@@ -1278,7 +1282,7 @@ fn a_method_call_names_the_struct_and_counts_the_arguments_without_the_object() 
                 return {call};
             }}"
         );
-        let error = translate("test.hlsl", &source, Options::default())
+        let error = translate("test.hlsl", &source, d3d9())
             .expect_err("an error")
             .to_string();
         assert!(error.contains(message), "{error}");
@@ -1292,7 +1296,7 @@ fn a_long_chain_of_method_calls_lowers_each_object_once() {
         "struct S {{ float v; S next() {{ S s = {{ v + 1 }}; return s; }} }};
         float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ S s = {{ uv.x }}; return s{chain}.v; }}"
     );
-    translate_ok(&source, Options::default());
+    translate_ok(&source, d3d9());
 }
 
 #[test]
@@ -1303,7 +1307,7 @@ fn the_fields_that_derived_structs_copy_have_a_limit() {
         .collect();
     let source =
         format!("struct Big {{ {fields} }}; {derived} float4 main() : COLOR0 {{ return 0; }}");
-    let error = translate("test.hlsl", &source, Options::default())
+    let error = translate("test.hlsl", &source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(
@@ -1319,7 +1323,7 @@ fn a_chain_of_bases_has_a_limit() {
         .collect();
     let source =
         format!("struct S0 {{ float f0; }}; {chain} float4 main() : COLOR0 {{ return 0; }}");
-    let error = translate("test.hlsl", &source, Options::default())
+    let error = translate("test.hlsl", &source, d3d9())
         .expect_err("an error")
         .to_string();
     assert!(
@@ -1340,7 +1344,7 @@ fn a_private_global_that_nothing_reads_is_dropped() {
             effect = bump();
             return kept;
         }",
-        Options::default(),
+        d3d9(),
     );
     let wgsl = &output.wgsl;
     assert!(!wgsl.contains("unused"), "{wgsl}");
@@ -1357,7 +1361,7 @@ fn a_global_whose_value_calls_a_function_keeps_the_call() {
             static float once = bump();
             return kept;
         }",
-        Options::default(),
+        d3d9(),
     );
     assert!(output.wgsl.contains("bump()"), "{}", output.wgsl);
 }
@@ -1425,7 +1429,7 @@ fn a_value_that_a_later_operand_changes_is_read_first() {
 #[test]
 fn the_last_overload_with_a_body_is_the_entry_point() {
     let main = |source: &str| {
-        let output = translate("test.hlsl", source, Options::default());
+        let output = translate("test.hlsl", source, d3d9());
         output.unwrap_or_else(|f| panic!("{f}")).wgsl
     };
     let two = "float4 main(float2 x : TEXCOORD0) : COLOR0 { return 2; }";
@@ -1443,8 +1447,8 @@ fn nested_default_values_have_a_limit() {
         source += &format!("float g{i}(float a = g{below}() + g{below}()) {{ return a; }}\n");
     }
     let main = |n: u32| format!("{source} float4 main() : COLOR0 {{ return g{n}(); }}");
-    assert!(translate("test.hlsl", &main(5), Options::default()).is_ok());
-    let failed = translate("test.hlsl", &main(18), Options::default()).unwrap_err();
+    assert!(translate("test.hlsl", &main(5), d3d9()).is_ok());
+    let failed = translate("test.hlsl", &main(18), d3d9()).unwrap_err();
     assert!(failed.to_string().contains("too many default values"));
 }
 
@@ -1458,7 +1462,7 @@ fn a_function_with_the_name_of_an_intrinsic_leaves_the_other_types_to_it() {
             Q q; q.v = p;
             return mul(q, q) + mul(p.x, p) + tex2D(s, p.xy) + tex2D(p.xy) + saturate(p);
         }";
-    let output = translate_ok(source, Options::default());
+    let output = translate_ok(source, d3d9());
     let wgsl = &output.wgsl;
     for text in [
         "mul(q, q)",
