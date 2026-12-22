@@ -1238,3 +1238,16 @@ fn a_value_that_a_later_operand_changes_is_read_first() {
         }
     }
 }
+
+#[test]
+fn the_last_overload_with_a_body_is_the_entry_point() {
+    let main = |source: &str| {
+        let output = translate("test.hlsl", source, Options::default());
+        output.unwrap_or_else(|f| panic!("{f}")).wgsl
+    };
+    let two = "float4 main(float2 x : TEXCOORD0) : COLOR0 { return 2; }";
+    let seven = "float4 main(float4 x : TEXCOORD0) : COLOR0 { return main(x.xy) + 7; }";
+    let declared = "float4 main(float3 x);";
+    let wgsl = main(&format!("{two}{seven}{declared}"));
+    assert!(wgsl.contains("main_2(input.x)"), "{wgsl}");
+}

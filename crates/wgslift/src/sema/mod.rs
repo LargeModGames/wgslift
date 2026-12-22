@@ -1441,20 +1441,15 @@ impl Analyzer<'_> {
         }
     }
 
+    /// The last function `name` with a body, as in fxc.
     fn find_entry(&mut self, name: &str) -> Option<usize> {
-        match self.functions.get(name).map(Vec::as_slice) {
-            Some([index]) if self.signatures[*index].has_body => Some(*index),
-            Some(_) => {
-                let span = Span::new(wgslift_syntax::FileId(0), 0, 0);
-                self.error(span, format!("the entry point `{name}` is overloaded"));
-                None
-            }
-            None => {
-                let span = Span::new(wgslift_syntax::FileId(0), 0, 0);
-                self.error(span, format!("there is no entry point `{name}`"));
-                None
-            }
+        let mut overloads = self.functions.get(name).into_iter().flatten().rev();
+        let entry = overloads.find(|f| self.signatures[**f].has_body).copied();
+        if entry.is_none() {
+            let span = Span::new(wgslift_syntax::FileId(0), 0, 0);
+            self.error(span, format!("there is no entry point `{name}`"));
         }
+        entry
     }
 
     // Locals.
