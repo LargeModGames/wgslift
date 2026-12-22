@@ -19,6 +19,18 @@ fn shader(body: &str, dialect: Dialect) -> Result<String, String> {
     }
 }
 
+/// The messages of the warnings for this body.
+fn warnings(body: &str) -> Vec<String> {
+    let source = format!("float4 main() : SV_Target {{ {body} }}");
+    let options = Options {
+        dialect: Dialect::modern(),
+        ..Options::default()
+    };
+    let translation = translate("test.hlsl", &source, options).expect(body);
+    let diagnostics = translation.diagnostics.into_iter();
+    diagnostics.map(|d| d.message).collect()
+}
+
 /// The four components that `float4 main()` with this body returns.
 fn run(body: &str, dialect: Dialect) -> Vec<f32> {
     evaluate(&shader(body, dialect).unwrap_or_else(|e| panic!("{body}\n{e}")))
@@ -212,6 +224,20 @@ fn clamp_of_constants_below_low_is_low() {
             [1., 1., 2., 3.],
         ),
     ]);
+}
+
+#[test]
+fn a_type_with_another_size_in_wgsl_is_a_warning() {
+    for ty in ["uint16_t", "int16_t", "float16_t", "uint64_t"] {
+        let expected = [format!("`{ty}` is 32-bit in WGSL")];
+        assert_eq!(warnings(&format!("{ty} x = 1; return x;")), expected);
+    }
+    for ty in ["min16uint", "min16float", "half", "uint32_t"] {
+        assert!(
+            warnings(&format!("{ty} x = 1; return x;")).is_empty(),
+            "{ty}"
+        );
+    }
 }
 
 #[test]

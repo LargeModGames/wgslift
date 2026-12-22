@@ -163,7 +163,8 @@ pub enum Precision {
     /// A minimum-precision type, which is 32-bit in WGSL. This is safe, but it does not
     /// share a register of a constant buffer with other types.
     Minimum,
-    /// A 16-bit type, which is 32-bit in WGSL. Only its size in a buffer differs.
+    /// A 16-bit type, which is 32-bit in WGSL. Results that depend on its size, such as
+    /// an overflow or `reversebits`, differ.
     Widened,
     /// A 64-bit type, which is 32-bit in WGSL. Precision is lost.
     Lowered,

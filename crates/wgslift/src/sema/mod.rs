@@ -477,7 +477,7 @@ impl Analyzer<'_> {
         }
         match Type::from_hlsl_name(name) {
             Some((ty, precision)) => {
-                if precision == Precision::Lowered {
+                if matches!(precision, Precision::Widened | Precision::Lowered) {
                     self.warning(t.span, format!("`{name}` is 32-bit in WGSL"));
                 }
                 Ok(Named {
