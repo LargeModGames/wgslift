@@ -141,17 +141,19 @@ origin of a texture, at the top left. wgslift flips nothing.
 
 | HLSL | Dialect | WGSL |
 | --- | --- | --- |
-| `SV_Position` in a pixel shader | `d3d11`, `modern` | `1.0 / position.w` as `w`. WebGPU has the inverse |
+| `SV_Position` in a pixel shader | all | `1.0 / position.w` as `w`. WebGPU has the inverse |
 | `VPOS` | `d3d9` | `position.xy - 0.5`: Direct3D 9 counts pixels, WebGPU gives their centers |
 | `VFACE` | `d3d9` | `1.0` or `-1.0` from `front_facing` |
 | A pixel output with fewer than 4 components | all | 4 components. The missing ones are 0, 0 and 1; Direct3D leaves them undefined |
 | Matrices, arrays and structs as inputs and outputs | all | one `@location` for each vector |
 | `linear`, `centroid`, `sample`, `noperspective`, `nointerpolation` | `d3d11`, `modern` | `@interpolate` |
 
-A vertex and a pixel shader that are translated on their own fit together through their
-semantics. `TEXCOORDn` has `@location(n)` and `COLORn` has `@location(n + 8)`; every other
-semantic takes the first free location, in the order of the declarations. When the two
-stages declare other semantics in another order, set `Options::locations` in both.
+The attributes of a vertex shader take the locations 0, 1, 2 and so on, in the order of
+the declarations. Between a vertex and a pixel shader, `TEXCOORDn` has `@location(n)` and
+`COLORn` has `@location(n + 8)`, so two shaders that are translated on their own fit
+together. Every other semantic takes the first free location, in the order of the
+declarations, and so does the second one of a pair such as `TEXCOORD8` and `COLOR0`. When
+the two stages declare those in another order, set `Options::locations` in both.
 
 ### Compute
 
