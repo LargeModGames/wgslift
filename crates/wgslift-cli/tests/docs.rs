@@ -125,7 +125,8 @@ impl Page {
                     let at = format!("{}:{line}", self.name);
                     self.problems
                         .push(format!("{at}: the output is now\n{text}"));
-                    return Some(text).filter(|_| !block.lines().any(|l| l.trim() == "..."));
+                    let whole = !block.lines().any(|l| l.trim() == "...");
+                    return whole.then_some(text);
                 }
                 true
             }
