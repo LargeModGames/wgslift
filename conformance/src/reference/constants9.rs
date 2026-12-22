@@ -87,6 +87,7 @@ impl Table<'_> {
             vector_stride: per_vector * unit,
             column_major,
             used: true,
+            end: u32::MAX,
         });
         Ok(registers * count)
     }
@@ -120,6 +121,7 @@ pub fn read(code: &[u8]) -> Result<Constants, String> {
         // FXC puts a `$` before the name of a uniform parameter of the entry point.
         let path = name.trim_start_matches('$');
         let (set, register) = (table.word(at + 4)?, table.word(at + 6)?);
+        let end = register + table.word(at + 8)?;
         let ty = table.dword(at + 12)?;
         let mut leaves = Vec::new();
         if set == 3 {
@@ -140,6 +142,7 @@ pub fn read(code: &[u8]) -> Result<Constants, String> {
                 1 => Scalar::I32,
                 _ => Scalar::F32,
             };
+            leaf.end = end * if set == 0 { 4 } else { 16 };
         }
         match set {
             0 => result.bools.extend(leaves),
@@ -154,6 +157,8 @@ pub fn read(code: &[u8]) -> Result<Constants, String> {
 mod tests {
     use super::super::compile::fxc;
     use super::*;
+    use crate::case::Uniform;
+    use crate::layout;
 
     fn constants(source: &str) -> Constants {
         let code = fxc(source, "main", "ps_3_0", &[], 0).expect("the shader compiles");
@@ -180,6 +185,28 @@ mod tests {
         assert_eq!(find("k").scalar, Scalar::F32);
         assert_eq!(find("s[1].w").offset - find("s[0].w").offset, 32);
         assert_eq!(table.samplers, [("cube".to_string(), 3, Dim::Cube)]);
+    }
+
+    /// FXC gives `m` two registers, because the shader reads two columns, and `k` the
+    /// next one.
+    #[test]
+    fn a_matrix_does_not_write_into_the_next_uniform() {
+        let table = constants(
+            "bool k; float3x3 m; float4 main() : COLOR0 { return float4(k, 1, 0, m._22); }",
+        );
+        let uniform = |name: &str, scalar, words| Uniform {
+            name: name.to_string(),
+            scalar,
+            words,
+        };
+        let ones = vec![1.0_f32.to_bits(); 9];
+        let uniforms = [
+            uniform("k", Scalar::Bool, vec![0]),
+            uniform("m", Scalar::F32, ones),
+        ];
+        let bytes = layout::write(64, &table.floats, &uniforms).expect("every value");
+        let k = table.floats.iter().find(|l| l.path == "k").expect("`k`");
+        assert_eq!(bytes[k.offset as usize..][..4], [0; 4]);
     }
 
     #[test]

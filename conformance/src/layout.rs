@@ -22,6 +22,9 @@ pub struct Leaf {
     pub column_major: bool,
     /// The shader reads it, as far as the compiler says.
     pub used: bool,
+    /// The end of its registers. FXC can give the last ones, which the shader does not
+    /// read, to another uniform.
+    pub end: u32,
 }
 
 impl Leaf {
@@ -55,7 +58,9 @@ pub fn write(size: u32, leaves: &[Leaf], uniforms: &[Uniform]) -> Result<Vec<u8>
             let word = uniform.scalar.convert(word, leaf.scalar);
             let at = leaf.at(i) as usize;
             // A compiler can cut the unused end of an array.
-            if let Some(slot) = bytes.get_mut(at..at + 4) {
+            if at + 4 <= leaf.end as usize
+                && let Some(slot) = bytes.get_mut(at..at + 4)
+            {
                 slot.copy_from_slice(&word.to_le_bytes());
             }
         }
@@ -86,6 +91,7 @@ mod tests {
             vector_stride: 16,
             column_major,
             used: true,
+            end: u32::MAX,
         }
     }
 

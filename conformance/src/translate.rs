@@ -114,6 +114,7 @@ fn flatten(layout: &Layout, path: &str, offset: u32, leaves: &mut Vec<Leaf>) -> 
         vector_stride: 16,
         column_major: false,
         used: true,
+        end: u32::MAX,
     };
     match &layout.ty {
         LayoutType::Vector { scalar, components } => leaves.push(leaf(*scalar, 1, *components)),
@@ -193,6 +194,7 @@ fn plain(ty: &str, path: &str, offset: u32) -> Result<Leaf, String> {
         vector_stride: if lanes == 2 { 8 } else { 16 },
         column_major: false,
         used: true,
+        end: u32::MAX,
     })
 }
 

@@ -276,6 +276,7 @@ unsafe fn flatten(
         vector_stride: 16,
         column_major,
         used,
+        end: u32::MAX,
     });
     Ok((count - 1) * array_stride + (vectors - 1) * 16 + lanes * 4)
 }
