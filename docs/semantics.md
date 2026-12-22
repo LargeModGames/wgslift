@@ -223,8 +223,8 @@ Small differences that are left:
 
 Code without a WGSL form is an error, but only when the entry point needs it. A file that
 also holds a geometry shader translates as long as you ask for its pixel shader. Types and
-names are checked in the whole file, so a type or a function that wgslift does not know,
-such as `RayQuery` or `WaveMatch`, is an error in unused code too.
+names are checked in the whole file, so a name that nothing declares is an error in unused
+code too.
 [features.md](features.md) has the list and the messages.
 
 Dropped without a message, because the result is the same or Direct3D has them only as
