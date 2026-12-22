@@ -465,7 +465,7 @@ function showPicture() {
   else if (trusted && stopped) {
     const slow = stopped.reason === "slow";
     const text = slow ? `One frame took ${(stopped.milliseconds / 1000).toFixed(1)} s, so it stopped.`
-      : stopped.reason === "lost" ? "The graphics device was lost." : `The browser stopped the shader. ${stopped.message ?? ""}`;
+      : stopped.reason === "lost" ? `The graphics device was lost.${recorded && " This is a recorded picture."}` : `The browser stopped the shader. ${stopped.message ?? ""}`;
     notice(text, ...(slow ? [["Run at half size", () => {
       setScale("0.5");
       again();
@@ -638,6 +638,7 @@ function onStop(info) {
     player.destroy();
     gpu = player = program = programSession = null;
     $("held").hidden = true;
+    showPoster();
   }
   showPicture();
   showPlaying();

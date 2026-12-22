@@ -383,6 +383,7 @@ async function test({ send, run }) {
   await until("run", runs);
   await run(`devices[0].destroy()`);
   await until("lost", `$("#notice").innerText.startsWith("The graphics device was lost.")`);
+  same("the poster after a loss", await run(`shown("#poster")`), true);
   await write("/**/");
   await sleep(800);
   same("nothing starts by itself", await run(`devices.length`), 1);
