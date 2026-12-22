@@ -386,24 +386,40 @@ function showResults(results) {
     const buffer = program.buffers[i];
     const [before, after] = [filled.has(buffer.key) ? buffer.data : buffer.zeros, bytes]
       .map((b) => new DataView(b));
+    const members = [...leaves(buffer.element, 0, "")];
+    const columns = members.slice(0, 16);
+    const inTable = new Set();
     let used = LEAST;
-    const rows = Array.from({ length: Math.min(MOST, buffer.count) }, (_, n) => {
-      const cells = [];
-      for (const leaf of leaves(buffer.element, n * buffer.stride, "")) {
-        if (cells.length === 16) break;
+    const rows = Array.from({ length: Math.min(MOST, buffer.count) }, (_, n) =>
+      columns.map((member) => {
+        const leaf = { ...member, offsets: member.offsets.map((at) => at + n * buffer.stride) };
+        leaf.offsets.forEach((at) => inTable.add(at));
         const was = read(before, leaf);
-        const text = read(after, leaf).map((x) => showValue(x, leaf.scalar)).join(", ");
-        const same = read(after, leaf).every((x, k) => Object.is(x, was[k]));
+        const now = read(after, leaf);
+        const same = now.every((x, k) => Object.is(x, was[k]));
         if (!same) used = Math.max(used, n + 1);
-        cells.push([leaf.path || "Value", element("span", { textContent: text,
-          className: same ? "mono same" : "mono" })]);
-      }
-      return cells;
-    }).slice(0, used);
-    return table(buffer.name, ["Index", ...rows[0].map(([path]) => path)],
-      rows.map((cells, n) => [n, ...cells.map(([, cell]) => cell)]),
-      buffer.count > 1
-        && `${count(rows.length, "element")} of ${buffer.count}. Grey values did not change.`);
+        return element("span", { className: same ? "mono same" : "mono",
+          textContent: now.map((x) => showValue(x, leaf.scalar)).join(", ") });
+      })).slice(0, used);
+    const notes = [];
+    if (buffer.count > 1 || columns.length < members.length) {
+      const cut = columns.length < members.length
+        ? `, ${columns.length} of ${members.length} members` : "";
+      notes.push(`${count(rows.length, "element")} of ${buffer.count}${cut}.`,
+        "Grey values did not change.");
+    }
+    const hidden = [];
+    for (let at = 0; at < buffer.size; at += 4) {
+      if (!inTable.has(at) && before.getUint32(at) !== after.getUint32(at)) hidden.push(at);
+    }
+    if (hidden.length) {
+      const [n, at] = [Math.floor(hidden[0] / buffer.stride), hidden[0] % buffer.stride];
+      const path = members.find((m) => m.offsets.includes(at))?.path;
+      notes.push(`Not in the table: ${count(hidden.length, "changed value")}, the first ${
+        path ? `is ${path} of` : "in"} element ${n}.`);
+    }
+    return table(buffer.name, ["Index", ...columns.map((m) => m.path || "Value")],
+      rows.map((cells, n) => [n, ...cells]), notes.join(" "));
   }));
 }
 
@@ -424,6 +440,7 @@ function openPreview(note) {
   $("image").hidden = images.length < 2;
   $("image").replaceChildren(...images.map((image, i) =>
     element("option", { value: i, textContent: image.name })));
+  $("results").replaceChildren();
   $("play").hidden = !animated;
   setPlaying(playing);
   showControls(note);
