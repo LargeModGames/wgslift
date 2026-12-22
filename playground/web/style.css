@@ -110,7 +110,7 @@ textarea::selection { background: color-mix(in srgb, var(--accent) 35%, transpar
 canvas { display: block; width: 100%; height: auto; background: var(--side); touch-action: pan-y;
   cursor: crosshair; }
 #no-preview { color: var(--muted); max-width: 60ch; }
-#results, #controls { display: grid; gap: 16px; }
+#results, #controls { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 #results:empty, #controls:empty { display: none; }
 .field { display: grid; grid-template-columns: minmax(90px, 2fr) minmax(0, 3fr);
   gap: 4px 12px; align-items: center; margin: 0; padding: 4px 0; border: 0; }
