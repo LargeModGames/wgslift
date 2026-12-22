@@ -400,7 +400,7 @@ pub struct StructDef {
     pub fields: Vec<VarDecl>,
     /// The member functions, with their bodies.
     pub methods: Vec<Function>,
-    /// The structs, enums and typedefs declared inside, in source order.
+    /// The structs, enums, typedefs and static assertions inside, in source order.
     pub nested: Vec<Item>,
     /// The whole definition.
     pub span: Span,
