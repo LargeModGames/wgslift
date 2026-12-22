@@ -6,6 +6,7 @@
 use wgslift_syntax::Span;
 
 use super::expr::{from_scalars, type_name};
+use super::has_call;
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt};
 use crate::types::{SamplerDim, Scalar, Type};
@@ -626,8 +627,8 @@ fn never_zero(cx: &dyn Lowerer, value: &Expr) -> bool {
 /// the base as fxc does. Otherwise the base takes `abs()` under `abs_domain_math`,
 /// like the D3D9 `pow` instruction.
 fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let power = small_power(cx, &args[1].value);
     let (shape, scalar) = common(cx, "pow", &args, Elem::Float, span)?;
+    let power = small_power(cx, &args[1].value);
     let mut values = fit(cx, args, shape, scalar);
     if let Some(n) = power {
         values.pop();
@@ -669,9 +670,18 @@ fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
             }
         }));
     }
-    let abs = cx.dialect().abs_domain_math;
-    let legacy = cx.dialect().legacy_multiply;
+    let base = cx.constant(&values[0]);
+    // fxc and dxc compute `pow` of two constants, also for a negative base.
+    let constant = base.is_some() && cx.constant(&values[1]).is_some();
+    let abs = cx.dialect().abs_domain_math && !constant;
+    let legacy = cx.dialect().legacy_multiply && !constant;
+    // For fxc a constant 0 to any power is 0.
+    let zero_base = base.is_some_and(|x| x.iter().all(|c| *c == Literal::Float(0.0)));
     Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
+        if legacy && zero_base {
+            drop_value(cx, p.pop().unwrap());
+            return splat(zero(Scalar::Float), ty);
+        }
         let exact = !legacy || p.iter().any(|v| never_zero(cx, v));
         if abs {
             abs_first(&mut p);
@@ -1098,6 +1108,13 @@ fn sample(
         },
         ty: Type::Vector(Scalar::Float, 4),
     })
+}
+
+/// Keeps the calls in a value that the result does not need.
+fn drop_value(cx: &mut dyn Lowerer, value: Expr) {
+    if has_call(&value) {
+        cx.temp(value);
+    }
 }
 
 /// The value itself when it is cheap to read twice, otherwise a temp.

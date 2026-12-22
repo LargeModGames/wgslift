@@ -171,6 +171,32 @@ fn smoothstep_with_equal_edges_is_a_step() {
 }
 
 #[test]
+fn pow_of_two_constants_keeps_the_sign_of_the_base() {
+    check(&[
+        (
+            "return float4(pow(-1.75,17),pow(-2,9),pow(-2,7),pow(-2.0,-5));",
+            [-13540.878, -512., -128., -0.03125],
+        ),
+        (
+            "return float4(pow(float2(-2,1),float2(9,7)),pow(-0.0,9),pow(-1.0,1e10));",
+            [-512., 1., 0., 1.],
+        ),
+        (
+            "return float4(pow(bool4(0,1,0,0),bool4(0,0,1,1)));",
+            [1., 1., 0., 0.],
+        ),
+        (
+            "return float4(pow(false,float2(0,0.5)),pow(0.0,2.5),1);",
+            [1., 0., 0., 1.],
+        ),
+    ]);
+    assert_eq!(
+        global("pow(-2,9)*float4(1,2,3,4)"),
+        [-512., -1024., -1536., -2048.]
+    );
+}
+
+#[test]
 fn half_floats_round_toward_zero() {
     check(&[
         (
@@ -530,6 +556,10 @@ fn a_wrong_call_names_the_intrinsic_and_the_reason() {
         (
             "float a[2]={1,2}; return max(a, 1);",
             "`max` takes scalars, vectors and matrices",
+        ),
+        (
+            "return pow(1.5, clip(1.0));",
+            "`pow` takes scalars, vectors and matrices",
         ),
         (
             "float a[2]={1,2}; return refract(0.5, 0.5, a);",

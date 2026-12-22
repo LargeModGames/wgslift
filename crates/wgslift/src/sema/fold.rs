@@ -639,6 +639,10 @@ fn builtin(name: &str, args: &[Value], n: usize, valid: &mut bool) -> Option<Vec
     }
     lanes(&mut |c| {
         let c: Vec<f32> = c.iter().map(|c| float(*c)).collect::<Option<_>>()?;
+        if name == "pow" {
+            // WGSL has no value for these, but HLSL has one for a constant.
+            *valid &= c[0] > 0.0 || (c[0] == 0.0 && c[1] > 0.0);
+        }
         scalar_math(name, &c).map(computed)
     })
 }
@@ -799,7 +803,6 @@ fn scalar_math(name: &str, args: &[f32]) -> Option<f32> {
         ("log2", [x]) => x.log2(),
         ("sqrt", [x]) => x.sqrt(),
         ("inverseSqrt", [x]) => x.sqrt().recip(),
-        ("pow", [x, y]) if *x < 0.0 || (*x == 0.0 && *y == 0.0) => f32::NAN,
         ("pow", [x, y]) => x.powf(*y),
         ("sin", [x]) => x.sin(),
         ("cos", [x]) => x.cos(),

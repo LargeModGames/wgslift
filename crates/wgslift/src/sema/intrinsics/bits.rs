@@ -4,12 +4,12 @@
 use wgslift_syntax::Span;
 
 use super::{
-    Elem, apply, binary, bitcast, call, common, convert, fit, param, repeat, select, splat, uint,
-    vectors, zero,
+    Elem, apply, binary, bitcast, call, common, convert, drop_value, fit, param, repeat, select,
+    splat, uint, vectors, zero,
 };
 use crate::ir::{BinaryOp, Expr, ExprKind, Literal};
 use crate::sema::expr::type_name;
-use crate::sema::has_call;
+
 use crate::sema::lowerer::{IntrinsicArg, Lowerer};
 use crate::types::{Scalar, Type};
 
@@ -58,9 +58,7 @@ pub(super) fn classify(
     Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
         let x = p.pop().unwrap();
         if constant {
-            if has_call(&x) {
-                cx.temp(x);
-            }
+            drop_value(cx, x);
             let answer = Expr {
                 kind: ExprKind::Literal(Literal::Bool(name == "isfinite")),
                 ty: Type::BOOL,
