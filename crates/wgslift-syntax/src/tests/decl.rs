@@ -172,7 +172,7 @@ pub(super) fn show(items: &[Item]) -> String {
                 format!("enum {name} {{{}}}", names.join(","))
             }
             Item::Namespace(n) => {
-                let name = n.name.as_ref().map_or("", |n| &n.name);
+                let name = &n.name.name;
                 format!("namespace {name} {{{}}}", show(&n.items))
             }
             Item::Interface(i) => {
@@ -313,10 +313,6 @@ fn classes_interfaces_and_operators() {
             "float A::B::f(){}; A A::operator==(A o){}; const float S::k=2",
         ),
         (
-            "namespace A::B { float x; }",
-            "namespace A {namespace B {float x}}",
-        ),
-        (
             "float f(float), g(float x), y;",
             "float f(float); float g(float x); float y",
         ),
@@ -346,6 +342,11 @@ fn classes_interfaces_and_operators() {
         (
             "float f() const { return 1; }",
             "expected `{`, found `const`",
+        ),
+        ("namespace { float a; }", "expected a name, found `{`"),
+        (
+            "namespace A::B { float a; }",
+            "each namespace needs its own `namespace Name { }`",
         ),
         (
             "interface I { float a; };",

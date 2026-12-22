@@ -82,10 +82,7 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
                 continue;
             }
             Item::Namespace(ns) => {
-                let inner = match &ns.name {
-                    Some(n) => qualify(&scope, &n.name),
-                    None => scope,
-                };
+                let inner = qualify(&scope, &ns.name.name);
                 let items: Vec<Work> = ns.items.into_iter().map(Work::new).collect();
                 stack.push((inner, items.into_iter()));
                 continue;

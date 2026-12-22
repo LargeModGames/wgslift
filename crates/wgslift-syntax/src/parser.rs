@@ -13,11 +13,17 @@ use crate::span::Span;
 
 mod decl;
 mod effect;
+mod scope;
+
+use scope::Scope;
 
 /// The deepest nesting that the parser accepts, counted over the statements, the
 /// brackets and the operators around a token. A recursive walk over the tree, `Drop`
 /// included, then stays within a small stack.
 pub const MAX_DEPTH: usize = 128;
+
+/// The words that can come before the name of a type.
+const ELABORATED: [&str; 4] = ["struct", "class", "enum", "typename"];
 
 /// The longest row of binary operators or `else if` tests that nests. Longer ones are
 /// lists.
@@ -167,11 +173,6 @@ pub fn is_builtin_type(word: &str) -> bool {
     })
 }
 
-/// The last part of a qualified name.
-fn unqualified(name: &str) -> &str {
-    name.rsplit("::").next().unwrap_or(name)
-}
-
 /// `outer::inner`, with the span of both.
 fn join(mut outer: Ident, inner: Ident) -> Ident {
     outer.name.push_str("::");
@@ -179,10 +180,6 @@ fn join(mut outer: Ident, inner: Ident) -> Ident {
     outer.span = outer.span.to(inner.span);
     outer
 }
-
-/// Declared names, each with the ids of the namespaces and structs right around its
-/// declarations.
-type Names = HashMap<String, HashSet<usize>>;
 
 /// The place of an `if`, its condition and its statement.
 type Arm = (Span, Expr, Stmt);
@@ -251,13 +248,9 @@ pub fn parse_tokens(
         tokens,
         pos: 0,
         fxc,
-        types: Names::new(),
-        templates: Names::new(),
-        matrix_types: Names::new(),
-        outer_ids: HashMap::new(),
-        path: Vec::new(),
-        vars: Vec::new(),
-        var_count: HashMap::new(),
+        scopes: vec![Scope::default()],
+        open: vec![0],
+        method_templates: HashSet::new(),
         unnamed: 0,
         in_struct: false,
         angles: 0,
@@ -284,20 +277,12 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     fxc: bool,
-    /// Struct, typedef and enum names declared so far.
-    types: Names,
-    /// The names of the function and struct templates declared so far.
-    templates: Names,
-    /// The typedefs of a matrix without a layout.
-    matrix_types: Names,
-    /// The ids of the names of namespaces and structs.
-    outer_ids: HashMap<String, usize>,
-    /// The namespaces and structs the parser is in, outermost first.
-    path: Vec<usize>,
-    /// The variables in scope, innermost last.
-    vars: Vec<String>,
-    /// How many variables in scope have each name.
-    var_count: HashMap<String, usize>,
+    /// The names that are declared so far. The first scope is the one of the file.
+    scopes: Vec<Scope>,
+    /// The scopes that the parser is in, innermost last.
+    open: Vec<usize>,
+    /// The names of the methods that are templates.
+    method_templates: HashSet<String>,
     /// How many structs without a name there were.
     unnamed: usize,
     /// The parser is in the body of a struct.
@@ -507,49 +492,6 @@ impl Parser<'_> {
         }
     }
 
-    fn is_type_name(&self, name: &str) -> bool {
-        is_builtin_type(name) || self.is_declared(&self.types, name)
-    }
-
-    /// `name` was declared. A qualified name is known by its last two parts.
-    fn is_declared(&self, names: &Names, name: &str) -> bool {
-        let name = name.trim_start_matches("::");
-        let Some((outer, last)) = name.rsplit_once("::") else {
-            return names.contains_key(name);
-        };
-        let id = self.outer_ids.get(unqualified(outer));
-        id.is_some_and(|id| names.get(last).is_some_and(|outers| outers.contains(id)))
-    }
-
-    /// The id of the name of a namespace or struct.
-    fn outer_id(&mut self, name: &str) -> usize {
-        let next = self.outer_ids.len();
-        *self.outer_ids.entry(name.to_string()).or_insert(next)
-    }
-
-    /// Declares a name in the current namespace or struct.
-    fn declare_in(&mut self, names: fn(&mut Self) -> &mut Names, name: &str) {
-        let (outer, last) = match name.rsplit_once("::") {
-            Some((outer, last)) => (Some(self.outer_id(unqualified(outer))), last),
-            None => (self.path.last().copied(), name),
-        };
-        let outers = names(self).entry(last.to_string()).or_default();
-        outers.extend(outer);
-    }
-
-    fn declare_type(&mut self, name: &str) {
-        self.declare_in(|p| &mut p.types, name);
-    }
-
-    fn declare_template(&mut self, name: &str) {
-        self.declare_in(|p| &mut p.templates, name);
-    }
-
-    /// `name` is a type or a function that takes arguments in `<>`.
-    fn is_template(&self, name: &str) -> bool {
-        is_template_type(name) || self.is_declared(&self.templates, name)
-    }
-
     /// The name at `p` with its `::` parts, for example `N::M::x` or `::x`, and the
     /// index after it.
     fn qualified_at(&self, mut p: usize) -> Option<(String, usize)> {
@@ -592,6 +534,21 @@ impl Parser<'_> {
         Some(end)
     }
 
+    /// The type argument at `p` ends where one can end: it is not the start of an
+    /// expression such as `float(3) && a`.
+    fn type_arg_at(&self, mut p: usize) -> bool {
+        while self.modifier_at(p).is_some() {
+            p += 1;
+        }
+        let keyword = |t: &Token| ELABORATED.iter().any(|w| t.is_word(w));
+        self.tokens.get(p).is_some_and(keyword)
+            || self.type_at(p).is_some_and(|end| {
+                [Punct::Comma, Punct::Gt, Punct::Shr, Punct::LBracket]
+                    .into_iter()
+                    .any(|punct| self.is_at(end, punct))
+            })
+    }
+
     /// The name of a type. `unsigned int2` is `uint2`, and `signed` is `int`.
     fn type_name(&mut self) -> PResult<Ident> {
         let start = self.here();
@@ -617,7 +574,10 @@ impl Parser<'_> {
         }
         let mut name = self.word()?;
         if global {
-            name.name.insert_str(0, "::");
+            let qualified = format!("::{}", name.name);
+            if self.find(&qualified).is_some() || !is_builtin_type(&name.name) {
+                name.name = qualified;
+            }
             name.span = start.to(name.span);
         }
         while self.eat(Punct::ColonColon) {
@@ -626,33 +586,13 @@ impl Parser<'_> {
         Ok(name)
     }
 
-    fn declare(&mut self, name: &str) {
-        self.vars.push(name.to_string());
-        *self.var_count.entry(name.to_string()).or_default() += 1;
-    }
-
-    /// Ends the scopes opened since `vars` had `mark` names.
-    fn end_scope(&mut self, mark: usize) {
-        while self.vars.len() > mark {
-            let name = self.vars.pop().expect("longer than mark");
-            if let Some(count) = self.var_count.get_mut(&name) {
-                *count -= 1;
-                if *count == 0 {
-                    self.var_count.remove(&name);
-                }
-            }
-        }
-    }
-
     /// Parses a type. Leaves the depth of its deepest expression argument in `tree_depth`.
     fn type_ref(&mut self) -> PResult<TypeRef> {
         let start = self.here();
-        let kind = ["struct", "class", "enum", "typename"]
-            .into_iter()
-            .find(|w| self.at_word(w));
+        let kind = ELABORATED.into_iter().find(|w| self.at_word(w));
         self.pos += usize::from(kind.is_some());
         let name = self.type_name()?;
-        if kind.is_some_and(|k| k != "typename") && !self.is_type_name(&name.name) {
+        if kind.is_some_and(|k| k != "typename") && self.find(&name.name).is_none() {
             // `struct S;` declares a struct that is defined later.
             self.declare_type(&name.name);
         }
@@ -701,21 +641,10 @@ impl Parser<'_> {
 
     /// One template argument: a type, a type after a modifier, or a constant.
     fn type_arg(&mut self) -> PResult<TypeArg> {
-        let start = self.pos;
-        let mut modifiers = self.modifiers();
-        let keyword = ["struct", "class", "enum", "typename"]
-            .iter()
-            .any(|w| self.at_word(w));
-        let ends_type = |end| {
-            [Punct::Comma, Punct::Gt, Punct::Shr, Punct::LBracket]
-                .into_iter()
-                .any(|punct| self.is_at(end, punct))
-        };
-        let is_type = keyword || self.type_at(self.pos).is_some_and(ends_type);
-        if !is_type {
-            self.pos = start;
+        if !self.type_arg_at(self.pos) {
             return Ok(TypeArg::Expr(self.ternary()?));
         }
+        let mut modifiers = self.modifiers();
         let ty = self.type_ref()?;
         if self.at(Punct::LBracket) {
             let mut deepest = self.tree_depth;
@@ -1020,7 +949,6 @@ impl Parser<'_> {
     fn block(&mut self) -> PResult<Block> {
         let start = self.here();
         self.expect(Punct::LBrace)?;
-        let mark = self.vars.len();
         let mut stmts = Vec::new();
         while !self.at(Punct::RBrace) {
             if self.peek().is_none() {
@@ -1035,7 +963,6 @@ impl Parser<'_> {
             }
         }
         self.pos += 1;
-        self.end_scope(mark);
         Ok(Block {
             stmts,
             span: self.since(start),
@@ -1046,7 +973,10 @@ impl Parser<'_> {
     fn stmt(&mut self) -> PResult<Stmt> {
         let start = self.here();
         let mut stmts = Vec::new();
-        self.stmt_into(&mut stmts)?;
+        self.open_scope();
+        let parsed = self.stmt_into(&mut stmts);
+        self.close_scope();
+        parsed?;
         let kind = match stmts.len() {
             0 => StmtKind::Empty,
             1 => return Ok(stmts.remove(0)),
@@ -1124,11 +1054,18 @@ impl Parser<'_> {
     }
 
     fn stmt_kind(&mut self) -> PResult<StmtKind> {
-        if self.at(Punct::LBrace) {
-            return Ok(StmtKind::Block(self.block()?));
-        }
         if self.eat(Punct::Semi) {
             return Ok(StmtKind::Empty);
+        }
+        self.open_scope();
+        let kind = self.stmt_in_scope();
+        self.close_scope();
+        kind
+    }
+
+    fn stmt_in_scope(&mut self) -> PResult<StmtKind> {
+        if self.at(Punct::LBrace) {
+            return Ok(StmtKind::Block(self.block()?));
         }
         let word = self
             .peek()
@@ -1236,7 +1173,7 @@ impl Parser<'_> {
         let name = self.ident()?;
         self.expect(Punct::Eq)?;
         let init = self.initializer()?;
-        self.declare(&name.name);
+        self.declare_value(&name.name);
         let span = self.since(start);
         let value = self.node(ExprKind::Ident(name.name.clone()), name.span, 0)?;
         let declarator = Declarator {
@@ -1303,7 +1240,6 @@ impl Parser<'_> {
         self.pos += 1;
         self.expect(Punct::LParen)?;
         let start = self.here();
-        let mark = self.vars.len();
         let init = if self.eat(Punct::Semi) {
             None
         } else {
@@ -1340,7 +1276,6 @@ impl Parser<'_> {
         };
         self.expect(Punct::RParen)?;
         let mut body = Box::new(self.stmt()?);
-        self.end_scope(mark);
         let cond = match (declaration, cond) {
             (Some(d), Some(cond)) => {
                 body = checked_body(d, cond, body);
@@ -1686,15 +1621,14 @@ impl Parser<'_> {
             p += 1;
         }
         let word = |p: usize, w: &str| self.tokens.get(p).is_some_and(|t| t.is_word(w));
-        let elaborated = ["struct", "class", "enum"].iter().any(|w| word(p, w));
-        p += usize::from(elaborated);
-        let Some(mut end) = self.type_at(p) else {
+        let end = if ["struct", "class", "enum"].iter().any(|w| word(p, w)) {
+            self.qualified_at(p + 1).map(|(_, end)| end)
+        } else {
+            self.type_at(p)
+        };
+        let Some(mut end) = end else {
             return false;
         };
-        let hidden = |t: &Token| self.var_count.contains_key(&t.text);
-        if end == p + 1 && !elaborated && self.tokens.get(p).is_some_and(hidden) {
-            return false;
-        }
         end += usize::from(word(end, "const"));
         // The sizes in `(float[2])x`.
         while self.is_at(end, Punct::LBracket) {
@@ -1756,8 +1690,8 @@ impl Parser<'_> {
         }
         let start = value.span;
         let has_args = self.at(Punct::Lt)
-            && (self.is_template(unqualified(&name.name))
-                || self.in_angles(|p| p.type_at(p.pos + 1)).is_some())
+            && (self.method_templates.contains(&name.name)
+                || self.in_angles(|p| p.type_arg_at(p.pos + 1)))
             && self
                 .after_template_args(self.pos)
                 .is_some_and(|p| self.is_at(p, Punct::LParen));
@@ -1854,9 +1788,7 @@ impl Parser<'_> {
         let Some((name, end)) = self.qualified_at(self.pos) else {
             return Err(self.expected("an expression"));
         };
-        let has_args = self.is_at(end, Punct::Lt)
-            && self.is_template(&name)
-            && !self.var_count.contains_key(&name);
+        let has_args = self.is_at(end, Punct::Lt) && self.is_template(&name);
         if self.is_type_name(&name) && (has_args || self.is_at(end, Punct::LParen)) {
             let ty = self.type_ref()?;
             let ty_depth = self.tree_depth;

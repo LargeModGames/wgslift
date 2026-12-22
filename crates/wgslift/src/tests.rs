@@ -938,7 +938,7 @@ fn namespaces_qualify_their_names_and_see_their_own_names_first() {
         }
         float total(Pair p) { float w[n] = { 1, 2 }; return Inner::scale(p.a) + p.b * w[1]; }
     }
-    namespace { float hidden = 2; }
+    static float hidden = 2;
     float4 main(float2 uv : TEXCOORD0) : COLOR0 {
         Color::Pair p = { uv.x, uv.y };
         float a[Color::Green + Color::n] = { 1, 2, 3 };

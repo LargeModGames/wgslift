@@ -105,41 +105,36 @@ impl Parser<'_> {
         }
     }
 
-    /// `namespace [Name] { items }`, or `namespace A::B { items }`.
+    /// `namespace Name { items }`. FXC also takes `namespace A::B { items }`.
     fn namespace(&mut self, items: &mut Vec<Item>) -> PResult<()> {
         let start = self.here();
         self.pos += 1;
-        let mut names = Vec::new();
-        if !self.at(Punct::LBrace) {
-            names.push(self.ident()?);
-            while self.eat(Punct::ColonColon) {
-                names.push(self.ident()?);
+        let mut name = self.ident()?;
+        for depth in self.depth.. {
+            if !self.eat(Punct::ColonColon) {
+                break;
             }
+            if !self.fxc {
+                let message = "each namespace needs its own `namespace Name { }`";
+                return Err(self.error(name.span, message));
+            }
+            if depth >= MAX_DEPTH {
+                return Err(self.too_deep(name.span));
+            }
+            name = join(name, self.ident()?);
         }
         self.expect(Punct::LBrace)?;
-        let outer = self.path.len();
-        for name in &names {
-            let id = self.outer_id(&name.name);
-            self.path.push(id);
-        }
+        let members = self.members_of(&name.name);
+        self.open.push(members);
         let mut inner = Vec::new();
         let parsed = self.nested(|p| p.body_list(|p| p.item(&mut inner)));
-        self.path.truncate(outer);
+        self.open.pop();
         parsed?;
-        let span = self.since(start);
-        let mut namespace = Namespace {
-            name: names.pop(),
+        items.push(Item::Namespace(Namespace {
+            name,
             items: inner,
-            span,
-        };
-        while let Some(name) = names.pop() {
-            namespace = Namespace {
-                name: Some(name),
-                items: vec![Item::Namespace(namespace)],
-                span,
-            };
-        }
-        items.push(Item::Namespace(namespace));
+            span: self.since(start),
+        }));
         Ok(())
     }
 
@@ -228,7 +223,7 @@ impl Parser<'_> {
                 return Err(self.error(name.span, "variable templates are not supported"));
             } else {
                 let variable = self.declarator(name, &mut decl.attributes)?;
-                self.declare(&variable.name.name);
+                self.declare_value(&variable.name.name);
                 decl.declarators.push(variable);
             }
             if !self.eat(Punct::Comma) {
@@ -264,9 +259,13 @@ impl Parser<'_> {
     /// The type is a matrix, and nothing says how it is stored.
     fn has_no_layout(&self, modifiers: &[Modifier], ty: &TypeRef) -> bool {
         let name = ty.name.name.trim_start_matches("::");
-        let is_matrix = self.is_declared(&self.matrix_types, name)
-            || is_builtin_type(name)
-                && (name == "matrix" || name.as_bytes().iter().rev().nth(1) == Some(&b'x'));
+        let is_matrix = match self.find(&ty.name.name) {
+            Some(symbol) => symbol.is_matrix,
+            None => {
+                is_builtin_type(name)
+                    && (name == "matrix" || name.as_bytes().iter().rev().nth(1) == Some(&b'x'))
+            }
+        };
         is_matrix
             && !modifiers
                 .iter()
@@ -442,13 +441,12 @@ impl Parser<'_> {
         let name = if self.at(Punct::LBrace) || self.at(Punct::Colon) {
             self.unnamed("struct", start)
         } else {
-            let name = self.ident()?;
-            self.declare_type(&name.name);
-            name
+            self.ident()?
         };
-        if !template.is_empty() {
-            self.declare_template(&name.name);
-        }
+        let symbol = self.symbol(&name.name);
+        symbol.is_type = true;
+        symbol.is_template |= !template.is_empty();
+        let members = self.members_of(&name.name);
         let specialization = if self.at(Punct::Lt) {
             Some(self.template_args()?.0)
         } else {
@@ -460,6 +458,9 @@ impl Parser<'_> {
             while self.eat(Punct::Comma) {
                 bases.push(self.type_ref()?);
             }
+        }
+        for base in &bases {
+            self.include_scope(members, &base.name.name);
         }
         Ok(StructDef {
             template,
@@ -476,21 +477,18 @@ impl Parser<'_> {
 
     fn struct_body(&mut self, def: &mut StructDef) -> PResult<()> {
         self.expect(Punct::LBrace)?;
-        // The fields are in scope in the methods.
-        let mark = self.vars.len();
         let outer = std::mem::replace(&mut self.in_struct, true);
-        let id = self.outer_id(&def.name.name);
-        self.path.push(id);
-        let parsed = self.nested(|p| p.body_list(|p| p.member(def)));
-        self.path.pop();
+        let members = self.members_of(&def.name.name);
+        self.open.push(members);
+        let parsed = self.nested(|p| p.body_list(|p| p.struct_entry(def)));
+        self.open.pop();
         self.in_struct = outer;
-        self.end_scope(mark);
         def.span = self.since(def.span);
         parsed.map(|_| ())
     }
 
     /// One entry of a struct body.
-    fn member(&mut self, def: &mut StructDef) -> PResult<()> {
+    fn struct_entry(&mut self, def: &mut StructDef) -> PResult<()> {
         let start = self.here();
         let mut items = Vec::new();
         let parsed = self.item(&mut items);
@@ -591,7 +589,7 @@ impl Parser<'_> {
         }
         if !scoped {
             for e in &enumerators {
-                self.declare(&e.name.name);
+                self.declare_value(&e.name.name);
             }
         }
         Ok(EnumDef {
@@ -615,10 +613,12 @@ impl Parser<'_> {
         let mut names = Vec::new();
         loop {
             let name = self.ident()?;
-            self.declare_type(&name.name);
-            if self.has_no_layout(&modifiers, &ty) {
-                self.declare_in(|p| &mut p.matrix_types, &name.name);
-            }
+            let is_matrix = self.has_no_layout(&modifiers, &ty);
+            let members = self.find(&ty.name.name).and_then(|s| s.members);
+            let symbol = self.symbol(&name.name);
+            symbol.is_type = true;
+            symbol.is_matrix |= is_matrix;
+            symbol.members = symbol.members.or(members);
             names.push((name, self.array_dims()?));
             if !self.eat(Punct::Comma) {
                 break;
@@ -656,6 +656,14 @@ impl Parser<'_> {
             self.eat_word("typename");
             let name = self.type_name()?;
             self.expect(Punct::Semi)?;
+            if namespace {
+                let scope = *self.open.last().expect("a scope is open");
+                self.include_scope(scope, &name.name);
+            } else if let (Some(found), Some((_, last))) =
+                (self.find(&name.name), name.name.rsplit_once("::"))
+            {
+                *self.symbol(last) = found;
+            }
             items.push(Item::Using(Using {
                 namespace,
                 name,
@@ -669,10 +677,9 @@ impl Parser<'_> {
         let ty = self.type_ref()?;
         let array = self.array_dims()?;
         self.expect(Punct::Semi)?;
-        self.declare_type(&name.name);
-        if !template.is_empty() {
-            self.declare_template(&name.name);
-        }
+        let symbol = self.symbol(&name.name);
+        symbol.is_type = true;
+        symbol.is_template |= !template.is_empty();
         items.push(Item::Typedef(Typedef {
             template,
             modifiers,
@@ -693,26 +700,22 @@ impl Parser<'_> {
             return Err(self.error(start, "explicit instantiations are not supported"));
         }
         self.pos += 1;
-        let mark = self.vars.len();
-        let mut types = Vec::new();
-        let parsed = self.templated(&mut types, items);
-        for name in types {
-            self.types.remove(&name);
-        }
-        self.end_scope(mark);
+        self.open_scope();
+        let parsed = self.templated(items);
+        // The scopes after this one stay: a struct in it belongs to the scope around.
+        self.open.pop();
         parsed
     }
 
-    /// The parameters after `template<`, and the declaration. The names of the type
-    /// parameters go to `types`: they are types only in this declaration.
-    fn templated(&mut self, types: &mut Vec<String>, items: &mut Vec<Item>) -> PResult<()> {
+    /// The parameters after `template<`, and the declaration.
+    fn templated(&mut self, items: &mut Vec<Item>) -> PResult<()> {
         let start = self.here();
         let mut params = Vec::new();
         while self.eat_gt().is_none() {
             if !params.is_empty() {
                 self.expect(Punct::Comma)?;
             }
-            params.push(self.template_param(types)?);
+            params.push(self.template_param()?);
         }
         if self.at_word("using") {
             return self.using(params, items);
@@ -735,14 +738,15 @@ impl Parser<'_> {
         } else {
             self.pos += 1;
             let name = self.ident()?;
-            self.declare_type(&name.name);
-            self.declare_template(&name.name);
+            let symbol = self.symbol(&name.name);
+            symbol.is_type = true;
+            symbol.is_template = true;
         }
         self.expect(Punct::Semi)
     }
 
     /// `typename T`, `class T = float` or `uint N = 4`. The name can be left out.
-    fn template_param(&mut self, types: &mut Vec<String>) -> PResult<TemplateParam> {
+    fn template_param(&mut self) -> PResult<TemplateParam> {
         let start = self.here();
         if self.at_word("template") {
             return Err(self.error(start, "template template parameters are not supported"));
@@ -758,12 +762,7 @@ impl Parser<'_> {
             None
         };
         if let Some(name) = &name {
-            if ty.is_some() {
-                self.declare(&name.name);
-            } else if !self.types.contains_key(&name.name) {
-                self.types.insert(name.name.clone(), HashSet::new());
-                types.push(name.name.clone());
-            }
+            self.declare_template_param(&name.name, ty.is_none());
         }
         let default = if self.eat(Punct::Eq) {
             Some(self.in_angles(Self::type_arg)?)
@@ -783,12 +782,22 @@ impl Parser<'_> {
     /// The rest of a function after its name. A `;` or a `,` after a function without
     /// a body stays.
     fn function(&mut self, mut function: Function) -> PResult<Function> {
-        if !function.template.is_empty() {
-            self.declare_template(&function.name.name);
+        let name = &function.name.name;
+        if !name.contains("::") {
+            let is_template = !function.template.is_empty();
+            let symbol = self.symbol(name);
+            symbol.is_value = true;
+            symbol.is_template |= is_template;
+            if is_template && self.in_struct {
+                self.method_templates.insert(name.clone());
+            }
         }
-        let mark = self.vars.len();
+        let outer = self.open.len();
+        self.enter_outer(name);
+        self.open_scope();
         let parsed = self.nested(|p| p.function_rest(&mut function));
-        self.end_scope(mark);
+        self.close_scope();
+        self.open.truncate(outer);
         parsed?;
         function.span = self.since(function.span);
         Ok(function)
@@ -843,7 +852,7 @@ impl Parser<'_> {
             return Err(self.error(ty.span, "a parameter cannot have the type `void`"));
         }
         if let Some(name) = &name {
-            self.declare(&name.name);
+            self.declare_value(&name.name);
         }
         let array = self.array_dims()?;
         attributes.extend(self.attributes()?);

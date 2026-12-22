@@ -86,6 +86,24 @@ fn the_deepest_accepted_nesting_fits_a_small_stack() {
 }
 
 #[test]
+fn a_namespace_with_many_parts_is_one_error() {
+    let parsed = |n: usize| {
+        let options = Options {
+            fxc: true,
+            ..Options::default()
+        };
+        let text = format!("namespace {}N {{ float a; }}", "N::".repeat(n));
+        parse("t.hlsl", &text, options)
+    };
+    let two = parsed(1);
+    assert!(!two.has_errors(), "{:?}", two.diagnostics);
+    assert!(matches!(&two.unit.items[0], Item::Namespace(n) if n.name.name == "N::N"));
+    let many = parsed(20_000);
+    assert_eq!(many.diagnostics.len(), 1);
+    assert!(many.diagnostics[0].message.contains("nested more than"));
+}
+
+#[test]
 fn functions_in_functions_do_not_overflow() {
     on_small_stack(2048, || {
         let e = errors(&"void f() { ".repeat(20_000));

@@ -7,6 +7,7 @@ mod decl;
 mod effect;
 mod limits;
 mod mutate;
+mod scope;
 mod stmt;
 
 fn ok(text: &str) -> TranslationUnit {
@@ -815,7 +816,6 @@ fn namespaces_and_qualified_names() {
           float f(float x) { S s = (S)0; return x * k + (float)E::A; }\n\
           namespace M { typedef float4 V; float g() { return 1; } }\n\
         }\n\
-        namespace { float hidden; }\n\
         N::S s;\n\
         N::M::V v;\n\
         float h() { N::S t = (N::S)0; return N::f(N::k) + N::M::g() + (float)N::E::B; }\n\
@@ -826,19 +826,15 @@ fn namespaces_and_qualified_names() {
     let Item::Namespace(n) = &items[0] else {
         panic!()
     };
-    assert_eq!(n.name.as_ref().unwrap().name, "N");
+    assert_eq!(n.name.name, "N");
     assert_eq!(n.items.len(), 5);
     assert!(matches!(&n.items[4], Item::Namespace(m) if m.items.len() == 2));
-    let Item::Namespace(unnamed) = &items[1] else {
-        panic!()
-    };
-    assert!(unnamed.name.is_none());
-    let Item::Variable(s) = &items[2] else {
+    let Item::Variable(s) = &items[1] else {
         panic!()
     };
     assert_eq!(s.ty.name.name, "N::S");
     assert_eq!(parsed.files.text(s.ty.span), "N::S");
-    let Item::Variable(v) = &items[3] else {
+    let Item::Variable(v) = &items[2] else {
         panic!()
     };
     assert_eq!(v.ty.name.name, "N::M::V");
@@ -853,17 +849,17 @@ fn namespaces_and_qualified_names() {
         (sexpr(e), parsed.files.text(e.span).to_string())
     };
     assert_eq!(
-        ret(4).0,
+        ret(3).0,
         "(Add (Add (call N::f N::k) (call N::M::g )) (cast float N::E::B))"
     );
     assert_eq!(
-        ret(5),
+        ret(4),
         (
             "(new N::M::V 1 2 3 4)".to_string(),
             "N::M::V(1, 2, 3, 4)".to_string()
         )
     );
-    let Item::Function(h) = &items[4] else {
+    let Item::Function(h) = &items[3] else {
         panic!()
     };
     let StmtKind::Var(t) = &h.body.as_ref().unwrap().stmts[0].kind else {

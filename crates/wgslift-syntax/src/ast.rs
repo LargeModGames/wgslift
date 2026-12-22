@@ -51,8 +51,8 @@ pub enum Item {
 /// namespace name; from outside, their names are written `Name::x`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Namespace {
-    /// The namespace's name; `None` for `namespace { ... }`.
-    pub name: Option<Ident>,
+    /// The name. FXC also takes `A::B`.
+    pub name: Ident,
     /// The items in source order.
     pub items: Vec<Item>,
     /// The whole namespace.

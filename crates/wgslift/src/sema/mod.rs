@@ -55,35 +55,28 @@ pub(crate) struct Settings<'a> {
 /// The names that a unit declares at the top level.
 pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
     let mut names = HashSet::new();
-    // The items of an unnamed namespace are top-level names too.
-    let mut lists = vec![unit.items.as_slice()];
-    while let Some(items) = lists.pop() {
-        for item in items {
-            match item {
-                Item::Variable(v) => {
-                    names.extend(v.declarators.iter().map(|d| d.name.name.as_str()))
-                }
-                Item::Function(f) => {
-                    names.insert(f.name.name.as_str());
-                }
-                Item::Struct(s) => {
-                    names.insert(s.name.name.as_str());
-                }
-                Item::Typedef(t) => names.extend(t.names.iter().map(|(n, _)| n.name.as_str())),
-                Item::Buffer(b) => names.extend(
-                    b.members
-                        .iter()
-                        .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
-                ),
-                Item::Enum(e) => {
-                    names.extend(e.name.iter().map(|n| n.name.as_str()));
-                    if !e.scoped {
-                        names.extend(e.enumerators.iter().map(|x| x.name.name.as_str()));
-                    }
-                }
-                Item::Namespace(n) if n.name.is_none() => lists.push(&n.items),
-                _ => {}
+    for item in &unit.items {
+        match item {
+            Item::Variable(v) => names.extend(v.declarators.iter().map(|d| d.name.name.as_str())),
+            Item::Function(f) => {
+                names.insert(f.name.name.as_str());
             }
+            Item::Struct(s) => {
+                names.insert(s.name.name.as_str());
+            }
+            Item::Typedef(t) => names.extend(t.names.iter().map(|(n, _)| n.name.as_str())),
+            Item::Buffer(b) => names.extend(
+                b.members
+                    .iter()
+                    .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
+            ),
+            Item::Enum(e) => {
+                names.extend(e.name.iter().map(|n| n.name.as_str()));
+                if !e.scoped {
+                    names.extend(e.enumerators.iter().map(|x| x.name.name.as_str()));
+                }
+            }
+            _ => {}
         }
     }
     names
