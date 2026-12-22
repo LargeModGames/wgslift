@@ -15,3 +15,11 @@ wgslift = { path = "../crates/wgslift", features = ["serde"] }
 
 # Not a member of the main workspace: it builds for wasm32 only.
 [workspace]
+
+# The browser downloads the module, so its size counts more than the last 0.1 ms.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
