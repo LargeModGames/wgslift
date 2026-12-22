@@ -133,6 +133,28 @@ fn an_unsupported_entry_point_is_an_error() {
 }
 
 #[test]
+fn a_name_with_an_error_in_its_declaration_is_not_reported_again() {
+    let source = "static float a = nothing; static const float b = a + 1; other f() { return 1; }
+        struct S { other x; }; S s;
+        float4 main() : SV_Target {
+            float x = missing; float y = x; for (int i = none; i < 4; i++) y += i;
+            return x + y + a + b + f() + s.x;
+        }";
+    let mut found = errors(source);
+    found.sort();
+    let unknown = [
+        "name `missing`",
+        "name `none`",
+        "name `nothing`",
+        "type `other`",
+    ];
+    found.dedup();
+    assert_eq!(found, unknown.map(|what| format!("unknown {what}")));
+    let many = format!("float4 main() : SV_Target {{ {} }}", "a = 1; ".repeat(300));
+    assert_eq!(errors(&many).len(), 100);
+}
+
+#[test]
 fn errors_after_an_unsupported_part_are_not_reported() {
     let source = "struct S { uint a : 4; }; float4 main() : SV_Target { S s; return missing(s); }";
     assert_eq!(errors(source), ["bit fields are not supported yet"]);

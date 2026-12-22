@@ -42,6 +42,8 @@ const MAX_DIMS: usize = 64;
 /// The most arrays and structs inside each other in a type. WGSL allows 255.
 const MAX_TYPE_DEPTH: usize = 128;
 
+/// The most errors that are reported.
+const MAX_ERRORS: usize = 100;
 /// The most structs in the chain of bases of a struct.
 const MAX_BASES: usize = 16;
 
@@ -141,6 +143,8 @@ pub(crate) fn analyze(
         this_struct: None,
         methods: HashMap::new(),
         inout_methods: HashSet::new(),
+        failed: HashSet::new(),
+        error_count: 0,
         undefined_fields: HashSet::new(),
         written: HashSet::new(),
         current: usize::MAX,
@@ -330,6 +334,8 @@ pub(crate) struct FnState {
     pub aliases: HashMap<usize, ir::Place>,
     /// It has a part that wgslift cannot translate, so later errors can follow from it.
     pub unsupported: bool,
+    /// The locals whose declaration has an error.
+    pub failed: HashSet<String>,
 }
 
 /// Something that wgslift cannot translate.
@@ -438,6 +444,9 @@ pub(crate) struct Analyzer<'a> {
     pub methods: HashMap<String, Vec<usize>>,
     /// The unqualified names of the methods that write their object.
     pub inout_methods: HashSet<String>,
+    /// The qualified names of declarations that can have an error.
+    pub failed: HashSet<String>,
+    error_count: usize,
     /// The qualified names of the variables that some function writes.
     written: HashSet<String>,
     /// The index of the function that is being analyzed; `usize::MAX` outside of all.
@@ -453,6 +462,10 @@ impl Analyzer<'_> {
         };
         if !follows {
             self.errors = true;
+            self.error_count += 1;
+            if self.error_count > MAX_ERRORS {
+                return Reported;
+            }
             let mut message = message.into();
             if self.in_instance() {
                 message += &format!(", in `{}`", self.scope);
@@ -487,8 +500,12 @@ impl Analyzer<'_> {
         }
     }
 
-    /// Ends the declaration `flat`: its names are unsupported when a part of it is.
+    /// Ends the declaration `flat`: its names are unsupported when a part of it is. A
+    /// name that is still unknown after an error does not get a second one.
     fn finish(&mut self, flat: &scope::Flat) {
+        if self.errors {
+            self.failed.extend(flat.names());
+        }
         let Some(problem) = self.problem.take() else {
             return;
         };
@@ -1731,6 +1748,7 @@ impl Analyzer<'_> {
             consts: HashMap::new(),
             aliases: HashMap::new(),
             unsupported: false,
+            failed: HashSet::new(),
         };
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {

@@ -302,6 +302,10 @@ impl Analyzer<'_> {
 
     /// Reports that `name` is not declared, or only later in the source.
     pub fn unknown(&mut self, span: Span, name: &str, mut message: String) -> Reported {
+        let local = self.func.as_ref().is_some_and(|s| s.failed.contains(name));
+        if self.errors && (local || self.find_name(name, |n| self.failed.contains(n)).is_some()) {
+            return Reported;
+        }
         let later = |n: &str| self.declared_at.get(n).is_some_and(|&at| !self.sees(at));
         if self.find_name(name, later).is_some() {
             message += ", which is declared after this place";

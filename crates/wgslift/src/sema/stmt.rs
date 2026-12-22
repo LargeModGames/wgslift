@@ -375,6 +375,15 @@ impl Analyzer<'_> {
     }
 
     fn local_decl(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
+        let result = self.declare_locals(v, replaces, out);
+        if result.is_err() {
+            let names = v.declarators.iter().map(|d| d.name.name.clone());
+            self.state().failed.extend(names);
+        }
+        result
+    }
+
+    fn declare_locals(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
         let base = self.resolve_type(&v.ty)?;
         if super::is_resource(&base) {
             self.local_resource(v)?;
