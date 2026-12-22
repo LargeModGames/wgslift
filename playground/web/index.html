@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src data:">
+<meta name="description" content="Translate HLSL to WGSL in the browser, with the bindings, the checks and a live preview.">
+<title>wgslift playground: HLSL to WGSL</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header class="top">
+  <h1>wgslift playground</h1>
+  <p>HLSL to WGSL in your browser. Nothing leaves this page.</p>
+  <button id="share" type="button">Copy link</button>
+  <a href="https://github.com/LargeModGames/wgslift">Source code</a>
+</header>
+<form id="settings" class="settings">
+  <label>Example <select id="example"><option value="">Your shader</option></select></label>
+  <label>Stage
+    <select id="stage">
+      <option value="pixel">Pixel</option>
+      <option value="vertex">Vertex</option>
+      <option value="compute">Compute</option>
+    </select>
+  </label>
+  <label>Dialect
+    <select id="dialect">
+      <option value="d3d9">Direct3D 9</option>
+      <option value="d3d11">Direct3D 11</option>
+      <option value="modern">HLSL 2021</option>
+    </select>
+  </label>
+  <label>Entry point <input id="entry" value="main" size="8" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+  <label>WGSL for
+    <select id="target">
+      <option value="webgpu">Browsers</option>
+      <option value="naga">naga and wgpu</option>
+    </select>
+  </label>
+  <label>Loop limit <input id="loop-limit" type="number" min="1" step="1" placeholder="none"></label>
+  <label class="check"><input id="bounds-checks" type="checkbox" checked> Bounds checks</label>
+</form>
+<div role="status"><dl class="checks">
+  <div id="check-translation"><dt>Translation</dt><dd></dd></div>
+  <div id="check-naga"><dt>naga</dt><dd></dd></div>
+  <div id="check-browser"><dt>This browser</dt><dd></dd></div>
+  <div id="check-preview"><dt>Preview</dt><dd></dd></div>
+</dl></div>
+<main>
+  <section class="pane hlsl" aria-labelledby="hlsl-title">
+    <header><h2 id="hlsl-title">HLSL</h2></header>
+    <div class="code" id="editor">
+      <pre class="gutter" aria-hidden="true"></pre>
+      <div class="layers">
+        <pre class="marks" aria-hidden="true"></pre>
+        <pre class="text" aria-hidden="true"></pre>
+        <textarea id="source" aria-labelledby="hlsl-title" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off"></textarea>
+      </div>
+    </div>
+    <ol id="messages" class="messages" aria-label="Diagnostics"></ol>
+  </section>
+  <section class="pane wgsl" aria-labelledby="wgsl-title">
+    <header><h2 id="wgsl-title">WGSL</h2><button id="copy" type="button">Copy</button></header>
+    <div class="code" id="output" tabindex="0" role="region" aria-labelledby="wgsl-title">
+      <pre class="gutter" aria-hidden="true"></pre>
+      <div class="layers"><pre class="text"></pre></div>
+    </div>
+    <ol id="wgsl-messages" class="messages" aria-label="Messages about the WGSL"></ol>
+  </section>
+  <section class="pane preview" aria-labelledby="preview-title">
+    <header>
+      <h2 id="preview-title">Preview</h2>
+      <select id="image" aria-label="Image" hidden></select>
+      <button id="play" type="button" hidden></button>
+      <button id="again" type="button" hidden>Run again</button>
+    </header>
+    <div class="run">
+      <canvas id="canvas" role="img" aria-label="The image of the shader" hidden></canvas>
+      <p id="no-preview" hidden></p>
+      <div id="results"></div>
+      <div id="controls"></div>
+    </div>
+  </section>
+</main>
+<section class="reflection" aria-labelledby="reflection-title">
+  <h2 id="reflection-title">Reflection</h2>
+  <div id="tables"></div>
+  <details>
+    <summary>Reflection as JSON</summary>
+    <pre id="json" tabindex="0"></pre>
+  </details>
+</section>
+</body>
+</html>
