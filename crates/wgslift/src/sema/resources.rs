@@ -12,7 +12,7 @@ use wgslift_syntax::ast::{self, Modifier, TypeArg};
 use super::expr::{Target, type_name, void};
 use super::{Analyzer, Named, R};
 use crate::Stage;
-use crate::ir::{Access, BinaryOp, Expr, ExprKind, Literal, Place, Root, Space, Stmt};
+use crate::ir::{Access, BinaryOp, Expr, ExprKind, Global, Literal, Place, Root, Space, Stmt};
 use crate::lower::layout::{Layout, Rule};
 use crate::reflection::TextureFormat;
 use crate::types::{
@@ -50,8 +50,11 @@ const WITHOUT_WGSL: [&str; 23] = [
 /// The barriers, with the memory that each one covers.
 const BARRIERS: [(&str, &[&str]); 3] = [
     ("GroupMemoryBarrier", &["workgroupBarrier"]),
-    ("DeviceMemoryBarrier", &["storageBarrier"]),
-    ("AllMemoryBarrier", &["workgroupBarrier", "storageBarrier"]),
+    ("DeviceMemoryBarrier", &["storageBarrier", "textureBarrier"]),
+    (
+        "AllMemoryBarrier",
+        &["workgroupBarrier", "storageBarrier", "textureBarrier"],
+    ),
 ];
 
 impl Texture {
@@ -1099,7 +1102,13 @@ impl Analyzer<'_> {
                 format!("`{name}` also waits for the other threads in WGSL"),
             );
         }
+        let written =
+            |g: &Global| matches!(g.ty.resource(), Some(Resource::Texture(t)) if t.writable());
+        let textures = self.module.globals.iter().any(written);
         for barrier in *barriers {
+            if *barrier == "textureBarrier" && !textures {
+                continue;
+            }
             let call = Expr::builtin(barrier, Vec::new(), Type::Void);
             self.emit_stmt(Stmt::Eval(call), span);
         }

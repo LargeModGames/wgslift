@@ -435,6 +435,10 @@ fn parse_swizzle(name: &str) -> Option<Vec<u8>> {
 fn parse_matrix_member(name: &str) -> Option<Vec<(u8, u8)>> {
     let mut out = Vec::new();
     let mut rest = name;
+    // One name counts the elements from 0 or from 1, not both.
+    if name.contains("_m") && name.split('_').skip(1).any(|part| !part.starts_with('m')) {
+        return None;
+    }
     while !rest.is_empty() {
         let (zero_based, tail) = if let Some(t) = rest.strip_prefix("_m") {
             (true, t)
@@ -2489,6 +2493,7 @@ impl Analyzer<'_> {
                 let ty = Type::vector(scalar, parts.len() as u8);
                 Ok(Expr::construct(parts, ty))
             }
+            Type::Array(_, n) if name.name == "Length" && self.dialect.fxc => Ok(Expr::uint(n)),
             other => Err(self.error(name.span, format!("{} has no members", type_name(&other)))),
         }
     }

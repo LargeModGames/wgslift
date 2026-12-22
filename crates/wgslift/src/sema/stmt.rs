@@ -134,10 +134,14 @@ impl Analyzer<'_> {
                 self.state().loops -= 1;
                 let c = c?;
                 let continuing = self.take_pre();
+                let forever = self.is_true(&c);
+                if forever && !leaves(&body, true) {
+                    return Err(self.error(s.span, "this loop never ends"));
+                }
                 out.push(Stmt::Loop {
                     body,
                     continuing,
-                    break_if: Some(not(c)),
+                    break_if: (!forever).then(|| not(c)),
                 });
             }
             K::Switch { value, cases } => self.switch(value, cases, s.span, out)?,
@@ -285,6 +289,11 @@ impl Analyzer<'_> {
         }
     }
 
+    /// The condition is a constant that is true.
+    fn is_true(&self, cond: &Expr) -> bool {
+        self.value_of(cond).as_deref() == Some(&[ir::Literal::Bool(true)])
+    }
+
     /// A loop: the condition, with its own statements, runs at the top of each
     /// pass, and the step in the `continuing` block.
     fn loop_stmt(
@@ -298,7 +307,9 @@ impl Analyzer<'_> {
         if let Some(c) = cond {
             let c = self.condition(c)?;
             lowered.extend(self.take_pre());
-            lowered.push(Stmt::If(not(c), vec![Stmt::Break], Vec::new()));
+            if !self.is_true(&c) {
+                lowered.push(Stmt::If(not(c), vec![Stmt::Break], Vec::new()));
+            }
         }
         self.state().loops += 1;
         let saved_switches = std::mem::take(&mut self.state().switches);

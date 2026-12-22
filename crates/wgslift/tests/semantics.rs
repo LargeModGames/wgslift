@@ -1523,6 +1523,72 @@ fn a_constant_can_be_out_of_range_in_code_that_never_runs() {
 }
 
 #[test]
+fn indexes_conditions_and_endless_loops_run_as_in_both_compilers() {
+    check_both(&[
+        (
+            "static float n=0; int g(){n=n*2+1;return n;} int h(){n=n*3+1;return n;}",
+            "float a[4][9]; for(int i=0;i<4;i++) for(int j=0;j<9;j++) a[i][j]=i*10+j; a[g()][h()]=99; return float4(a[1][4],a[3][1],n,0);",
+            Some([14., 99., 3., 0.]),
+            Some([14., 99., 3., 0.]),
+        ),
+        (
+            "static float n=0; bool g(){n=n*2+1;return n>1;} bool h(){n=n*3+1;return n>1;}",
+            "bool r=g()&&h(); return float4(r,n,0,0);",
+            Some([0., 4., 0., 0.]),
+            Some([0., 1., 0., 0.]),
+        ),
+        (
+            "static float n=1; bool h(){n=0;return true;}",
+            "bool r=n&&h(); return float4(r,n,0,0);",
+            Some([1., 0., 0., 0.]),
+            Some([1., 0., 0., 0.]),
+        ),
+        (
+            "static float n=1; bool h(){n=5;return true;}",
+            "float r=n*h()+(n>1&&h()?1:0); return float4(r,n,0,0);",
+            Some([2., 5., 0., 0.]),
+            Some([2., 5., 0., 0.]),
+        ),
+        (
+            "static const float a[3]={1,2,3};",
+            "return a.Length;",
+            Some([3., 3., 3., 3.]),
+            None,
+        ),
+        (
+            "float f(float x){if(x>0) return 1; else return 2;}",
+            "return f(1);",
+            Some([1., 1., 1., 1.]),
+            Some([1., 1., 1., 1.]),
+        ),
+        (
+            "float f(float x){while(true){if(x>3) return x; x++;}}",
+            "return f(1);",
+            Some([4., 4., 4., 4.]),
+            Some([4., 4., 4., 4.]),
+        ),
+        (
+            "float f(float x){switch((int)x){case 1: return 4; default: return 5;}}",
+            "return f(1);",
+            Some([4., 4., 4., 4.]),
+            Some([4., 4., 4., 4.]),
+        ),
+        (
+            "",
+            "float t=0; while(true){t++; if(t>4) break;} do{t++; if(t>9) break;}while(1); return t;",
+            Some([10., 10., 10., 10.]),
+            Some([10., 10., 10., 10.]),
+        ),
+        (
+            "static float n=0; int g(){n=n*2+1;return n;} int h(){n=n*3+1;return n;}",
+            "float a[4][9]; for(int i=0;i<4;i++) for(int j=0;j<9;j++) a[i][j]=i*10+j; return a[g()][h()];",
+            Some([31., 31., 31., 31.]),
+            Some([31., 31., 31., 31.]),
+        ),
+    ]);
+}
+
+#[test]
 fn modern_warns_when_the_order_of_the_arguments_matters() {
     let cases = [
         ("f(i,1)+f(i,2)", 0),

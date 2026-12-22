@@ -27,6 +27,7 @@ use std::collections::{HashMap, HashSet};
 use wgslift_syntax::ast::{self, Item, Modifier, TranslationUnit, TypeArg};
 use wgslift_syntax::{Diagnostic, Severity, Span};
 
+use crate::interface::without_centroid;
 use crate::ir::{self, BlockKind, BlockMember, Expr, ExprKind, ParamDir, Root, Space, Stmt};
 use crate::types::{Precision, Resource, SamplerDim, Scalar, Type};
 use crate::{Dialect, Stage};
@@ -911,9 +912,10 @@ impl Analyzer<'_> {
                     self.error(d.name.span, message);
                     continue;
                 }
+                let semantic = d.bindings.semantic.as_ref().map(|s| s.name.as_str());
                 fields.push(ir::Field {
-                    semantic: d.bindings.semantic.as_ref().map(|s| s.name.clone()),
-                    interpolation: interpolation(&decl.modifiers),
+                    semantic: semantic.map(str::to_string),
+                    interpolation: interpolation(&decl.modifiers, semantic),
                     column_major: self.column_major(&decl.modifiers, base.column_major, &ty),
                     ..ir::Field::new(d.name.name.clone(), ty)
                 });
@@ -1784,7 +1786,7 @@ impl Analyzer<'_> {
             params.push(ir::Param {
                 dir: p.dir,
                 semantic: p.semantic.clone(),
-                interpolation: interpolation(&f.params[i].modifiers),
+                interpolation: interpolation(&f.params[i].modifiers, p.semantic.as_deref()),
                 column_major: majority.unwrap_or(self.dialect.column_major),
                 ..ir::Param::new(local)
             });
@@ -1876,8 +1878,8 @@ impl Analyzer<'_> {
             let message = "`WaveSize` has no effect: WebGPU chooses the number of lanes";
             self.warning(a.span, message);
         }
-        let attribute = f.attributes.iter().find(|a| a.name.name == "numthreads");
-        let Some(attribute) = attribute else {
+        let numthreads = |a: &&ast::Attribute| a.name.name.eq_ignore_ascii_case("numthreads");
+        let Some(attribute) = f.attributes.iter().find(numthreads) else {
             self.error(
                 f.name.span,
                 "a compute shader needs `[numthreads(x, y, z)]`",
@@ -2035,9 +2037,9 @@ fn check_stage(module: &ir::Module, stage: Stage, diagnostics: &mut Vec<Diagnost
     (diagnostics.len() == before).then_some(())
 }
 
-/// The arguments of WGSL `@interpolate` for these modifiers. The `linear` of WGSL is the
-/// `noperspective` of HLSL.
-fn interpolation(modifiers: &[Modifier]) -> Option<&'static str> {
+/// The arguments of WGSL `@interpolate` for these modifiers and this semantic. The `linear` of
+/// WGSL is the `noperspective` of HLSL.
+fn interpolation(modifiers: &[Modifier], semantic: Option<&str>) -> Option<&'static str> {
     let has = |m: Modifier| modifiers.contains(&m);
     if has(Modifier::Nointerpolation) {
         return Some("flat");
@@ -2045,7 +2047,7 @@ fn interpolation(modifiers: &[Modifier]) -> Option<&'static str> {
     match (
         has(Modifier::Noperspective),
         has(Modifier::Sample),
-        has(Modifier::Centroid),
+        has(Modifier::Centroid) || semantic.and_then(without_centroid).is_some(),
     ) {
         (false, false, false) => None,
         (false, true, _) => Some("perspective, sample"),

@@ -140,6 +140,7 @@ struct Semantic {
 
 impl Semantic {
     fn new(text: &str) -> Semantic {
+        let text = without_centroid(text).unwrap_or(text);
         let base = text.trim_end_matches(|c: char| c.is_ascii_digit());
         let index = &text[base.len()..];
         Semantic {
@@ -156,6 +157,12 @@ impl Semantic {
         self.numbered = true;
         this
     }
+}
+
+/// The semantic before the suffix `_centroid`, which stands for the modifier `centroid`.
+pub(crate) fn without_centroid(semantic: &str) -> Option<&str> {
+    let (name, suffix) = semantic.split_at_checked(semantic.len().checked_sub(9)?)?;
+    suffix.eq_ignore_ascii_case("_centroid").then_some(name)
 }
 
 /// Finds what carries the values of an entry point.
