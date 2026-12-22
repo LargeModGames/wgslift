@@ -1785,7 +1785,7 @@ impl Parser<'_> {
             TokenKind::Int => Some(Literal::Int(decimal(&t.text))),
             TokenKind::Float => Some(Literal::Float(decimal(&t.text))),
             // The type of a character literal is `int`.
-            TokenKind::Char => char_value(&t.text).map(|c| Literal::Int(c.to_string())),
+            TokenKind::Char => char_value(&t.text).map(|c| Literal::Int(format!("{c}u"))),
             TokenKind::Str => Some(Literal::Str(t.text.clone())),
             TokenKind::Ident if t.text == "true" || t.text == "false" => {
                 Some(Literal::Bool(t.text == "true"))

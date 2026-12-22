@@ -53,6 +53,26 @@ fn check_in(dialect: Dialect, globals: &str, cases: &[Case]) {
     }
 }
 
+/// Globals, a body, and the results of FXC and DXC. `None`: the compiler fails, it computes with
+/// 64 bits, or it runs the side effects in the target of a compound assignment twice.
+type Both<'a> = (&'a str, &'a str, Option<[f32; 4]>, Option<[f32; 4]>);
+
+fn check_both(cases: &[Both]) {
+    let dialects = [Dialect::d3d9_legacy(), Dialect::d3d11(), Dialect::modern()];
+    let mut wrong = Vec::new();
+    for (globals, body, fxc, dxc) in cases {
+        for (dialect, expected) in dialects.iter().zip([fxc, fxc, dxc]) {
+            if let Some(expected) = expected {
+                let result = run(globals, body, dialect.clone());
+                if result != expected {
+                    wrong.push(format!("{globals} {body}\n{result:?} and not {expected:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_matrix_with_one_row_or_column_converts_to_a_vector() {
     check(&[
@@ -668,10 +688,9 @@ fn a_long_row_gives_the_result_of_a_short_one() {
         "float a[3] = {{ 1, 2, 3 }}; int i = 0; float x = {}1; return float4(a[0], a[1], a[2], i);",
         "a[i++ % 3] += ".repeat(20)
     );
-    check(&[
-        (&stores, [2560., 1280., 2560., 0.]),
-        (&steps, [4429., 3022., 2062., 20.]),
-    ]);
+    check(&[(&stores, [2560., 1280., 2560., 0.])]);
+    let fxc = Some([4429., 3022., 2062., 20.]);
+    check_both(&[("", &steps, fxc, Some([2833., 4152., 1933., 20.]))]);
 }
 
 #[test]
@@ -805,4 +824,346 @@ fn fxc_assigns_to_the_parts_of_a_constructor() {
             ],
         );
     }
+}
+
+#[test]
+fn a_value_converts_to_every_shape_that_fxc_and_dxc_allow() {
+    check_both(&[
+        (
+            "",
+            "float4 v=float2x2(1,2,3,4); float2x2 m=v; return float4(v.yz,m._m10,m._m01);",
+            Some([2., 3., 3., 2.]),
+            Some([2., 3., 3., 2.]),
+        ),
+        (
+            "",
+            "float2 v=float1x3(1,2,3); float3 w=float4x1(4,5,6,7); return float4(v,w.yz);",
+            Some([1., 2., 5., 6.]),
+            Some([1., 2., 5., 6.]),
+        ),
+        (
+            "",
+            "float1x2 a=float4(1,2,3,4); int2x1 b=int2(5,6); return float4(a,b);",
+            Some([1., 2., 5., 6.]),
+            Some([1., 2., 5., 6.]),
+        ),
+        (
+            "",
+            "float1x1 m=3; float4 v=m; float2x3 n=m; bool2 b=m; return float4(v.w,n._m12,b);",
+            Some([3., 3., 1., 1.]),
+            Some([3., 3., 1., 1.]),
+        ),
+        (
+            "",
+            "float2x2 m=float2x2(1,2,3,4); m*=float4(2,3,4,5); return m;",
+            Some([2., 6., 12., 20.]),
+            Some([2., 6., 12., 20.]),
+        ),
+        (
+            "",
+            "float4 v=1; v+=float2x2(1,2,3,4); return v;",
+            Some([2., 3., 4., 5.]),
+            Some([2., 3., 4., 5.]),
+        ),
+        (
+            "",
+            "float2x2 m=float2x2(1,2,3,4); float4 v=float4(5,6,7,8); return m*v+(true?v:m);",
+            Some([10., 18., 28., 40.]),
+            Some([10., 18., 28., 40.]),
+        ),
+        (
+            "",
+            "int2x2 m={1,2,3,4}; int2x2 a=m++; --m; m++; return float4(m)*10+float4(a);",
+            Some([21., 32., 43., 54.]),
+            Some([21., 32., 43., 54.]),
+        ),
+        (
+            "",
+            "uint1x3 m={1,2,3}; float3x1 n={4,5,6}; ++m; n--; return float4(m,1)*10+float4(n,0);",
+            Some([23., 34., 45., 10.]),
+            Some([23., 34., 45., 10.]),
+        ),
+        (
+            "",
+            "bool c=true; float2x2 m=float2x2(1,2,3,4); m--; m++; return m;",
+            Some([1., 2., 3., 4.]),
+            Some([1., 2., 3., 4.]),
+        ),
+        (
+            "float f(float x){return 1;} float f(float4 x){return 2;}",
+            "return f(float2x2(1,2,3,4));",
+            Some([2., 2., 2., 2.]),
+            Some([2., 2., 2., 2.]),
+        ),
+        (
+            "float f(float1x2 x){return 1;} float f(float2x2 x){return 2;}",
+            "return f(float4(1,2,3,4));",
+            Some([2., 2., 2., 2.]),
+            Some([2., 2., 2., 2.]),
+        ),
+        (
+            "float f(float4 x){return 1;} float f(float2 x){return 2;}",
+            "return f(float2x2(1,2,3,4));",
+            Some([1., 1., 1., 1.]),
+            Some([1., 1., 1., 1.]),
+        ),
+        (
+            "float f(float x){return 1;} float f(float4 x){return 2;}",
+            "return f((float1x1)3);",
+            Some([1., 1., 1., 1.]),
+            Some([1., 1., 1., 1.]),
+        ),
+        (
+            "float4 f(){return int2x2(1,2,3,4);}",
+            "return f();",
+            Some([1., 2., 3., 4.]),
+            Some([1., 2., 3., 4.]),
+        ),
+        (
+            "",
+            "return mul(int2x2(1,2,3,4),int2x2(1,0,0,1));",
+            Some([1., 2., 3., 4.]),
+            Some([1., 2., 3., 4.]),
+        ),
+        (
+            "void g(out float4 x){x=float4(1,2,3,4);}",
+            "float2x2 v=0; g(v); return float4(v);",
+            Some([1., 2., 3., 4.]),
+            None,
+        ),
+        (
+            "struct A{float a;}; struct B{A s; float b;};",
+            "B u={1,2}; A s=(A)u; return s.a;",
+            Some([1., 1., 1., 1.]),
+            Some([1., 1., 1., 1.]),
+        ),
+        (
+            "struct A{float4 a;};",
+            "A s; s.a=float4(5,6,7,8); float v=(float)s; return float4(v,(float2)s,((float3)s).z);",
+            Some([5., 5., 6., 7.]),
+            Some([5., 5., 6., 7.]),
+        ),
+        (
+            "struct A{float4 a;}; struct C{int3 a;};",
+            "C c=(C)float4(1.5,2.5,3,4); A a={5,6,7,8}; C d=(C)a; return float4(c.a,d.a.z);",
+            Some([1., 2., 3., 7.]),
+            Some([1., 2., 3., 7.]),
+        ),
+        (
+            "",
+            "float a[3]={1,2,3}; float b[2]=(float[2])a; return float4(b[1],(float2)a,((float[3])float4(4,5,6,7))[2]);",
+            Some([2., 1., 2., 6.]),
+            Some([2., 1., 2., 6.]),
+        ),
+        (
+            "",
+            "float1x1 m=2; float1 a=2; a[0]+=1; float2x1 n={1,2}; n[1][0]+=5; return float4(m[0][0],a[0],n[1][0],a);",
+            Some([2., 3., 7., 3.]),
+            Some([2., 3., 7., 3.]),
+        ),
+        (
+            "",
+            "float3 v=float3(1,2,3); float x=v.zyx[0]; return float4(v.yz[1],x,v.zyx.yx[1],1);",
+            Some([3., 3., 3., 1.]),
+            Some([3., 3., 3., 1.]),
+        ),
+        (
+            "",
+            "float x=1; (x=2)+=3; float y=1; (y+=2)+=3; float z=1; ++z=7; return float4(x,y,z,(z=2)=3);",
+            None,
+            Some([5., 6., 7., 3.]),
+        ),
+        (
+            "",
+            "int x=1; ++++x; int y=5; (--y)-=1; return float4(x,y,-(--y),y);",
+            None,
+            Some([3., 3., -2., 2.]),
+        ),
+        (
+            "",
+            "float3 a=1; float3 b=(a.xy=2).yxx; return float4(a,b.x);",
+            Some([2., 2., 1., 2.]),
+            Some([2., 2., 1., 2.]),
+        ),
+        (
+            "",
+            "return float4('a'/2,'a','a'-'b'<0,1);",
+            Some([48., 97., 0., 1.]),
+            Some([48., 97., 0., 1.]),
+        ),
+        (
+            "float f(int x){return 2;} float f(uint x){return 3;} float f(float x){return 4;}",
+            "return f('a');",
+            Some([3., 3., 3., 3.]),
+            Some([3., 3., 3., 3.]),
+        ),
+    ]);
+}
+
+#[test]
+fn assignments_and_inout_arguments_run_in_the_order_of_the_dialect() {
+    check_both(&[
+        (
+            "",
+            "int k=0; float a[2]={1,2}; a[k++]=k; return float4(a[0],a[1],k,0);",
+            Some([1., 2., 1., 0.]),
+            Some([0., 2., 1., 0.]),
+        ),
+        (
+            "",
+            "int i=0; float a[3]={1,2,3}; a[i]=i++; return float4(a[0],a[1],a[2],i);",
+            Some([0., 2., 3., 1.]),
+            Some([1., 0., 3., 1.]),
+        ),
+        (
+            "",
+            "int i=0; float a[3]={1,2,3}; a[i++]+=a[i]; return float4(a[0],a[1],a[2],i);",
+            Some([3., 2., 3., 1.]),
+            Some([2., 2., 3., 1.]),
+        ),
+        (
+            "",
+            "int i=0; float a[3]={1,2,3}; a[i]+=a[++i]; return float4(a[0],a[1],a[2],i);",
+            Some([3., 2., 3., 1.]),
+            Some([1., 4., 3., 1.]),
+        ),
+        (
+            "",
+            "int2 s[2]={{1,2},{3,4}}; int i=0; s[i++]=s[i]; return float4(s[0],s[1].x,i);",
+            Some([3., 4., 3., 1.]),
+            Some([1., 2., 3., 1.]),
+        ),
+        (
+            "",
+            "int2x2 m={1,2,3,4}; int i=0; m[i++]+=m[i]; return m;",
+            Some([4., 6., 3., 4.]),
+            Some([2., 4., 3., 4.]),
+        ),
+        (
+            "",
+            "int4 v={1,2,3,4}; int i=0; v[i++]=v[i]+10*i; return v;",
+            Some([12., 2., 3., 4.]),
+            Some([1., 2., 3., 4.]),
+        ),
+        (
+            "",
+            "int a[3]={1,2,3}; int i=0; int j=0; a[i++]=a[j++]=i+j+10; return float4(a[0],a[1],i,j);",
+            Some([12., 2., 1., 1.]),
+            Some([10., 2., 1., 1.]),
+        ),
+        (
+            "static int i=0; int g(){i=i+1; return 7;}",
+            "int a[3]={1,2,3}; a[i]=g(); return float4(a[0],a[1],a[2],i);",
+            Some([7., 2., 3., 1.]),
+            Some([1., 7., 3., 1.]),
+        ),
+        (
+            "static int i=0; int g(){i=i+1; return 7;}",
+            "int a[3]={1,2,3}; a[i]+=g(); return float4(a[0],a[1],a[2],i);",
+            None,
+            Some([1., 9., 3., 1.]),
+        ),
+        (
+            "static int x=1; int g(){x+=1; return 10;}",
+            "x+=g(); return x;",
+            Some([12., 12., 12., 12.]),
+            Some([12., 12., 12., 12.]),
+        ),
+        (
+            "static int x=1; int g(){x+=1; return 10;}",
+            "x=x+g(); return x;",
+            Some([11., 11., 11., 11.]),
+            Some([11., 11., 11., 11.]),
+        ),
+        (
+            "",
+            "int x=1; x+=x++; int y=5; y-=y++*2; return float4(x,y,0,0);",
+            Some([3., -4., 0., 0.]),
+            Some([3., -4., 0., 0.]),
+        ),
+        (
+            "void f(inout int a,int b){a=a*10+b;}",
+            "int x=2; f(x,x++); return x;",
+            Some([22., 22., 22., 22.]),
+            Some([32., 32., 32., 32.]),
+        ),
+        (
+            "void f(int b,inout int a){a=a*10+b;}",
+            "int x=2; f(x++,x); return x;",
+            Some([32., 32., 32., 32.]),
+            Some([32., 32., 32., 32.]),
+        ),
+        (
+            "struct S{int a;int b;}; void f(inout S a,int b){a.a=a.a*10+b;}",
+            "S x={2,3}; f(x,x.a++); return x.a;",
+            Some([22., 22., 22., 22.]),
+            Some([32., 32., 32., 32.]),
+        ),
+        (
+            "static int x=2; int g(){x+=1; return 5;} void f(inout int a,int b){a=a*10+b;}",
+            "f(x,g()); return x;",
+            Some([25., 25., 25., 25.]),
+            Some([25., 25., 25., 25.]),
+        ),
+        (
+            "void f(inout int a,int b){a=a*10+b;}",
+            "int a[3]={1,2,3}; f(a[1],a[1]++); return float4(a[0],a[1],a[2],0);",
+            Some([1., 22., 3., 0.]),
+            Some([1., 32., 3., 0.]),
+        ),
+        (
+            "void f(inout float a,int b){a=a*10+b;}",
+            "int x=2; f(x,x++); return x;",
+            Some([22., 22., 22., 22.]),
+            Some([22., 22., 22., 22.]),
+        ),
+        (
+            "void f(inout int a,int b){a=a*10+b;}",
+            "int4 x={2,3,4,5}; f(x.x,x.x++); return x;",
+            Some([22., 3., 4., 5.]),
+            Some([22., 3., 4., 5.]),
+        ),
+        (
+            "struct T{int a; int g(int b){a=a*10+b; return a;}};",
+            "T t; t.a=2; return float4(t.g(t.a++),t.a,0,0);",
+            Some([32., 32., 0., 0.]),
+            Some([32., 32., 0., 0.]),
+        ),
+        (
+            "struct T{int a; int g(int b){a=a*10+b; return a;}}; static T t;",
+            "t.a=2; return float4(t.g(t.a++),t.a,0,0);",
+            Some([32., 32., 0., 0.]),
+            Some([32., 32., 0., 0.]),
+        ),
+        (
+            "struct T{int a; int g(int b){a=a*10+b; return a;}}; struct U:T{int c;};",
+            "U t; t.a=2; return float4(t.g(t.a++),t.a,0,0);",
+            Some([32., 32., 0., 0.]),
+            Some([32., 32., 0., 0.]),
+        ),
+        (
+            "struct T{int a; int g(int b){return a*10+b;}};",
+            "T t; t.a=2; return float4(t.g(t.a++),t.a,0,0);",
+            Some([32., 3., 0., 0.]),
+            Some([32., 3., 0., 0.]),
+        ),
+        (
+            "struct T{int a; int g(int b){return a*10+b;}};",
+            "T t[2]; t[0].a=2; t[1].a=3; int i=0; return float4(t[i].g(i++),t[0].a,0,0);",
+            Some([20., 2., 0., 0.]),
+            Some([20., 2., 0., 0.]),
+        ),
+        (
+            "struct T{int a; int g(int b){a=a*10+b; return a;}};",
+            "T t[2]; t[0].a=2; t[1].a=3; int i=0; return float4(t[i].g(i++),t[0].a,t[1].a,0);",
+            Some([20., 20., 3., 0.]),
+            Some([20., 20., 3., 0.]),
+        ),
+        (
+            "struct T{int a; int g(int b){a=a*10+b; return a;} int h(){return g(a++);}};",
+            "T t; t.a=2; return float4(t.h(),t.a,0,0);",
+            Some([32., 32., 0., 0.]),
+            Some([32., 32., 0., 0.]),
+        ),
+    ]);
 }

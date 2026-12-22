@@ -256,7 +256,8 @@ fn a_global_that_a_function_overwrites_first_is_no_uniform() {
     assert!(has_uniform(early, "early(uv.x);"));
     let both = "float both(float a) { if (a > 0) { q = 1; return 2; } q = a; return a; }";
     assert!(!has_uniform(both, "float b = both(uv.x);"));
-    assert!(has_uniform(both, "q.x += both(uv.x);"));
+    assert!(!has_uniform(both, "q.x += both(uv.x);"));
+    assert!(has_uniform(both, "q.x = q.x + both(uv.x);"));
     let parts = "void yzw(float a) { q.yzw = q.x + a; } void all(float a) { q.x = a; yzw(a); }";
     assert!(!has_uniform(parts, "all(uv.x);"));
     assert!(has_uniform(parts, "yzw(uv.x);"));
@@ -1390,10 +1391,10 @@ fn a_value_that_a_later_operand_changes_is_read_first() {
             "float a = 2; return float2(a, a = 5).xyxy;",
             &["let v: f32 = a;", "a = 5.0f;", "vec2<f32>(v, a)"],
         ),
-        // The target's index is read before the value.
+        // In dxc the target's index is read after the value.
         (
-            "int i = 1; float a[4] = {0, 0, 0, 0}; a[i] = i++; return a[1];",
-            &["let v_1: i32 = i;", "a[v_1] = "],
+            "int i = 1; float a[4] = {0, 0, 0, 0}; a[i] = i++; return a[2];",
+            &["let v: i32 = i;", "i = v + 1i;", "a[i] = f32(v)"],
         ),
         // A compound assignment reads its target after the value: 3 + 3.
         (

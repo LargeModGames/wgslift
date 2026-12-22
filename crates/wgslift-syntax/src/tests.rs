@@ -582,7 +582,7 @@ fn numbers_with_a_bad_suffix_or_exponent_are_errors() {
 fn special_literals_are_written_in_decimal() {
     assert_eq!(
         expr("0b101u + 0B11 + 'a' + '\\n'"),
-        "(Add (Add (Add 5u 3) 97) 10)"
+        "(Add (Add (Add 5u 3) 97u) 10u)"
     );
     assert_eq!(expr("0x1.8p3 + 0xAp-1f"), "(Add 1.2e1 5e0f)");
     assert_eq!(expr("1.#INF + 0x1p99999999999h"), "(Add 1e999 1e999)");

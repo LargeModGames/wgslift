@@ -6,6 +6,7 @@
 //! arguments are evaluated from left to right, and the indexes of `a[i][j]` from
 //! right to left, as fxc does: `settle` keeps a value that a later operand changes.
 
+use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use wgslift_syntax::ast::{self, BinaryOp as AstBinary, ExprKind as K, UnaryOp as AstUnary};
@@ -90,6 +91,13 @@ impl Target {
             (None, ty) => ty.clone(),
         }
     }
+
+    fn indexes(&mut self) -> impl DoubleEndedIterator<Item = &mut Expr> {
+        self.place.path.iter_mut().filter_map(|a| match a {
+            Access::Index(i) => Some(i),
+            _ => None,
+        })
+    }
 }
 
 /// An argument of a user call, lowered.
@@ -105,6 +113,15 @@ impl CallArg {
             CallArg::Place(t) => t.value_type(),
         }
     }
+}
+
+/// The place of an `out` or `inout` argument, and the local that the call gets for it.
+struct Output {
+    target: Target,
+    tmp: usize,
+    /// The local gets its value after all arguments, and not in their row.
+    late: bool,
+    span: Span,
 }
 
 /// The variables that code reads and writes, through its calls too.
@@ -474,6 +491,33 @@ fn shape(ty: &Type) -> Option<Shape> {
     }
 }
 
+impl Shape {
+    fn size(self) -> u8 {
+        match self {
+            Shape::Scalar => 1,
+            Shape::Vector(n) => n,
+            Shape::Matrix(rows, cols) => rows * cols,
+        }
+    }
+
+    /// A value of this shape converts to `to`, which has fewer components or as many. One
+    /// component fills every shape.
+    fn converts(self, to: Shape) -> bool {
+        match (self, to) {
+            _ if self.size() == 1 || to.size() == 1 => true,
+            (Shape::Vector(n), Shape::Vector(m)) => m <= n,
+            (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) => r2 <= r1 && c2 <= c1,
+            (Shape::Vector(n), Shape::Matrix(r, c)) => {
+                r * c == n || (r == 1 || c == 1) && r * c <= n
+            }
+            (Shape::Matrix(r, c), Shape::Vector(n)) => {
+                r * c == n || (r == 1 || c == 1) && n <= r * c
+            }
+            _ => false,
+        }
+    }
+}
+
 fn with_shape(scalar: Scalar, shape: Shape) -> Type {
     match shape {
         Shape::Scalar => Type::Scalar(scalar),
@@ -499,21 +543,19 @@ fn conversion_cost(arg: &Type, param: &Type, literal: Option<Scalar>) -> Option<
     if *arg == Type::Sampler(SamplerDim::Any) {
         return is_sampler(param).then_some(cost);
     }
-    let shapes = (shape(arg)?, shape(param)?);
+    let (from, into) = (shape(arg)?, shape(param)?);
+    if !from.converts(into) {
+        return None;
+    }
     let to = param.scalar()?;
     cost = match literal {
         Some(from) => literal_cost(from, to),
         None => scalar_cost(arg.scalar()?, to),
     };
-    match shapes {
-        (a, p) if a == p => {}
-        (Shape::Vector(n), Shape::Matrix(r, c)) | (Shape::Matrix(r, c), Shape::Vector(n))
-            if line(r, c) == Some(n) => {}
-        (Shape::Scalar, _) => cost[6] = 1,
-        (_, Shape::Scalar) => cost[0] = 1,
-        (Shape::Vector(n), Shape::Vector(m) | Shape::Matrix(1, m)) if n > m => cost[0] = 1,
-        (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) if r1 >= r2 && c1 >= c2 => cost[0] = 1,
-        _ => return None,
+    match from.size().cmp(&into.size()) {
+        Ordering::Less => cost[6] = 1,
+        Ordering::Equal => {}
+        Ordering::Greater => cost[0] = 1,
     }
     Some(cost)
 }
@@ -578,22 +620,20 @@ fn plus(a: Cost, b: Cost) -> Cost {
     std::array::from_fn(|i| a[i] + b[i])
 }
 
-/// The length of a matrix with one row or one column, which converts to a vector.
-fn line(rows: u8, cols: u8) -> Option<u8> {
-    (rows == 1 || cols == 1).then_some(rows.max(cols))
-}
-
-/// The common shape of two operands: a scalar takes the other shape, and two
-/// vectors or two matrices truncate to the smaller one.
+/// The common shape of two operands: one component takes the other shape, and the larger
+/// operand converts to the smaller one. A vector goes before a matrix of its size.
 fn common_shape(a: Shape, b: Shape) -> Option<Shape> {
-    Some(match (a, b) {
-        (Shape::Scalar, s) | (s, Shape::Scalar) => s,
-        (Shape::Vector(n), Shape::Vector(m)) => Shape::Vector(n.min(m)),
-        (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) => Shape::Matrix(r1.min(r2), c1.min(c2)),
-        (Shape::Vector(n), Shape::Matrix(r, c)) | (Shape::Matrix(r, c), Shape::Vector(n)) => {
-            Shape::Vector(n.min(line(r, c)?))
-        }
-    })
+    let (a, b) = match (a, b) {
+        (_, Shape::Vector(_)) | (Shape::Matrix(..), Shape::Scalar) => (b, a),
+        _ => (a, b),
+    };
+    match (a.size(), b.size()) {
+        (1, 1) => Some(a),
+        (1, _) => Some(b),
+        (_, 1) => Some(a),
+        _ if b.converts(a) => Some(a),
+        _ => a.converts(b).then_some(b),
+    }
 }
 
 /// The type both operands of an arithmetic operator convert to. A bool takes part
@@ -630,6 +670,31 @@ fn common_scalar(a: Scalar, b: Scalar) -> Scalar {
             Int64 => Uint64,
             unsigned => unsigned,
         },
+    }
+}
+
+/// The indexes in a path of fields and elements.
+fn path_indexes(path: &mut Expr) -> Vec<&mut Expr> {
+    let mut indexes = Vec::new();
+    let mut next = Some(path);
+    while let Some(e) = next {
+        next = match &mut e.kind {
+            ExprKind::Index(x, i) => {
+                indexes.push(&mut **i);
+                Some(x)
+            }
+            ExprKind::Field(x, _) | ExprKind::Swizzle(x, _) => Some(x),
+            _ => None,
+        };
+    }
+    indexes
+}
+
+fn is_path(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Var(_) => true,
+        ExprKind::Field(x, _) | ExprKind::Index(x, _) => is_path(x),
+        _ => false,
     }
 }
 
@@ -857,28 +922,12 @@ impl Analyzer<'_> {
 
     /// Keeps the indexes in the path `path` as they were at `mark`.
     pub fn settle_indexes(&mut self, path: &mut Expr, mark: usize) {
-        fn collect<'e>(e: &'e mut Expr, out: &mut Vec<&'e mut Expr>) {
-            match &mut e.kind {
-                ExprKind::Index(x, i) => {
-                    out.push(i);
-                    collect(x, out);
-                }
-                ExprKind::Field(x, _) | ExprKind::Swizzle(x, _) => collect(x, out),
-                _ => {}
-            }
-        }
-        let mut indexes = Vec::new();
-        collect(path, &mut indexes);
-        self.settle(indexes.into_iter().map(|i| (i, mark)));
+        self.settle(path_indexes(path).into_iter().map(|i| (i, mark)));
     }
 
     /// Keeps the indexes of `target` as they were at `mark`.
     fn settle_place(&mut self, target: &mut Target, mark: usize) {
-        let indexes = target.place.path.iter_mut().filter_map(|a| match a {
-            Access::Index(i) => Some((i, mark)),
-            _ => None,
-        });
-        self.settle(indexes);
+        self.settle(target.indexes().map(|i| (i, mark)));
     }
 
     fn scalar_convert(&mut self, v: Expr, to: Scalar) -> Expr {
@@ -889,27 +938,8 @@ impl Analyzer<'_> {
             };
         }
         if let ExprKind::Literal(lit) = v.kind {
-            // Between `int` and `uint` the bits stay the same.
-            let lit = match (lit, to.base()) {
-                (Literal::Int(i), Scalar::Uint) => Literal::Uint(i as u32),
-                (Literal::Uint(u), Scalar::Int) => Literal::Int(u as i32),
-                _ => lit,
-            };
-            let base = to.base();
-            let as_f64 = match lit {
-                Literal::Bool(b) => f64::from(u8::from(b)),
-                Literal::Int(i) => f64::from(i),
-                Literal::Uint(u) => f64::from(u),
-                Literal::Float(f) => f64::from(f),
-            };
-            let lit = match base {
-                Scalar::Bool => Literal::Bool(as_f64 != 0.0),
-                Scalar::Int => Literal::Int(as_f64 as i32),
-                Scalar::Uint => Literal::Uint(as_f64 as u32),
-                _ => Literal::Float(as_f64 as f32),
-            };
             return Expr {
-                kind: ExprKind::Literal(lit),
+                kind: ExprKind::Literal(fold::convert(lit, to, &mut true)),
                 ty: Type::Scalar(to),
             };
         }
@@ -963,13 +993,24 @@ impl Analyzer<'_> {
                 let s = self.reuse(s);
                 from_scalars(vec![s; usize::from(rows * cols)], to)
             }
-            (Type::Vector(s, _), Type::Scalar(t)) => {
-                warn_truncation(self, &v.ty);
-                let x = Expr {
-                    kind: ExprKind::Swizzle(Box::new(v), vec![0]),
-                    ty: Type::Scalar(s),
+            (Type::Vector(..) | Type::Matrix { .. }, Type::Scalar(t)) => {
+                if components(&v.ty) > Some(1) {
+                    warn_truncation(self, &v.ty);
+                }
+                let v = match v.ty {
+                    Type::Matrix { .. } => v.row(0),
+                    _ => v,
                 };
-                self.scalar_convert(x, *t)
+                self.scalar_convert(v.swizzle(vec![0]), *t)
+            }
+            (
+                Type::Matrix {
+                    rows: 1, cols: 1, ..
+                },
+                Type::Vector(..) | Type::Matrix { .. },
+            ) => {
+                let one = v.row(0).swizzle(vec![0]);
+                self.convert(one, to, span, explicit)
             }
             (Type::Vector(s, n), Type::Vector(t, m)) if *m <= n => {
                 let mut v = v;
@@ -1010,34 +1051,17 @@ impl Analyzer<'_> {
                     .collect();
                 Expr::construct(rows, to.clone())
             }
-            (Type::Vector(s, n), Type::Matrix { rows: 1, cols, .. }) if *cols < n => {
-                let row = self.convert(v, &Type::vector(s, *cols), span, explicit);
-                self.reshape(row, to, span)
-            }
-            (Type::Vector(_, n), Type::Matrix { rows, cols, .. })
-                if line(*rows, *cols) == Some(n) =>
+            (Type::Vector(s, n), Type::Matrix { rows, cols, .. })
+                if Shape::Vector(n).converts(Shape::Matrix(*rows, *cols)) =>
             {
-                self.reshape(v, to, span)
+                let part = self.convert(v, &Type::vector(s, rows * cols), span, explicit);
+                self.reshape(part, to, span)
             }
-            (Type::Matrix { rows, cols, .. }, Type::Vector(_, n))
-                if line(rows, cols) == Some(*n) =>
+            (Type::Matrix { scalar, rows, cols }, Type::Vector(_, n))
+                if Shape::Matrix(rows, cols).converts(Shape::Vector(*n)) =>
             {
-                self.reshape(v, to, span)
-            }
-            (from, to_ty)
-                if explicit
-                    && components(&from).is_some()
-                    && components(&from) == components(to_ty)
-                    && (matches!(from, Type::Vector(..)) || matches!(to_ty, Type::Vector(..))) =>
-            {
-                self.reshape(v, to, span)
-            }
-            (Type::Matrix { rows, cols, .. }, Type::Scalar(t)) => {
-                // HLSL truncates a matrix to its first element, `_m00`.
-                if rows * cols > 1 {
-                    warn_truncation(self, &v.ty);
-                }
-                self.scalar_convert(v.row(0).swizzle(vec![0]), *t)
+                let whole = self.reshape(v, &Type::vector(scalar, rows * cols), span);
+                self.convert(whole, to, span, explicit)
             }
             (Type::Scalar(_), Type::Struct(_) | Type::Array(..)) if explicit => {
                 let is_zero = |c: &Literal| matches!(c, Literal::Int(0) | Literal::Bool(false));
@@ -1052,7 +1076,7 @@ impl Analyzer<'_> {
                     || explicit
                         && (from.is_aggregate() || to_ty.is_aggregate())
                         && fold::count(&from, &self.module.structs)
-                            == fold::count(to_ty, &self.module.structs) =>
+                            >= fold::count(to_ty, &self.module.structs) =>
             {
                 let parts = self.flatten(v, span);
                 self.rebuild(parts, to, span)
@@ -1507,31 +1531,16 @@ impl Analyzer<'_> {
 
     fn unary(&mut self, op: AstUnary, x: &ast::Expr, span: Span, want_value: bool) -> R<Expr> {
         match op {
-            AstUnary::PreInc | AstUnary::PreDec | AstUnary::PostInc | AstUnary::PostDec => {
+            AstUnary::PreInc | AstUnary::PreDec => {
+                let target = self.prefix_step(op, x, span)?;
+                Ok(self.read(&target))
+            }
+            AstUnary::PostInc | AstUnary::PostDec => {
                 let target = self.place(x)?;
                 let old = self.read(&target);
-                let ty = old.ty.clone();
-                if components(&ty).is_none() || ty.scalar() == Some(Scalar::Bool) {
-                    return Err(self.error(span, format!("cannot increment {}", type_name(&ty))));
-                }
-                let post = matches!(op, AstUnary::PostInc | AstUnary::PostDec);
-                let old = if post && want_value {
-                    self.snapshot(old)
-                } else {
-                    old
-                };
-                let one = self.convert(Expr::int(1), &ty, span, true);
-                let bop = if matches!(op, AstUnary::PreInc | AstUnary::PostInc) {
-                    BinaryOp::Add
-                } else {
-                    BinaryOp::Sub
-                };
-                let new = Expr {
-                    kind: ExprKind::Binary(bop, Box::new(old.clone()), Box::new(one)),
-                    ty,
-                };
-                self.store(&target, new, span);
-                Ok(if post { old } else { self.read(&target) })
+                let old = if want_value { self.snapshot(old) } else { old };
+                self.step(op, &target, old.clone(), span)?;
+                Ok(old)
             }
             AstUnary::Plus => {
                 let v = self.expr(x)?;
@@ -1579,6 +1588,30 @@ impl Analyzer<'_> {
             }
             _ => Err(self.unsupported(span, "this operator is not supported")),
         }
+    }
+
+    /// `++x` or `--x`, whose result can be assigned.
+    fn prefix_step(&mut self, op: AstUnary, x: &ast::Expr, span: Span) -> R<Target> {
+        let target = self.place(x)?;
+        let old = self.read(&target);
+        self.step(op, &target, old, span)?;
+        Ok(target)
+    }
+
+    /// Stores the value after `old` or before it.
+    fn step(&mut self, op: AstUnary, target: &Target, old: Expr, span: Span) -> R<()> {
+        let ty = old.ty.clone();
+        if components(&ty).is_none() || ty.scalar() == Some(Scalar::Bool) {
+            return Err(self.error(span, format!("cannot increment {}", type_name(&ty))));
+        }
+        let op = match op {
+            AstUnary::PreInc | AstUnary::PostInc => AstBinary::Add,
+            _ => AstBinary::Sub,
+        };
+        let one = self.convert(Expr::int(1), &ty, span, true);
+        let new = self.binary(op, old, one, span)?;
+        self.store(target, new, span);
+        Ok(())
     }
 
     /// A prefix operator, on each row of a matrix.
@@ -1781,10 +1814,65 @@ impl Analyzer<'_> {
         {
             return self.assign_parts(op, (t, parts), value, span);
         }
+        let target = self.assign_to(op, target, value, span)?;
+        Ok(if want_value {
+            self.read(&target)
+        } else {
+            void()
+        })
+    }
+
+    /// Stores `value` in `target`, and returns the place.
+    fn assign_to(
+        &mut self,
+        op: Option<AstBinary>,
+        target: &ast::Expr,
+        value: &ast::Expr,
+        span: Span,
+    ) -> R<Target> {
+        let literal = self.literal_type(value);
+        if !self.dialect.fxc {
+            let v = self.expr(value)?;
+            return self.assign_after(op, target, (v, literal), span);
+        }
         let place = self.place(target)?;
         let mark = self.pending_len();
-        let v = (self.expr(value)?, self.literal_type(value));
-        self.assign_value(op, (place, mark), v, span, want_value)
+        let v = self.expr(value)?;
+        self.assign_before(op, (place, mark), (v, literal), span)
+    }
+
+    /// Stores `v`, which runs after the indexes of `place`, as in fxc.
+    fn assign_before(
+        &mut self,
+        op: Option<AstBinary>,
+        (mut place, mark): (Target, usize),
+        (mut v, literal): (Expr, Option<Scalar>),
+        span: Span,
+    ) -> R<Target> {
+        let end = self.pending_len();
+        // Without an operator the store itself keeps this order.
+        let value = op.map(|_| (&mut v, end));
+        let indexes = place.indexes().map(|i| (i, mark));
+        self.settle(indexes.chain(value));
+        self.assign_value(op, &place, (v, literal), span)?;
+        Ok(place)
+    }
+
+    /// Stores `v`, which runs before the indexes of `target`, as in dxc.
+    fn assign_after(
+        &mut self,
+        op: Option<AstBinary>,
+        target: &ast::Expr,
+        (mut v, literal): (Expr, Option<Scalar>),
+        span: Span,
+    ) -> R<Target> {
+        let mark = self.pending_len();
+        let mut place = self.place(target)?;
+        let end = self.pending_len();
+        let indexes = place.indexes().map(|i| (i, end));
+        self.settle(std::iter::once((&mut v, mark)).chain(indexes));
+        self.assign_value(op, &place, (v, literal), span)?;
+        Ok(place)
     }
 
     /// `float4(a, b) = value` of FXC, where each part takes its components.
@@ -1837,44 +1925,46 @@ impl Analyzer<'_> {
         span: Span,
     ) -> R<Expr> {
         let mut places = Vec::new();
-        for (target, op) in targets {
-            places.push((*op, (self.place(target)?, self.pending_len())));
+        if self.dialect.fxc {
+            for (target, _) in targets {
+                places.push((self.place(target)?, self.pending_len()));
+            }
         }
         let mut v = (self.expr(value)?, self.literal_type(value));
-        for (op, place) in places.into_iter().rev() {
-            v = (self.assign_value(op, place, v, span, true)?, None);
+        for (target, op) in targets.iter().rev() {
+            let place = match places.pop() {
+                Some(place) => self.assign_before(*op, place, v, span)?,
+                None => self.assign_after(*op, target, v, span)?,
+            };
+            v = (self.read(&place), None);
         }
         Ok(v.0)
     }
 
-    /// Stores `v`, with its type as a plain number, in a place whose indexes were computed
-    /// at a mark.
+    /// Stores `v`, with its type as a plain number.
     fn assign_value(
         &mut self,
         op: Option<AstBinary>,
-        (mut place, mark): (Target, usize),
+        place: &Target,
         (mut v, literal): (Expr, Option<Scalar>),
         span: Span,
-        want_value: bool,
-    ) -> R<Expr> {
-        self.settle_place(&mut place, mark);
+    ) -> R<()> {
         if let Some(op) = op {
-            let current = self.read(&place);
+            let mut current = self.read(place);
             let bitwise = matches!(op, AstBinary::BitAnd | AstBinary::BitOr | AstBinary::BitXor);
-            if current.ty.scalar() == Some(Scalar::Bool) && !bitwise {
+            let fits = bitwise && !self.dialect.fxc;
+            if current.ty.scalar() == Some(Scalar::Bool) && !fits {
                 return Err(self.error(span, "a bool cannot be the target of this operator"));
             }
             self.adapt_number(literal, &mut v, &current.ty);
+            let end = self.pending_len();
+            self.settle([(&mut v, end), (&mut current, end)].into_iter());
             v = self.binary(op, current, v, span)?;
         }
         let ty = place.value_type();
         let v = self.convert(v, &ty, span, false);
-        self.store(&place, v, span);
-        Ok(if want_value {
-            self.read(&place)
-        } else {
-            void()
-        })
+        self.store(place, v, span);
+        Ok(())
     }
 
     /// The value of an operand, with its statements held back.
@@ -1921,7 +2011,8 @@ impl Analyzer<'_> {
             let mut a = a;
             let mark = self.pending_len();
             self.state().pre.append(&mut b.pre);
-            self.settle(std::iter::once((&mut a, mark)));
+            let end = self.pending_len();
+            self.settle([(&mut a, mark), (&mut b.value, end)].into_iter());
             return self.binary(op, a, b.value, span);
         }
         let first = self.truth(a, span);
@@ -2290,8 +2381,14 @@ impl Analyzer<'_> {
     }
 
     /// `base[index]`, where `mark` is the number of pending statements after the index.
-    fn index(&mut self, base: Expr, mut index: Expr, mark: usize, span: Span) -> R<Expr> {
-        self.settle(std::iter::once((&mut index, mark)));
+    fn index(&mut self, mut base: Expr, mut index: Expr, mark: usize, span: Span) -> R<Expr> {
+        let end = self.pending_len();
+        self.settle([(&mut index, mark), (&mut base, end)].into_iter());
+        // `float1` is `float` here.
+        if matches!(base.ty, Type::Scalar(_)) {
+            self.check_index(&index, &base.ty, span)?;
+            return Ok(base);
+        }
         if base.ty.element().is_none() {
             let message = format!("cannot index {}", type_name(&base.ty));
             return Err(self.error(span, message));
@@ -2305,6 +2402,7 @@ impl Analyzer<'_> {
         let len = match *ty {
             Type::Array(_, n) => n,
             Type::Vector(_, n) | Type::Matrix { rows: n, .. } => u32::from(n),
+            Type::Scalar(_) => 1,
             _ => return Ok(()),
         };
         let i = match self.value_of(index).as_deref() {
@@ -2512,9 +2610,23 @@ impl Analyzer<'_> {
                 };
                 let mark = self.pending_len();
                 let mut t = self.place(x)?;
-                self.settle(std::iter::once((&mut index, mark)));
-                if t.swizzle.is_some() {
-                    return Err(self.error(e.span, "cannot index a swizzle"));
+                let end = self.pending_len();
+                let inner = t.indexes().map(|i| (i, end));
+                self.settle(std::iter::once((&mut index, mark)).chain(inner));
+                if let Some(picks) = &t.swizzle {
+                    let Some(value) = self.value_of(&index) else {
+                        let message =
+                            "a computed index of a swizzle that is written is not supported";
+                        return Err(self.unsupported(e.span, message));
+                    };
+                    self.check_index(&index, &t.value_type(), e.span)?;
+                    let pick = fold::index(&value).and_then(|i| picks.get(i).cloned());
+                    t.swizzle = Some(pick.into_iter().collect());
+                    return Ok(t);
+                }
+                if matches!(t.ty, Type::Scalar(_)) {
+                    self.check_index(&index, &t.ty, e.span)?;
+                    return Ok(t);
                 }
                 let Some(ty) = t.ty.element() else {
                     let message = format!("cannot index {}", type_name(&t.ty));
@@ -2525,6 +2637,10 @@ impl Analyzer<'_> {
                 t.ty = ty;
                 t.place.path.push(access);
                 t
+            }
+            K::Assign(op, target, value) => self.assign_to(*op, target, value, e.span)?,
+            K::Unary(op @ (AstUnary::PreInc | AstUnary::PreDec), x) => {
+                self.prefix_step(*op, x, e.span)?
             }
             _ => return Err(self.error(e.span, "this cannot be assigned")),
         };
@@ -3006,6 +3122,7 @@ impl Analyzer<'_> {
                 let global = &self.module.globals[*g];
                 global.space == Space::Private || is_shared(global)
             }
+            ExprKind::Index(x, _) if matches!(x.kind, ExprKind::Swizzle(..)) => false,
             ExprKind::Field(x, _) | ExprKind::Index(x, _) => self.is_place(x),
             ExprKind::Swizzle(x, picks) => {
                 let distinct = (1..picks.len()).all(|i| !picks[..i].contains(&picks[i]));
@@ -3174,15 +3291,46 @@ impl Analyzer<'_> {
         index: usize,
         mut call_args: Vec<Arg>,
         marks: Vec<usize>,
-        write_back: Vec<(Target, usize, Span)>,
+        mut outputs: Vec<Output>,
         span: Span,
     ) -> R<Expr> {
         let ret = self.signatures[index].ret.clone();
-        let values = call_args.iter_mut().zip(marks);
-        self.settle(values.filter_map(|(arg, mark)| match arg {
-            Arg::Value(v) => Some((v, mark)),
-            Arg::Ref(_) => None,
-        }));
+        let end = self.pending_len();
+        let late = outputs.iter().filter(|o| o.late);
+        let mut late: Vec<Expr> = late.map(|o| self.read(&o.target)).collect();
+        // A method reads its object after the arguments.
+        let object = match call_args.first() {
+            Some(Arg::Value(v)) if self.signatures[index].method && is_path(v) => Some(v.clone()),
+            _ => None,
+        };
+        let in_place = object.is_some();
+        late.extend(object);
+        let mut values = Vec::new();
+        let mut targets = outputs.iter_mut();
+        for (i, (arg, mark)) in call_args.iter_mut().zip(marks).enumerate() {
+            match arg {
+                Arg::Value(v) => {
+                    let parts = if i == 0 && in_place {
+                        path_indexes(v)
+                    } else {
+                        vec![v]
+                    };
+                    values.extend(parts.into_iter().map(|part| (part, mark)));
+                }
+                Arg::Ref(_) => {
+                    let output = targets.next().expect("an output for each reference");
+                    if output.late || !self.dialect.fxc {
+                        values.extend(output.target.indexes().map(|i| (i, mark)));
+                    }
+                }
+            }
+        }
+        values.extend(late.iter_mut().map(|v| (v, end)));
+        self.settle(values.into_iter());
+        for o in outputs.iter().filter(|o| o.late) {
+            let init = Some(self.copy_in(o));
+            self.emit_stmt(Stmt::Local { id: o.tmp, init }, o.span);
+        }
         let call = Expr {
             kind: ExprKind::Call(index, call_args),
             ty: ret.clone(),
@@ -3190,7 +3338,7 @@ impl Analyzer<'_> {
         if self.keep_calls && call.ty != Type::Void {
             return Ok(self.snapshot(call));
         }
-        if write_back.is_empty() {
+        if outputs.is_empty() {
             return Ok(call);
         }
         let result = if ret == Type::Void {
@@ -3210,10 +3358,11 @@ impl Analyzer<'_> {
                 ty: ret.clone(),
             }
         };
-        for (target, tmp, arg_span) in write_back {
-            let ty = self.state().locals[tmp].ty.clone();
+        for o in outputs {
+            let (target, arg_span) = (o.target, o.span);
+            let ty = self.state().locals[o.tmp].ty.clone();
             let v = Expr {
-                kind: ExprKind::Var(Root::Local(tmp)),
+                kind: ExprKind::Var(Root::Local(o.tmp)),
                 ty: ty.clone(),
             };
             if let Some(base) = self.base_struct(&target.value_type(), &ty) {
@@ -3323,7 +3472,7 @@ impl Analyzer<'_> {
         let sig = self.signatures[index].clone();
         let mut call_args = Vec::new();
         let mut marks = Vec::new();
-        let mut write_back = Vec::new();
+        let mut outputs = Vec::new();
         let mut shift = 0;
         for (i, p) in sig.params.iter().enumerate() {
             let Some(a) = args.get(i) else {
@@ -3351,24 +3500,50 @@ impl Analyzer<'_> {
                     CallArg::Place(t) => t,
                     CallArg::Value(_) => s.place(a)?,
                 };
-                let init = if p.dir == ParamDir::InOut {
-                    let current = s.read(&target);
-                    let current = s.base_part(current, &p.ty);
-                    Some(s.convert(current, &p.ty, a.span, false))
-                } else {
-                    None
-                };
                 let tmp = s.new_local("", p.ty.clone());
                 s.state().locals[tmp].written = true;
-                s.emit_stmt(Stmt::Local { id: tmp, init }, a.span);
-                write_back.push((target, tmp, a.span));
+                let copies = p.dir == ParamDir::InOut;
+                let object = i == 0 && s.signatures[index].method;
+                let output = Output {
+                    late: copies && (object || s.is_reference(&target, &p.ty)),
+                    target,
+                    tmp,
+                    span: a.span,
+                };
+                if !output.late {
+                    let init = copies.then(|| s.copy_in(&output));
+                    s.emit_stmt(Stmt::Local { id: tmp, init }, a.span);
+                }
+                outputs.push(output);
                 Ok(Arg::Ref(tmp))
             })?;
             shift += added;
             call_args.push(call_arg);
             marks.push(at + added);
         }
-        self.finish_call(index, call_args, marks, write_back, span)
+        self.finish_call(index, call_args, marks, outputs, span)
+    }
+
+    /// The value that an `inout` parameter starts with.
+    fn copy_in(&mut self, output: &Output) -> Expr {
+        let ty = self.state().locals[output.tmp].ty.clone();
+        let current = self.read(&output.target);
+        let current = self.base_part(current, &ty);
+        self.convert(current, &ty, output.span, false)
+    }
+
+    /// An `inout` parameter of type `ty` is a reference to `target` in dxc, so it has the
+    /// value after all arguments. In fxc it has a copy from its place in the row.
+    fn is_reference(&mut self, target: &Target, ty: &Type) -> bool {
+        let whole = |e: &Expr| match &e.kind {
+            ExprKind::Index(x, _) => !matches!(x.ty, Type::Vector(..)),
+            _ => true,
+        };
+        !self.dialect.fxc
+            && matches!(target.place.root, Root::Local(_))
+            && target.swizzle.is_none()
+            && target.ty == *ty
+            && whole(&self.read(target))
     }
 
     fn has_body(&self, index: usize) -> bool {

@@ -106,6 +106,15 @@ pub(crate) struct Folder<'a> {
 /// `const` locals, with their values when these are constant.
 type Locals = HashMap<usize, Option<Value>>;
 
+/// The index that a constant gives.
+pub(super) fn index(value: &[Literal]) -> Option<usize> {
+    match *value.first()? {
+        Literal::Int(i) => usize::try_from(i).ok(),
+        Literal::Uint(i) => Some(i as usize),
+        _ => None,
+    }
+}
+
 /// The value of `e`, when it is a constant.
 pub(crate) fn value(e: &Expr, module: &Module, locals: Option<&Locals>) -> Option<Value> {
     let mut folder = Folder {
@@ -229,11 +238,7 @@ impl Folder<'_> {
             }
             ExprKind::Index(..) => {
                 let x = part();
-                let i = match *part()?.first()? {
-                    Literal::Int(i) => usize::try_from(i).ok()?,
-                    Literal::Uint(i) => i as usize,
-                    _ => return None,
-                };
+                let i = index(&part()?)?;
                 return x?.part(i, n);
             }
             ExprKind::Swizzle(_, picks) => {
@@ -413,7 +418,7 @@ fn computed(f: f32) -> Literal {
 }
 
 /// The conversion of a component, where a float saturates to the integer range.
-fn convert(c: Literal, to: Scalar, valid: &mut bool) -> Literal {
+pub(super) fn convert(c: Literal, to: Scalar, valid: &mut bool) -> Literal {
     let number = match c {
         Literal::Float(f) => f64::from(f),
         Literal::Int(i) => f64::from(i),
