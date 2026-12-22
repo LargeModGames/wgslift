@@ -1,101 +1,115 @@
 # Contributing to wgslift
 
-Thanks for your interest in wgslift! You do not need to write code to help: bug reports with shaders that fail, docs and testing on your setup all count.
+You do not need to write code to help. A shader that fails is the most useful report.
 
 - [Ways to help](#ways-to-help)
-- [Report a bug](#report-a-bug)
 - [Set up](#set-up)
 - [Where things live](#where-things-live)
+- [Fix a shader that fails](#fix-a-shader-that-fails)
 - [Before you open a PR](#before-you-open-a-pr)
-- [Test shaders and other translators](#test-shaders-and-other-translators)
+- [Sources that you must not use](#sources-that-you-must-not-use)
 - [After you open a PR](#after-you-open-a-pr)
-- [Using AI Tools](#using-ai-tools)
+- [Using AI tools](#using-ai-tools)
 - [Questions](#questions)
 
 ## Ways to help
 
-- **Report a bug** or ask for a feature in the [issues](https://github.com/LargeModGames/wgslift/issues).
-- **Send a shader that fails.** A small shader that shows the problem is the most useful bug report.
-- **Test on your setup.** Try the output in your `wgpu` program or browser and tell us what breaks.
+- **Send a shader that fails**, with the [issue form](https://github.com/LargeModGames/wgslift/issues/new?template=shader-fails.yml).
+  Make it as small as you can, and paste only code that you may share.
+- **Test on your setup.** Try the output in your wgpu program or browser and say what breaks.
+- **Improve a guide** in `docs/`. A test runs the code blocks, see [How the guides are checked](docs/testing.md#how-the-guides-are-checked).
 - **Write code.** Open an issue first for a new feature or a large refactor.
-
-## Report a bug
-
-Tell us the wgslift version and paste the error. Add the shader when you may share it, or a smaller shader that fails the same way.
 
 ## Set up
 
 1. Install Rust with [rustup](https://rustup.rs). The minimum version is the `rust-version` in `Cargo.toml`.
-2. Fork the repo, clone your fork, and make a branch from `main`.
+2. Fork the repository, clone your fork, and make a branch from `main`.
 
 ## Where things live
 
 | Path | What it is |
-|---|---|
+| --- | --- |
 | `crates/wgslift-syntax/` | The front end: preprocessor, lexer, parser and syntax tree |
-| `crates/wgslift-syntax/examples/milkdrop_corpus.rs` | Parses every shader in a folder of MilkDrop presets that you have on your computer |
-| `crates/wgslift/src/sema/` | Type checking, the HLSL intrinsics, and the lowering to the typed IR (`ir.rs`) |
-| `crates/wgslift/src/wgsl/` | The WGSL writer and the reflection of bindings and the entry point |
-| `crates/wgslift/examples/milkdrop_translate.rs` | Translates every shader in a folder of MilkDrop presets and checks the WGSL with naga and, with `--tint`, with Tint |
-| `fuzz/` | Fuzz targets for `cargo fuzz`, outside the workspace |
-| `playground/` | The browser playground: wgslift as WebAssembly and one HTML page, outside the workspace |
-| `crates/wgslift-cli/` | The `wgslift` command |
-| `.github/workflows/` | CI |
+| `crates/wgslift/src/sema/` | The types, the HLSL intrinsics, and the typed IR (`ir.rs`) |
+| `crates/wgslift/src/lower/` | The IR becomes a form that WGSL can print: resources, layouts, bounds checks |
+| `crates/wgslift/src/wgsl/` | The WGSL writer |
+| `crates/wgslift/src/reflection.rs` | The reflection, and its JSON |
+| `crates/wgslift-cli/` | The `wgslift` command, and the test of the guides |
+| `docs/`, `examples/` | The guides, and the programs that they show |
+
+These are crates of their own, outside of the workspace:
+
+| Path | What it is | Needs |
+| --- | --- | --- |
+| `conformance/` | Runs shaders with Direct3D and with wgslift, and compares the values | Windows and a GPU |
+| `corpus/` | Translates the shaders of open-source projects and counts what fails | a download of about 120 MB |
+| `demos/` | Two wgpu programs that translate HLSL while they run | a GPU |
+| `playground/` | The page in the browser, with wgslift as WebAssembly | wasm-bindgen |
+| `fuzz/` | Fuzz targets for `cargo fuzz` | a nightly toolchain |
+
+## Fix a shader that fails
+
+1. Make the shader small, and add it as a test: to `crates/wgslift/tests/` for a message or
+   the text of the WGSL, to `conformance/cases/` for a wrong value.
+2. Find out what FXC or DXC does with it. The reference is what Direct3D computes, not what
+   the documentation says.
+3. Fix the cause. When Direct3D and WGSL cannot agree, write it in
+   [docs/semantics.md](docs/semantics.md).
 
 ## Before you open a PR
 
-Run the local gate. CI runs the same three commands:
+Run the local gate:
 
-```bash
-cargo fmt --all
+```sh
+cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace
 ```
 
-Also run any cargo command after you edit a `Cargo.toml`, so `Cargo.lock` updates. CI builds with `--locked` and fails on a stale lock.
+- Run any cargo command after you edit a `Cargo.toml`, so that `Cargo.lock` is updated. CI
+  builds with `--locked`.
+- Add or update tests when you change behavior, and add a line under `Unreleased` in
+  [CHANGELOG.md](CHANGELOG.md) for a change that users notice.
+- When a test says that a guide or the feature list has old output, set
+  `WGSLIFT_WRITE_DOCS=1`, run the test again, and read the diff.
+- To fuzz, `cargo install cargo-fuzz` and run `cargo +nightly fuzz run parse` or
+  `cargo +nightly fuzz run translate`. The second also checks the WGSL with naga.
 
-CI then runs clippy and the tests on Linux, Windows and macOS, checks that the minimum Rust version still builds and passes the tests, checks that the docs build without warnings, and checks the public API of `wgslift` and `wgslift-syntax` against the last release with `cargo-semver-checks` ([`ci.yml`](.github/workflows/ci.yml)).
+[`ci.yml`](.github/workflows/ci.yml) runs the gate on Linux, Windows and macOS, builds with
+the minimum Rust version, builds the API documentation, and compares the public API with the
+last release. A `v*` tag publishes the three crates
+([`release.yml`](.github/workflows/release.yml)).
 
-A `v*` tag that names the workspace version publishes `wgslift-syntax`, `wgslift` and `wgslift-cli` to crates.io ([`release.yml`](.github/workflows/release.yml)).
+## Sources that you must not use
 
-Add or update tests when you change behavior, and add a line under `Unreleased` in [`CHANGELOG.md`](CHANGELOG.md) for a change users notice.
-
-## Fuzz
-
-The parser and the translator take untrusted shaders. To fuzz them, install a nightly
-toolchain and `cargo install cargo-fuzz`, then run from the repository root:
-
-```bash
-cargo +nightly fuzz run parse
-cargo +nightly fuzz run translate
-```
-
-The `translate` target also checks that each successful translation is WGSL that
-naga accepts. The `Fuzz` workflow runs both targets for five minutes every week.
-
-## Test shaders and other translators
-
-- Commit only shaders that you wrote yourself or that have a licence that permits it, with that licence noted. Never commit a shader from a preset pack or a game without one.
-- wgslift is its own implementation. Do not copy code from other shader translators (DXC, glslang, Slang, SPIRV-Cross, HLSLcc, hlslparser, vkd3d and others). Work from Microsoft's HLSL documentation, the WGSL specification and how shaders behave.
+- **Other shader translators.** wgslift is its own implementation. Do not copy code from
+  DXC, glslang, Slang, SPIRV-Cross, HLSLcc, hlslparser, MojoShader, vkd3d and
+  others. Work from the HLSL documentation, the WGSL specification, and what the compilers
+  do when you run them.
+- **Shaders without a licence.** Commit only shaders that you wrote, or that have a licence
+  which permits it, with that licence noted. Never a shader from a preset pack or a game
+  without one.
 
 ## After you open a PR
 
 - **Title:** `type(scope): subject`, with a type in use here (`feat`, `fix`, `perf`, `refactor`, `docs`, `chore`, `ci`, `test`), for example `fix(parser): accept a trailing comma in an initializer`.
-- **Description:** what changed and why, and the commands you ran under Testing.
-- **`Fixes #N`:** only when the PR fixes the whole issue, because the issue closes on merge. For part of an issue, write `Part of #N`.
+- **Description:** what changed and why, and the commands that you ran.
+- **`Fixes #N`** only when the PR fixes the whole issue, because the issue closes on merge. Otherwise `Part of #N`.
 - A maintainer reviews and squash-merges the PR.
 
-### Using AI Tools
+## Using AI tools
 
-AI tools are welcome. How you wrote the code matters less than whether you checked it. You are the author of your PR, whatever wrote the first draft:
+AI tools are welcome. You are the author of your PR, whatever wrote the first draft:
 
 - Read your whole diff before you open the PR, and be ready to explain any line of it.
-- Run the checks yourself and paste their output under Testing. Do not claim a check you did not run.
-- Change only what the issue is about. No unrelated rewrites or deletions.
-- Write the description yourself: what changed and why. A copy of the issue text or generic filler tells a reviewer nothing.
+- Run the checks yourself and paste their output. Do not claim a check that you did not run.
+- Change only what the issue is about.
+- Write the description yourself: what changed and why.
 
-PRs that ignore the issue, delete unrelated content, or claim checks that were never run are closed without a detailed review.
+PRs that ignore the issue, delete unrelated content, or claim checks that were never run are
+closed without a detailed review.
 
 ## Questions
 
-Ask in [Discussions](https://github.com/LargeModGames/wgslift/discussions), or open an [issue](https://github.com/LargeModGames/wgslift/issues) for a bug. We are happy to help.
+Ask in [Discussions](https://github.com/LargeModGames/wgslift/discussions), or open an
+[issue](https://github.com/LargeModGames/wgslift/issues) for a bug.
