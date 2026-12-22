@@ -37,13 +37,25 @@ permutations.
 | `sky.hlsl` | a triangle from `SV_VertexID` |
 | `post.hlsl` | downsample, blur and tone map, and an outline from the texture with the object ids |
 
-Change a file while the window is open: the pipelines that use it, also through an
-include, are made again. After an error the old pipeline stays and the diagnostics are
-printed.
+Change a file or an include while the window is open: all pipelines are made again. After
+an error the old ones stay and the diagnostics are printed. This is also so when wgpu
+rejects the new shaders, or when they need a resource or a variable that the program does
+not have.
 
-The tests compare the image with rays that are traced on the CPU: the silhouette of the
-sphere, its shadow on the ground, no NaN, two equal frames, and the same image from both
-back ends. One test changes the shaders on disk.
+The tests draw the scene on the CPU too, with a rasterizer and the same formulas in Rust
+(`tests/reference`):
+
+- For each object, 999 of 1000 pixels must have its id, and 95 % must have the color of
+  the CPU within 5 %, or 99.8 % on the ground. This covers the instances, the bones, the
+  materials, the shadows and the lights. The textures are smooth ones here, because the
+  CPU has no mips.
+- With the real textures, the sky must match except at the horizon, and each pixel must be
+  what `post.hlsl` makes of the linear colors and the ids, within one of 255 steps.
+- Two frames must be equal. Both back ends must be almost equal.
+- One test changes the shaders on disk. It also turns the light culling off, which must
+  not change the image.
+
+A missing barrier may not fail a test, because the GPU can be right by luck.
 
 ## The compute shaders
 
@@ -53,15 +65,16 @@ integers are equal, and the floats are inside the bound that the rounding of WGS
 
 `cargo run -- compute` prints the time of the translation, of the pipelines and of the
 GPU. For the largest size it compares three variants: `Options::bounds_checks` on and
-off, and WGSL that was written by hand.
+off, and WGSL that was written by hand with the same algorithm. It prints the median and
+the 5th to 95th percentile.
 
 ## Use `src/bridge.rs` in an engine
 
 `bridge.rs` turns a `Reflection` into wgpu objects. It uses nothing else of this crate, so
 copy it. Everything is found by its HLSL name.
 
-1. Translate each stage. wgslift counts the bindings of each shader from 0, so give the
-   pixel shader another `Options::group`, and the locations of the vertex shader:
+1. Translate each stage. By default wgslift counts the bindings of each shader from 0, so
+   give the pixel shader another `Options::group`, and the locations of the vertex shader:
 
    ```rust
    let vertex = translate(name, hlsl, Options { stage: Stage::Vertex, ..options() })?;
@@ -83,7 +96,7 @@ copy it. Everything is found by its HLSL name.
 4. Write the constant buffers and bind:
 
    ```rust
-   let mut frame = Uniforms::new(&vertex.reflection, "PerFrame")?;
+   let mut frame = Uniforms::new([&vertex.reflection, &pixel.reflection], "PerFrame");
    frame.set("g_viewProj", &rows)?; // row by row
    frame.set("g_lights[2].color", &[1.0f32, 0.5, 0.2])?;
    queue.write_buffer(&buffer, 0, &frame.bytes);
@@ -96,12 +109,24 @@ copy it. Everything is found by its HLSL name.
    }
    ```
 
-   `set` is an error when the name, the type or the number of components is wrong.
+   `set` is an error when the name, the type or the number of components is wrong. It does
+   nothing when no shader uses the buffer, and `bind` skips such a buffer.
 
 What to know:
 
-- A constant buffer that both stages use has a binding in both groups. Bind the same
-  buffer twice.
+- `Interface::new` and `bind` call wgpu, which reports a wrong resource as a validation
+  error. Use an error scope when the shaders can change, as `Gpu::checked` does.
+- A constant buffer that both stages use has a binding in both groups, and `bind` gives
+  them the same buffer. With `Options::bindings` set to `Bindings::Registers`, the numbers
+  come from `register(...)`. Both stages can then share a group and that binding, if they
+  use no register for two things.
+- When a buffer has the same name in both stages and another layout, as `$Globals` often
+  has, pass `$Globals@0` for group 0 and `$Globals@1` for group 1. This works for each
+  resource.
+- `a[1]` is an element of an array of resources and `b.counter` the counter of a buffer. A
+  Direct3D 9 sampler needs a texture view and a sampler, both with its name.
+- `check_varyings` accepts a pixel shader that reads only the first components of a
+  varying, as Direct3D and wgpu do. WebGPU in a browser needs the same type.
 - The demo makes the bind groups and the constant buffers for each draw. An engine keeps
   them.
 - `SampleType::Float` becomes a filterable texture and each sampler a filtering one. For
