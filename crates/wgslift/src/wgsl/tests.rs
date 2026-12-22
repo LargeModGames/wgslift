@@ -1253,7 +1253,7 @@ fn color_and_texcoord_inputs_never_share_a_location() {
     let (_, reflection) = translate_valid(
         "float4 main(float4 c : COLOR0, float2 t : TEXCOORD8) : COLOR0 { return c + t.xyxy; }",
     );
-    assert_eq!(locations(&reflection.inputs), [8, 0]);
+    assert_eq!(locations(&reflection.inputs), [0, 8]);
     let (_, reflection) = translate_valid(
         "float4 main(float4x4 m : TEXCOORD6, float4 c : COLOR0) : COLOR0 { return m[3] + c; }",
     );

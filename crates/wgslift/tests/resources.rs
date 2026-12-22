@@ -787,6 +787,28 @@ fn the_interface_follows_the_semantics_and_modifiers() {
 }
 
 #[test]
+fn two_semantics_do_not_share_a_location() {
+    let source = "void main(float4 v : POSITION, out float4 p : SV_Position, out float4 c : COLOR0, out float4 t : TEXCOORD8) { p = c = t = v; }";
+    let places = |locations| {
+        let options = Options {
+            locations,
+            ..options(Stage::Vertex)
+        };
+        let (output, _) = valid(source, options);
+        let outputs = output.reflection.outputs.iter();
+        let found: Vec<_> = outputs
+            .filter_map(|o| Some((o.semantic.clone(), o.location?)))
+            .collect();
+        (found, output.diagnostics.len())
+    };
+    let named = |c, t| vec![("COLOR0".to_string(), c), ("TEXCOORD8".to_string(), t)];
+    let (found, warnings) = places(Vec::new());
+    assert_eq!(found, named(0, 8));
+    assert_eq!(warnings, 1);
+    assert_eq!(places(vec![("COLOR".to_string(), 3)]), (named(3, 8), 0));
+}
+
+#[test]
 fn the_host_can_set_the_locations() {
     let source = "float4 main(float3 n : NORMAL, float2 uv : TEXCOORD1, float4 t : TANGENT0) : SV_Target { return n.xyzz + uv.x + t; }";
     let options = Options {

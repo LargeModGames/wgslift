@@ -1,6 +1,6 @@
 //! The interface of the entry point: what each HLSL semantic is in WGSL.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::Stage;
 use crate::ir::{Expr, ExprKind, Global, Module, ParamDir, Space, StructDef};
@@ -443,6 +443,18 @@ pub(crate) fn resolve(
             *problem = problem.replacen("`result`", "the return value", 1);
         }
     }
+    let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
+    for (input, output) in &mut interface.params {
+        input.iter_mut().for_each(|t| t.leaves_mut(&mut inputs));
+        output.iter_mut().for_each(|t| t.leaves_mut(&mut outputs));
+    }
+    interface
+        .ret
+        .iter_mut()
+        .for_each(|t| t.leaves_mut(&mut outputs));
+    for leaves in [inputs, outputs] {
+        mapper.warnings.extend(share_locations(leaves, locations));
+    }
     let outputs = interface.params.iter().filter_map(|(_, o)| o.as_ref());
     let mut position = false;
     for tree in outputs.chain(&interface.ret) {
@@ -458,6 +470,42 @@ pub(crate) fn resolve(
         });
     }
     (interface, mapper.problems, mapper.warnings)
+}
+
+/// Leaves one of the values with the same location there, and answers a warning for each
+/// other one. A location of the host comes first, and `TEXCOORD8` before `COLOR0`: a stage
+/// that has both then agrees with the other one.
+fn share_locations(mut leaves: Vec<&mut Leaf>, locations: &[(String, u32)]) -> Vec<String> {
+    let given = |leaf: &Leaf| {
+        let semantic = Semantic::new(&leaf.semantic);
+        locations.iter().any(|(name, _)| {
+            let name = Semantic::new(name);
+            name.base.eq_ignore_ascii_case(&semantic.base) && name.index == semantic.index
+        })
+    };
+    leaves.sort_by_key(|leaf| {
+        let color = leaf.semantic.to_ascii_uppercase().starts_with("COLOR");
+        (!given(leaf), color)
+    });
+    let mut owners: HashMap<u32, String> = HashMap::new();
+    let mut warnings = Vec::new();
+    for leaf in leaves {
+        let Slot::Location(Some(location)) = leaf.slot else {
+            continue;
+        };
+        let owner = owners
+            .entry(location)
+            .or_insert_with(|| leaf.semantic.clone());
+        if *owner != leaf.semantic {
+            warnings.push(format!(
+                "`{}` takes a free location, because `{owner}` has location {location}; a stage \
+                 without `{owner}` needs `Options::locations` to agree",
+                leaf.semantic
+            ));
+            leaf.slot = Slot::Location(None);
+        }
+    }
+    warnings
 }
 
 /// The fields that some code can read, by struct. A struct that goes to memory of the
@@ -508,6 +556,15 @@ fn read_fields(module: &Module) -> HashSet<(usize, usize)> {
 }
 
 impl Tree {
+    fn leaves_mut<'a>(&'a mut self, out: &mut Vec<&'a mut Leaf>) {
+        match self {
+            Tree::Leaf(leaf) => out.push(leaf),
+            Tree::Parts(parts) | Tree::Lines(_, parts) => {
+                parts.iter_mut().for_each(|part| part.leaves_mut(out));
+            }
+        }
+    }
+
     /// Calls `f` on every leaf.
     pub fn leaves(&self, f: &mut dyn FnMut(&Leaf)) {
         match self {
