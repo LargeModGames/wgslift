@@ -110,3 +110,8 @@ fn effect_words_are_names_elsewhere() {
 fn annotations_after_functions_and_parameters() {
     ok("float4 f(float2 uv : TEXCOORD0 <string s = \"x\";>) : COLOR0 <int a = 1;> { return 1; }");
 }
+
+#[test]
+fn empty_states() {
+    ok("SamplerState s { ; Filter = 0;; };");
+}

@@ -1834,6 +1834,13 @@ impl Parser<'_> {
         if self.is_type_name(&name) && (has_args || self.is_at(end, Punct::LParen)) {
             let ty = self.type_ref()?;
             let ty_depth = self.tree_depth;
+            if self.eat(Punct::ColonColon) {
+                let name = self.node(ExprKind::Ident(ty.name.name), ty.name.span, ty_depth)?;
+                let object = ExprKind::Specialize(Box::new(name), ty.args);
+                let object = self.node(object, ty.span, ty_depth + 1)?;
+                let member = ExprKind::Member(Box::new(object), self.ident()?);
+                return self.node(member, self.since(span), ty_depth + 2);
+            }
             if !self.at(Punct::LParen) {
                 return Err(self.expected("`(`"));
             }

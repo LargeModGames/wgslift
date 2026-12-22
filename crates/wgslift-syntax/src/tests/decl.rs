@@ -559,3 +559,30 @@ fn bit_fields() {
     let parsed = parse("t.hlsl", "struct S { uint a : 4; };", fxc);
     assert_eq!(parsed.diagnostics[0].message, "a bit field needs HLSL 2021");
 }
+
+#[test]
+fn static_members_of_a_struct_template() {
+    let source = "template<typename T> struct S { static float v; static float f(float a) { return a; } };\n\
+         float x = S<float>::v + S<int>::f(1);";
+    let Item::Variable(v) = &ok(source).items[1] else {
+        panic!()
+    };
+    assert_eq!(
+        value(v.declarators[0].init.as_ref().unwrap()),
+        "(Add (. (<1> S) v) (call (. (<1> S) f) 1))"
+    );
+}
+
+#[test]
+fn unsupported_declarations_have_their_own_messages() {
+    for (text, message) in [
+        ("_Static_assert(1, \"x\");", "static assertions"),
+        (
+            "struct S { _Static_assert(1, \"x\"); };",
+            "static assertions",
+        ),
+        ("struct S { ~S() { } };", "destructors"),
+    ] {
+        assert!(errors(text)[0].contains(message), "{text}");
+    }
+}

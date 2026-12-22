@@ -635,7 +635,7 @@ pub enum ExprKind {
     /// A call of a function or method: `f(x)` or `tex.Sample(s, uv)`.
     Call(Box<Expr>, Vec<Expr>),
     /// A name with template arguments, before the `(` of a call: `f<int>` or
-    /// `buffer.Load<float4>`.
+    /// `buffer.Load<float4>`. `S<int>::x` is the member `x` of the name `S<int>`.
     Specialize(Box<Expr>, Vec<TypeArg>),
     /// A constructor: `float4(a, b)`.
     Construct(Box<TypeRef>, Vec<Expr>),

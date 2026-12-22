@@ -87,7 +87,13 @@ impl Parser<'_> {
         let start = self.here();
         self.expect(Punct::LBrace)?;
         if !self.at(Punct::LBrace) {
-            let states = self.body_list(Self::state)?;
+            let mut states = Vec::new();
+            self.body_list(|p| {
+                if !p.eat(Punct::Semi) {
+                    states.push(p.state()?);
+                }
+                Ok(())
+            })?;
             return Ok(Initializer::SamplerState(states, self.since(start)));
         }
         let mut list = Vec::new();

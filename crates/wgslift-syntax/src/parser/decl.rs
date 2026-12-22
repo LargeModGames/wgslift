@@ -55,7 +55,12 @@ impl Parser<'_> {
             self.no_attributes(&attributes)?;
             return self.technique(items);
         }
-        self.declaration(start, attributes, Vec::new(), items)
+        let unsupported = match self.peek() {
+            Some(t) if t.is_word("_Static_assert") => "static assertions are not supported",
+            Some(t) if t.is(Punct::Tilde) && self.in_struct => "destructors are not supported",
+            _ => return self.declaration(start, attributes, Vec::new(), items),
+        };
+        Err(self.error(start, unsupported))
     }
 
     fn no_attributes(&mut self, attributes: &[Attribute]) -> PResult<()> {
