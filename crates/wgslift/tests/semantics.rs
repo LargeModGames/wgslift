@@ -594,6 +594,28 @@ fn a_loop_variable_belongs_to_the_scope_of_the_dialect() {
 }
 
 #[test]
+fn a_cast_to_a_struct_has_members() {
+    // The values come from FXC; DXC cannot compile these.
+    check_in(
+        Dialect::d3d11(),
+        "struct T { float2 q; };
+        struct S { T t; float a[2]; float sum() { return t.q.y + a[1]; } };
+        struct F { float a; };
+        static float g = ((F)3).a;",
+        &[
+            (
+                "float2 v = float2(1, 2); return float4(((F)0).a, ((F)v.y).a, ((S)0).sum(), g);",
+                [0., 2., 0., 3.],
+            ),
+            (
+                "float4 v = float4(1, 2, 3, 4); return float4(((S)v).t.q.y, ((S)v).a[1], ((S)v).sum(), 0);",
+                [2., 4., 6., 0.],
+            ),
+        ],
+    );
+}
+
+#[test]
 fn a_long_row_gives_the_result_of_a_short_one() {
     let row = |start: &str, link: &str, n: usize, end: &str| {
         let after = if start.starts_with("int") { "i" } else { "x" };
