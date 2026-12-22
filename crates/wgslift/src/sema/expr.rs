@@ -1021,6 +1021,7 @@ impl Analyzer<'_> {
                 self.member(base, name)
             }
             K::Index(x, i) => {
+                self.supported_root(x)?;
                 if let Some(texel) = self.texel_read(x, i, e.span)? {
                     return Ok(texel);
                 }
@@ -1029,7 +1030,7 @@ impl Analyzer<'_> {
                 let base = self.expr(x)?;
                 self.index(base, index, mark, e.span)
             }
-            _ => Err(self.error(e.span, "this expression is not supported")),
+            _ => Err(self.unsupported(e.span, "this expression is not supported yet")),
         }
     }
 
@@ -1164,8 +1165,8 @@ impl Analyzer<'_> {
                     (Literal::Int(value as i32), Type::INT)
                 }
             }
-            ast::Literal::Str(_) => return Err(self.error(span, "strings are not supported")),
-            _ => return Err(self.error(span, "this literal is not supported")),
+            ast::Literal::Str(_) => return Err(self.unsupported(span, "strings are not supported")),
+            _ => return Err(self.unsupported(span, "this literal is not supported")),
         };
         Ok(Expr {
             kind: ExprKind::Literal(kind),
@@ -1198,8 +1199,14 @@ impl Analyzer<'_> {
         let key = self.resolve_name(name, |n| {
             self.globals.contains_key(n)
                 || self.enumerators.contains_key(n)
+                || self.unsupported_names.contains_key(n)
                 || (self.folding && self.constants.contains_key(n))
         });
+        if scoped.is_none()
+            && let Some(key) = &key
+        {
+            self.supported(key)?;
+        }
         let global = match scoped {
             Some(Root::Global(g)) => Some(g),
             _ => key.as_ref().and_then(|k| self.globals.get(k).copied()),
@@ -1300,7 +1307,7 @@ impl Analyzer<'_> {
                 }
                 Ok(self.prefix(UnaryOp::BitNot, v))
             }
-            _ => Err(self.error(span, "this operator is not supported")),
+            _ => Err(self.unsupported(span, "this operator is not supported")),
         }
     }
 
@@ -1393,7 +1400,7 @@ impl Analyzer<'_> {
                 let b = self.convert(b, &b_ty, span, false);
                 return Ok(self.componentwise(bop, a, b));
             }
-            _ => return Err(self.error(span, "this operator is not supported")),
+            _ => return Err(self.unsupported(span, "this operator is not supported")),
         };
         let compare = matches!(
             bop,
@@ -1892,6 +1899,22 @@ impl Analyzer<'_> {
         })
     }
 
+    /// Fails when the global at the root of the path `e` has an unsupported declaration.
+    fn supported_root(&mut self, e: &ast::Expr) -> R<()> {
+        let Some(name) = super::root_name(e) else {
+            return Ok(());
+        };
+        if self.lookup_scoped(name).is_some() || self.this_field(name).is_some() {
+            return Ok(());
+        }
+        let known =
+            |n: &str| self.globals.contains_key(n) || self.unsupported_names.contains_key(n);
+        match self.resolve_name(name, known) {
+            Some(key) => self.supported(&key),
+            None => Ok(()),
+        }
+    }
+
     /// The assignment target that `e` names. Its writes count for the root.
     pub fn place(&mut self, e: &ast::Expr) -> R<Target> {
         let target = match &e.kind {
@@ -1950,6 +1973,7 @@ impl Analyzer<'_> {
                         format!("`{name}` is an enumerator and cannot be written"),
                     ));
                 } else {
+                    self.supported_root(e)?;
                     return Err(self.error(e.span, format!("unknown name `{name}`")));
                 }
             }
@@ -2026,6 +2050,7 @@ impl Analyzer<'_> {
                 t
             }
             K::Index(x, i) => {
+                self.supported_root(x)?;
                 let mut index = match self.path_resource(x) {
                     Some(Resource::Texture(t)) => self.texel_position(&t, i)?,
                     _ => {
@@ -2139,13 +2164,19 @@ impl Analyzer<'_> {
                 if let K::Member(object, method) = &inner.kind {
                     return self.method_call(object, method, Some(targs), args, span);
                 }
-                return Err(self.error(callee.span, "function templates are not supported yet"));
+                let message = "function templates are not supported yet";
+                return Err(self.unsupported(callee.span, message));
             }
             _ => return Err(self.error(callee.span, "this cannot be called")),
         };
         let key = self.resolve_name(name, |n| {
-            self.globals.contains_key(n) || self.functions.contains_key(n)
+            self.globals.contains_key(n)
+                || self.functions.contains_key(n)
+                || self.unsupported_names.contains_key(n)
         });
+        if let Some(key) = &key {
+            self.supported(key)?;
+        }
         let global = key.as_ref().is_some_and(|k| self.globals.contains_key(k));
         if self.lookup_scoped(name).is_some() || self.this_field(name).is_some() || global {
             return Err(self.error(
@@ -2310,6 +2341,8 @@ impl Analyzer<'_> {
             && overloads.is_empty()
         {
             let this = Type::Struct(s);
+            let name = super::scope::qualify(&self.module.structs[s].name, &method.name);
+            self.supported(&name)?;
             overloads = all
                 .iter()
                 .copied()
@@ -2828,6 +2861,10 @@ impl Lowerer for Analyzer<'_> {
 
     fn error(&mut self, span: Span, message: String) {
         Analyzer::error(self, span, message);
+    }
+
+    fn unsupported(&mut self, span: Span, message: String) {
+        Analyzer::unsupported(self, span, message);
     }
 
     fn stage_error(&mut self, span: Span, message: String) {

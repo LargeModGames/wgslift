@@ -49,19 +49,6 @@ fn declarations_that_only_the_parser_knows_have_their_own_errors() {
             "`using` of a name is not supported yet",
         ),
         (
-            "template<> float f<int>(int a) { return a; }",
-            "function templates are not supported yet",
-        ),
-        (
-            "template<> struct S<int> { int a; };",
-            "struct templates are not supported yet",
-        ),
-        (
-            "template<int N> using V = vector<int, N>;",
-            "alias templates are not supported yet",
-        ),
-        ("struct S { uint a : 3; };", "bit fields are not supported"),
-        (
             "_Static_assert(1 + 1 == 3, \"no\");",
             "the static assertion failed: \"no\"",
         ),

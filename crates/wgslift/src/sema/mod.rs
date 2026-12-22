@@ -110,6 +110,9 @@ pub(crate) fn analyze(
         stage: settings.stage,
         entry: None,
         stage_problems: Vec::new(),
+        problem: None,
+        globals_problem: None,
+        unsupported_names: HashMap::new(),
         diagnostics,
         module: ir::Module::default(),
         types: HashMap::new(),
@@ -161,12 +164,23 @@ pub(crate) fn analyze(
             }
         }
     }
+    // Before their nested types.
+    for flat in &flats {
+        let (span, message) = match &flat.item {
+            Item::Struct(s) if !s.template.is_empty() || s.specialization.is_some() => {
+                (s.span, "struct templates are not supported yet")
+            }
+            Item::Interface(i) => (i.span, "interfaces are not supported yet"),
+            _ => continue,
+        };
+        a.unsupported(span, message);
+        a.finish(&flat.item);
+    }
     for flat in &flats {
         a.enter(flat);
         match &flat.item {
-            Item::Struct(s) if !s.template.is_empty() || s.specialization.is_some() => {
-                a.error(s.span, "struct templates are not supported yet");
-            }
+            Item::Function(_) | Item::Variable(_) | Item::Buffer(_) => continue,
+            _ if a.problem.is_some() => {}
             Item::Struct(s) => a.declare_struct(s),
             Item::Using(u) => a.using(u),
             Item::StaticAssert(s) => a.static_assert(s),
@@ -174,26 +188,26 @@ pub(crate) fn analyze(
             Item::Enum(e) => a.declare_enum(e, &flat.scope),
             _ => {}
         }
+        a.finish(&flat.item);
     }
     let mut declared: Vec<(Option<usize>, &scope::Flat)> = Vec::new();
     let mut places: HashMap<usize, usize> = HashMap::new();
     for flat in &flats {
         if let Item::Function(f) = &flat.item {
             a.enter(flat);
-            // Only geometry and tessellation shaders can call such a function.
             let mut types = f.params.iter().map(|p| p.ty.name.name.as_str());
             if types.any(|ty| PRIMITIVES.contains(&ty)) {
-                if f.name.name == settings.entry_point {
-                    let message = "WebGPU has no geometry and tessellation shaders";
-                    a.error(f.name.span, message);
-                }
-                continue;
+                let message = "WebGPU has no geometry and tessellation shaders";
+                a.unsupported(f.name.span, message);
             }
             if !f.template.is_empty() || f.specialization.is_some() {
-                a.error(f.span, "function templates are not supported yet");
-                continue;
+                a.unsupported(f.name.span, "function templates are not supported yet");
             }
-            let index = a.declare_function(f);
+            let index = match a.problem {
+                Some(_) => None,
+                None => a.declare_function(f),
+            };
+            a.finish(&flat.item);
             if let (Some(i), Some(_)) = (index, &flat.method_of) {
                 a.signatures[i].method = true;
                 let overloads = a
@@ -219,16 +233,19 @@ pub(crate) fn analyze(
     for flat in &flats {
         a.enter(flat);
         match &flat.item {
-            Item::Variable(v) => a.declare_globals(v, &written, None),
+            _ if a.problem.is_some() => {}
+            Item::Variable(v) => a.declare_variables(v, &written),
             Item::Buffer(b) => {
                 let block = a.declare_buffer(b);
                 for m in &b.members {
                     a.declare_globals(m, &written, Some(block));
                 }
             }
-            _ => {}
+            _ => continue,
         }
+        a.finish(&flat.item);
     }
+    a.problem = None;
     a.entry = a.find_entry(settings.entry_point);
     for (index, flat) in &declared {
         if let (Some(index), Item::Function(f)) = (index, &flat.item) {
@@ -237,6 +254,9 @@ pub(crate) fn analyze(
                 a.workgroup_size(f);
             }
             a.define_function(*index, f);
+            if let Some((span, message)) = a.problem.take() {
+                a.stage_problems.push((*index, span, message));
+            }
         }
     }
     a.scope.clear();
@@ -363,7 +383,12 @@ pub(crate) struct FnState {
     pub local_names: Vec<scope::LocalName>,
     /// The `const` locals, with their values when these are constant.
     pub consts: HashMap<usize, Option<fold::Value>>,
+    /// It has a part that wgslift cannot translate, so later errors can follow from it.
+    pub unsupported: bool,
 }
+
+/// Something that wgslift cannot translate.
+type Problem = (Span, String);
 
 /// What a scan of a function body finds before the analysis.
 #[derive(Default)]
@@ -406,6 +431,12 @@ pub(crate) struct Analyzer<'a> {
     entry: Option<usize>,
     /// What the stage does not have, with the function that uses it.
     stage_problems: Vec<(usize, Span, String)>,
+    /// The first unsupported part of the declaration that is being analyzed.
+    problem: Option<Problem>,
+    /// The first unsupported variable of `$Globals`: the offsets after it are not known.
+    globals_problem: Option<Problem>,
+    /// The global names whose declaration has an unsupported part.
+    pub unsupported_names: HashMap<String, Problem>,
     pub diagnostics: &'a mut Vec<Diagnostic>,
     pub module: ir::Module,
     /// Struct and typedef names.
@@ -458,9 +489,66 @@ pub(crate) struct Analyzer<'a> {
 
 impl Analyzer<'_> {
     pub fn error(&mut self, span: Span, message: impl Into<String>) -> Reported {
-        self.errors = true;
-        self.diagnostics.push(Diagnostic::error(span, message));
+        let follows = match &self.func {
+            Some(f) => f.unsupported,
+            None => self.problem.is_some(),
+        };
+        if !follows {
+            self.errors = true;
+            self.diagnostics.push(Diagnostic::error(span, message));
+        }
         Reported
+    }
+
+    /// Notes that the function or the global declaration around `span` cannot be
+    /// translated. It is an error only when the entry point needs it.
+    pub fn unsupported(&mut self, span: Span, message: impl Into<String>) -> Reported {
+        let problem = (span, message.into());
+        match &mut self.func {
+            Some(f) if f.unsupported => {}
+            Some(f) => {
+                f.unsupported = true;
+                self.stage_error(problem.0, problem.1);
+            }
+            None => {
+                self.problem.get_or_insert(problem);
+            }
+        }
+        Reported
+    }
+
+    /// Fails when the declaration of the global name `key` has an unsupported part.
+    pub fn supported(&mut self, key: &str) -> R<()> {
+        match self.unsupported_names.get(key).cloned() {
+            Some((span, message)) => Err(self.unsupported(span, message)),
+            None => Ok(()),
+        }
+    }
+
+    /// Ends the declaration of `item`: its names are unsupported when a part of it is.
+    fn finish(&mut self, item: &Item) {
+        let Some(problem) = self.problem.take() else {
+            return;
+        };
+        let variables = |v: &ast::VarDecl| -> Vec<String> {
+            v.declarators.iter().map(|d| d.name.name.clone()).collect()
+        };
+        let names = match item {
+            Item::Struct(s) => vec![s.name.name.clone()],
+            Item::Interface(i) => vec![i.name.name.clone()],
+            Item::Typedef(t) => t.names.iter().map(|(n, _)| n.name.clone()).collect(),
+            Item::Function(f) => vec![f.name.name.clone()],
+            Item::Variable(v) => variables(v),
+            Item::Buffer(b) => b.members.iter().flat_map(variables).collect(),
+            _ => {
+                self.error(problem.0, problem.1);
+                return;
+            }
+        };
+        for name in names {
+            let problem = problem.clone();
+            self.unsupported_names.entry(name).or_insert(problem);
+        }
     }
 
     pub fn warning(&mut self, span: Span, message: impl Into<String>) {
@@ -486,7 +574,9 @@ impl Analyzer<'_> {
         if let Some(named) = self.local_type(name) {
             return Ok(named);
         }
-        if let Some(key) = self.resolve_name(name, |n| self.types.contains_key(n)) {
+        let known = |n: &str| self.types.contains_key(n) || self.unsupported_names.contains_key(n);
+        if let Some(key) = self.resolve_name(name, known) {
+            self.supported(&key)?;
             return Ok(self.types[&key].clone());
         }
         match name {
@@ -524,7 +614,9 @@ impl Analyzer<'_> {
                 }
                 TypeArg::Expr(e) => sizes.push(self.const_int(e)?),
                 TypeArg::Type(inner) => return Err(self.error(inner.span, "expected a size")),
-                _ => return Err(self.error(t.span, "this template argument is not supported")),
+                _ => {
+                    return Err(self.unsupported(t.span, "this template argument is not supported"));
+                }
             }
         }
         let scalar = element.ty.scalar().expect("a scalar type");
@@ -542,7 +634,7 @@ impl Analyzer<'_> {
         };
         match ty {
             Some(ty) => Ok(Named { ty, ..element }),
-            None => Err(self.error(t.span, "this vector or matrix type is not supported")),
+            None => Err(self.unsupported(t.span, "this vector or matrix type is not supported")),
         }
     }
 
@@ -550,7 +642,10 @@ impl Analyzer<'_> {
     pub fn array_type(&mut self, mut ty: Type, dims: &[Option<ast::Expr>], span: Span) -> R<Type> {
         for dim in dims.iter().rev() {
             let Some(dim) = dim else {
-                return Err(self.error(span, "an array needs a size"));
+                return Err(match is_resource(element(&ty)) {
+                    true => self.unsupported(span, "WebGPU has no resource arrays without a size"),
+                    false => self.error(span, "an array needs a size"),
+                });
             };
             let n = self.const_int(dim)?;
             if !(1..=65536).contains(&n) {
@@ -661,6 +756,14 @@ impl Analyzer<'_> {
         self.this_struct = this;
         self.func = func;
         self.scope = outer;
+        if let Some((span, message)) = self.problem.clone() {
+            let problem = (span, message.clone());
+            self.unsupported_names.insert(key.to_string(), problem);
+            if self.func.is_some() {
+                self.problem = None;
+                self.unsupported(span, message);
+            }
+        }
         let value = value.map(|(v, ty)| fold::literal(&v, &ty, &self.module.structs));
         let value = value.ok();
         let entry = Constant::Value(value.clone());
@@ -772,11 +875,11 @@ impl Analyzer<'_> {
                     continue;
                 };
                 if d.bits.is_some() {
-                    self.error(d.span, "bit fields are not supported");
+                    self.unsupported(d.span, "bit fields are not supported yet");
                     continue;
                 }
                 if is_resource(element(&ty)) {
-                    self.error(d.span, "resources in structs are not supported yet");
+                    self.unsupported(d.span, "resources in structs are not supported yet");
                     continue;
                 }
                 if fields[inherited.len()..]
@@ -842,7 +945,7 @@ impl Analyzer<'_> {
 
     fn declare_typedef(&mut self, t: &ast::Typedef) {
         if !t.template.is_empty() {
-            self.error(t.span, "alias templates are not supported yet");
+            self.unsupported(t.span, "alias templates are not supported yet");
             return;
         }
         let Ok(base) = self.resolve(&t.ty) else {
@@ -946,6 +1049,7 @@ impl Analyzer<'_> {
             Some(Type::Struct(s)) => Some(*s),
             _ => None,
         };
+        self.problem = self.unsupported_names.get(&flat.scope).cloned();
     }
 
     /// The scan of one function body, with its parameters as locals. The object
@@ -1197,6 +1301,36 @@ impl Analyzer<'_> {
             .is_some_and(|p| p.dir != ParamDir::In)
     }
 
+    /// Declares global variables outside a `cbuffer`.
+    fn declare_variables(&mut self, v: &ast::VarDecl, written: &HashSet<String>) {
+        let elsewhere = |m: &Modifier| matches!(m, Modifier::Static | Modifier::Groupshared);
+        let in_globals = self.dialect.constant_buffers
+            && !v.modifiers.iter().any(elsewhere)
+            && !self.names_resource(&v.ty);
+        if in_globals && self.globals_problem.is_some() {
+            self.problem.clone_from(&self.globals_problem);
+            return;
+        }
+        self.declare_globals(v, written, None);
+        if in_globals {
+            self.globals_problem.clone_from(&self.problem);
+        }
+    }
+
+    /// `t` is a type of Direct3D objects, also one that WGSL does not have.
+    fn names_resource(&self, t: &ast::TypeRef) -> bool {
+        let name = t.name.name.as_str();
+        match self.resolve_name(name, |n| self.types.contains_key(n)) {
+            Some(key) => is_resource(element(&self.types[&key].ty)),
+            None => {
+                let known = |n: &str| self.unsupported_names.contains_key(n);
+                !matches!(name, "vector" | "matrix")
+                    && Type::from_hlsl_name(name).is_none()
+                    && self.resolve_name(name, known).is_none()
+            }
+        }
+    }
+
     /// Declares global variables, or the members of the constant buffer `block`.
     fn declare_globals(
         &mut self,
@@ -1238,7 +1372,7 @@ impl Analyzer<'_> {
             if matches!(&ty, Type::Array(e, _) if matches!(**e, Type::Array(..)))
                 && is_resource(element(&ty))
             {
-                self.error(d.span, "nested arrays of resources are not supported");
+                self.unsupported(d.span, "nested arrays of resources are not supported");
                 continue;
             }
             let space = if is_resource(element(&ty)) {
@@ -1403,6 +1537,7 @@ impl Analyzer<'_> {
             switches: 0,
             local_names: Vec::new(),
             consts: HashMap::new(),
+            unsupported: false,
         };
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
@@ -1509,6 +1644,11 @@ impl Analyzer<'_> {
                 self.error(span, message);
             }
         }
+        // A function with an unsupported part is not complete.
+        let functions = self.module.functions.iter_mut().zip(reached);
+        for (f, _) in functions.filter(|(_, reached)| !reached) {
+            f.body.clear();
+        }
     }
 
     /// The `[numthreads(x, y, z)]` of the compute shader `f`.
@@ -1545,6 +1685,10 @@ impl Analyzer<'_> {
 
     /// The last function `name` with a body, as in fxc.
     fn find_entry(&mut self, name: &str) -> Option<usize> {
+        if let Some((span, message)) = self.unsupported_names.get(name).cloned() {
+            self.error(span, message);
+            return None;
+        }
         let mut overloads = self.functions.get(name).into_iter().flatten().rev();
         let entry = overloads.find(|f| self.signatures[**f].has_body).copied();
         if entry.is_none() {

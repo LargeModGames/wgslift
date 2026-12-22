@@ -42,6 +42,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   out most tests for zero times infinity in the Direct3D 9 dialect. MilkDrop shaders took
   14 % less time on an integrated AMD GPU and 2 % less on an RTX 4070 Ti SUPER.
 - `wgslift-cli`: `--input-limit`.
+- `wgslift`: HLSL that wgslift cannot translate is an error only when the entry point
+  needs it. Files with functions, types and variables for other stages or for features
+  that WebGPU does not have translate now, and so do effect files with state objects.
+- `wgslift`: `NonUniformResourceIndex`.
 - Playground: a preview that draws or runs the shader with the WebGPU of the browser,
   tables of the reflection, examples, and links to a shader.
 - `wgslift`: Direct3D 9 samplers as function parameters, local variables and arrays.
@@ -91,6 +95,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   gives 1 / w.
 - `wgslift`: `a / b` and `a % b` of uints give 0xffffffff when b is 0, as in Direct3D. WGSL
   gives a and 0. The result for ints is undefined in HLSL: fxc and dxc differ.
+- `wgslift`: nothing after a part that wgslift cannot translate is reported in the same
+  function, because it often follows from it.
 - `wgslift`: more invalid HLSL is an error, as in fxc and dxc: two declarations of a
   name in one scope, writes to `const` variables, vector conditions, `float4(x)` with
   too few values, arithmetic assignments to a bool, `?:` on structs and arrays, casts

@@ -19,14 +19,32 @@ use crate::types::{
     BufferKind, Resource, SamplerDim, Scalar, Texture, TextureKind, TextureShape, Type, round_up,
 };
 
-/// The types without an equivalent in WGSL, by the start of their names.
-const WITHOUT_WGSL: [&str; 6] = [
-    "RasterizerOrdered",
-    "RaytracingAccelerationStructure",
+/// The types without an equivalent in WGSL: objects of Direct3D 12, and the states and
+/// shaders of effect files.
+const WITHOUT_WGSL: [&str; 23] = [
+    "BlendState",
+    "BuiltInTriangleIntersectionAttributes",
+    "ComputeShader",
+    "DepthStencilState",
+    "DepthStencilView",
+    "DomainShader",
     "FeedbackTexture2D",
+    "FeedbackTexture2DArray",
+    "GeometryShader",
+    "HullShader",
+    "PixelShader",
     "RWTexture2DMS",
-    "Texture2DMSArray",
+    "RWTexture2DMSArray",
+    "RasterizerState",
+    "RayDesc",
     "RayQuery",
+    "RaytracingAccelerationStructure",
+    "RenderTargetView",
+    "SubpassInput",
+    "SubpassInputMS",
+    "Texture2DMSArray",
+    "VertexShader",
+    "string",
 ];
 
 /// The barriers, with the memory that each one covers.
@@ -78,8 +96,8 @@ impl Analyzer<'_> {
     pub fn resource_type(&mut self, t: &ast::TypeRef) -> R<Option<Type>> {
         use TextureShape::{Cube, D1, D2, D3};
         let name = t.name.name.as_str();
-        if WITHOUT_WGSL.iter().any(|n| name.starts_with(n)) {
-            return Err(self.error(t.span, format!("`{name}` has no equivalent in WGSL")));
+        if name.starts_with("RasterizerOrdered") || WITHOUT_WGSL.contains(&name) {
+            return Err(self.unsupported(t.span, format!("`{name}` has no equivalent in WGSL")));
         }
         let (plain, writable) = match name.strip_prefix("RW") {
             Some(plain) => (plain, true),
@@ -440,7 +458,7 @@ impl Analyzer<'_> {
             | "SampleCmpGrad"
             | "CalculateLevelOfDetail"
             | "CalculateLevelOfDetailUnclamped" => {
-                return Err(self.error(span, format!("`{name}` has no equivalent in WGSL")));
+                return Err(self.unsupported(span, format!("`{name}` has no equivalent in WGSL")));
             }
             _ => return Ok(None),
         };
@@ -506,7 +524,7 @@ impl Analyzer<'_> {
             return Err(self.count_error(args.len(), span));
         }
         if args.len() > fixed + usize::from(offsets) {
-            return Err(self.error(
+            return Err(self.unsupported(
                 span,
                 "WGSL has no LOD clamp and no status of a texture access",
             ));
@@ -643,7 +661,7 @@ impl Analyzer<'_> {
         let offsets = args.len().saturating_sub(fixed);
         let four = offsets == 4 && !matches!(name, "Gather" | "GatherCmp");
         if t.shape != TextureShape::Cube && !four && offsets > 1 {
-            return Err(self.error(span, "WGSL has no status of a texture access"));
+            return Err(self.unsupported(span, "WGSL has no status of a texture access"));
         }
         let before = &args[..args.len() - offsets.min(4)];
         let call = self.sampled(object, t, comparison, before, reference, span)?;
@@ -870,7 +888,9 @@ impl Analyzer<'_> {
                 self.check_buffer_type(named.precision, t.span);
                 Some(named.ty)
             }
-            Some(_) => return Err(self.error(span, "this template argument is not supported")),
+            Some(_) => {
+                return Err(self.unsupported(span, "this template argument is not supported"));
+            }
             None => None,
         };
         let part = |address: Expr, ty: Type| Expr {
@@ -1016,7 +1036,7 @@ impl Analyzer<'_> {
                         ) {
                             let message = "WGSL has no atomic operations on textures; \
                                            use a buffer";
-                            return Err(self.error(destination.span, message));
+                            return Err(self.unsupported(destination.span, message));
                         }
                         true
                     }
@@ -1101,7 +1121,7 @@ impl Analyzer<'_> {
         let signed = operands[0].ty.scalar() == Some(Scalar::Int);
         if raw && signed && matches!(name, "InterlockedMin" | "InterlockedMax") {
             let message = format!("`{name}` with an int is not supported on this buffer");
-            return Err(self.error(span, message));
+            return Err(self.unsupported(span, message));
         }
         self.settle_indexes(&mut part, mark);
         let mut call = vec![address(part)];

@@ -282,12 +282,12 @@ fn what_wgsl_cannot_sample_is_an_error() {
         ),
         (
             "Texture2DMSArray<float4> t;",
-            "0",
+            "t.Load(i.xyz, 0)",
             "has no equivalent in WGSL",
         ),
         (
             "Texture2D t[2][2];",
-            "0",
+            "t[0][1].Sample(s, uv.xy)",
             "nested arrays of resources are not supported",
         ),
         ("Texture2D t = 1;", "0", "a resource cannot have a value"),

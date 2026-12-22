@@ -650,7 +650,8 @@ fn a_static_local_cannot_use_a_local_or_leave_a_write_behind() {
 fn a_sampler_in_a_struct_is_an_error() {
     for field in ["sampler2D tex;", "sampler s[2];"] {
         let src = format!(
-            "struct Material {{ {field} float4 tint; }};\nfloat4 main() : COLOR0 {{ return 1; }}"
+            "struct Material {{ {field} float4 tint; }};
+            float4 main() : COLOR0 {{ Material m; return m.tint; }}"
         );
         let e = errors(&src);
         assert!(

@@ -48,6 +48,10 @@ pub(crate) trait Lowerer {
     /// Reports an error.
     fn error(&mut self, span: Span, message: String);
 
+    /// Reports a part without an equivalent in WGSL, if the entry point can reach the
+    /// current function. Later errors of the function are not reported.
+    fn unsupported(&mut self, span: Span, message: String);
+
     /// Reports an error if the entry point can reach the current function.
     fn stage_error(&mut self, span: Span, message: String);
 

@@ -70,7 +70,7 @@ impl Analyzer<'_> {
         self.check_buffer_type(named.precision, inner.span);
         for d in &v.declarators {
             if !d.array.is_empty() {
-                self.error(d.span, "arrays of constant buffers are not supported yet");
+                self.unsupported(d.span, "arrays of constant buffers are not supported yet");
                 continue;
             }
             let register = self.register(&d.bindings);
@@ -162,7 +162,7 @@ impl Analyzer<'_> {
     /// Reports a type that has another size in WGSL, for a value in a buffer.
     pub fn check_buffer_type(&mut self, precision: Precision, span: Span) {
         if matches!(precision, Precision::Widened | Precision::Lowered) {
-            self.error(
+            self.unsupported(
                 span,
                 "16-bit and 64-bit values in buffers are not supported",
             );

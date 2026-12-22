@@ -21,7 +21,7 @@ pub(crate) fn lower(
     span: Span,
 ) -> Lowered {
     if let Some(reason) = unsupported(name, args.len()) {
-        cx.error(span, format!("`{name}` is not supported: {reason}"));
+        cx.unsupported(span, format!("`{name}` is not supported: {reason}"));
         return Lowered::Failed;
     }
     let Some(counts) = argument_counts(name) else {
@@ -76,6 +76,10 @@ pub(crate) fn lower(
             "modf" => modf(cx, args, span),
             "sincos" => sincos(cx, args, span),
             "clip" => clip(cx, args, span),
+            "NonUniformResourceIndex" => {
+                let index = args.into_iter().next().expect("one argument");
+                param(cx, name, index, &Type::Scalar(Scalar::Uint))
+            }
             _ => bits::lower(cx, name, args, span),
         }
     };
@@ -89,16 +93,73 @@ pub(crate) fn lower(
 /// How many arguments an intrinsic takes; `None` for a name that is not one.
 fn argument_counts(name: &str) -> Option<&'static [usize]> {
     Some(match name {
-        "D3DCOLORtoUBYTE4" | "abs" | "acos" | "all" | "any" | "asfloat" | "asfloat16" | "asin"
-        | "asint" | "asint16" | "asuint" | "asuint16" | "atan" | "ceil" | "clip" | "cos"
-        | "cosh" | "countbits" | "ddx" | "ddx_coarse" | "ddx_fine" | "ddy" | "ddy_coarse"
-        | "ddy_fine" | "degrees" | "determinant" | "exp" | "exp2" | "f16tof32" | "f32tof16"
-        | "firstbithigh" | "firstbitlow" | "floor" | "frac" | "fwidth" | "isfinite" | "isinf"
-        | "isnan" | "isnormal" | "length" | "log" | "log10" | "log2" | "normalize"
-        | "pack_clamp_s8" | "pack_clamp_u8" | "pack_s8" | "pack_u8" | "radians" | "rcp"
-        | "reversebits" | "round" | "rsqrt" | "saturate" | "sign" | "sin" | "sinh" | "sqrt"
-        | "tan" | "tanh" | "transpose" | "trunc" | "unpack_s8s16" | "unpack_s8s32"
-        | "unpack_u8u16" | "unpack_u8u32" => &[1],
+        "D3DCOLORtoUBYTE4"
+        | "NonUniformResourceIndex"
+        | "abs"
+        | "acos"
+        | "all"
+        | "any"
+        | "asfloat"
+        | "asfloat16"
+        | "asin"
+        | "asint"
+        | "asint16"
+        | "asuint"
+        | "asuint16"
+        | "atan"
+        | "ceil"
+        | "clip"
+        | "cos"
+        | "cosh"
+        | "countbits"
+        | "ddx"
+        | "ddx_coarse"
+        | "ddx_fine"
+        | "ddy"
+        | "ddy_coarse"
+        | "ddy_fine"
+        | "degrees"
+        | "determinant"
+        | "exp"
+        | "exp2"
+        | "f16tof32"
+        | "f32tof16"
+        | "firstbithigh"
+        | "firstbitlow"
+        | "floor"
+        | "frac"
+        | "fwidth"
+        | "isfinite"
+        | "isinf"
+        | "isnan"
+        | "isnormal"
+        | "length"
+        | "log"
+        | "log10"
+        | "log2"
+        | "normalize"
+        | "pack_clamp_s8"
+        | "pack_clamp_u8"
+        | "pack_s8"
+        | "pack_u8"
+        | "radians"
+        | "rcp"
+        | "reversebits"
+        | "round"
+        | "rsqrt"
+        | "saturate"
+        | "sign"
+        | "sin"
+        | "sinh"
+        | "sqrt"
+        | "tan"
+        | "tanh"
+        | "transpose"
+        | "trunc"
+        | "unpack_s8s16"
+        | "unpack_s8s32"
+        | "unpack_u8u16"
+        | "unpack_u8u32" => &[1],
         "AddUint64" | "and" | "atan2" | "cross" | "distance" | "dot" | "dst" | "fmod" | "frexp"
         | "ldexp" | "max" | "min" | "modf" | "mul" | "or" | "pow" | "reflect" | "step" => &[2],
         "clamp" | "dot2add" | "dot4add_i8packed" | "dot4add_u8packed" | "faceforward" | "fma"
@@ -146,6 +207,33 @@ fn unsupported(name: &str, arity: usize) -> Option<&'static str> {
         | "ProcessTriTessFactorsAvg"
         | "ProcessTriTessFactorsMax"
         | "ProcessTriTessFactorsMin" => "WGSL has no hull shaders",
+        "CheckAccessFullyMapped" => "WGSL has no status of a texture access",
+        "DispatchMesh" | "SetMeshOutputCounts" => "WGSL has no mesh shaders",
+        "AcceptHitAndEndSearch"
+        | "CallShader"
+        | "DispatchRaysDimensions"
+        | "DispatchRaysIndex"
+        | "GeometryIndex"
+        | "HitKind"
+        | "IgnoreHit"
+        | "InstanceID"
+        | "InstanceIndex"
+        | "ObjectRayDirection"
+        | "ObjectRayOrigin"
+        | "ObjectToWorld"
+        | "ObjectToWorld3x4"
+        | "ObjectToWorld4x3"
+        | "PrimitiveIndex"
+        | "RayFlags"
+        | "RayTCurrent"
+        | "RayTMin"
+        | "ReportHit"
+        | "TraceRay"
+        | "WorldRayDirection"
+        | "WorldRayOrigin"
+        | "WorldToObject"
+        | "WorldToObject3x4"
+        | "WorldToObject4x3" => "WGSL has no ray tracing",
         _ => return None,
     })
 }

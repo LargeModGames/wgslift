@@ -88,6 +88,10 @@ impl Lowerer for Mock {
         self.errors.push(message);
     }
 
+    fn unsupported(&mut self, span: Span, message: String) {
+        self.error(span, message);
+    }
+
     fn stage_error(&mut self, _span: Span, message: String) {
         self.errors.push(message);
     }

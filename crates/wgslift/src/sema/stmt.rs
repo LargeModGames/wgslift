@@ -194,7 +194,7 @@ impl Analyzer<'_> {
                     self.local_decl(v, false, out)?;
                 }
             }
-            _ => return Err(self.error(s.span, "this statement is not supported")),
+            _ => return Err(self.unsupported(s.span, "this statement is not supported yet")),
         }
         Ok(())
     }
@@ -482,7 +482,7 @@ impl Analyzer<'_> {
             ast::Initializer::SamplerState(..) => {
                 Err(self.error(span, "only a sampler takes `sampler_state`"))
             }
-            _ => Err(self.error(span, "this initializer is not supported")),
+            _ => Err(self.unsupported(span, "this initializer is not supported")),
         }
     }
 
@@ -514,7 +514,7 @@ impl Analyzer<'_> {
                 ast::Initializer::SamplerState(_, span) => {
                     return Err(self.error(*span, "`sampler_state` is not a value"));
                 }
-                _ => return Err(self.error(span, "this initializer is not supported")),
+                _ => return Err(self.unsupported(span, "this initializer is not supported")),
             }
         }
         Ok(())
