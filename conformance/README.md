@@ -136,8 +136,8 @@ array sizes and case labels from constant expressions, `for` loops with two coun
 `lit`, `dst`, `f16tof32`, `msad4` and the other intrinsics that `src/generate.rs` does not
 name. Write a case by hand for these.
 
-`--dialect compute` makes compute shaders. They compare the references only until
-wgslift has a compute stage.
+`--dialect compute --backend none` makes compute shaders and compares the references.
+wgslift has no compute stage yet, so with a wgpu backend each program is `Unsupported`.
 
 ## The case format
 
