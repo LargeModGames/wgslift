@@ -1,0 +1,23 @@
+[package]
+name = "wgslift-corpus"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "corpus"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+
+# Not a member of the main workspace: it downloads other projects and is not published.
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The corpus has thousands of shaders, also when `--release` is forgotten.
+[profile.dev]
+opt-level = 2
