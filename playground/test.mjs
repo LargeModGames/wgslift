@@ -224,12 +224,13 @@ async function test({ send, run }) {
   console.log(`adapter: ${gpu || "none"}`);
 
   // The layout at each width.
-  for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [320, 568], [844, 390]]) {
+  for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [320, 568], [844, 390], [932, 430]]) {
     await size(width, height);
-    await open();
+    // A phone has no Compare layout, also when the look of the user has it.
+    await open("", { storage: { look: { layout: width < 1000 ? "compare" : "picture" } } });
     await until(`${width}: the picture`, gpu ? runs : `shown("#poster") && shown("#notice")`);
     const tabs = await run(`[...document.querySelectorAll("[role=tab]")].filter((t) => t.checkVisibility()).map((t) => t.id)`);
-    const layouts = width < 900 ? ["picture"] : ["picture", "compare"];
+    const layouts = width < 1000 ? ["picture"] : ["picture", "compare"];
     for (const layout of layouts) {
       if (layout === "compare") await run(`$("[data-layout=compare]").click()`);
       for (const tab of tabs) {

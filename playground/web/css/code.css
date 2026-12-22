@@ -61,8 +61,8 @@
 .cm-editor .cm-panels { background: var(--void); color: var(--text); border-color: var(--line) !important; }
 .cm-editor .cm-panel.cm-search { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 44px 8px 14px; font: 14px/20px var(--sans); }
 .cm-editor .cm-panel.cm-search :is(br, [name="select"]) { display: none; }
-.cm-editor .cm-panel.cm-search .cm-textfield { flex: 1 1 calc(100% - 190px); }
-.cm-editor .cm-panel.cm-search .cm-button { flex: none; min-width: 80px; }
+.cm-editor .cm-panel.cm-search .cm-textfield { flex: 1 1 calc(100% - 200px); box-sizing: border-box; min-width: 0; margin: 0; }
+.cm-editor .cm-panel.cm-search .cm-button { flex: none; width: 88px; margin: 0; }
 .cm-editor .cm-panel.cm-search label { order: 1; display: inline-flex; align-items: center; gap: 6px; margin: 0 10px 0 0; font-size: 14px; }
 .cm-editor .cm-panel.cm-search input[type="checkbox"] { margin: 0; accent-color: var(--text); }
 .cm-editor .cm-textfield { height: 26px; margin: 0; padding: 0 6px; border: 1px solid var(--edge); border-radius: 3px; background: var(--bench); color: var(--text); font: 370 12px/20px var(--mono); font-stretch: 75%; }

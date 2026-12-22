@@ -108,7 +108,7 @@ main.plain { grid-template-columns: minmax(0, var(--split)) 24px minmax(0, 1fr) 
 .wgsl, .panel { grid-area: w; min-width: 0; min-height: 0; background: var(--bench); }
 .controls { grid-area: c; min-width: 0; min-height: 0; background: var(--bench); border-left: 1px solid var(--line); }
 .panel { grid-column-end: c; }
-.wgsl { display: flex; flex-direction: column; }
+.wgsl { display: flex; flex-direction: column; container-type: inline-size; }
 .code { flex: 1; min-height: 0; min-width: 0; }
 .controls, .panel { overflow: auto; overscroll-behavior: contain; padding: 12px 14px; container-type: inline-size; }
 
@@ -125,7 +125,8 @@ main.plain { grid-template-columns: minmax(0, var(--split)) 24px minmax(0, 1fr) 
 .line .gap { margin: 0 -8px; }
 .line button + button { margin-left: -4px; }
 @media (hover: hover) { .line button:hover { color: var(--text); } }
-.line select { font: 370 12px/20px var(--mono); font-stretch: 75%; margin-left: -4px; color: var(--text); background: none; }
+.line select { font: 370 12px/20px var(--mono); font-stretch: 75%; margin-left: -4px; color: var(--text); background: none; min-width: 0; }
+@container (max-width: 430px) { #length { display: none; } }
 #translated.good { color: var(--lamp); }
 #status .bad { color: var(--error); }
 #warnings { color: var(--warn); }
@@ -211,7 +212,7 @@ th, td { padding: 0 24px 0 0; white-space: nowrap; }
 .control label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .control .value { display: flex; align-items: center; color: var(--muted); font: 370 12px/20px var(--mono); font-stretch: 75%; }
 .control .value input {
-  width: 8ch; padding: 0 2px; border: 0; border-radius: 2px; background: none; text-align: right; font: inherit; color: inherit;
+  padding: 0 2px; border: 0; border-radius: 2px; background: none; text-align: right; font: inherit; color: inherit;
   cursor: ew-resize; touch-action: pan-y;
 }
 .control .value input:focus { background: var(--raised); color: var(--text); cursor: text; }
@@ -219,6 +220,9 @@ th, td { padding: 0 24px 0 0; white-space: nowrap; }
 .control.moving .value { color: var(--lamp); }
 .control.moved label::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 0 2px 6px; border-radius: 50%; background: var(--muted); }
 .control .value input:not(:only-of-type) { width: 7ch; }
+/* Three or four numbers have a line of their own. */
+.control:has(input:nth-of-type(3)) { grid-template-columns: minmax(0, 1fr); }
+.control:has(input:nth-of-type(3)) .value input { flex: 1; min-width: 0; }
 .control input[type="checkbox"] { width: 16px; height: 16px; margin: 2px 0; accent-color: var(--text); }
 .control input[type="color"] { width: 40px; height: 20px; padding: 0; border: 1px solid var(--edge); border-radius: 2px; background: none; }
 .control input[type="range"] { grid-column: 1 / -1; }
@@ -258,9 +262,11 @@ input[type="range"]:focus-visible { outline-offset: 0; }
 @container (max-width: 480px) {
   .binding .names { grid-template-columns: minmax(0, 1fr) auto; }
   .binding .names span:last-child { grid-column: 1 / -1; }
+  .binding :is(th, td) { padding-right: 12px; }
 }
 .binding p { color: var(--muted); }
 .binding details { grid-column: 2; }
+@container (max-width: 480px) { .binding details { grid-column: 1 / -1; } }
 summary { width: fit-content; color: var(--muted); cursor: pointer; }
 @media (hover: hover) { summary:hover { color: var(--text); } }
 .scroll { overflow-x: auto; }
@@ -349,7 +355,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
 
 /* ---- One column ---- */
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-width: 1000px) and (max-height: 500px) {
   :root { --top: 44px; --bar: 44px; --tabs: 44px; --foot: 32px; --button: 44px; }
   main, main.plain {
     grid-template:
@@ -388,7 +394,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
 
 @media (max-width: 599px) {
   .tabs button { padding: 0 11px; }
-  #reset, #length { display: none; }
+  #reset { display: none; }
   .gallery a { grid-template-columns: 128px minmax(0, 1fr); gap: 12px; }
   .gallery img, .gallery .none { width: 128px; height: 72px; }
   .help dl { grid-template-columns: 120px minmax(0, 1fr); }

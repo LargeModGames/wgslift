@@ -29,6 +29,7 @@ function control(parameter, change) {
   const show = () => {
     for (const [i, input] of inputs.entries()) {
       if (input !== document.activeElement || input.dataset.held) input.value = float ? shortFloat(value[i]) : value[i];
+      input.size = Math.max(7, input.value.length);
     }
     if (range) {
       const t = Math.min(1, Math.max(0, toRange(value[0])));

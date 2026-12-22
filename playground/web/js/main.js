@@ -33,7 +33,7 @@ let message = 0;
 let warningsOpen = false;
 
 const errorsOf = () => messages.filter((m) => m.severity === "error");
-const compare = () => root.classList.contains("compare") && !narrow.matches;
+const compare = () => root.classList.contains("compare");
 
 // ---- Editors ----
 
@@ -736,7 +736,6 @@ function showTab(name) {
 }
 
 function setLayout(layout) {
-  root.classList.toggle("compare", layout === "compare");
   saveLook({ layout });
   arrange();
 }
@@ -745,6 +744,7 @@ const PLACES = { x: "--split", y: "--lift" };
 const placeKey = (axis) => (axis === "x" && compare() ? "compare" : axis);
 
 function arrange() {
+  root.classList.toggle("compare", look.layout === "compare" && !narrow.matches);
   for (const button of document.querySelectorAll("[data-layout]")) {
     button.setAttribute("aria-pressed", (button.dataset.layout === "compare") === compare());
   }

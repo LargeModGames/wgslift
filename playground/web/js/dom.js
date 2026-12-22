@@ -30,6 +30,6 @@ export function shortFloat(x) {
 
 export const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const calm = matchMedia("(prefers-reduced-motion: reduce)");
-export const narrow = matchMedia("(max-width: 899px)");
+export const narrow = matchMedia("(max-width: 899px), (max-width: 1000px) and (max-height: 500px)");
 export const wide = matchMedia("(min-width: 1200px)");
 export const REPOSITORY = "https://github.com/LargeModGames/wgslift";
