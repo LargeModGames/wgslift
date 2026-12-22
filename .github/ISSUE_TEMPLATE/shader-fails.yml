@@ -1,0 +1,43 @@
+name: A shader fails
+description: wgslift rejects a valid shader, or the WGSL is wrong
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: What `wgslift --version` prints, the version in your `Cargo.toml`, or "playground".
+    validations:
+      required: true
+  - type: textarea
+    id: shader
+    attributes:
+      label: Shader
+      description: >
+        The smallest HLSL that shows the problem. Issues are public: paste only code that you
+        may share. A few lines that you write yourself are often better than a real shader.
+      render: hlsl
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command or options
+      description: The command that you ran, or the `Options` that you set. A link to the playground works too.
+      placeholder: wgslift shader.hlsl --entry main --dialect d3d11
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+      description: What the shader does in Direct3D. If another compiler accepts it, say which one and its options.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: The message, the wrong WGSL, or how the picture differs. For a wrong picture, add the GPU and the browser or the wgpu version.
+    validations:
+      required: true
