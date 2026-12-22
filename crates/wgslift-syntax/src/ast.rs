@@ -383,7 +383,7 @@ pub struct EnumDef {
     pub base: Option<TypeRef>,
     /// The enumerators in source order.
     pub enumerators: Vec<Enumerator>,
-    /// The whole definition, with the `;`.
+    /// The whole definition.
     pub span: Span,
 }
 

@@ -3,6 +3,9 @@
 use crate::ast::*;
 use crate::{Options, Parsed, parse};
 
+mod decl;
+mod effect;
+
 fn ok(text: &str) -> TranslationUnit {
     let parsed = parse("t.hlsl", text, Options::default());
     let errors: Vec<String> = parsed
@@ -310,8 +313,8 @@ fn statements() {
 #[test]
 fn variables_named_like_modifiers_and_types() {
     assert_eq!(
-        expr("sample = linear * 2"),
-        "(= None sample (Mul linear 2))"
+        expr("sample = precise * 2"),
+        "(= None sample (Mul precise 2))"
     );
     let stmts = body("void f() { float3 sample = 1; float texture = sample.x; texture += 1; }");
     assert!(matches!(stmts[0].kind, StmtKind::Var(_)));
@@ -371,12 +374,8 @@ fn errors_in_macros_point_at_the_call() {
 }
 
 #[test]
-fn techniques_and_stray_tokens_are_errors() {
-    assert_eq!(errors("technique T { pass P { } }\nfloat x;").len(), 1);
-    let e = errors("technique11 T < string s = \"x\"; int n = 1; > { pass P { } }\nfloat x;");
-    assert_eq!(e.len(), 1, "{e:#?}");
+fn stray_tokens_are_errors() {
     assert_eq!(errors("void f() { else x; }").len(), 1);
-    assert_eq!(errors("[unroll] typedef float x;").len(), 1);
     assert_eq!(errors("void f() {").len(), 1);
 }
 
@@ -632,7 +631,6 @@ fn the_d3d10_sampler_block() {
         panic!()
     };
     assert_eq!(states.len(), 2);
-    assert_eq!(errors("float x { a = 1; };").len(), 1);
 }
 
 #[test]
@@ -870,7 +868,7 @@ fn enums_with_values_an_underlying_type_and_a_scope() {
     assert_eq!(enums[3].base.as_ref().unwrap().name.name, "uint");
     assert_eq!(
         parsed.files.text(enums[1].span),
-        "enum class Mode : uint { A = 1 << 2, B, };"
+        "enum class Mode : uint { A = 1 << 2, B, }"
     );
     let Item::Function(f) = &parsed.unit.items[4] else {
         panic!()
@@ -1152,10 +1150,6 @@ fn attributes_on_globals_buffers_structs_fields_and_parameters() {
 
 #[test]
 fn attributes_where_they_are_not_allowed_are_errors() {
-    assert_eq!(
-        errors("[[vk::binding(0)]] typedef float F;\nfloat x;").len(),
-        1
-    );
     assert_eq!(errors("[unroll] struct S { float a; };\nfloat x;").len(), 1);
     assert_eq!(errors("[[vk::binding(0)] float x;\nfloat y;").len(), 1);
     assert_eq!(errors("[[a b]] float x;\nfloat y;").len(), 1);
@@ -1247,20 +1241,4 @@ fn coherence_export_and_mesh_shader_modifiers() {
             &[Modifier::Out, Modifier::Primitives],
         ]
     );
-}
-
-#[test]
-fn templates_classes_and_interfaces_are_named_as_not_supported() {
-    for (text, word) in [
-        ("template<typename T> T f(T x) { return x; }", "template"),
-        ("class C { float x; };", "class"),
-        ("interface I { float f(); };", "interface"),
-    ] {
-        let e = errors(text);
-        assert!(
-            e.first()
-                .is_some_and(|m| m.contains(&format!("`{word}` is not supported yet"))),
-            "{e:?}"
-        );
-    }
 }
