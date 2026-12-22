@@ -140,7 +140,7 @@ impl Printer<'_> {
         let mut structs = vec![false; program.structs.len()];
         program.visit(&mut |e| mark(&e.ty, program, &mut structs));
         for (var, used) in program.vars.iter().zip(used) {
-            if *used || matches!(var.kind, Kind::Param(..)) {
+            if *used {
                 mark(&var.ty, program, &mut structs);
             }
         }

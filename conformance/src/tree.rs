@@ -451,6 +451,9 @@ impl Program {
             if !functions[i] {
                 continue;
             }
+            for &param in &function.params {
+                vars[param] = true;
+            }
             visit(&function.body, &mut |stmt| {
                 if let Stmt::Declare(id, _) = stmt {
                     vars[*id] = true;
