@@ -46,6 +46,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   needs it. Files with functions, types and variables for other stages or for features
   that WebGPU does not have translate now, and so do effect files with state objects.
 - `wgslift`: `NonUniformResourceIndex`.
+- `wgslift`: overloads can differ only in `half`, `double`, `min16float` and the other
+  types that are 32-bit in WGSL, and a call takes the one that dxc takes.
 - Playground: a preview that draws or runs the shader with the WebGPU of the browser,
   tables of the reflection, examples, and links to a shader.
 - `wgslift`: Direct3D 9 samplers as function parameters, local variables and arrays.

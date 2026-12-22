@@ -221,11 +221,11 @@ impl Layout {
 
     /// The layout for the reflection.
     pub fn reflect(&self, structs: &[StructDef]) -> reflection::Layout {
-        let scalar_type = |s: Scalar| match s {
+        let scalar_type = |s: Scalar| match s.base() {
             Scalar::Bool => ScalarType::Bool,
             Scalar::Int => ScalarType::Int,
             Scalar::Uint => ScalarType::Uint,
-            Scalar::Float => ScalarType::Float,
+            _ => ScalarType::Float,
         };
         let ty = match &self.shape {
             Shape::Vector(s, n) => LayoutType::Vector {

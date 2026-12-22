@@ -345,7 +345,7 @@ pub(crate) fn count(ty: &Type, structs: &[StructDef]) -> usize {
     }
 }
 
-/// The types of the scalar components of a type.
+/// The WGSL types of the scalar components of a type.
 pub(crate) fn scalars(ty: &Type, structs: &[StructDef]) -> Vec<Scalar> {
     match ty {
         Type::Array(element, n) => scalars(element, structs).repeat(*n as usize),
@@ -355,6 +355,7 @@ pub(crate) fn scalars(ty: &Type, structs: &[StructDef]) -> Vec<Scalar> {
         }
         _ => ty
             .scalar()
+            .map(Scalar::base)
             .into_iter()
             .cycle()
             .take(count(ty, structs))
@@ -420,9 +421,8 @@ fn convert(c: Literal, to: Scalar, valid: &mut bool) -> Literal {
         Literal::Bool(b) => f64::from(u8::from(b)),
     };
     let whole = number.trunc();
-    match (c, to) {
+    match (c, to.base()) {
         (_, Scalar::Bool) => Literal::Bool(number != 0.0),
-        (_, Scalar::Float) => Literal::Float(number as f32),
         (Literal::Uint(u), Scalar::Int) => Literal::Int(u as i32),
         (Literal::Int(i), Scalar::Uint) => Literal::Uint(i as u32),
         (_, Scalar::Int) => {
@@ -433,6 +433,7 @@ fn convert(c: Literal, to: Scalar, valid: &mut bool) -> Literal {
             *valid &= whole >= 0.0 && whole <= f64::from(u32::MAX);
             Literal::Uint(number as u32)
         }
+        _ => Literal::Float(number as f32),
     }
 }
 
@@ -444,10 +445,10 @@ fn bits(c: Literal, to: Scalar) -> Literal {
         Literal::Uint(u) => u,
         Literal::Bool(b) => u32::from(b),
     };
-    match to {
-        Scalar::Float => Literal::Float(f32::from_bits(bits)),
+    match to.base() {
         Scalar::Int => Literal::Int(bits as i32),
         Scalar::Uint | Scalar::Bool => Literal::Uint(bits),
+        _ => Literal::Float(f32::from_bits(bits)),
     }
 }
 

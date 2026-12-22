@@ -1402,11 +1402,11 @@ fn convert(value: Expr, scalar: Scalar) -> Expr {
 }
 
 fn zero(scalar: Scalar) -> Expr {
-    let literal = match scalar {
+    let literal = match scalar.base() {
         Scalar::Bool => Literal::Bool(false),
         Scalar::Int => Literal::Int(0),
         Scalar::Uint => Literal::Uint(0),
-        Scalar::Float => Literal::Float(0.0),
+        _ => Literal::Float(0.0),
     };
     Expr {
         kind: ExprKind::Literal(literal),

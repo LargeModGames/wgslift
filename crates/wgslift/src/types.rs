@@ -4,28 +4,95 @@ use std::fmt;
 
 use crate::reflection::{StorageAccess, TextureFormat};
 
-/// A scalar type. HLSL `half`, `double` and the `min16` types become `Float`:
-/// WGSL has 32-bit floats only, without extensions.
+/// A scalar type. The ones after `Float` exist only while a program is analyzed, where
+/// they decide which overload a call takes. Then each becomes its `base`, since WGSL has
+/// 32-bit types only, without extensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[allow(missing_docs)]
 pub enum Scalar {
-    /// `bool`
     Bool,
-    /// `int`
     Int,
-    /// `uint` or `dword`
     Uint,
-    /// `float`, `half` or `double`
     Float,
+    Half,
+    Double,
+    Min16Float,
+    Min10Float,
+    Float16,
+    Min16Int,
+    Min12Int,
+    Int16,
+    Int64,
+    Min16Uint,
+    Uint16,
+    Uint64,
 }
 
 impl Scalar {
     /// The WGSL name.
     pub fn wgsl(self) -> &'static str {
-        match self {
+        match self.base() {
             Scalar::Bool => "bool",
             Scalar::Int => "i32",
             Scalar::Uint => "u32",
-            Scalar::Float => "f32",
+            _ => "f32",
+        }
+    }
+
+    /// The HLSL name.
+    pub fn hlsl(self) -> &'static str {
+        match self {
+            Scalar::Bool => "bool",
+            Scalar::Int => "int",
+            Scalar::Uint => "uint",
+            Scalar::Float => "float",
+            Scalar::Half => "half",
+            Scalar::Double => "double",
+            Scalar::Min16Float => "min16float",
+            Scalar::Min10Float => "min10float",
+            Scalar::Float16 => "float16_t",
+            Scalar::Min16Int => "min16int",
+            Scalar::Min12Int => "min12int",
+            Scalar::Int16 => "int16_t",
+            Scalar::Int64 => "int64_t",
+            Scalar::Min16Uint => "min16uint",
+            Scalar::Uint16 => "uint16_t",
+            Scalar::Uint64 => "uint64_t",
+        }
+    }
+
+    /// The type with a WGSL equivalent that takes the place of this one.
+    pub fn base(self) -> Scalar {
+        use Scalar::*;
+        match self {
+            Bool => Bool,
+            Int | Min16Int | Min12Int | Int16 | Int64 => Int,
+            Uint | Min16Uint | Uint16 | Uint64 => Uint,
+            Float | Half | Double | Min16Float | Min10Float | Float16 => Float,
+        }
+    }
+
+    /// Orders the types with one `base` by their precision.
+    pub fn rank(self) -> u8 {
+        use Scalar::*;
+        match self {
+            Bool => 0,
+            Min10Float | Min12Int => 1,
+            Min16Float | Min16Int | Min16Uint => 2,
+            Half | Float16 | Int16 | Uint16 => 3,
+            Float | Int | Uint => 4,
+            Double | Int64 | Uint64 => 5,
+        }
+    }
+
+    fn precision(self) -> Precision {
+        use Scalar::*;
+        match self {
+            Bool | Int | Uint | Float => Precision::Exact,
+            Half => Precision::Raised,
+            Min16Float | Min10Float | Min16Int | Min12Int | Min16Uint => Precision::Minimum,
+            Float16 | Int16 | Uint16 => Precision::Widened,
+            Double | Int64 | Uint64 => Precision::Lowered,
         }
     }
 }
@@ -256,31 +323,31 @@ impl Type {
         if let Some(dim) = sampler {
             return Some((Type::Sampler(dim), Precision::Exact));
         }
-        const SCALARS: [(&str, Scalar, Precision); 21] = [
-            ("bool", Scalar::Bool, Precision::Exact),
-            ("int", Scalar::Int, Precision::Exact),
-            ("uint", Scalar::Uint, Precision::Exact),
-            ("dword", Scalar::Uint, Precision::Exact),
-            ("float", Scalar::Float, Precision::Exact),
-            ("half", Scalar::Float, Precision::Raised),
-            ("double", Scalar::Float, Precision::Lowered),
-            ("float64_t", Scalar::Float, Precision::Lowered),
-            ("min16float", Scalar::Float, Precision::Minimum),
-            ("min10float", Scalar::Float, Precision::Minimum),
-            ("min16int", Scalar::Int, Precision::Minimum),
-            ("min16uint", Scalar::Uint, Precision::Minimum),
-            ("min12int", Scalar::Int, Precision::Minimum),
-            ("int16_t", Scalar::Int, Precision::Widened),
-            ("uint16_t", Scalar::Uint, Precision::Widened),
-            ("float16_t", Scalar::Float, Precision::Widened),
-            ("int32_t", Scalar::Int, Precision::Exact),
-            ("uint32_t", Scalar::Uint, Precision::Exact),
-            ("float32_t", Scalar::Float, Precision::Exact),
-            ("int64_t", Scalar::Int, Precision::Lowered),
-            ("uint64_t", Scalar::Uint, Precision::Lowered),
+        const SCALARS: [(&str, Scalar); 21] = [
+            ("bool", Scalar::Bool),
+            ("int", Scalar::Int),
+            ("uint", Scalar::Uint),
+            ("dword", Scalar::Uint),
+            ("float", Scalar::Float),
+            ("half", Scalar::Half),
+            ("double", Scalar::Double),
+            ("float64_t", Scalar::Double),
+            ("min16float", Scalar::Min16Float),
+            ("min10float", Scalar::Min10Float),
+            ("min16int", Scalar::Min16Int),
+            ("min16uint", Scalar::Min16Uint),
+            ("min12int", Scalar::Min12Int),
+            ("int16_t", Scalar::Int16),
+            ("uint16_t", Scalar::Uint16),
+            ("float16_t", Scalar::Float16),
+            ("int32_t", Scalar::Int),
+            ("uint32_t", Scalar::Uint),
+            ("float32_t", Scalar::Float),
+            ("int64_t", Scalar::Int64),
+            ("uint64_t", Scalar::Uint64),
         ];
         let dim = |c: u8| (b'1'..=b'4').contains(&c).then_some(c - b'0');
-        SCALARS.iter().find_map(|&(prefix, scalar, precision)| {
+        SCALARS.iter().find_map(|&(prefix, scalar)| {
             let rest = name.strip_prefix(prefix)?;
             let ty = match rest.as_bytes() {
                 [] => Type::Scalar(scalar),
@@ -292,7 +359,7 @@ impl Type {
                 },
                 _ => return None,
             };
-            Some((ty, precision))
+            Some((ty, scalar.precision()))
         })
     }
 
@@ -324,6 +391,34 @@ impl Type {
                 cols: *cols,
             },
             other => other.clone(),
+        }
+    }
+
+    /// Replaces the scalar types that WGSL does not have.
+    pub fn erase(&mut self) {
+        match self {
+            Type::Scalar(s)
+            | Type::Vector(s, _)
+            | Type::Matrix { scalar: s, .. }
+            | Type::Atomic(s) => *s = s.base(),
+            Type::Array(element, _) => element.erase(),
+            Type::Resource(r) => match &mut **r {
+                Resource::Texture(t) => t.texel.erase(),
+                Resource::Buffer { element, .. } => element.erase(),
+                Resource::Sampler { .. } => {}
+            },
+            Type::Void | Type::Struct(_) | Type::Sampler(_) => {}
+        }
+    }
+
+    /// The two types differ at most in scalar types that WGSL does not have.
+    pub fn same_in_wgsl(&self, other: &Type) -> bool {
+        match (self, other) {
+            (Type::Array(a, n), Type::Array(b, m)) => n == m && a.same_in_wgsl(b),
+            _ => match (self.scalar(), other.scalar()) {
+                (Some(a), Some(b)) => a.base() == b.base() && *self == other.with_scalar(a),
+                _ => self == other,
+            },
         }
     }
 
@@ -423,7 +518,7 @@ mod tests {
     fn hlsl_names_map_to_types() {
         assert_eq!(name("float"), Some(Type::FLOAT));
         assert_eq!(name("float1"), Some(Type::FLOAT));
-        assert_eq!(name("half3"), Some(Type::Vector(Scalar::Float, 3)));
+        assert_eq!(name("half3"), Some(Type::Vector(Scalar::Half, 3)));
         assert_eq!(name("int2"), Some(Type::Vector(Scalar::Int, 2)));
         assert_eq!(name("dword"), Some(Type::Scalar(Scalar::Uint)));
         assert_eq!(name("bool3"), Some(Type::Vector(Scalar::Bool, 3)));

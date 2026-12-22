@@ -326,7 +326,7 @@ impl Analyzer<'_> {
         let scalar = match &e.base {
             None => Scalar::Int,
             Some(t) => match self.resolve_type(t) {
-                Ok(Type::Scalar(s @ (Scalar::Int | Scalar::Uint))) => s,
+                Ok(Type::Scalar(s)) if matches!(s.base(), Scalar::Int | Scalar::Uint) => s.base(),
                 Ok(_) => {
                     self.error(t.span, "the type of an enum must be `int` or `uint`");
                     Scalar::Int

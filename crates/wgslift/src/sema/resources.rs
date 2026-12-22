@@ -306,7 +306,7 @@ impl Analyzer<'_> {
     pub fn texel_position(&mut self, t: &Texture, i: &ast::Expr) -> R<Expr> {
         let position = self.expr(i)?;
         let size = t.coordinates() + u8::from(t.array);
-        let scalar = match position.ty.scalar() {
+        let scalar = match position.ty.scalar().map(Scalar::base) {
             Some(Scalar::Int) => Scalar::Int,
             _ => Scalar::Uint,
         };
@@ -462,7 +462,7 @@ impl Analyzer<'_> {
             }
             _ => return Ok(None),
         };
-        if t.texel.scalar() != Some(Scalar::Float) {
+        if t.texel.scalar().map(Scalar::base) != Some(Scalar::Float) {
             return Err(self.error(span, "a texture of integers cannot be sampled; use `Load`"));
         }
         let implicit = matches!(name, "Sample" | "SampleBias" | "SampleCmp");
@@ -719,7 +719,7 @@ impl Analyzer<'_> {
         let mut values = self.operands(&args.iter().collect::<Vec<_>>())?.into_iter();
         let first = values.next().expect("checked");
         let with_level = !t.writable() && !t.multisampled;
-        let scalar = match first.ty.scalar() {
+        let scalar = match first.ty.scalar().map(Scalar::base) {
             Some(Scalar::Uint) => Scalar::Uint,
             _ => Scalar::Int,
         };
@@ -1105,7 +1105,8 @@ impl Analyzer<'_> {
         if args.len() != values && !with_result {
             return Err(self.count_error(args.len() + 1, span));
         }
-        let ty = part.ty.clone();
+        let mut ty = part.ty.clone();
+        ty.erase();
         let exchange = function.ends_with("xchange");
         match ty {
             Type::Scalar(Scalar::Int | Scalar::Uint) => {}
@@ -1118,7 +1119,7 @@ impl Analyzer<'_> {
         let mark = self.pending_len();
         let mut part = part;
         let operands = self.operands(&args[..values].iter().collect::<Vec<_>>())?;
-        let signed = operands[0].ty.scalar() == Some(Scalar::Int);
+        let signed = operands[0].ty.scalar().map(Scalar::base) == Some(Scalar::Int);
         if raw && signed && matches!(name, "InterlockedMin" | "InterlockedMax") {
             let message = format!("`{name}` with an int is not supported on this buffer");
             return Err(self.unsupported(span, message));
@@ -1164,7 +1165,7 @@ impl Call {
 
 /// `e` with the component type `scalar`.
 fn to(e: Expr, scalar: Scalar) -> Expr {
-    if e.ty.scalar() == Some(scalar) {
+    if e.ty.scalar().map(Scalar::base) == Some(scalar) {
         return e;
     }
     Expr {

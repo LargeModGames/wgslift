@@ -326,26 +326,20 @@ fn has_discard(block: &[Stmt]) -> bool {
 
 /// HLSL's name of a type, for messages.
 pub(crate) fn type_name(ty: &Type) -> String {
-    let scalar = |s: Scalar| match s {
-        Scalar::Bool => "bool",
-        Scalar::Int => "int",
-        Scalar::Uint => "uint",
-        Scalar::Float => "float",
-    };
     match ty {
         Type::Void => "void".into(),
-        Type::Scalar(s) => scalar(*s).into(),
-        Type::Vector(s, n) => format!("{}{n}", scalar(*s)),
+        Type::Scalar(s) => s.hlsl().into(),
+        Type::Vector(s, n) => format!("{}{n}", s.hlsl()),
         Type::Matrix {
             scalar: s,
             rows,
             cols,
-        } => format!("{}{rows}x{cols}", scalar(*s)),
+        } => format!("{}{rows}x{cols}", s.hlsl()),
         Type::Array(t, n) => format!("{}[{n}]", type_name(t)),
         Type::Struct(_) => "a struct".into(),
         Type::Sampler(dim) => dim.name().into(),
         Type::Resource(r) => resource_name(r),
-        Type::Atomic(s) => scalar(*s).into(),
+        Type::Atomic(s) => s.hlsl().into(),
     }
 }
 
@@ -474,14 +468,15 @@ fn with_shape(scalar: Scalar, shape: Shape) -> Type {
 }
 
 /// The conversions that a call needs, by kind, from the worst kind to the best: lost
-/// components, an int to a float or a bool to a number, a float to an int or a number
-/// to a bool, an int to an uint or back, and a repeated scalar. As in fxc and dxc, the
-/// best overload is the one with the lowest sum over all arguments.
-type Cost = [u32; 5];
+/// components, an int to a float or a bool to a number, a loss of precision or a float
+/// to an int, an int to an uint, an uint to an int, a gain of precision, and a repeated
+/// scalar. As in fxc and dxc, the best overload is the one with the lowest sum over all
+/// arguments.
+type Cost = [u32; 7];
 
 /// The cost of passing `arg` to a parameter of type `param`, or `None` when it does not
-/// convert. A plain whole number (`literal`) is an `uint` as much as an `int`.
-fn conversion_cost(arg: &Type, param: &Type, literal: bool) -> Option<Cost> {
+/// convert. `literal` is the type of a plain number, which fits several types.
+fn conversion_cost(arg: &Type, param: &Type, literal: Option<Scalar>) -> Option<Cost> {
     let mut cost = Cost::default();
     if arg == param {
         return Some(cost);
@@ -489,23 +484,70 @@ fn conversion_cost(arg: &Type, param: &Type, literal: bool) -> Option<Cost> {
     if *arg == Type::Sampler(SamplerDim::Any) {
         return is_sampler(param).then_some(cost);
     }
-    match (shape(arg)?, shape(param)?) {
+    let shapes = (shape(arg)?, shape(param)?);
+    let to = param.scalar()?;
+    cost = match literal {
+        Some(from) => literal_cost(from, to),
+        None => scalar_cost(arg.scalar()?, to),
+    };
+    match shapes {
         (a, p) if a == p => {}
         (Shape::Vector(n), Shape::Matrix(r, c)) | (Shape::Matrix(r, c), Shape::Vector(n))
             if line(r, c) == Some(n) => {}
-        (Shape::Scalar, _) => cost[4] = 1,
+        (Shape::Scalar, _) => cost[6] = 1,
         (_, Shape::Scalar) => cost[0] = 1,
         (Shape::Vector(n), Shape::Vector(m) | Shape::Matrix(1, m)) if n > m => cost[0] = 1,
         (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) if r1 >= r2 && c1 >= c2 => cost[0] = 1,
         _ => return None,
     }
-    match (arg.scalar()?, param.scalar()?) {
-        (a, p) if a == p => {}
-        (Scalar::Int | Scalar::Uint, Scalar::Int | Scalar::Uint) => cost[3] = u32::from(!literal),
-        (Scalar::Bool, _) | (_, Scalar::Float) => cost[1] = 1,
-        _ => cost[2] = 1,
-    }
     Some(cost)
+}
+
+/// The cost of a conversion between two scalar types, as measured with dxc. The order in
+/// fxc differs only for a bool to a `half`.
+fn scalar_cost(from: Scalar, to: Scalar) -> Cost {
+    use Scalar::{Bool, Float, Half, Int, Int16, Min12Int, Min16Int, Min16Uint, Uint};
+    const TO_FLOAT: Cost = [0, 1, 0, 0, 0, 0, 0];
+    const LOSS: Cost = [0, 0, 1, 0, 0, 0, 0];
+    const TO_UINT: Cost = [0, 0, 0, 1, 0, 0, 0];
+    const TO_INT: Cost = [0, 0, 0, 0, 1, 0, 0];
+    const GAIN: Cost = [0, 0, 0, 0, 0, 1, 0];
+    let minimum = |s: Scalar| s.rank() < Half.rank();
+    let gains = to.rank() > from.rank();
+    let loses = to.rank() < from.rank();
+    match (from.base(), to.base()) {
+        _ if from == to => Cost::default(),
+        (Bool, _) => TO_FLOAT,
+        (_, Bool) => LOSS,
+        (Float, Float) if to == Half && minimum(from) => plus(LOSS, GAIN),
+        (Float, Float) if gains => GAIN,
+        (Float, _) if from == Half => plus(LOSS, GAIN),
+        (Float, _) => LOSS,
+        (_, Float) if to == Half => plus(TO_FLOAT, LOSS),
+        (_, Float) => TO_FLOAT,
+        (Int, to_base) if matches!(from, Min16Int | Min12Int) => match gains {
+            true if to_base == Int && to != Int16 => GAIN,
+            false if to == Min12Int => LOSS,
+            _ => TO_FLOAT,
+        },
+        _ if gains && (from.base() == to.base() || to.base() == Uint) => GAIN,
+        (Uint, Int) if gains => plus(TO_INT, GAIN),
+        (Uint, Int) if !loses && from != Min16Uint => TO_INT,
+        (Int, Uint) if loses => plus(LOSS, TO_UINT),
+        (Int, Uint) => TO_UINT,
+        _ => LOSS,
+    }
+}
+
+/// The cost of passing a plain number, such as `1` or `1.0`.
+fn literal_cost(from: Scalar, to: Scalar) -> Cost {
+    let exact = !matches!(to.rank(), 1 | 2);
+    match (from, to.base()) {
+        (_, Scalar::Bool) => [0, 0, 1, 0, 0, 0, 0],
+        (Scalar::Float, Scalar::Int | Scalar::Uint) => [0, 0, 1, 0, 0, 0, 0],
+        (Scalar::Float, _) | (_, Scalar::Int | Scalar::Uint) if exact => Cost::default(),
+        _ => [0, 1, 0, 0, 0, 0, 0],
+    }
 }
 
 fn is_sampler(ty: &Type) -> bool {
@@ -543,9 +585,58 @@ fn common_shape(a: Shape, b: Shape) -> Option<Shape> {
 /// as an int.
 fn arith_type(a: &Type, b: &Type) -> Option<Type> {
     let shape = common_shape(shape(a)?, shape(b)?)?;
-    let promote = |s: Scalar| if s == Scalar::Bool { Scalar::Int } else { s };
-    let scalar = promote(a.scalar()?).max(promote(b.scalar()?));
+    let scalar = match common_scalar(a.scalar()?, b.scalar()?) {
+        Scalar::Bool => Scalar::Int,
+        s => s,
+    };
     Some(with_shape(scalar, shape))
+}
+
+/// The type of an operation on two scalars, as in fxc and dxc.
+fn common_scalar(a: Scalar, b: Scalar) -> Scalar {
+    use Scalar::*;
+    let (low, high) = if a.rank() <= b.rank() { (a, b) } else { (b, a) };
+    match (a.base(), b.base()) {
+        _ if a == b || low == Bool => high,
+        // `half` with a type of less precision, and with any integer.
+        (Float, Float) if high == Half && low != Float16 => Float,
+        (Float, Float) => high,
+        (Float, _) if a == Half => Float,
+        (_, Float) if b == Half => Float,
+        (Float, _) => a,
+        (_, Float) => b,
+        (Uint, Uint) | (Int, Int) => high,
+        _ => match high {
+            Min12Int | Min16Int => Min16Uint,
+            Int16 => Uint16,
+            Int => Uint,
+            Int64 => Uint64,
+            unsigned => unsigned,
+        },
+    }
+}
+
+/// The type of an expression of plain numbers, which takes the type of what it is
+/// combined with.
+fn literal_type(e: &ast::Expr) -> Option<Scalar> {
+    use AstBinary::{And, Eq, Ge, Gt, Le, Lt, Ne, Or};
+    let keeps_type = |op: &AstBinary| !matches!(op, Lt | Gt | Le | Ge | Eq | Ne | And | Or);
+    let both = |a, b| Some(literal_type(a)?.max(literal_type(b)?));
+    match &e.kind {
+        K::Literal(ast::Literal::Float(text)) => {
+            (!text.ends_with(['f', 'F', 'h', 'H', 'l', 'L'])).then_some(Scalar::Float)
+        }
+        K::Literal(ast::Literal::Int(text)) => {
+            (!text.ends_with(['u', 'U', 'l', 'L'])).then_some(Scalar::Int)
+        }
+        K::Unary(AstUnary::Plus | AstUnary::Neg | AstUnary::BitNot, x) => literal_type(x),
+        K::Binary(op, a, b) if keeps_type(op) => both(a, b),
+        K::Chain(first, rest) => rest.iter().try_fold(literal_type(first)?, |ty, (op, x)| {
+            keeps_type(op).then_some(ty.max(literal_type(x)?))
+        }),
+        K::Ternary(_, a, b) => both(a, b),
+        _ => None,
+    }
 }
 
 impl Analyzer<'_> {
@@ -669,27 +760,31 @@ impl Analyzer<'_> {
     }
 
     fn scalar_convert(&mut self, v: Expr, to: Scalar) -> Expr {
-        if v.ty == Type::Scalar(to) {
-            return v;
+        if v.ty.scalar().map(Scalar::base) == Some(to.base()) {
+            return Expr {
+                ty: Type::Scalar(to),
+                ..v
+            };
         }
         if let ExprKind::Literal(lit) = v.kind {
             // Between `int` and `uint` the bits stay the same.
-            let lit = match (lit, to) {
+            let lit = match (lit, to.base()) {
                 (Literal::Int(i), Scalar::Uint) => Literal::Uint(i as u32),
                 (Literal::Uint(u), Scalar::Int) => Literal::Int(u as i32),
                 _ => lit,
             };
+            let base = to.base();
             let as_f64 = match lit {
                 Literal::Bool(b) => f64::from(u8::from(b)),
                 Literal::Int(i) => f64::from(i),
                 Literal::Uint(u) => f64::from(u),
                 Literal::Float(f) => f64::from(f),
             };
-            let lit = match to {
+            let lit = match base {
                 Scalar::Bool => Literal::Bool(as_f64 != 0.0),
                 Scalar::Int => Literal::Int(as_f64 as i32),
                 Scalar::Uint => Literal::Uint(as_f64 as u32),
-                Scalar::Float => Literal::Float(as_f64 as f32),
+                _ => Literal::Float(as_f64 as f32),
             };
             return Expr {
                 kind: ExprKind::Literal(lit),
@@ -707,6 +802,12 @@ impl Analyzer<'_> {
     pub fn convert(&mut self, v: Expr, to: &Type, span: Span, explicit: bool) -> Expr {
         if v.ty == *to {
             return v;
+        }
+        if v.ty.same_in_wgsl(to) {
+            return Expr {
+                ty: to.clone(),
+                ..v
+            };
         }
         let warn_truncation = |a: &mut Self, from: &Type| {
             if !explicit {
@@ -757,13 +858,12 @@ impl Analyzer<'_> {
                         ty: Type::Vector(s, *m),
                     };
                 }
-                if s != *t {
-                    v = Expr {
-                        kind: ExprKind::Convert(Box::new(v)),
-                        ty: to.clone(),
-                    };
-                }
-                v
+                let kind = match s.base() == t.base() {
+                    true => v.kind,
+                    false => ExprKind::Convert(Box::new(v)),
+                };
+                let ty = to.clone();
+                Expr { kind, ty }
             }
             (
                 Type::Matrix {
@@ -1048,8 +1148,24 @@ impl Analyzer<'_> {
     }
 
     fn pair(&mut self, a: &ast::Expr, b: &ast::Expr) -> R<[Expr; 2]> {
-        let values = self.operands(&[a, b])?;
+        let mut values = self.operands(&[a, b])?;
+        if let [x, y] = values.as_mut_slice() {
+            self.adapt(a, x, &y.ty);
+            self.adapt(b, y, &x.ty);
+        }
         Ok(values.try_into().expect("two operands"))
+    }
+
+    /// Gives `value`, when `e` is a plain number, the type of the `other` operand. Only
+    /// the types that WGSL does not have need this: the others give the same result.
+    fn adapt(&mut self, e: &ast::Expr, value: &mut Expr, other: &Type) {
+        let Some(scalar) = other.scalar().filter(|s| *s != s.base()) else {
+            return;
+        };
+        let fits = |ty| ty == Scalar::Int || scalar.base() == Scalar::Float;
+        if literal_type(e).is_some_and(fits) {
+            *value = self.scalar_convert(value.clone(), scalar);
+        }
     }
 
     /// A long row of operators, each with all before it as its left operand.
@@ -1080,6 +1196,10 @@ impl Analyzer<'_> {
                 let mut b = self.expr(e)?;
                 let end = self.pending_len();
                 self.settle([(&mut value, mark), (&mut b, end)].into_iter());
+                if i == 0 && folded == 0 {
+                    self.adapt(first, &mut value, &b.ty);
+                }
+                self.adapt(e, &mut b, &value.ty);
                 value = self.binary(*op, value, b, e.span)?;
             }
             // A walk over the value uses the stack for each operator in it.
@@ -1299,7 +1419,7 @@ impl Analyzer<'_> {
                     let ty = v.ty.with_scalar(Scalar::Int);
                     v = self.convert(v, &ty, span, true);
                 }
-                if !matches!(v.ty.scalar(), Some(Scalar::Int | Scalar::Uint)) {
+                if !is_integer(&v.ty) {
                     return Err(self.error(
                         span,
                         format!("`~` needs an integer, found {}", type_name(&v.ty)),
@@ -1316,7 +1436,7 @@ impl Analyzer<'_> {
         if matches!(v.ty, Type::Matrix { .. }) {
             return self.by_rows(&[v], |a, mut row| a.prefix(op, row.remove(0)));
         }
-        if op == UnaryOp::Neg && v.ty.scalar() == Some(Scalar::Uint) {
+        if op == UnaryOp::Neg && v.ty.scalar().map(Scalar::base) == Some(Scalar::Uint) {
             let ty = v.ty.clone();
             return Expr::binary(BinaryOp::Sub, zero(&ty), v, ty);
         }
@@ -1374,7 +1494,7 @@ impl Analyzer<'_> {
             | AstBinary::BitXor
             | AstBinary::Shl
             | AstBinary::Shr => {
-                if !matches!(ty.scalar(), Some(Scalar::Int | Scalar::Uint)) {
+                if !is_integer(&ty) {
                     return Err(mismatch(self));
                 }
                 let bop = match op {
@@ -1385,10 +1505,9 @@ impl Analyzer<'_> {
                     _ => BinaryOp::Shr,
                 };
                 // A shift has the type of its left side.
-                let ty = match (bop, a.ty.scalar()) {
-                    (BinaryOp::Shl | BinaryOp::Shr, Some(Scalar::Int | Scalar::Bool)) => {
-                        ty.with_scalar(Scalar::Int)
-                    }
+                let ty = match (bop, a_scalar(&a.ty)) {
+                    (BinaryOp::Shl | BinaryOp::Shr, Scalar::Bool) => ty.with_scalar(Scalar::Int),
+                    (BinaryOp::Shl | BinaryOp::Shr, left) => ty.with_scalar(left),
                     _ => ty,
                 };
                 let a = self.convert(a, &ty, span, false);
@@ -1435,7 +1554,7 @@ impl Analyzer<'_> {
         let a = self.convert(a, &a_ty, span, false);
         let b = self.convert(b, &b_ty, span, false);
         if matches!(bop, BinaryOp::Div | BinaryOp::Rem)
-            && ty.scalar() != Some(Scalar::Float)
+            && is_integer(&ty)
             && let Some(divisor) = self.value_of(&b)
             && (divisor.iter()).any(|c| matches!(c, Literal::Int(0) | Literal::Uint(0)))
         {
@@ -1453,9 +1572,17 @@ impl Analyzer<'_> {
                 s.componentwise(bop, a, b)
             });
         }
+        if let Some(scalar) = a.ty.scalar().filter(|s| *s != s.base()) {
+            let (mut a, mut b) = (a, b);
+            a.ty.erase();
+            b.ty.erase();
+            let mut value = self.componentwise(bop, a, b);
+            restore(&mut value.ty, scalar);
+            return value;
+        }
         let ty = match bop {
             BinaryOp::Div | BinaryOp::Rem
-                if a.ty.scalar() == Some(Scalar::Uint)
+                if a.ty.scalar().map(Scalar::base) == Some(Scalar::Uint)
                     && self.dialect.constant_buffers
                     && self.value_of(&b).is_none() =>
             {
@@ -1509,6 +1636,7 @@ impl Analyzer<'_> {
             if current.ty.scalar() == Some(Scalar::Bool) && !bitwise {
                 return Err(self.error(span, "a bool cannot be the target of this operator"));
             }
+            self.adapt(value, &mut v, &current.ty);
             v = self.binary(op, current, v, span)?;
         }
         let ty = place.value_type();
@@ -1618,10 +1746,16 @@ impl Analyzer<'_> {
         if self.dialect.short_circuit && self.in_function() {
             let cond = self.expr(c)?;
             let mark = self.pending_len();
-            let (a, b) = (self.branch(a)?, self.branch(b)?);
-            return self.select_branch(cond, mark, a, b, span);
+            let (mut x, mut y) = (self.branch(a)?, self.branch(b)?);
+            self.adapt(a, &mut x.value, &y.value.ty);
+            self.adapt(b, &mut y.value, &x.value.ty);
+            return self.select_branch(cond, mark, x, y, span);
         }
-        let values = self.operands(&[c, a, b])?;
+        let mut values = self.operands(&[c, a, b])?;
+        if let [_, x, y] = values.as_mut_slice() {
+            self.adapt(a, x, &y.ty);
+            self.adapt(b, y, &x.ty);
+        }
         self.select(values.try_into().expect("three operands"), span)
     }
 
@@ -1844,7 +1978,7 @@ impl Analyzer<'_> {
             ));
         }
         let v = match v.ty {
-            Type::Scalar(Scalar::Int | Scalar::Uint) => v,
+            _ if is_integer(&v.ty) => v,
             _ => self.convert(v, &Type::INT, span, true),
         };
         Ok(v)
@@ -2239,7 +2373,7 @@ impl Analyzer<'_> {
             });
             marks.push(self.pending_len());
         }
-        let result = self.intrinsic(name, lowered, marks, span)?;
+        let result = self.intrinsic(name, args, lowered, marks, span)?;
         for (target, tmp, arg_span) in write_back {
             let value = Expr {
                 kind: ExprKind::Var(Root::Local(tmp)),
@@ -2254,14 +2388,24 @@ impl Analyzer<'_> {
     fn intrinsic(
         &mut self,
         name: &str,
+        source: &[ast::Expr],
         mut args: Vec<IntrinsicArg>,
         marks: Vec<usize>,
         span: Span,
     ) -> R<Expr> {
         self.settle(args.iter_mut().zip(marks).map(|(a, m)| (&mut a.value, m)));
         let count = args.len();
+        let scalars = args.iter().zip(source).filter_map(|(a, e)| {
+            let scalar = a.value.ty.scalar()?;
+            (scalar != scalar.base() || literal_type(e).is_none()).then_some(scalar)
+        });
+        let scalar = scalars.reduce(common_scalar).unwrap_or(Scalar::Float);
+        args.iter_mut().for_each(|a| a.value.ty.erase());
         match intrinsics::lower(self, name, args, span) {
-            Lowered::Done(e) => Ok(e),
+            Lowered::Done(mut e) => {
+                restore(&mut e.ty, intrinsic_scalar(name, scalar));
+                Ok(e)
+            }
             Lowered::Failed => Err(Reported),
             Lowered::NotIntrinsic => {
                 let message = format!("unknown function `{name}` with {count} arguments");
@@ -2516,11 +2660,11 @@ impl Analyzer<'_> {
     ) -> R<Option<usize>> {
         // An `out` value converts from the parameter to the argument, which
         // must be a place.
-        let cost = |p: &super::SigParam, a: &CallArg, literal: bool| {
+        let cost = |p: &super::SigParam, a: &CallArg, literal: Option<Scalar>| {
             let t = a.ty();
             let base = self.base_cost(&t, &p.ty);
             let into = conversion_cost(&t, &p.ty, literal).or(base);
-            let back = conversion_cost(&p.ty, &t, false).or(base);
+            let back = conversion_cost(&p.ty, &t, None).or(base);
             let same_size = components(&t) == components(&p.ty);
             match p.dir {
                 ParamDir::In => into,
@@ -2529,10 +2673,7 @@ impl Analyzer<'_> {
                 ParamDir::InOut => into.zip(back).map(|(x, y)| plus(x, y)),
             }
         };
-        let literals: Vec<bool> = args
-            .iter()
-            .map(|a| matches!(literal_number(a), Some(Number::Int(_))))
-            .collect();
+        let literals: Vec<Option<Scalar>> = args.iter().map(literal_type).collect();
         let costs: Vec<Option<Cost>> = many
             .iter()
             .map(|&f| {
@@ -2728,7 +2869,7 @@ impl Analyzer<'_> {
                             });
                             marks.push(mark);
                         }
-                        return self.intrinsic(name, values, marks, span);
+                        return self.intrinsic(name, args, values, marks, span);
                     }
                 }
             }
@@ -2803,7 +2944,7 @@ impl Analyzer<'_> {
     /// another one with the same scalars.
     fn base_cost(&self, from: &Type, to: &Type) -> Option<Cost> {
         let converts = self.base_struct(from, to).is_some() || self.same_scalars(from, to);
-        converts.then_some([0, 0, 0, 0, 1])
+        converts.then_some([0, 0, 0, 0, 0, 0, 1])
     }
 
     /// Both are structs or arrays, with the same scalars in the same order.
@@ -2835,6 +2976,35 @@ impl Analyzer<'_> {
             ty: to.clone(),
         }
     }
+}
+
+/// Gives `ty` the component type `scalar` that `Type::erase` replaced.
+fn restore(ty: &mut Type, scalar: Scalar) {
+    if ty.scalar() == Some(scalar.base()) {
+        *ty = ty.with_scalar(scalar);
+    }
+}
+
+/// The type of the result of an intrinsic on components of the type `scalar`, when its
+/// components have the same `base`.
+fn intrinsic_scalar(name: &str, scalar: Scalar) -> Scalar {
+    match name {
+        "asfloat16" => Scalar::Float16,
+        "asint16" | "unpack_s8s16" => Scalar::Int16,
+        "asuint16" | "unpack_u8u16" => Scalar::Uint16,
+        "countbits" | "firstbithigh" | "firstbitlow" | "reversebits" | "sign" => scalar.base(),
+        "abs" | "clamp" | "dot" | "fma" | "mad" | "max" | "min" | "mul" | "rcp" | "saturate" => {
+            scalar
+        }
+        _ if scalar == Scalar::Double => Scalar::Float,
+        _ => scalar,
+    }
+}
+
+/// The components are ints or uints.
+fn is_integer(ty: &Type) -> bool {
+    let base = ty.scalar().map(Scalar::base);
+    matches!(base, Some(Scalar::Int | Scalar::Uint))
 }
 
 /// The component type of an arithmetic type.

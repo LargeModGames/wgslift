@@ -121,7 +121,7 @@ impl Analyzer<'_> {
         let is_bool = scalar == Scalar::Bool;
         let function = match name {
             "WaveActiveBitAnd" | "WaveActiveBitOr" | "WaveActiveBitXor" => {
-                if !matches!(scalar, Scalar::Int | Scalar::Uint) {
+                if !matches!(scalar.base(), Scalar::Int | Scalar::Uint) {
                     return Err(self.error(span, format!("`{name}` needs integers")));
                 }
                 match name {

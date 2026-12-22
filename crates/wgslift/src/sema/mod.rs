@@ -275,6 +275,7 @@ pub(crate) fn analyze(
     if a.errors {
         return None;
     }
+    erase_types(&mut a.module);
     find_constants(&mut a.module);
     if let Err(problems) = unroll::unroll(&mut a.module) {
         for (span, message) in problems {
@@ -2284,6 +2285,19 @@ pub(crate) fn visit_module(module: &ir::Module, f: &mut dyn FnMut(&Expr)) {
     for function in &module.functions {
         visit_block(&function.body, f, &mut |_| {});
     }
+}
+
+/// Replaces the scalar types that WGSL does not have.
+fn erase_types(module: &mut ir::Module) {
+    for s in &mut module.structs {
+        s.fields.iter_mut().for_each(|f| f.ty.erase());
+    }
+    module.globals.iter_mut().for_each(|g| g.ty.erase());
+    for f in &mut module.functions {
+        f.ret.erase();
+        f.locals.iter_mut().for_each(|l| l.ty.erase());
+    }
+    visit_module_mut(module, &|e| e.ty.erase());
 }
 
 /// Calls `f` on every expression in the module.
