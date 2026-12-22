@@ -103,6 +103,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: `pow` with a constant exponent of -4 to 6, or 8, keeps the sign of the
   base as fxc does. `mad` keeps ints, `sign` of a `uint` is 0 or 1, and `frexp` takes
   the exponent from the bits. In the Direct3D 9 dialect `round` rounds halves up.
+- `wgslift`: `!=` and conditions on floats are true for a NaN in the Direct3D 11 and
+  modern dialects.
 - `wgslift`: the choice between overloads follows fxc. It picked another function for
   some calls (`f(int)` instead of `f(float2)` for a float) and called others ambiguous.
 - `wgslift`: calls of overloads and chains of constants no longer take exponential time.

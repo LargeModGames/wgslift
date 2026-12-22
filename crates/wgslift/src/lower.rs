@@ -18,7 +18,7 @@ use wgslift_syntax::{Diagnostic, FileId, Span};
 
 use crate::ir::{
     Access, BinaryOp, Block, BlockKind, Expr, ExprKind, Function, Global, Local, Module, Place,
-    Root, Sample, Space, Stmt, StructDef, UniformBlock,
+    Root, Sample, Space, Stmt, StructDef, UnaryOp, UniformBlock,
 };
 use crate::reflection::{
     Binding, BindingKind, LayoutType, Member, Register, SampleType, TextureDimension, TextureFormat,
@@ -62,6 +62,7 @@ struct Lower {
     counters: HashMap<usize, usize>,
     /// Checks each index into a resource.
     bounds_checks: bool,
+    nan_differs: bool,
     /// The formats that the host gives to storage textures.
     formats: Vec<(String, TextureFormat)>,
     diagnostics: Vec<Diagnostic>,
@@ -75,6 +76,8 @@ pub(crate) struct LowerOptions {
     pub group: u32,
     /// Give 0 for a read outside of a resource, and drop a write there.
     pub bounds_checks: bool,
+    /// Make `!=` true for a NaN. WGSL compilers give false, but false for `==` as well.
+    pub nan_differs: bool,
     /// The formats of storage textures, by name.
     pub formats: Vec<(String, TextureFormat)>,
 }
@@ -98,6 +101,7 @@ pub(crate) fn lower(
         new_functions: Vec::new(),
         counters: HashMap::new(),
         bounds_checks: options.bounds_checks,
+        nan_differs: options.nan_differs,
         formats: options.formats,
         diagnostics: Vec::new(),
         first_reader: module.functions.len(),
@@ -452,6 +456,20 @@ impl Lower {
                 _ => unreachable!("read as memory or sampled"),
             },
             ExprKind::Sample { .. } => self.sample(e),
+            ExprKind::Binary(op @ BinaryOp::Ne, a, _)
+                if self.nan_differs && a.ty.scalar() == Some(Scalar::Float) =>
+            {
+                *op = BinaryOp::Eq;
+                let ty = e.ty.clone();
+                let equal = std::mem::replace(e, Expr::bool(false));
+                e.kind = ExprKind::Unary(UnaryOp::Not, Box::new(equal));
+                e.ty = ty;
+            }
+            ExprKind::Unary(UnaryOp::Not, x) => {
+                if let ExprKind::Unary(UnaryOp::Not, x) = &mut x.kind {
+                    *e = std::mem::replace(x, Expr::bool(false));
+                }
+            }
             ExprKind::Binary(BinaryOp::MatMul, a, b) => {
                 // `transpose(m) * v` is `v * m`.
                 let whole = |x: &Expr| match &x.kind {

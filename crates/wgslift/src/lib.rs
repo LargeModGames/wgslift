@@ -301,6 +301,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
     let options = lower::LowerOptions {
         group,
         bounds_checks,
+        nan_differs: dialect.constant_buffers,
         formats: texture_formats,
     };
     let (module, bindings) = lower::lower(module, options, &mut diagnostics);
