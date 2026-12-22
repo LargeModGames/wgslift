@@ -5,6 +5,7 @@ use crate::{Options, Parsed, parse};
 
 mod decl;
 mod effect;
+mod stmt;
 
 fn ok(text: &str) -> TranslationUnit {
     let parsed = parse("t.hlsl", text, Options::default());
@@ -59,6 +60,8 @@ fn sexpr(e: &Expr) -> String {
         ExprKind::Construct(ty, args) => format!("(new {} {})", ty.name.name, list(args)),
         ExprKind::Specialize(x, args) => format!("(<{}> {})", args.len(), sexpr(x)),
         ExprKind::Cast(ty, _, x) => format!("(cast {} {})", ty.name.name, sexpr(x)),
+        ExprKind::SizeOfType(ty, _) => format!("(size {})", ty.name.name),
+        ExprKind::SizeOf(x) => format!("(size {})", sexpr(x)),
         ExprKind::Member(x, name) => format!("(. {} {})", sexpr(x), name.name),
         ExprKind::Index(x, i) => format!("([] {} {})", sexpr(x), sexpr(i)),
     }
@@ -707,13 +710,22 @@ fn a_stray_character_is_reported_as_itself() {
 }
 
 #[test]
-fn a_second_semantic_or_packoffset_is_an_error() {
-    let e = errors(
-        "float4 c : COLOR0 : register(c0) : COLOR1;\ncbuffer B { float a : packoffset(c0) : packoffset(c1); };\nfloat d;",
-    );
-    assert_eq!(e.len(), 2, "{e:#?}");
-    assert!(e[0].starts_with("t.hlsl:1:36"), "{e:#?}");
-    assert!(e[1].starts_with("t.hlsl:2:40"), "{e:#?}");
+fn a_second_semantic_or_packoffset() {
+    let semantic = |fxc| {
+        let options = Options {
+            fxc,
+            ..Options::default()
+        };
+        let parsed = parse("t.hlsl", "float4 f() : A : B { return 1; }", options);
+        let Item::Function(f) = &parsed.unit.items[0] else {
+            panic!()
+        };
+        f.return_bindings.semantic.clone().unwrap().name
+    };
+    assert_eq!((semantic(true), semantic(false)), ("B".into(), "A".into()));
+    let e = errors("cbuffer C { float a : packoffset(c0) : packoffset(c1); };");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(e[0].contains("only one `packoffset`"));
 }
 
 #[test]

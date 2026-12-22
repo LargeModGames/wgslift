@@ -102,7 +102,7 @@ pub fn parse_into(
         &mut diagnostics,
     );
     let eof = Span::new(main, text.len(), text.len());
-    let unit = parser::parse_tokens(tokens, eof, &mut diagnostics);
+    let unit = parser::parse_tokens(tokens, options.fxc, eof, &mut diagnostics);
     (unit, diagnostics)
 }
 

@@ -190,10 +190,12 @@ struct Stop;
 
 type PResult<T> = Result<T, Stop>;
 
-/// Parses preprocessed tokens into a syntax tree. `eof` is where an error at the end
+/// Parses preprocessed tokens into a syntax tree. `fxc` selects the rules of FXC where
+/// it and DXC differ. `eof` is where an error at the end
 /// of the input points: the end of the main file.
 pub fn parse_tokens(
     mut tokens: Vec<Token>,
+    fxc: bool,
     eof: Span,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> TranslationUnit {
@@ -221,8 +223,10 @@ pub fn parse_tokens(
     let mut parser = Parser {
         tokens,
         pos: 0,
+        fxc,
         types: HashSet::new(),
         templates: HashSet::new(),
+        matrix_types: HashSet::new(),
         path: Vec::new(),
         vars: Vec::new(),
         var_count: HashMap::new(),
@@ -250,10 +254,13 @@ pub fn parse_tokens(
 struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
+    fxc: bool,
     /// Struct, typedef and enum names declared so far, as `declare_in` adds them.
     types: HashSet<String>,
     /// The names of the function and struct templates declared so far.
     templates: HashSet<String>,
+    /// The typedefs of a matrix without a layout.
+    matrix_types: HashSet<String>,
     /// The namespaces and structs the parser is in, outermost first.
     path: Vec<String>,
     /// The variables in scope, innermost last.
@@ -759,7 +766,7 @@ impl Parser<'_> {
             self.pos += 1;
             let double = self.eat(Punct::LBracket);
             let first = attributes.len();
-            loop {
+            while !self.at(Punct::RBracket) {
                 let mut name = self.word()?;
                 while self.eat(Punct::ColonColon) {
                     let part = self.word()?;
@@ -861,9 +868,8 @@ impl Parser<'_> {
                 }
             } else {
                 let semantic = self.word()?;
-                if bindings.semantic.is_some() {
-                    self.error(semantic.span, "a declaration can have only one semantic");
-                } else {
+                // Of several semantics, FXC takes the last one and DXC the first one.
+                if bindings.semantic.is_none() || self.fxc {
                     bindings.semantic = Some(semantic);
                 }
             }
@@ -1033,25 +1039,81 @@ impl Parser<'_> {
 
     fn if_stmt(&mut self) -> PResult<StmtKind> {
         self.pos += 1;
-        let cond = self.paren_expr()?;
+        let (declaration, cond) = self.condition()?;
         let then = Box::new(self.stmt()?);
         let otherwise = if self.eat_word("else") {
             Some(Box::new(self.stmt()?))
         } else {
             None
         };
-        Ok(StmtKind::If {
+        let kind = StmtKind::If {
             cond,
             then,
             otherwise,
-        })
+        };
+        Ok(after(declaration, kind))
     }
 
     fn while_stmt(&mut self) -> PResult<StmtKind> {
         self.pos += 1;
-        let cond = self.paren_expr()?;
+        let (declaration, cond) = self.condition()?;
         let body = Box::new(self.stmt()?);
-        Ok(StmtKind::While { cond, body })
+        Ok(match declaration {
+            None => StmtKind::While { cond, body },
+            Some(d) => StmtKind::For {
+                init: None,
+                cond: None,
+                step: None,
+                body: checked_body(d, cond, body),
+            },
+        })
+    }
+
+    /// The condition in parentheses. In `(float x = f())` the declaration comes before
+    /// the statement, and the variable is the condition.
+    fn condition(&mut self) -> PResult<(Option<Stmt>, Expr)> {
+        self.expect(Punct::LParen)?;
+        let condition = if self.at_declaration() {
+            let (declaration, cond) = self.declared_condition()?;
+            (Some(declaration), cond)
+        } else {
+            (None, self.expr()?)
+        };
+        self.expect(Punct::RParen)?;
+        Ok(condition)
+    }
+
+    /// `float x = f()`, and `x`.
+    fn declared_condition(&mut self) -> PResult<(Stmt, Expr)> {
+        let start = self.here();
+        let modifiers = self.modifiers();
+        let ty = self.type_ref()?;
+        let name = self.ident()?;
+        self.expect(Punct::Eq)?;
+        let init = self.initializer()?;
+        self.declare(&name.name);
+        let span = self.since(start);
+        let value = self.node(ExprKind::Ident(name.name.clone()), name.span, 0)?;
+        let declarator = Declarator {
+            name,
+            array: Vec::new(),
+            bindings: Bindings::default(),
+            annotations: None,
+            init: Some(init),
+            span,
+        };
+        let declaration = Stmt {
+            attributes: Vec::new(),
+            kind: StmtKind::Var(VarDecl {
+                attributes: Vec::new(),
+                modifiers,
+                ty,
+                declarators: vec![declarator],
+                span,
+            }),
+            span,
+        };
+        Ok((declaration, value))
     }
 
     fn do_stmt(&mut self) -> PResult<StmtKind> {
@@ -1116,10 +1178,13 @@ impl Parser<'_> {
             }
             stmts.pop().map(Box::new)
         };
-        let cond = if self.at(Punct::Semi) {
-            None
+        let (declaration, cond) = if self.at(Punct::Semi) {
+            (None, None)
+        } else if self.at_declaration() {
+            let (declaration, cond) = self.declared_condition()?;
+            (Some(declaration), Some(cond))
         } else {
-            Some(self.expr()?)
+            (None, Some(self.expr()?))
         };
         self.expect(Punct::Semi)?;
         let step = if self.at(Punct::RParen) {
@@ -1128,8 +1193,15 @@ impl Parser<'_> {
             Some(self.expr()?)
         };
         self.expect(Punct::RParen)?;
-        let body = Box::new(self.stmt()?);
+        let mut body = Box::new(self.stmt()?);
         self.end_scope(mark);
+        let cond = match (declaration, cond) {
+            (Some(d), Some(cond)) => {
+                body = checked_body(d, cond, body);
+                None
+            }
+            (_, cond) => cond,
+        };
         Ok(StmtKind::For {
             init,
             cond,
@@ -1140,7 +1212,7 @@ impl Parser<'_> {
 
     fn switch_stmt(&mut self) -> PResult<StmtKind> {
         self.pos += 1;
-        let value = self.paren_expr()?;
+        let (declaration, value) = self.condition()?;
         self.expect(Punct::LBrace)?;
         let mut cases: Vec<SwitchCase> = Vec::new();
         while !self.eat(Punct::RBrace) {
@@ -1181,7 +1253,11 @@ impl Parser<'_> {
                 }
             }
         }
-        Ok(StmtKind::Switch { value, cases })
+        let last = cases.last().filter(|c| c.stmts.is_empty());
+        if let Some(span) = last.map(|c| c.span) {
+            self.error(span, "the last `case` needs a statement");
+        }
+        Ok(after(declaration, StmtKind::Switch { value, cases }))
     }
 
     /// One or more `case value:` and `default:` labels.
@@ -1311,6 +1387,9 @@ impl Parser<'_> {
         if self.at_cast() {
             return self.cast();
         }
+        if self.at_word("sizeof") {
+            return self.size_of();
+        }
         let primary = if self.at(Punct::LParen) {
             self.paren()?
         } else {
@@ -1330,8 +1409,36 @@ impl Parser<'_> {
 
     fn cast(&mut self) -> PResult<Expr> {
         let start = self.here();
+        let (ty, dims) = self.type_in_parens()?;
+        let ty_depth = self.tree_depth;
+        let operand = self.unary()?;
+        let span = start.to(operand.span);
+        let deepest = ty_depth.max(self.tree_depth);
+        self.node(
+            ExprKind::Cast(Box::new(ty), dims, Box::new(operand)),
+            span,
+            deepest,
+        )
+    }
+
+    /// `sizeof(type)` or `sizeof value`
+    fn size_of(&mut self) -> PResult<Expr> {
+        let start = self.here();
         self.pos += 1;
-        // A cast gives a value, so `const` and the like change nothing.
+        let kind = if self.at_cast() {
+            let (ty, dims) = self.type_in_parens()?;
+            ExprKind::SizeOfType(Box::new(ty), dims)
+        } else {
+            ExprKind::SizeOf(Box::new(self.unary()?))
+        };
+        let depth = self.tree_depth;
+        self.node(kind, self.since(start), depth)
+    }
+
+    /// `(const float[2])`: a type with its array sizes. A value has no modifiers, so
+    /// they are left out. Leaves the depth of the deepest size in `tree_depth`.
+    fn type_in_parens(&mut self) -> PResult<(TypeRef, Vec<Expr>)> {
+        self.expect(Punct::LParen)?;
         self.modifiers();
         let ty = self.type_ref()?;
         let mut deepest = self.tree_depth;
@@ -1343,14 +1450,8 @@ impl Parser<'_> {
             self.expect(Punct::RBracket)?;
         }
         self.expect(Punct::RParen)?;
-        let operand = self.unary()?;
-        let span = start.to(operand.span);
-        deepest = deepest.max(self.tree_depth);
-        self.node(
-            ExprKind::Cast(Box::new(ty), dims, Box::new(operand)),
-            span,
-            deepest,
-        )
+        self.tree_depth = deepest;
+        Ok((ty, dims))
     }
 
     fn paren(&mut self) -> PResult<Expr> {
@@ -1564,6 +1665,47 @@ impl Parser<'_> {
             Ok(name)
         }
     }
+}
+
+/// `kind`, in a block after the declaration in its condition.
+fn after(declaration: Option<Stmt>, kind: StmtKind) -> StmtKind {
+    let Some(declaration) = declaration else {
+        return kind;
+    };
+    let span = declaration.span;
+    let statement = Stmt {
+        attributes: Vec::new(),
+        kind,
+        span,
+    };
+    StmtKind::Block(Block {
+        stmts: vec![declaration, statement],
+        span,
+    })
+}
+
+/// The body of a loop with a declaration in its condition: each pass starts with the
+/// declaration, and the loop ends when the value is false.
+fn checked_body(declaration: Stmt, cond: Expr, body: Box<Stmt>) -> Box<Stmt> {
+    let span = declaration.span;
+    let stmt = |kind| Stmt {
+        attributes: Vec::new(),
+        kind,
+        span,
+    };
+    let done = Expr {
+        kind: ExprKind::Unary(UnaryOp::Not, Box::new(cond)),
+        span,
+    };
+    let exit = stmt(StmtKind::If {
+        cond: done,
+        then: Box::new(stmt(StmtKind::Break)),
+        otherwise: None,
+    });
+    Box::new(stmt(StmtKind::Block(Block {
+        stmts: vec![declaration, exit, *body],
+        span,
+    })))
 }
 
 /// The text of a number, in decimal when it is a binary literal, a hexadecimal

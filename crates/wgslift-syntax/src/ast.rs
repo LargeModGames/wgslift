@@ -620,6 +620,10 @@ pub enum ExprKind {
     Construct(Box<TypeRef>, Vec<Expr>),
     /// `(type)value`, or `(type[2])value` with the array sizes.
     Cast(Box<TypeRef>, Vec<Expr>, Box<Expr>),
+    /// `sizeof(type)`, with the array sizes of the type.
+    SizeOfType(Box<TypeRef>, Vec<Expr>),
+    /// `sizeof value`. The value is not computed.
+    SizeOf(Box<Expr>),
     /// `value.name`, which includes swizzles.
     Member(Box<Expr>, Ident),
     /// `value[index]`

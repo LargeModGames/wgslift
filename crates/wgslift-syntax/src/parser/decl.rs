@@ -148,6 +148,8 @@ impl Parser<'_> {
             }
             return Ok(());
         }
+        self.add_layout(&mut decl.modifiers, &decl.ty);
+        let before = decl.attributes.len();
         loop {
             let name = self.declared_name()?;
             if self.at(Punct::LParen) {
@@ -174,7 +176,7 @@ impl Parser<'_> {
             } else if !template.is_empty() {
                 return Err(self.error(name.span, "variable templates are not supported"));
             } else {
-                let variable = self.declarator(name)?;
+                let variable = self.declarator(name, &mut decl.attributes)?;
                 self.declare(&variable.name.name);
                 decl.declarators.push(variable);
             }
@@ -183,11 +185,41 @@ impl Parser<'_> {
                 break;
             }
         }
+        if let (Some(a), [_, _, ..]) = (decl.attributes.get(before), &decl.declarators[..]) {
+            let message = "a variable with an attribute after its name needs its own declaration";
+            return Err(self.error(a.span, message));
+        }
         if !decl.declarators.is_empty() {
             decl.span = self.since(decl.span);
             items.push(Item::Variable(decl));
         }
         Ok(())
+    }
+
+    /// Adds the layout of `#pragma pack_matrix` to a matrix without one. The first name
+    /// comes next.
+    fn add_layout(&self, modifiers: &mut Vec<Modifier>, ty: &TypeRef) {
+        if let Some(row_major) = self.peek().and_then(|t| t.row_major)
+            && self.has_no_layout(modifiers, ty)
+        {
+            modifiers.push(if row_major {
+                Modifier::RowMajor
+            } else {
+                Modifier::ColumnMajor
+            });
+        }
+    }
+
+    /// The type is a matrix, and nothing says how it is stored.
+    fn has_no_layout(&self, modifiers: &[Modifier], ty: &TypeRef) -> bool {
+        let name = ty.name.name.trim_start_matches("::");
+        let is_matrix = self.matrix_types.contains(name)
+            || is_builtin_type(name)
+                && (name == "matrix" || name.as_bytes().iter().rev().nth(1) == Some(&b'x'));
+        is_matrix
+            && !modifiers
+                .iter()
+                .any(|m| matches!(m, Modifier::RowMajor | Modifier::ColumnMajor))
     }
 
     /// `operator float() { ... }`, which converts an object of its struct.
@@ -508,10 +540,14 @@ impl Parser<'_> {
         let mut modifiers = self.modifiers();
         let mut ty = self.declared_type(items)?;
         self.modifiers_after_type(&mut modifiers);
+        self.add_layout(&mut modifiers, &ty);
         let mut names = Vec::new();
         loop {
             let name = self.ident()?;
             declare_in(&mut self.types, &self.path, &name.name);
+            if self.has_no_layout(&modifiers, &ty) {
+                declare_in(&mut self.matrix_types, &self.path, &name.name);
+            }
             names.push((name, self.array_dims()?));
             if !self.eat(Punct::Comma) {
                 break;
@@ -787,9 +823,11 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// The rest of a variable after its name.
-    fn declarator(&mut self, name: Ident) -> PResult<Declarator> {
+    /// The rest of a variable after its name. Attributes after the name go to
+    /// `attributes`.
+    fn declarator(&mut self, name: Ident, attributes: &mut Vec<Attribute>) -> PResult<Declarator> {
         let array = self.array_dims()?;
+        attributes.append(&mut self.attributes()?);
         let bindings = self.bindings()?;
         let annotations = if self.at(Punct::Lt) {
             Some(self.annotations()?)
