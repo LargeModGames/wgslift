@@ -1,26 +1,34 @@
 # Roadmap
 
-The goal is to translate any HLSL shader that WebGPU can run.
+The goal is to translate every HLSL shader that WebGPU can run, with the results of
+Direct3D. [docs/features.md](docs/features.md) lists each feature and its state. A test
+checks that list.
 
-High-level requirements yet to be implemented:
+## Next
 
-- [x] Direct3D 9 pixel shaders
-- [x] Direct3D 9 vertex shaders
-- [ ] `.fx` Effects files
-- [x] A command-line tool
-- [ ] Shader model 4 and 5: cbuffers, texture objects, structured buffers
-- [ ] Compute shaders
-- [ ] Shader model 6: HLSL 2021 templates, wave intrinsics, 16-bit floats
-- [ ] Bevy asset loader
-- [x] Browser playground
+- Resources inside of structs, functions that return a resource, and arrays of constant
+  buffers.
+- HLSL interfaces and `using namespace`.
+- 16-bit and 64-bit members in buffers.
+- `f16` in the WGSL where the device has it. Today 16-bit floats become 32-bit floats, with
+  a warning.
 
-This table shows what WebGPU can run, what is implemented already, and why.
+The order can change. An [issue](https://github.com/LargeModGames/wgslift/issues) with a
+shader that needs one of these moves it up. A C interface for engines in other languages and
+an npm package are possible later. They have no date.
 
-| Feature | Implemented yet? | Notes |
-| --- | --- | --- |
-| Pixel shaders | Shader model 2 and 3 | 15,892 of 15,895 MilkDrop shaders translate |
-| Vertex shaders | Shader models 2 and 3 | The Direct3D 9 half-pixel offset is not corrected |
-| Compute shaders | No | |
-| Geometry, hull and domain shaders | No | WebGPU has no such stages yet |
-| Mesh shaders and ray tracing | No | WebGPU has neither yet |
-| 64-bit integers and doubles | No | WGSL has neither yet |
+## Waiting for WebGPU
+
+These have no form in WebGPU, so wgslift reports them as errors:
+
+- geometry, hull, domain, mesh and amplification shaders
+- ray tracing and ray queries
+- resource arrays without a size (bindless)
+- atomic operations on textures
+
+## Not planned
+
+- Other source languages than HLSL and other targets than WGSL.
+- An optimizer. The WGSL compiler behind WebGPU and the driver do that work.
+- Pipeline state, techniques and passes of effect files as data for the host. wgslift reads
+  effect files and translates their functions.
