@@ -17,7 +17,9 @@ const BUDGET: u32 = 220;
 /// the fix. `tests/cases.rs` pins the wrong ones.
 const SQUARE: &str = "float2x2 to float4 without a cast, or back";
 const OVERLOAD_WRITE: &str = "swizzle of a matrix that an overload writes";
-const SKIP: [&str; 14] = [
+const GLOBAL_SELECT: &str = "?: of matrices in the value of a global";
+const GLOBAL_FUNCTION: &str = "functions in the value of a global that naga does not fold";
+const SKIP: [&str; 16] = [
     "asfloat, asint, asuint",
     "countbits, reversebits, firstbitlow, firstbithigh",
     "isnan and modf of a matrix",
@@ -26,6 +28,8 @@ const SKIP: [&str; 14] = [
     "overload with an out parameter",
     OVERLOAD_WRITE,
     SQUARE,
+    GLOBAL_SELECT,
+    GLOBAL_FUNCTION,
     "repeated element of a matrix with one column",
     "int matrix in a uniform",
     "matrix with one row or column in a uniform",
@@ -298,7 +302,22 @@ impl Generator {
         let value = self.expr(ty, 2);
         self.pure = false;
         self.scope = scope;
-        value
+        let mut hides = false;
+        value.visit(&mut |e| {
+            hides |= match e.op {
+                Op::Select => {
+                    matches!(e.ty, Type::Num(_, Shape::Matrix(..))) && skips(GLOBAL_SELECT)
+                }
+                Op::Intrinsic("lerp" | "smoothstep" | "determinant" | "transpose" | "reflect") => {
+                    skips(GLOBAL_FUNCTION)
+                }
+                _ => false,
+            }
+        });
+        match hides {
+            true => self.literal(ty),
+            false => value,
+        }
     }
 
     fn globals(&mut self) {

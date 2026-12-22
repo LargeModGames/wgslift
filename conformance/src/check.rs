@@ -80,7 +80,7 @@ pub enum Rule {
     /// FXC for shader model 3 gives wrong code for a `return` in a loop or in a `switch`,
     /// for `while (++i < n)`, and for a `clip` with a constant.
     LegacyFlow,
-    /// DXC gives 0 for `bool2(true, true)[i]`.
+    /// DXC gives 0 for `bool2(true, true)[i]`, and for a constant in the HLSL of naga.
     BoolIndex,
     /// DXC folds `frac(-0.25)` to 0.25 when it finds out late that the value is constant.
     NegativeFraction,
@@ -641,12 +641,14 @@ impl Outline<'_> {
         }
         // FXC is the only compiler for shader model 3.
         let one_compiler = self.program.target == Target::D3d9;
-        if e.op == Op::Index
-            && e.ty.base() == Base::Bool
-            && (e.args[0].root().is_none() || matches!(e.args[0].op, Op::Swizzle(_)))
-            && !matches!(e.args[1].op, Op::Literal(_))
+        if e.op == Op::Index && e.ty.base() == Base::Bool && !matches!(e.args[1].op, Op::Literal(_))
         {
-            return Err(rule(Rule::BoolIndex, e.id));
+            let of = &e.args[0];
+            let kind = of.root().map(|id| &self.program.vars[id].kind);
+            let constant = matches!((kind, &of.ty), (Some(Kind::Constant(_)), Type::Num(..)));
+            if constant || kind.is_none() || matches!(of.op, Op::Swizzle(_)) {
+                return Err(rule(Rule::BoolIndex, e.id));
+            }
         }
         let divides = matches!(
             e.op,
