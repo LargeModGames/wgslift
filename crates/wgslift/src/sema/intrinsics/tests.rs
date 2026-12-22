@@ -544,6 +544,12 @@ fn geometric_intrinsics_have_their_result_types() {
         times(s.clone(), t)
     );
     assert!(cx.errors.is_empty());
+    let square = times(s.clone(), s.clone());
+    assert_eq!(
+        done(&mut cx, "normalize", vec![s.clone()]),
+        times(s.clone(), call("inverseSqrt", vec![square], Type::FLOAT))
+    );
+    let mut cx = Mock::legacy();
     assert_eq!(
         done(&mut cx, "normalize", vec![s.clone()]),
         call("sign", vec![s], Type::FLOAT)
@@ -563,7 +569,7 @@ fn cross_truncates_a_longer_vector() {
 }
 
 #[test]
-fn transpose_swaps_the_shape_and_determinant_needs_a_square_matrix() {
+fn transpose_swaps_the_shape_and_determinant_cuts_a_square() {
     let mut cx = Mock::legacy();
     let m = local(0, mat(2, 3));
     let expected = call("transpose", vec![m.clone()], mat(3, 2));
@@ -571,9 +577,15 @@ fn transpose_swaps_the_shape_and_determinant_needs_a_square_matrix() {
     let square = local(1, mat(3, 3));
     let expected = call("determinant", vec![square.clone()], Type::FLOAT);
     assert_eq!(done(&mut cx, "determinant", vec![square]), expected);
-    failed(&mut cx, "determinant", vec![m]);
+    let square = vec![convert(m.clone(), mat(2, 2))];
+    let expected = call("determinant", square, Type::FLOAT);
+    assert_eq!(done(&mut cx, "determinant", vec![m]), expected);
+    let x = local(2, Type::FLOAT);
+    assert_eq!(done(&mut cx, "transpose", vec![x.clone()]), x);
+    assert_eq!(done(&mut cx, "determinant", vec![x.clone()]), x);
     let mut cx = Mock::legacy();
     failed(&mut cx, "transpose", vec![local(0, float(3))]);
+    assert_eq!(cx.errors, ["`transpose` takes a matrix, not float3"]);
 }
 
 #[test]
