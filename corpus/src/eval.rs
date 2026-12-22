@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::adapter;
+use crate::adapter::{self, Error};
 use crate::demand::is_language_word;
 use crate::pool::{self, Outcome};
 use crate::reference::{self, Reference, Verdict};
@@ -53,7 +53,7 @@ struct Row {
     translated: bool,
     state: State,
     /// The errors of wgslift, the first line of naga or the panic message.
-    errors: Vec<String>,
+    errors: Vec<Error>,
     reference: Option<Reference>,
     #[serde(skip)]
     milkdrop: bool,
@@ -232,12 +232,12 @@ pub fn run(mut sources: Vec<Source>, cache: &Path, options: &Options) -> Result<
                 (row.state, row.errors) = match naga {
                     None => (State::Unsupported, attempt.errors),
                     Some(Ok(())) => (State::NagaValid, Vec::new()),
-                    Some(Err(report)) => (State::NagaInvalid, vec![report]),
+                    Some(Err(report)) => (State::NagaInvalid, vec![Error::new(report)]),
                 };
             }
             Outcome::Panic(message) => {
                 row.state = State::Panic;
-                row.errors = vec![message];
+                row.errors = vec![Error::new(message)];
             }
             Outcome::Timeout => row.state = State::Timeout,
         }
@@ -371,17 +371,19 @@ fn diagnostics(title: &str, rows: &[&Row], state: State) {
         count += 1;
         let errors: Vec<String> = match row.errors.is_empty() {
             true => vec![format!("{} {}", row.source, row.file)],
-            false => row.errors.iter().map(|e| group(e)).collect(),
+            false => row.errors.iter().map(|e| group(&e.message)).collect(),
         };
         let distinct: BTreeSet<&String> = errors.iter().collect();
         for message in &distinct {
+            let at = errors.iter().position(|e| e == *message);
+            let at = at.and_then(|i| row.errors.get(i)).map_or("", |e| &e.at);
             let blocker = groups.entry((*message).clone()).or_default();
             blocker.any += 1;
             blocker.first += usize::from(errors[0] == **message);
             blocker.only += usize::from(distinct.len() == 1);
             blocker.sources.insert(row.source.clone());
             if blocker.example.is_empty() {
-                blocker.example = format!("{}: {} ({})", row.source, row.file, row.entry);
+                blocker.example = format!("{}: {} ({}) {at}", row.source, row.file, row.entry);
             }
         }
     }
@@ -414,6 +416,11 @@ fn group(message: &str) -> String {
             out.push_str(part);
             continue;
         }
+        // `0b01` and other numbers that differ only in their digits.
+        if part.starts_with("0b") {
+            out.push_str("`0b...`");
+            continue;
+        }
         let is_name = part.chars().any(|c| c.is_alphanumeric()) && !is_language_word(part);
         out.push('`');
         out.push_str(if is_name { "_" } else { part });
@@ -438,6 +445,7 @@ mod tests {
             "unknown type `Texture2D`"
         );
         assert_eq!(group("expected `;`, found `x1`"), "expected `;`, found `_`");
+        assert_eq!(group("`0b01u` is bad"), "`0b...` is bad");
         assert_eq!(group("no quotes"), "no quotes");
     }
 }

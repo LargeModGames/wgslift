@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
+use serde::Serialize;
 use wgslift::syntax::{
     self, Diagnostic, FileId, IncludeResolver, Severity, SourceFiles, TokenKind,
 };
@@ -46,8 +47,24 @@ pub struct Attempt {
     /// the same as `wgsl.is_some()`.
     pub checked: bool,
     pub wgsl: Option<String>,
-    /// The messages of the errors, in order.
-    pub errors: Vec<String>,
+    /// In the order of the source.
+    pub errors: Vec<Error>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Error {
+    pub message: String,
+    /// The file name and the line. Empty when the error has no place.
+    pub at: String,
+}
+
+impl Error {
+    pub fn new(message: String) -> Error {
+        Error {
+            message,
+            at: String::new(),
+        }
+    }
 }
 
 pub fn lex(text: &str) -> Vec<Tok> {
@@ -95,7 +112,7 @@ pub fn translate(input: &Input) -> Attempt {
     );
     if parsed.has_errors() {
         return Attempt {
-            errors: errors(&parsed.diagnostics),
+            errors: errors(&parsed.diagnostics, &parsed.files),
             ..Default::default()
         };
     }
@@ -106,7 +123,10 @@ pub fn translate(input: &Input) -> Attempt {
         other => {
             return Attempt {
                 parsed: true,
-                errors: vec![format!("{} shaders are not supported", other.name())],
+                errors: vec![Error::new(format!(
+                    "{} shaders are not supported",
+                    other.name()
+                ))],
                 ..Default::default()
             };
         }
@@ -134,20 +154,26 @@ pub fn translate(input: &Input) -> Attempt {
         },
         Err(failed) => Attempt {
             parsed: true,
-            errors: errors(&failed.diagnostics),
+            errors: errors(&failed.diagnostics, &failed.files),
             ..Default::default()
         },
     }
 }
 
-fn errors(diagnostics: &[Diagnostic]) -> Vec<String> {
-    let mut errors: Vec<String> = diagnostics
+fn errors(diagnostics: &[Diagnostic], files: &SourceFiles) -> Vec<Error> {
+    let mut errors: Vec<Error> = diagnostics
         .iter()
         .filter(|d| d.severity == Severity::Error)
-        .map(|d| d.message.clone())
+        .map(|d| {
+            let place = files.location(d.span).to_string().replace('\\', "/");
+            Error {
+                message: d.message.clone(),
+                at: place.rsplit('/').next().unwrap_or_default().to_string(),
+            }
+        })
         .collect();
     if errors.is_empty() {
-        errors.push("failed without a diagnostic".to_string());
+        errors.push(Error::new("failed without a diagnostic".to_string()));
     }
     errors
 }
