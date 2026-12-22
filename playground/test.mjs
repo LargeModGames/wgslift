@@ -102,6 +102,51 @@ const contrast = async (png) => {
   }));
 };
 
+const compute = (globals, code) =>
+  `${globals}; [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) { ${code} }`;
+const pixel = (globals, value) => `${globals} float4 main() : SV_Target { return ${value}; }`;
+const targets = [...Array(8).keys()];
+const inputs = `texts("#controls input")`;
+
+// A name, a stage, a source, an expression in the page after the checks, and its value.
+// Each case starts with the state that the one before it leaves.
+const cases = [
+  ["exact numbers", "compute", compute("uint big = 4294967295; RWStructuredBuffer<float> o",
+    "o[0] = 1234567; o[1] = 0.1; o[2] = big == 4294967295;"),
+  `[texts("#results span").slice(0, 3), ${inputs}.at(-1)]`, [["1234567", "0.1", "1"], "4294967295"]],
+  ["changes outside of the table", "compute",
+    compute("RWStructuredBuffer<uint> o", "if (id.x > 5) o[20 + id.x] = 1;"),
+    `texts("#results .note")[0].split(". ").at(-1)`,
+    "Not in the table: 2 changed values, the first in element 26."],
+  ["no result of the shader before", "pixel", pixel("float k = -3;", "k"), `texts("#results *")`, []],
+  ["a slider with its value", "pixel", pixel("float k = -3;", "k"), inputs, ["-3", "-3"]],
+  ["a value of the user", "pixel", pixel("float k = -3;", "k"),
+    `(controls.querySelector(".slider :last-child").value = 7,
+      controls.querySelector(".slider :last-child").dispatchEvent(new Event("input")), ${inputs})`,
+    ["7", "7"]],
+  ["another type for it", "pixel", pixel("float2 k = 2;", "k.xyxy"), inputs, ["2", "2"]],
+  ["8 color targets", "pixel",
+    `struct O { ${targets.map((i) => `float4 c${i} : SV_Target${i};`).join(" ")} };
+    O main() { return (O)1; }`, `texts("#image option").length`, 8],
+  ["an array of arrays", "pixel",
+    pixel("struct L { float3 p; float r; }; cbuffer C { L l[2][3]; }", "l[1][1].r"),
+    `texts("#tables .table:nth-child(2) td:is(:first-child, :last-child)")`,
+    ["l", "L[2][3]", "l[0][0].p", "float3", "l[0][0].r", "float"]],
+  ["a long comment", "pixel", `/* a\nfloat4 b; */ ${pixel("", "1")}`,
+    `texts("#editor .text i")[0]`, "/* a\nfloat4 b; */"],
+  ["a format from the menu", "compute", compute("RWTexture2D<float4> image", "image[id.xy] = 1;"),
+    `(() => {
+      const menu = tables.querySelector("select");
+      menu.value = "rgba8unorm";
+      menu.dispatchEvent(new Event("change"));
+      return [menu.isConnected, document.activeElement.value];
+    })()`, [false, "rgba8unorm"]],
+  ["a type that it does not fit", "compute",
+    compute("RWTexture2D<uint4> image", "image[id.xy] = 1;"), `texts("#tables select")`, ["rgba32uint"]],
+  ["the shader of the user after an example", "pixel", pixel("/* mine */", "1"),
+    `(pick("lighting"), pick(""), source.value.slice(0, 10))`, "/* mine */"],
+];
+
 async function test({ send, run }) {
   for (const domain of ["Runtime", "Log", "Network", "Page"]) await send(`${domain}.enable`);
   await send("Page.navigate", { url: origin });
@@ -119,8 +164,15 @@ async function test({ send, run }) {
   console.log(`adapter: ${adapter}`);
   const examples = await run(`[...document.querySelectorAll("#example option")].map((o) => o.value).filter(Boolean)`);
   if (examples.length < 9) problem(`only ${examples.length} examples`);
+  await run(`
+    globalThis.pick = (name) => {
+      example.value = name;
+      example.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    globalThis.texts = (selector) =>
+      [...document.querySelectorAll(selector)].map((e) => e.value ?? e.textContent)`);
   for (const name of examples) {
-    await run(`example.value = "${name}"; example.dispatchEvent(new Event("input", { bubbles: true }))`);
+    await run(`pick("${name}")`);
     if (!await until(idle)) problem(`${name}: no end after 30 s`);
     const s = await run(`(${state})()`);
     console.log(`${name}: ${[s.translation, s.naga, s.browser, s.preview].map((x) => x[1]).join(" | ")}`);
@@ -140,6 +192,20 @@ async function test({ send, run }) {
       if (difference < 32) problem(`${name}: the image has one color`);
     } else if (!s.changed) problem(`${name}: no value changed`);
   }
+  for (const [name, shaderStage, code, expression, expected] of cases) {
+    // The button translates without a delay.
+    await run(`stage.value = "${shaderStage}"; dialect.value = "d3d11";
+      source.value = ${JSON.stringify(code)}; again.click()`);
+    if (!await until(idle)) problem(`${name}: no end after 30 s`);
+    const { translation, browser } = await run(`(${state})()`);
+    if (translation[0] !== "ok" || browser[0] === "error") problem(`${name}: ${translation}, ${browser}`);
+    const value = JSON.stringify(await run(expression));
+    if (value !== JSON.stringify(expected)) problem(`${name}: ${value}`);
+  }
+  // A link that holds no shader.
+  await run(`location.hash = "shader=q64FAA"; new Promise((done) => setTimeout(done, 500))`);
+  const [, text] = (await run(`(${state})()`)).translation;
+  if (!text.startsWith("The link is not complete")) problem(`a wrong link: ${text}`);
 }
 
 let session;
