@@ -122,6 +122,7 @@ pub(crate) fn analyze(
         globals: HashMap::new(),
         constants: HashMap::new(),
         enumerators: HashMap::new(),
+        enums: 0,
         folding: false,
         copied_stmts: 0,
         default_values: 0,
@@ -406,6 +407,8 @@ pub(crate) struct Analyzer<'a> {
     pub default_values: usize,
     /// The global enumerators, with their values and types.
     pub enumerators: HashMap<String, (i64, Scalar)>,
+    /// The number of enums.
+    pub enums: u32,
     /// The enumerators of the enum that is being declared, by their plain names.
     pub open_enum: Vec<(String, i64)>,
     /// Function names, with the indexes of their overloads.
@@ -990,6 +993,19 @@ impl Analyzer<'_> {
                 true => ParamDir::In,
                 false => dir,
             };
+            let twice = |q: &SigParam| p.name.as_ref().map(|n| &n.name) == q.name.as_ref();
+            if let Some(n) = &p.name
+                && params.iter().any(twice)
+            {
+                self.error(
+                    p.span,
+                    format!("the parameter `{}` is declared twice", n.name),
+                );
+            }
+            if p.default.is_none() && params.last().is_some_and(|q| q.default.is_some()) {
+                let message = "a parameter after one with a default value needs one too";
+                self.error(p.span, message);
+            }
             params.push(SigParam {
                 name: p.name.as_ref().map(|n| n.name.clone()),
                 ty,

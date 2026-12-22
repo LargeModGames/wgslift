@@ -11,10 +11,9 @@ use std::ops::RangeInclusive;
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Item, Modifier};
 
-use super::expr::type_name;
 use super::{Analyzer, Named, Reported};
 use crate::ir::{Expr, ExprKind, Literal};
-use crate::types::{Scalar, Type};
+use crate::types::{EnumType, Scalar, Type};
 
 /// A type or an enumerator that a function declares.
 pub(crate) struct LocalName {
@@ -541,8 +540,7 @@ impl Analyzer<'_> {
     /// plus 1, or 0 for the first, as in C++.
     pub fn declare_enum(&mut self, e: &ast::EnumDef, outer: &str) {
         let base = e.base.as_ref().map(|t| match self.resolve_type(t) {
-            Ok(Type::Scalar(s)) if s.base() == Scalar::Uint => Scalar::UintEnum,
-            Ok(Type::Scalar(s)) if s.base() == Scalar::Int => Scalar::Int,
+            Ok(Type::Scalar(s)) if matches!(s.base(), Scalar::Int | Scalar::Uint) => s.base(),
             Ok(_) => {
                 self.error(t.span, "the type of an enum must be `int` or `uint`");
                 Scalar::Int
@@ -562,29 +560,41 @@ impl Analyzer<'_> {
         let values = std::mem::take(&mut self.open_enum);
         let int = i64::from(i32::MIN)..=i64::from(i32::MAX);
         let uint = 0..=i64::from(u32::MAX);
-        let scalar = base.unwrap_or_else(|| {
-            let all_in =
-                |range: &RangeInclusive<i64>| values.iter().all(|(_, v)| range.contains(v));
-            if !all_in(&int) && all_in(&uint) {
-                Scalar::UintEnum
-            } else {
-                Scalar::Int
-            }
+        let all_in = |range: &RangeInclusive<i64>| values.iter().all(|(_, v)| range.contains(v));
+        let unsigned = match base {
+            Some(base) => base == Scalar::Uint,
+            None => !all_in(&int) && all_in(&uint),
+        };
+        self.enums += 1;
+        let scalar = Scalar::Enum(EnumType {
+            id: self.enums,
+            unsigned,
+            scoped: e.scoped,
         });
         let ty = Type::Scalar(scalar);
         let enum_name = e.name.as_ref().map(|n| qualify(outer, &n.name));
         if let Some(name) = &enum_name {
             self.declare_type_name(name.clone(), ty.clone().into(), e.span);
         }
-        let range = if scalar == Scalar::Int { int } else { uint };
+        // A value of the other sign keeps its bits when the type is written.
+        let range = match base {
+            Some(_) => *int.start()..=*uint.end(),
+            None if unsigned => uint,
+            None => int,
+        };
+        let mut names = HashSet::new();
         for (en, (_, value)) in e.enumerators.iter().zip(values) {
+            if !names.insert(&en.name.name) {
+                let message = format!("the enumerator `{}` is declared twice", en.name.name);
+                self.error(en.span, message);
+            }
             if !range.contains(&value) {
                 self.error(
                     en.span,
                     format!(
                         "the value {value} of `{}` does not fit in `{}`",
                         en.name.name,
-                        type_name(&ty)
+                        scalar.base().hlsl()
                     ),
                 );
             }

@@ -374,7 +374,10 @@ fn lower_componentwise(
     let (shape, scalar) = common(cx, name, &args, elem, span)?;
     let values = fit(cx, args, shape, scalar);
     let abs = abs_input && cx.dialect().abs_domain_math;
-    let half_up = wgsl == "round" && cx.dialect().legacy_intrinsics;
+    // FXC folds the `round` of a constant to the number above a half in every model.
+    let half_up = wgsl == "round"
+        && (cx.dialect().legacy_intrinsics
+            || cx.dialect().fxc && cx.constant(&values[0]).is_some());
     Some(apply(
         cx,
         shape,

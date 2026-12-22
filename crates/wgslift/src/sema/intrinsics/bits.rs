@@ -98,7 +98,8 @@ fn reinterpret(
     }))
 }
 
-/// The bit counts give a `uint` for every input. A float converts to an integer first.
+/// The bit counts give a `uint` for every input, except that `reversebits` of an `int` is an
+/// `int` in dxc. A float converts to an integer first.
 fn count(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
     let wgsl = match name {
         "countbits" => "countOneBits",
@@ -109,7 +110,12 @@ fn count(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>, span: Span) 
     let (shape, from) = common(cx, name, &args, Elem::Any, span)?;
     // The highest bit of an int is the first one that differs from the sign.
     let signed = name == "firstbithigh" && from != Scalar::Uint;
-    let scalar = if signed { Scalar::Int } else { Scalar::Uint };
+    let same = name == "reversebits" && from == Scalar::Int && !cx.dialect().fxc;
+    let scalar = if signed || same {
+        Scalar::Int
+    } else {
+        Scalar::Uint
+    };
     let values = fit(cx, args, shape, scalar);
     Some(apply(cx, shape, scalar, values, &mut |_, p, ty| {
         let result = call(wgsl, p, ty.clone());

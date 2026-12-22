@@ -548,6 +548,9 @@ fn conversion_cost(arg: &Type, param: &Type, literal: Option<Scalar>) -> Option<
         return None;
     }
     let to = param.scalar()?;
+    if !converts_implicitly(arg.scalar()?, to) {
+        return None;
+    }
     cost = match literal {
         Some(from) => literal_cost(from, to),
         None => scalar_cost(arg.scalar()?, to),
@@ -574,6 +577,7 @@ fn scalar_cost(from: Scalar, to: Scalar) -> Cost {
     let loses = to.rank() < from.rank();
     match (from.base(), to.base()) {
         _ if from == to => Cost::default(),
+        _ if matches!(from, Scalar::Enum(_)) => TO_FLOAT,
         (Bool, _) => TO_FLOAT,
         (_, Bool) => LOSS,
         (Float, Float) if to == Half && minimum(from) => plus(LOSS, GAIN),
@@ -594,6 +598,12 @@ fn scalar_cost(from: Scalar, to: Scalar) -> Cost {
         (Int, Uint) => TO_UINT,
         _ => LOSS,
     }
+}
+
+/// Nothing converts to an enum, and a scoped enum to nothing, without a cast.
+fn converts_implicitly(from: Scalar, to: Scalar) -> bool {
+    let scoped = matches!(from, Scalar::Enum(e) if e.scoped);
+    from == to || !scoped && !matches!(to, Scalar::Enum(_))
 }
 
 /// The cost of passing a plain number, such as `1` or `1.0`.
@@ -636,25 +646,25 @@ fn common_shape(a: Shape, b: Shape) -> Option<Shape> {
     }
 }
 
-/// The type both operands of an arithmetic operator convert to. A bool takes part
-/// as an int.
-fn arith_type(a: &Type, b: &Type) -> Option<Type> {
-    let shape = common_shape(shape(a)?, shape(b)?)?;
-    let scalar = match common_scalar(a.scalar()?, b.scalar()?) {
-        Scalar::Bool => Scalar::Int,
-        s => s,
-    };
-    Some(with_shape(scalar, shape))
-}
-
 /// The type of an operation on two scalars, as in fxc and dxc.
-fn common_scalar(a: Scalar, b: Scalar) -> Scalar {
+fn common_scalar(a: Scalar, b: Scalar, fxc: bool) -> Scalar {
     use Scalar::*;
+    if a == b {
+        return a;
+    }
+    let number = |s| match s {
+        Enum(_) => None,
+        Bool if fxc => Some(Int),
+        s => Some(s),
+    };
+    let (a, b) = match (number(a), number(b)) {
+        (Some(a), Some(b)) => (a, b),
+        (Some(Bool), None) | (None, Some(Bool)) => return Int,
+        (a, b) => return a.or(b).unwrap_or(Int),
+    };
     let (low, high) = if a.rank() <= b.rank() { (a, b) } else { (b, a) };
     match (a.base(), b.base()) {
         _ if a == b || low == Bool => high,
-        (Int | Uint, Int | Uint) if a == UintEnum => b,
-        (Int | Uint, Int | Uint) if b == UintEnum => a,
         // `half` with a type of less precision, and with any integer.
         (Float, Float) if high == Half && low != Float16 => Float,
         (Float, Float) => high,
@@ -699,6 +709,18 @@ fn is_path(e: &Expr) -> bool {
 }
 
 impl Analyzer<'_> {
+    /// The type both operands of an arithmetic operator convert to. A bool takes part
+    /// as an int.
+    fn arith_type(&self, a: &Type, b: &Type) -> Option<Type> {
+        let shape = common_shape(shape(a)?, shape(b)?)?;
+        let scalar = match (a.scalar()?, b.scalar()?) {
+            (Scalar::Enum(a), Scalar::Enum(b)) if a != b => return None,
+            (Scalar::Bool, Scalar::Bool) => Scalar::Int,
+            (a, b) => common_scalar(a, b, self.dialect.fxc),
+        };
+        Some(with_shape(scalar, shape))
+    }
+
     // Plain numbers.
 
     /// The value of an expression of plain numbers. FXC and DXC compute the ones with a
@@ -711,7 +733,7 @@ impl Analyzer<'_> {
             K::Literal(ast::Literal::Int(text)) => self.int(i64::try_from(parse_int(text)?).ok()),
             K::Unary(AstUnary::Plus, x) => self.literal_number(x),
             K::Unary(AstUnary::Neg, x) => match self.literal_number(x)? {
-                Int(i) => self.int(i.checked_neg()),
+                Int(i) => self.int_result(i.checked_neg()),
                 Float(f) => Some(Float(-f)),
                 Number::Bool(_) => None,
             },
@@ -737,15 +759,22 @@ impl Analyzer<'_> {
         value.filter(fits).map(Number::Int)
     }
 
+    /// The result of an operation. FXC computes in double precision, and gives the lowest
+    /// `int` for a result out of range.
+    fn int_result(&self, value: Option<i64>) -> Option<Number> {
+        let lowest = Number::Int(i64::from(i32::MIN));
+        self.int(value).or(self.dialect.fxc.then_some(lowest))
+    }
+
     fn fold_numbers(&self, op: AstBinary, a: Number, b: Number) -> Option<Number> {
         use Number::{Bool, Float, Int};
         let (a, b) = match (a, b) {
             (Int(a), Int(b)) => {
                 let bits = b as u32 & if self.dialect.fxc { 31 } else { 63 };
                 return match op {
-                    AstBinary::Add => self.int(a.checked_add(b)),
-                    AstBinary::Sub => self.int(a.checked_sub(b)),
-                    AstBinary::Mul => self.int(a.checked_mul(b)),
+                    AstBinary::Add => self.int_result(a.checked_add(b)),
+                    AstBinary::Sub => self.int_result(a.checked_sub(b)),
+                    AstBinary::Mul => self.int_result(a.checked_mul(b)),
                     AstBinary::Div => self.int(a.checked_div(b)),
                     AstBinary::Rem => self.int(a.checked_rem(b)),
                     AstBinary::Shl => self.int(Some(a << bits)),
@@ -767,13 +796,19 @@ impl Analyzer<'_> {
             (Float(a), Int(b)) => (a, b as f64),
             _ => return None,
         };
-        Some(Float(match op {
-            AstBinary::Add => a + b,
-            AstBinary::Sub => a - b,
-            AstBinary::Mul => a * b,
-            AstBinary::Div => a / b,
+        Some(match op {
+            AstBinary::Add => Float(a + b),
+            AstBinary::Sub => Float(a - b),
+            AstBinary::Mul => Float(a * b),
+            AstBinary::Div => Float(a / b),
+            AstBinary::Lt => Bool(a < b),
+            AstBinary::Gt => Bool(a > b),
+            AstBinary::Le => Bool(a <= b),
+            AstBinary::Ge => Bool(a >= b),
+            AstBinary::Eq => Bool(a == b),
+            AstBinary::Ne => Bool(a != b),
             _ => return None,
-        }))
+        })
     }
 
     /// The constant for a computed plain number.
@@ -954,6 +989,17 @@ impl Analyzer<'_> {
     pub fn convert(&mut self, v: Expr, to: &Type, span: Span, explicit: bool) -> Expr {
         if v.ty == *to {
             return v;
+        }
+        if let (Some(from), Some(into)) = (v.ty.scalar(), to.scalar())
+            && !explicit
+            && !converts_implicitly(from, into)
+        {
+            let (from, into) = (type_name(&v.ty), type_name(to));
+            self.error(
+                span,
+                format!("cannot convert {from} to {into} without a cast"),
+            );
+            return zero(to);
         }
         if v.ty.same_in_wgsl(to) {
             return Expr {
@@ -1316,18 +1362,15 @@ impl Analyzer<'_> {
         let (Some(literal), Some(scalar)) = (literal, other.scalar()) else {
             return;
         };
-        let to = match scalar {
-            Scalar::UintEnum => Scalar::Int,
-            other => other,
-        };
-        let adapts = match to.base() {
+        let adapts = match scalar.base() {
             Scalar::Bool => false,
-            Scalar::Float => to != Scalar::Float,
+            _ if matches!(scalar, Scalar::Enum(_)) => false,
+            Scalar::Float => scalar != Scalar::Float,
             // In FXC it stays an `int`, which decides how `-8 >> u` shifts.
-            _ => literal == Scalar::Int && (to != to.base() || !self.dialect.fxc),
+            base => literal == Scalar::Int && (scalar != base || !self.dialect.fxc),
         };
         if adapts {
-            *value = self.scalar_convert(value.clone(), to);
+            *value = self.scalar_convert(value.clone(), scalar);
         }
     }
 
@@ -1601,7 +1644,8 @@ impl Analyzer<'_> {
     /// Stores the value after `old` or before it.
     fn step(&mut self, op: AstUnary, target: &Target, old: Expr, span: Span) -> R<()> {
         let ty = old.ty.clone();
-        if components(&ty).is_none() || ty.scalar() == Some(Scalar::Bool) {
+        if components(&ty).is_none() || matches!(ty.scalar(), Some(Scalar::Bool | Scalar::Enum(_)))
+        {
             return Err(self.error(span, format!("cannot increment {}", type_name(&ty))));
         }
         let op = match op {
@@ -1640,7 +1684,7 @@ impl Analyzer<'_> {
                 ),
             )
         };
-        let Some(ty) = arith_type(&a.ty, &b.ty) else {
+        let Some(ty) = self.arith_type(&a.ty, &b.ty) else {
             return Err(mismatch(self));
         };
         let sh = shape(&ty).expect("numeric");
@@ -2040,7 +2084,7 @@ impl Analyzer<'_> {
         if a == b && a.is_numeric() {
             return Ok(a.clone());
         }
-        arith_type(a, b).ok_or_else(|| {
+        self.arith_type(a, b).ok_or_else(|| {
             let (a, b) = (type_name(a), type_name(b));
             self.error(
                 span,
@@ -2890,9 +2934,22 @@ impl Analyzer<'_> {
             let scalar = a.value.ty.scalar()?;
             (scalar != scalar.base() || self.literal_type(e).is_none()).then_some(scalar)
         });
-        let scalar = scalars.reduce(common_scalar).unwrap_or(Scalar::Float);
+        let fxc = self.dialect.fxc;
+        let scalar = scalars.reduce(|a, b| common_scalar(a, b, fxc));
+        let mut scalar = scalar.unwrap_or(Scalar::Float);
+        // An enum takes the type of the other arguments. Without one it is a float.
+        if let (Scalar::Enum(_), "abs" | "clamp" | "dot" | "mad" | "max" | "min" | "mul") =
+            (scalar, name)
+        {
+            let literals = source.iter().filter_map(|e| self.literal_type(e));
+            scalar = literals.max().unwrap_or(Scalar::Float);
+        }
         for (a, e) in args.iter_mut().zip(source) {
             self.adapt(e, &mut a.value, &Type::Scalar(scalar));
+            if matches!(a.value.ty.scalar(), Some(Scalar::Enum(_))) && a.place.is_none() {
+                let ty = a.value.ty.with_scalar(scalar);
+                a.value = self.convert(a.value.clone(), &ty, a.span, true);
+            }
         }
         args.iter_mut().for_each(|a| a.value.ty.erase());
         match intrinsics::lower(self, name, args, span) {
@@ -3380,7 +3437,9 @@ impl Analyzer<'_> {
                 continue;
             }
             let to = target.value_type();
-            if components(&ty) < components(&to) {
+            // DXC lets one component of a longer value fill a scalar.
+            let cut = to.size() == Some(1) && !self.dialect.fxc;
+            if components(&ty) != components(&to) && !(cut && components(&ty) > Some(1)) {
                 let (from, to) = (type_name(&ty), type_name(&to));
                 let message = format!("an `out` value of type {from} cannot fill {to}");
                 return Err(self.error(arg_span, message));

@@ -1167,3 +1167,279 @@ fn assignments_and_inout_arguments_run_in_the_order_of_the_dialect() {
         ),
     ]);
 }
+
+#[test]
+fn an_enum_is_a_type_that_takes_the_type_of_the_other_operand() {
+    check_both(&[
+        (
+            "enum E{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e+e),k(e+1),k(e-e),k(-e));",
+            None,
+            Some([4., 1., 4., 4.]),
+        ),
+        (
+            "enum E{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e*2),k(e*2u),k(e*1.0),k(~e));",
+            None,
+            Some([1., 2., 3., 4.]),
+        ),
+        (
+            "enum E{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e|1),k(e&1u),k(1<<e),k(u<<e));",
+            None,
+            Some([1., 2., 1., 2.]),
+        ),
+        (
+            "enum E{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e+i),k(e+u),k(e+f),k(e+c));",
+            None,
+            Some([1., 2., 3., 1.]),
+        ),
+        (
+            "enum E{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e<e),k(e==e),k(!e),k(+e));",
+            None,
+            Some([5., 5., 5., 4.]),
+        ),
+        (
+            "enum E{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(c?e:e),k(c?e:1),k(c?e:u),k(c?e:f));",
+            None,
+            Some([4., 1., 2., 3.]),
+        ),
+        (
+            "enum E{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(i|e),k(u|e),k(e&&e),k(e*e));",
+            None,
+            Some([1., 2., 5., 4.]),
+        ),
+        (
+            "enum E:uint{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e+e),k(e+1),k(e-e),k(-e));",
+            None,
+            Some([4., 1., 4., 4.]),
+        ),
+        (
+            "enum E:uint{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e*2),k(e*2u),k(e*1.0),k(~e));",
+            None,
+            Some([1., 2., 3., 4.]),
+        ),
+        (
+            "enum E:uint{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e|1),k(e&1u),k(1<<e),k(u<<e));",
+            None,
+            Some([1., 2., 1., 2.]),
+        ),
+        (
+            "enum E:uint{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e+i),k(e+u),k(e+f),k(e+c));",
+            None,
+            Some([1., 2., 3., 1.]),
+        ),
+        (
+            "enum E:uint{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(e<e),k(e==e),k(!e),k(+e));",
+            None,
+            Some([5., 5., 5., 4.]),
+        ),
+        (
+            "enum E:uint{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(c?e:e),k(c?e:1),k(c?e:u),k(c?e:f));",
+            None,
+            Some([4., 1., 2., 3.]),
+        ),
+        (
+            "enum E:uint{A=1,B=2}; float k(int x){return 1;} float k(uint x){return 2;} float k(float x){return 3;} float k(E x){return 4;} float k(bool x){return 5;}",
+            "E e=A; int i=1; uint u=1; float f=1; bool c=true; return float4(k(i|e),k(u|e),k(e&&e),k(e*e));",
+            None,
+            Some([1., 2., 5., 4.]),
+        ),
+        (
+            "enum E{A}; float f(E e){return 1;} float f(int e){return 2;}",
+            "return f(A)+10*f(1);",
+            None,
+            Some([21., 21., 21., 21.]),
+        ),
+        (
+            "enum E{A=5}; float f(E e){return 1;} float f(float e){return 2;}",
+            "return float4(f(1),f(A+1),f(1u),f(A));",
+            None,
+            Some([2., 2., 2., 1.]),
+        ),
+        (
+            "enum E{A=5}; enum F{B=6}; float f(E e){return 1;} float f(F e){return 2;}",
+            "return float4(f(A),f(B),0,0);",
+            None,
+            Some([1., 2., 0., 0.]),
+        ),
+        (
+            "enum class E{A=5,B=6}; float f(E e){return e==E::A?1:2;}",
+            "return float4(f(E::A),f(E::B),(int)E::B,E::A!=E::B);",
+            None,
+            Some([1., 2., 6., 1.]),
+        ),
+        (
+            "enum E:uint{A=-1};",
+            "return A;",
+            None,
+            Some([4294967296., 4294967296., 4294967296., 4294967296.]),
+        ),
+        (
+            "enum E:int{A=0xffffffff};",
+            "return A;",
+            None,
+            Some([-1., -1., -1., -1.]),
+        ),
+        (
+            "enum E:uint{A=1,B=0xfffffff0};",
+            "E e=B; return float4(max(e,1),min(e,1),max(e,1u),max(e,1.0));",
+            None,
+            Some([1., -16., 4294967296., 4294967296.]),
+        ),
+        (
+            "enum E{A=5,B=2};",
+            "E e=A; return float4(min(e,e)/2,abs(e)/2,clamp(e,e,e)/2,max(e,B)/2);",
+            None,
+            Some([2.5, 2.5, 2.5, 2.5]),
+        ),
+        (
+            "enum E{A=5,B=2};",
+            "E e=A; return float4(max(e,2)/2,max(2,e)/2,max(e,2u)/2,max(e,2.0)/2);",
+            None,
+            Some([2., 2., 2., 2.5]),
+        ),
+        (
+            "enum E{A=5,B=2};",
+            "E e=A; int2 v=4; return float4(max(v,e)/2,dot(e,e)/2,mul(e,e)/2);",
+            None,
+            Some([2., 2., 12.5, 12.5]),
+        ),
+        (
+            "enum E{A=5,B=2};",
+            "E e=A; return float4(countbits(e),firstbithigh(e),reversebits(e)/2,sign(e)/2.0);",
+            None,
+            Some([2., 2., -805306368., 0.5]),
+        ),
+        (
+            "enum E{A=5};",
+            "uint u=3; u|=A; int i=A; i+=A; float f=A; f*=A; return float4(u,i,f,0);",
+            None,
+            Some([7., 10., 25., 0.]),
+        ),
+        (
+            "enum E{A=1,B=2};",
+            "E e=A; e|=B; E g=A|B; return float4(e,g,(E)5,0);",
+            None,
+            Some([3., 3., 5., 0.]),
+        ),
+        (
+            "enum E{A=5}; template<typename T> float f(T e){return e/2;}",
+            "return f(A);",
+            None,
+            Some([2., 2., 2., 2.]),
+        ),
+    ]);
+}
+
+#[test]
+fn plain_numbers_are_computed_with_the_precision_of_the_compiler() {
+    check_both(&[
+        (
+            "",
+            "return float4(0.1+0.2==0.3,0.1*3>0.3,16777217==16777216.0,1);",
+            Some([0., 1., 0., 1.]),
+            Some([0., 1., 0., 1.]),
+        ),
+        (
+            "",
+            "return float4(0.1+0.2==0.3?1:2,1/3.0==1.0/3,(0.1<0.2)+1,!(0.1<0.2));",
+            Some([2., 1., 2., 0.]),
+            Some([2., 1., 2., 0.]),
+        ),
+        (
+            "",
+            "return float4(65536*65536,2147483647*2,-2147483647-10,1);",
+            Some([-2147483648., -2147483648., -2147483648., 1.]),
+            None,
+        ),
+        (
+            "",
+            "return float4(2147483647+1<0,(2147483647+1)/2,-(-2147483647-1),1);",
+            Some([1., -1073741824., -2147483648., 1.]),
+            Some([0., 1073741824., 2147483648., 1.]),
+        ),
+        (
+            "",
+            "return float4(1<<31,3<<31,-1<<31,1<<32);",
+            Some([-2147483648., -2147483648., -2147483648., 1.]),
+            None,
+        ),
+        (
+            "",
+            "int a=2147483647; return float4(a*2,a+1,-a-2,1);",
+            Some([-2., -2147483648., 2147483648., 1.]),
+            Some([-2., -2147483648., 2147483648., 1.]),
+        ),
+    ]);
+}
+
+#[test]
+fn fxc_rounds_a_constant_half_up() {
+    check_both(&[
+        (
+            "",
+            "return float4(round(2.5),round(0.5),round(-1.5),round(-2.5));",
+            Some([3., 1., -1., -2.]),
+            Some([2., 0., -2., -2.]),
+        ),
+        (
+            "static const float a=2.5;",
+            "return float4(round(a),round(a*3),round(float2(0.5,1.5)));",
+            Some([3., 8., 1., 2.]),
+            Some([2., 8., 0., 2.]),
+        ),
+    ]);
+    let at_run_time = [(
+        "float a=2.5; return float4(round(a),round(-a),round(a-1),1);",
+        [2., -2., 2., 1.],
+    )];
+    check_in(Dialect::d3d11(), "", &at_run_time);
+    check_in(Dialect::modern(), "", &at_run_time);
+}
+
+#[test]
+fn dxc_keeps_the_type_of_an_int_in_reversebits() {
+    check_both(&[
+        (
+            "",
+            "return float4(reversebits((int)3)/2,(float)reversebits(-1),reversebits(1u)==0,0);",
+            Some([1610612736., 4294967296., 0., 0.]),
+            Some([-536870912., -1., 0., 0.]),
+        ),
+        (
+            "",
+            "int i=3; return float4(reversebits(i)>>1,reversebits(int2(i,i))>>1,0);",
+            Some([1610612736., 1610612736., 1610612736., 0.]),
+            Some([-536870912., -536870912., -536870912., 0.]),
+        ),
+    ]);
+}
+
+#[test]
+fn a_bool_next_to_a_small_type_takes_the_type_of_the_dialect() {
+    check_both(&[
+        (
+            "float f(min16int x){return 1;} float f(int x){return 2;}",
+            "min16int m=3; bool b=true; return float4(f(b+m),f(b|m),f(m+m),0);",
+            Some([2., 2., 1., 0.]),
+            Some([1., 1., 1., 0.]),
+        ),
+        (
+            "float f(half x){return 1;} float f(float x){return 2;}",
+            "half h=3; bool b=true; return float4(f(b+h),f(max(b,h)),0,0);",
+            Some([2., 2., 0., 0.]),
+            Some([1., 1., 0., 0.]),
+        ),
+    ]);
+}

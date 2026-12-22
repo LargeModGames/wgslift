@@ -26,8 +26,19 @@ pub enum Scalar {
     Min16Uint,
     Uint16,
     Uint64,
-    /// An enum with the values of `uint`. Next to an `int` it is an `int`.
-    UintEnum,
+    /// An enum. Next to another type it takes that type.
+    Enum(EnumType),
+}
+
+/// One declared enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EnumType {
+    /// Tells the enums apart.
+    pub id: u32,
+    /// The values are the ones of `uint`.
+    pub unsigned: bool,
+    /// An `enum class`, which converts only with a cast.
+    pub scoped: bool,
 }
 
 impl Scalar {
@@ -60,7 +71,7 @@ impl Scalar {
             Scalar::Min16Uint => "min16uint",
             Scalar::Uint16 => "uint16_t",
             Scalar::Uint64 => "uint64_t",
-            Scalar::UintEnum => "uint",
+            Scalar::Enum(_) => "an enum",
         }
     }
 
@@ -69,8 +80,9 @@ impl Scalar {
         use Scalar::*;
         match self {
             Bool => Bool,
-            Int | Min16Int | Min12Int | Int16 | Int64 => Int,
-            Uint | Min16Uint | Uint16 | Uint64 | UintEnum => Uint,
+            Enum(EnumType { unsigned: true, .. }) => Uint,
+            Int | Min16Int | Min12Int | Int16 | Int64 | Enum(_) => Int,
+            Uint | Min16Uint | Uint16 | Uint64 => Uint,
             Float | Half | Double | Min16Float | Min10Float | Float16 => Float,
         }
     }
@@ -80,10 +92,10 @@ impl Scalar {
         use Scalar::*;
         match self {
             Bool => 0,
-            Min10Float | Min12Int | UintEnum => 1,
+            Min10Float | Min12Int => 1,
             Min16Float | Min16Int | Min16Uint => 2,
             Half | Float16 | Int16 | Uint16 => 3,
-            Float | Int | Uint => 4,
+            Float | Int | Uint | Enum(_) => 4,
             Double | Int64 | Uint64 => 5,
         }
     }
@@ -91,7 +103,7 @@ impl Scalar {
     fn precision(self) -> Precision {
         use Scalar::*;
         match self {
-            Bool | Int | Uint | Float | UintEnum => Precision::Exact,
+            Bool | Int | Uint | Float | Enum(_) => Precision::Exact,
             Half => Precision::Raised,
             Min16Float | Min10Float | Min16Int | Min12Int | Min16Uint => Precision::Minimum,
             Float16 | Int16 | Uint16 => Precision::Widened,

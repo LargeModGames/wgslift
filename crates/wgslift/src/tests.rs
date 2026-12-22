@@ -822,7 +822,7 @@ fn enumerators_are_integer_constants_in_values_cases_and_array_sizes() {
         switch (i) {
         case Off: r = 1; break;
         case Mode::Dim: r = weights[Local]; break;
-        case (int)Axis::Y: r = Axis::X; break;
+        case (int)Axis::Y: r = (int)Axis::X; break;
         default: r = m; break;
         }
         return float4(r, m, Mode::Max, Local);
@@ -857,8 +857,8 @@ fn an_enum_rejects_a_bad_type_and_a_value_out_of_range() {
             "the type of an enum must be `int` or `uint`",
         ),
         (
-            "enum E : uint { A = -1 };",
-            "the value -1 of `A` does not fit in `uint`",
+            "enum E : uint { A = 4294967296 };",
+            "the value 4294967296 of `A` does not fit in `uint`",
         ),
         (
             "enum E { A = 2147483648, B = -1 };",
