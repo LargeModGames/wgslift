@@ -246,13 +246,22 @@ fn packed(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>) -> Option<E
         let a = args.next().expect("the argument count is checked");
         param(cx, name, a, ty)
     };
+    // For Direct3D 12 naga 30 writes `pack4xU8` and `pack4xU8Clamp` as `a | b | c | d`
+    // without parentheses, so their results are temps.
     Some(match name {
-        "pack_u8" => call("pack4xU8", vec![next(cx, &uint4)?], UINT),
+        "pack_u8" => {
+            let x = next(cx, &uint4)?;
+            cx.temp(call("pack4xU8", vec![x], UINT))
+        }
         "pack_s8" => call("pack4xI8", vec![next(cx, &int4)?], UINT),
         "pack_clamp_u8" => {
             let x = next(cx, &int4)?;
             let low = call("max", vec![x, splat(zero(Scalar::Int), &int4)], int4);
-            call("pack4xU8Clamp", vec![convert(low, Scalar::Uint)], UINT)
+            cx.temp(call(
+                "pack4xU8Clamp",
+                vec![convert(low, Scalar::Uint)],
+                UINT,
+            ))
         }
         "pack_clamp_s8" => call("pack4xI8Clamp", vec![next(cx, &int4)?], UINT),
         "unpack_u8u16" | "unpack_u8u32" => call("unpack4xU8", vec![next(cx, &UINT)?], uint4),

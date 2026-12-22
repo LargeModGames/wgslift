@@ -668,6 +668,18 @@ fn fxc_for_shader_model_3_has_no_isnan_and_isfinite() {
 }
 
 #[test]
+fn the_packed_unsigned_bytes_stand_alone() {
+    let mut cx = Mock::modern();
+    for name in ["pack_u8", "pack_clamp_u8"] {
+        let packed = done(&mut cx, name, vec![local(0, int(4))]);
+        assert!(
+            matches!(packed.kind, ExprKind::Var(_)),
+            "{name}: {packed:?}"
+        );
+    }
+}
+
+#[test]
 fn lit_builds_the_lighting_vector() {
     let mut cx = Mock::legacy();
     let (l, h, m) = (

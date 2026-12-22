@@ -13,5 +13,8 @@ float4 main(float4 pos : SV_Position) : SV_Target {
     int4 signs = unpack_s8s32(r.y) * 256 + unpack_s8s16(pack_s8(x));
     uint4 low = unpack_u8u32(pack_clamp_u8(x));
     int4 high = unpack_s8s32(pack_clamp_s8(x));
+    if ((p.y & 3) == 2) {
+        return float4(pack_u8(x) & 0xffff, pack_clamp_u8(x) >> 8, pack_s8(x) % 1000, pack_clamp_s8(x) & 0xffff);
+    }
     return p.y & 1 ? float4(bytes) + float4(signs) / 131072.0 : float4(low) * 1024 + float4(high);
 }
