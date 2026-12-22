@@ -64,7 +64,7 @@ mod grain {
 
 ## CMake
 
-Install the command with `cargo install wgslift-cli`. This function is all that a project needs
+[Install the command](cli.md). This function is all that a project needs
 ([`examples/cmake`](../examples/cmake/CMakeLists.txt)):
 
 <!-- from: examples/cmake/CMakeLists.txt -->

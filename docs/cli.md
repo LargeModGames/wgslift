@@ -4,6 +4,9 @@
 cargo install wgslift-cli
 ```
 
+Without Rust, take the program for Linux, macOS or Windows from the
+[releases](https://github.com/LargeModGames/wgslift/releases).
+
 <!-- run: wgslift --help -->
 <!-- output -->
 ```text
