@@ -760,29 +760,6 @@ impl Generator {
         self.make(ty, Op::Literal(values), Vec::new())
     }
 
-    /// See `NESTED`.
-    fn nested(&self, condition: &Expr, a: &Expr, b: &Expr) -> bool {
-        let mut constant = true;
-        condition.visit(&mut |e| {
-            constant &= match e.op {
-                Op::Var(id) => {
-                    let kind = &self.program.vars[id].kind;
-                    matches!(kind, Kind::Constant(_) | Kind::Macro(_))
-                }
-                Op::Call(_) | Op::Assign(_) | Op::Step { .. } => false,
-                _ => true,
-            }
-        });
-        let mut nested = false;
-        for e in [condition, a, b] {
-            e.visit(&mut |e| {
-                let scalar = |e: &Expr| matches!(e.ty, Type::Num(_, Shape::Scalar));
-                nested |= e.op == Op::Construct && !e.args.iter().all(scalar);
-            });
-        }
-        constant && nested
-    }
-
     fn select(&mut self, ty: &Type, depth: u32) -> Expr {
         let (base, shape) = ty.num().expect("a select has numbers");
         // DXC makes a vector of `c ? a : b` when `a` and `b` have one row.
@@ -802,9 +779,6 @@ impl Generator {
         } else {
             self.operands(ty, depth)
         };
-        if skips(NESTED) && self.nested(&condition, &a, &b) {
-            return self.literal(ty);
-        }
         let op = if vector && short {
             Op::Intrinsic("select")
         } else {
@@ -1551,12 +1525,62 @@ impl Generator {
         loop {
             match check::check(&self.program, self.approximate) {
                 Ok(output) => {
+                    if skips(NESTED)
+                        && let Some(e) = self.nested()
+                    {
+                        let new = self.literal(&e.ty);
+                        self.put(e.id, new);
+                        continue;
+                    }
                     self.program.tolerance = tolerance(self.program.target, &output);
                     return self.program;
                 }
                 Err(violation) => self.cut(violation),
             }
         }
+    }
+
+    /// The first `?:` of `NESTED`.
+    fn nested(&self) -> Option<Expr> {
+        let mut found = None;
+        self.program.visit(&mut |e| {
+            if !matches!(e.op, Op::Select | Op::Intrinsic("select")) || !self.known(&e.args[0]) {
+                return;
+            }
+            let scalar = |e: &Expr| matches!(e.ty, Type::Num(_, Shape::Scalar));
+            let mut nested = false;
+            e.visit(&mut |e| nested |= e.op == Op::Construct && !e.args.iter().all(scalar));
+            if nested {
+                found.get_or_insert_with(|| e.clone());
+            }
+        });
+        found
+    }
+
+    /// True for a value that a compiler can compute.
+    fn known(&self, e: &Expr) -> bool {
+        match e.op {
+            Op::Var(id) => {
+                let kind = &self.program.vars[id].kind;
+                matches!(kind, Kind::Constant(_) | Kind::Macro(_))
+            }
+            Op::Call(_) | Op::Assign(_) | Op::Step { .. } => false,
+            Op::Comma => self.known(&e.args[1]),
+            _ => e.args.iter().all(|e| self.known(e)),
+        }
+    }
+
+    /// Puts `new` in place of expression `at`.
+    fn put(&mut self, at: u32, new: Expr) {
+        let mut new = Some(new);
+        self.program.visit_mut(&mut |e| {
+            if e.id == at
+                && let Some(new) = new.take()
+            {
+                *e = new;
+            }
+        });
+        drop_idle(&mut self.program);
     }
 
     fn cut(&mut self, Violation { rule, at }: Violation) {
@@ -1611,15 +1635,7 @@ impl Generator {
                 }
             }
         };
-        let mut new = Some(new);
-        self.program.visit_mut(&mut |e| {
-            if e.id == at
-                && let Some(new) = new.take()
-            {
-                *e = new;
-            }
-        });
-        drop_idle(&mut self.program);
+        self.put(at, new);
     }
 }
 
