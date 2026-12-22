@@ -14,12 +14,12 @@ cbuffer Frame : register(b0)
 
 cbuffer Look : register(b1)
 {
-    float temperature = 4600;   // of the hottest ring, in kelvin
-    float beaming = 2.4;        // 4 is the full effect
+    float temperature = 3500;   // of the hottest ring, in kelvin
+    float beaming = 2.5;        // 4 is the full effect
     float speed = 1.5;
     float inner = 3;            // the last stable orbit
-    float outer = 13;
-    float exposure = 1;
+    float outer = 12;
+    float exposure = 1.7;
     float glow = 0.16;
 };
 

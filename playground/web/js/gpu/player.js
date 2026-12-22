@@ -240,7 +240,7 @@ export class Player {
       } else {
         this.adapt(cost);
       }
-    }, () => {}); // The device is lost, and `gpu.lost` says so.
+    }, (e) => this.stop("lost", e.message));
   }
 
   // ---- The size ----

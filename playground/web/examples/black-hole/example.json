@@ -48,7 +48,7 @@
     "Look.glow": { "label": "Glow", "min": 0, "max": 0.5 }
   },
   "camera": {
-    "start": [9, 0, 34], "pitch": [2, 40], "distance": [18, 60], "roll": 12, "fov": 40,
+    "start": [9, 0, 36], "pitch": [2, 40], "distance": [18, 60], "roll": 12, "fov": 40,
     "drift": { "pitch": 1.2, "yaw": 0, "seconds": 80 }
   }
 }

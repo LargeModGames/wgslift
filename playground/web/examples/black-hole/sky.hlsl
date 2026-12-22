@@ -27,20 +27,22 @@ struct Footprint
     float3 dx;
     float3 dy;
 
-    // The pixels from here to a star.
+    float area() { return max(length(cross(dx, dy)), 1e-10); }
+
+    // The pixels from here to a star: the inverse of the map from pixels to directions.
     float2 pixelsTo(float3 star)
     {
         float3 away = star - direction;
         float3 g = float3(dot(dx, dx), dot(dx, dy), dot(dy, dy));
         float2 b = float2(dot(dx, away), dot(dy, away));
-        return float2(g.z * b.x - g.y * b.y, g.x * b.y - g.y * b.x) / (g.x * g.z - g.y * g.y);
+        return float2(g.z * b.x - g.y * b.y, g.x * b.y - g.y * b.x) / (area() * area());
     }
 
     // How much larger than without the hole a star is here.
     float magnification()
     {
         float pixel = 2 * zoom / resolution.x;
-        return pixel * pixel / length(cross(dx, dy));
+        return pixel * pixel / area();
     }
 
     // The axes in another order, so that x points to the nearest side of a cube.
@@ -71,22 +73,24 @@ float3 stars(Footprint pixel, float cells, float brightness)
     float2 pixels = f.pixelsTo(normalize(float3(side, q)));
     float shape = exp(-1.3 * dot(pixels, pixels)) * min(f.magnification(), 5);
     float3 color = blackbody(spectrum, linearClamp, lerp(3400, 12000, kind.x * kind.x));
-    return color * shape * brightness * pow(kind.y, 7);
+    return color * shape * brightness * pow(kind.y, 9);
 }
 
-// A faint band of far stars and dust.
+// A faint band of far stars, with dust in front of it.
 float3 band(float3 d)
 {
-    static const float3 Pole = normalize(float3(0.35, 0.86, 0.38));
+    static const float3 Pole = normalize(float3(0.42, 0.80, -0.43));
     static const float3 Side = normalize(cross(Pole, float3(0, 0, 1)));
     float height = dot(d, Pole);
     float turn = atan2(dot(d, Side), dot(d, cross(Pole, Side))) / Tau;
-    float2 at = float2(turn * 2, height * 0.8);
-    float4 cloud = clouds.SampleLevel(linearWrap, at, 0);
-    float dust = clouds.SampleLevel(linearWrap, at * float2(2, 1.7) + 0.3, 0).w;
-    float bright = exp(-18 * height * height) * smoothstep(0.25, 0.85, cloud.x);
-    float dark = smoothstep(0.42, 0.72, dust) * exp(-60 * height * height);
-    return bright * (1 - 0.8 * dark) * lerp(float3(0.30, 0.42, 0.72), float3(0.85, 0.62, 0.5), cloud.y);
+    float4 wide = clouds.SampleLevel(linearWrap, float2(turn * 2, height * 1.1), 0);
+    float4 fine = clouds.SampleLevel(linearWrap, float2(turn * 7, height * 3.1) + 0.06 * wide.xy, 0);
+
+    float glow = exp(-9 * height * height) * pow(0.5 * wide.x + 0.5 * fine.x, 2) * 2.2;
+    float lane = height + 0.22 * (wide.y - 0.5);
+    float dust = exp(-90 * lane * lane) * smoothstep(0.30, 0.62, 0.45 * wide.z + 0.55 * fine.z);
+    float3 color = lerp(float3(0.16, 0.30, 0.78), float3(0.62, 0.46, 0.52), saturate(1.6 * wide.w * fine.w + 0.5 * exp(-40 * lane * lane)));
+    return color * glow * (1 - 0.85 * dust);
 }
 
 [numthreads(8, 8, 1)]
@@ -107,11 +111,11 @@ void main(uint3 id : SV_DispatchThreadID)
         pixel.direction = here.xyz;
         pixel.dx = right.w > 0 ? right.xyz - here.xyz : here.xyz - left.xyz;
         pixel.dy = down.w > 0 ? down.xyz - here.xyz : here.xyz - up.xyz;
-        float3 sky = 0.012 * band(here.xyz);
-        sky += stars(pixel, 9, 26);
-        sky += stars(pixel, 24, 7);
-        sky += stars(pixel, 57, 1.6);
-        sky += stars(pixel, 120, 0.4);
+        float3 sky = 0.13 * band(here.xyz);
+        sky += stars(pixel, 8, 60);
+        sky += stars(pixel, 21, 7);
+        sky += stars(pixel, 57, 1.1);
+        sky += stars(pixel, 120, 0.3);
         color += gas.a * sky;
     }
 

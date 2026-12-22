@@ -55,11 +55,12 @@ float stepLength(Ray ray)
 }
 
 // The gas turns faster near the hole, which would wind its pattern up without end. So two
-// patterns take turns: each fades out before it is wound too far.
-float pattern(float r, float angle, float omega, float y)
+// patterns take turns: each fades out before it is wound too far. Gives the density and how
+// hot the strands are.
+float2 pattern(float r, float angle, float omega, float y)
 {
     static const float Period = 44;
-    float density = 0;
+    float2 sum = 0;
     [unroll] for (uint i = 0; i < 2; i++)
     {
         float age = frac(time * speed / Period + 0.5 * i);
@@ -67,9 +68,9 @@ float pattern(float r, float angle, float omega, float y)
         float strands = clouds.SampleLevel(linearWrap, float2(turn * 2, r * 0.31 + 0.5 * y), 0).x;
         float detail = clouds.SampleLevel(linearWrap, float2(turn * 5, r * 0.83 - 0.8 * y), 0).y;
         float puffs = clouds.SampleLevel(linearWrap, float2(turn * 3, r * 0.12 + 1.5 * y), 0).z;
-        density += (1 - abs(2 * age - 1)) * (0.62 * strands + 0.33 * detail + 0.45 * puffs);
+        sum += (1 - abs(2 * age - 1)) * float2(0.62 * strands + 0.33 * detail + 0.45 * puffs, detail + strands - puffs);
     }
-    return density;
+    return sum;
 }
 
 // What the gas at a point sends to the camera, and its density.
@@ -82,11 +83,12 @@ float4 gas(float3 p, float spin)
 
     float omega = sqrt(0.5 / (r * r * r));  // Kepler
     float edge = smoothstep(0, 0.5, r - inner) * pow(saturate((outer - r) / (0.62 * outer)), 1.3);
-    float density = pattern(r, atan2(p.z, p.x), omega, p.y);
-    density = 14 * pow(saturate(density - 0.36), 1.9) * edge * exp(-v * v);
+    float2 strands = pattern(r, atan2(p.z, p.x), omega, p.y);
+    float density = 26 * pow(saturate(strands.x - 0.42), 2.1) * edge * exp(-v * v);
 
     // The profile of a thin disk, 1 in its hottest ring.
     float heat = pow(r / inner, -0.75) * pow(1 - sqrt(inner / (r + 0.06)), 0.25) / 0.488;
+    heat *= 0.72 + 0.56 * strands.y;
     // Gravity takes energy from the light. The motion adds some on the side that comes closer.
     float shift = sqrt(1 - 1.5 / r) / (1 + omega * spin);
     float3 color = blackbody(spectrum, linearClamp, temperature * heat * shift);

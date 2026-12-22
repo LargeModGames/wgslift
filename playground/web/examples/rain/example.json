@@ -22,12 +22,14 @@
     "surface": { "texture": "rgba16float", "size": "screen" }
   },
   "samplers": {
+    "larger": { "filter": "linear", "address": "clamp-to-edge" },
     "wiped": { "filter": "linear", "address": "clamp-to-edge" },
     "city": { "filter": "linear", "address": "clamp-to-edge" },
     "water": { "filter": "linear", "address": "clamp-to-edge" }
   },
   "passes": [
     { "file": "city.fx", "pixel": "City", "to": "street" },
+    { "file": "city.fx", "pixel": "Shrink", "mips": "street", "to": "street.mip", "bind": { "larger": "street.above" } },
     { "simulate": true, "file": "water.fx", "pixel": "Wipe", "to": "wipe", "bind": { "wiped": "wipe.previous" } },
     { "file": "water.fx", "pixel": "Height", "to": "surface", "bind": { "wiped": "wipe" } },
     { "file": "glass.fx", "pixel": "main", "to": "screen", "bind": { "city": "street", "water": "surface" } }

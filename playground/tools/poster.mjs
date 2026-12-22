@@ -10,6 +10,7 @@
 //   --mouse <x>,<y>[,1]
 //   --settle <n>       The frames in the mean of a still picture (default: 64)
 //   --clip <frames>,<per second>
+//   --limit <seconds>  For one example (default: 120)
 //   --pkg <folder>     The WebAssembly module (default: site/pkg)
 // CHROME is the path of the browser, when it is not in a usual place.
 import { spawn } from "node:child_process";
@@ -28,7 +29,7 @@ const { values: options, positionals: examples } = parseArgs({
   options: {
     size: { ...text, default: "640x360" }, out: text, time: text, camera: text, mouse: text,
     set: { ...text, multiple: true, default: [] }, settle: { ...text, default: "64" },
-    clip: { ...text, default: "1,30" }, pkg: text,
+    clip: { ...text, default: "1,30" }, limit: { ...text, default: "120" }, pkg: text,
   },
 });
 const list = (value, by = ",") => value?.split(by).map(Number);
@@ -98,10 +99,13 @@ try {
     await sleep(100);
   }
   for (const id of examples) {
-    const { result, exceptionDetails } = await send("Runtime.evaluate", {
-      expression: `poster(${JSON.stringify(id)}, ${JSON.stringify(request)})`,
-      awaitPromise: true, returnByValue: true,
-    });
+    const { result, exceptionDetails } = await Promise.race([
+      send("Runtime.evaluate", {
+        expression: `poster(${JSON.stringify(id)}, ${JSON.stringify(request)})`,
+        awaitPromise: true, returnByValue: true,
+      }),
+      sleep(options.limit * 1000).then(() => { throw new Error(`${id}: no end after ${options.limit} s`); }),
+    ]);
     const { images = [], log } = result.value ?? { log: [exceptionDetails.exception?.description] };
     console.log(`${id}: ${log.join("\n")}`);
     failed ||= !images.length;

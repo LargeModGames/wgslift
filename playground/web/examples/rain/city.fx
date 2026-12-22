@@ -50,3 +50,13 @@ float4 City(float2 uv : TEXCOORD0) : COLOR0
     color += cars + road * smoothstep(0.6, 0.9, p.y);
     return float4(color, 1);
 }
+
+// The next smaller picture, for the mist: four samples weigh 4 x 4 texels.
+sampler2D larger : register(s0);
+
+float4 Shrink(float2 uv : TEXCOORD0) : COLOR0
+{
+    float2 step = 0.375 * resolution.zw;  // of the picture that this one is made from
+    return 0.25 * (tex2D(larger, uv + step) + tex2D(larger, uv - step)
+        + tex2D(larger, uv + step * float2(1, -1)) + tex2D(larger, uv - step * float2(1, -1)));
+}
