@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use wgslift::reflection::UniformMember;
+use wgslift::reflection::{BindingKind, Layout, LayoutType, ScalarType};
 
 use crate::case::{Case, Dialect, Scalar, Stage, Wgsl};
 use crate::layout::Leaf;
@@ -35,9 +35,7 @@ pub struct UniformBuffer {
 pub fn translate(case: &Case) -> Result<Program, String> {
     let stage = match case.stage {
         Stage::Pixel { .. } => wgslift::Stage::Fragment,
-        Stage::Compute { .. } => {
-            return Err("wgslift has no compute stage yet".to_string());
-        }
+        Stage::Compute { .. } => wgslift::Stage::Compute,
     };
     let options = wgslift::Options {
         stage,
@@ -60,25 +58,23 @@ pub fn translate(case: &Case) -> Result<Program, String> {
         text.join("\n")
     })?;
     let reflection = &output.reflection;
-    let group = reflection.group;
     let mut names = BTreeMap::new();
-    for t in &reflection.textures {
-        names.insert((group, t.texture_binding), t.name.clone());
-        names.insert((group, t.sampler_binding), t.name.clone());
-    }
     let mut uniforms = Vec::new();
-    if let Some(buffer) = &reflection.uniform_buffer {
-        let mut leaves = Vec::new();
-        for member in &buffer.members {
-            let transposed = is_column_major(&case.hlsl, &member.name);
-            flatten(member, &member.name, 0, transposed, &mut leaves)?;
+    for b in &reflection.bindings {
+        if let BindingKind::UniformBuffer { size, members } = &b.kind {
+            let mut leaves = Vec::new();
+            for m in members {
+                flatten(&m.layout, &m.name, m.offset, &mut leaves)?;
+            }
+            uniforms.push(UniformBuffer {
+                group: b.group,
+                binding: b.binding,
+                size: *size,
+                leaves,
+            });
+        } else {
+            names.insert((b.group, b.binding), b.name.clone());
         }
-        uniforms.push(UniformBuffer {
-            group,
-            binding: buffer.binding,
-            size: buffer.size,
-            leaves,
-        });
     }
     let diagnostics: Vec<String> = output
         .diagnostics
@@ -99,53 +95,73 @@ pub fn translate(case: &Case) -> Result<Program, String> {
     })
 }
 
-/// True when the source declares `name` with `column_major`. wgslift stores such a
-/// matrix transposed, and its reflection does not say so.
-fn is_column_major(hlsl: &str, name: &str) -> bool {
-    hlsl.split([';', '{', '}']).any(|declaration| {
-        let mut words = declaration
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .skip_while(|word| *word != "column_major");
-        words.next().is_some() && words.any(|word| word == name)
-    })
-}
-
-/// Adds the leaves of one reflected uniform.
-fn flatten(
-    member: &UniformMember,
-    path: &str,
-    base: u32,
-    transposed: bool,
-    leaves: &mut Vec<Leaf>,
-) -> Result<(), String> {
-    let offset = base + member.offset;
-    if let Some(stride) = member.stride {
-        let element = member.members.first().ok_or("an array without element")?;
-        let count = member.size / stride.max(1);
-        if element.members.is_empty() {
-            let mut leaf = plain(&element.wgsl_type, path, offset, transposed)?;
-            leaf.count = count;
-            leaf.array_stride = stride;
-            leaves.push(leaf);
-        } else {
-            for i in 0..count {
-                let path = format!("{path}[{i}]");
-                flatten(element, &path, offset + i * stride, transposed, leaves)?;
+/// Adds the leaves of one reflected value.
+fn flatten(layout: &Layout, path: &str, offset: u32, leaves: &mut Vec<Leaf>) -> Result<(), String> {
+    let leaf = |scalar: ScalarType, rows: u8, columns: u8| Leaf {
+        path: path.to_string(),
+        offset,
+        scalar: match scalar {
+            ScalarType::Bool => Scalar::Bool,
+            ScalarType::Int => Scalar::I32,
+            ScalarType::Uint => Scalar::U32,
+            ScalarType::Float => Scalar::F32,
+        },
+        rows: rows.into(),
+        columns: columns.into(),
+        count: 1,
+        array_stride: 0,
+        vector_stride: 16,
+        column_major: false,
+        used: true,
+    };
+    match &layout.ty {
+        LayoutType::Vector { scalar, components } => leaves.push(leaf(*scalar, 1, *components)),
+        LayoutType::Matrix {
+            scalar,
+            rows,
+            columns,
+            stride,
+            column_major,
+        } => leaves.push(Leaf {
+            vector_stride: *stride,
+            column_major: *column_major,
+            ..leaf(*scalar, *rows, *columns)
+        }),
+        LayoutType::Array {
+            len,
+            stride,
+            element,
+        } => match element.ty {
+            LayoutType::Vector { .. } | LayoutType::Matrix { .. } => {
+                flatten(element, path, offset, leaves)?;
+                if let Some(leaf) = leaves.last_mut() {
+                    (leaf.count, leaf.array_stride) = (*len, *stride);
+                }
+            }
+            _ => {
+                for i in 0..*len {
+                    flatten(
+                        element,
+                        &format!("{path}[{i}]"),
+                        offset + i * stride,
+                        leaves,
+                    )?;
+                }
+            }
+        },
+        LayoutType::Struct { members, .. } => {
+            for m in members {
+                let path = format!("{path}.{}", m.name);
+                flatten(&m.layout, &path, offset + m.offset, leaves)?;
             }
         }
-    } else if member.members.is_empty() {
-        leaves.push(plain(&member.wgsl_type, path, offset, transposed)?);
-    } else {
-        for field in &member.members {
-            let path = format!("{path}.{}", field.name);
-            flatten(field, &path, offset, transposed, leaves)?;
-        }
+        _ => return Err(format!("uniform `{path}` has an unknown layout")),
     }
     Ok(())
 }
 
-/// The leaf for `f32`, `vec3<i32>`, `mat4x3<f32>` and so on.
-fn plain(ty: &str, path: &str, offset: u32, transposed: bool) -> Result<Leaf, String> {
+/// The leaf for `f32`, `vec3<i32>`, `mat4x3<f32>` and so on in hand-written WGSL.
+fn plain(ty: &str, path: &str, offset: u32) -> Result<Leaf, String> {
     let unknown = || format!("uniform `{path}` has the unknown type `{ty}`");
     let (shape, scalar) = match ty.split_once('<') {
         Some((shape, scalar)) => (shape, scalar.trim_end_matches('>')),
@@ -158,28 +174,23 @@ fn plain(ty: &str, path: &str, offset: u32, transposed: bool) -> Result<Leaf, St
         _ => return Err(unknown()),
     };
     let digits: Vec<u32> = shape.chars().filter_map(|c| c.to_digit(10)).collect();
-    // A WGSL matrix column holds an HLSL row, or a column when it is transposed.
+    // A WGSL matrix column holds an HLSL row.
     let (vectors, lanes) = match digits.as_slice() {
         [] => (1, 1),
         [n] => (1, *n),
         [vectors, lanes] => (*vectors, *lanes),
         _ => return Err(unknown()),
     };
-    let (rows, columns) = if transposed {
-        (lanes, vectors)
-    } else {
-        (vectors, lanes)
-    };
     Ok(Leaf {
         path: path.to_string(),
         offset,
         scalar,
-        rows,
-        columns,
+        rows: vectors,
+        columns: lanes,
         count: 1,
         array_stride: 0,
         vector_stride: if lanes == 2 { 8 } else { 16 },
-        column_major: transposed,
+        column_major: false,
         used: true,
     })
 }
@@ -243,14 +254,14 @@ fn naga_leaf(
         _ => "f32",
     };
     match &module.types[ty].inner {
-        T::Scalar(s) => leaves.push(plain(text(*s), path, offset, false)?),
+        T::Scalar(s) => leaves.push(plain(text(*s), path, offset)?),
         T::Vector { size, scalar } => {
             let ty = format!("vec{}<{}>", *size as u32, text(*scalar));
-            leaves.push(plain(&ty, path, offset, false)?);
+            leaves.push(plain(&ty, path, offset)?);
         }
         T::Matrix { columns, rows, .. } => {
             let ty = format!("mat{}x{}<f32>", *columns as u32, *rows as u32);
-            leaves.push(plain(&ty, path, offset, false)?);
+            leaves.push(plain(&ty, path, offset)?);
         }
         T::Array { base, size, stride } => {
             let naga::ArraySize::Constant(count) = size else {
@@ -291,8 +302,8 @@ mod tests {
     fn the_reflection_becomes_leaves() {
         let case = Case::pixel(
             "t",
-            "struct S { float3 d; float w; }; S s[2]; column_major float2x3 m; float a[3];
-             float2x2 r;
+            "struct S { float3 d; float w; }; S s[2]; float2x3 m; float a[3];
+             row_major float2x2 r;
              float4 main(float2 uv : TEXCOORD3) : SV_Target {
                  return float4(mul(m, s[1].d), a[1], s[0].w) + mul(transpose(r), uv).xyxy;
              }",
