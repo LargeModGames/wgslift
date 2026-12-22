@@ -60,6 +60,14 @@ fn check_in(dialects: &[Dialect], cases: &[(&str, [f32; 4])]) {
     }
 }
 
+/// The components of a global with this value.
+fn global(value: &str) -> Vec<f32> {
+    let source =
+        format!("static const float4 r = {value};\nfloat4 main() : SV_Target {{ return r; }}");
+    let translation = translate("test.hlsl", &source, Options::default()).expect(value);
+    evaluate(&translation.wgsl)
+}
+
 /// Checks that a body is an error with this message.
 fn check_errors(cases: &[(&str, &str)]) {
     for (body, message) in cases {
@@ -365,6 +373,37 @@ fn msad4_sums_the_differences_of_bytes() {
 }
 
 #[test]
+fn bytes_are_packed_in_a_uint() {
+    // DXC does not fold these; `packed_bytes.hlsl` compares them with Direct3D 12.
+    let cases = [
+        (
+            "float4(unpack_u8u32(pack_u8(int4(1,256,-1,300))))",
+            [1., 0., 255., 44.],
+        ),
+        (
+            "float4(unpack_s8s32(pack_s8(int4(1,-2,200,-129))))",
+            [1., -2., -56., 127.],
+        ),
+        (
+            "float4(unpack_u8u16(pack_clamp_u8(int4(-5,256,255,7))))",
+            [0., 255., 255., 7.],
+        ),
+        (
+            "float4(unpack_s8s16(pack_clamp_s8(int4(-500,256,-128,7))))",
+            [-128., 127., -128., 7.],
+        ),
+        (
+            "float4(dot4add_u8packed(0x01020304u,0x05060708u,10u), dot4add_i8packed(0xff020304u,0x05fa0708u,10), 0, 0)",
+            [80., 46., 0., 0.],
+        ),
+    ];
+    for (value, expected) in cases {
+        check(&[(&format!("return {value};"), expected)]);
+        assert_eq!(global(value), expected, "{value}");
+    }
+}
+
+#[test]
 fn a_global_can_hold_the_result_of_an_intrinsic() {
     // naga cannot evaluate these built-ins in the value of a global.
     for (value, expected) in [
@@ -399,10 +438,7 @@ fn a_global_can_hold_the_result_of_an_intrinsic() {
             [758., 582., 422., 278.],
         ),
     ] {
-        let source =
-            format!("static const float4 r = {value};\nfloat4 main() : SV_Target {{ return r; }}");
-        let translation = translate("test.hlsl", &source, Options::default()).expect(value);
-        assert_eq!(evaluate(&translation.wgsl), expected, "{value}");
+        assert_eq!(global(value), expected, "{value}");
     }
 }
 
