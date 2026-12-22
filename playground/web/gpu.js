@@ -215,18 +215,20 @@ function encode(format, texels) {
   return out;
 }
 
+// Gives the text for what the texture holds.
 function upload(device, texture, picture, size) {
   let texels = paint(picture, size);
   let [width, height, layers] = size;
   for (let mipLevel = 0; mipLevel < texture.mipLevelCount; mipLevel++) {
     const data = encode(texture.format, texels);
-    if (!data) return;
+    if (!data) return "empty";
     device.queue.writeTexture({ texture, mipLevel }, data,
       { bytesPerRow: data.byteLength / height / layers, rowsPerImage: height },
       [width, height, layers]);
     if (mipLevel + 1 < texture.mipLevelCount) texels = halve(texels, width, height, layers);
     [width, height] = [width >> 1, height >> 1];
   }
+  return picture;
 }
 
 // ---- Device, module and pipeline ----
@@ -498,9 +500,7 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
       return [texture, "one color, 4 samples"];
     }
     if (access === "Write") return [texture, "empty"];
-    const picture = pictureOf(name, sample_type);
-    upload(device, texture, picture, size);
-    return [texture, picture];
+    return [texture, upload(device, texture, pictureOf(name, sample_type), size)];
   };
 
   const makeResource = (binding) => {
