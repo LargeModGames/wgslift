@@ -1483,7 +1483,8 @@ impl Generator {
     // Repair.
 
     /// Cuts out what breaks a rule until nothing does. Every cut makes the program
-    /// smaller or puts a literal in place of an expression, so this ends.
+    /// smaller, or puts a `floor` or `clamp` around an expression that only a literal
+    /// replaces, so this ends.
     fn repair(mut self) -> Program {
         self.scope.clear();
         loop {
@@ -1540,7 +1541,8 @@ impl Generator {
                 self.make(&broken.ty.clone(), Op::Intrinsic("floor"), vec![broken])
             }
             _ => {
-                let fits = |a: &&Expr| a.ty == broken.ty;
+                let bound = matches!(broken.op, Op::Intrinsic("floor" | "clamp"));
+                let fits = |a: &&Expr| a.ty == broken.ty && !bound;
                 let parts: Vec<Expr> = broken.args.iter().filter(fits).cloned().collect();
                 match parts.is_empty() {
                     true => self.literal(&broken.ty),
@@ -1656,6 +1658,12 @@ mod tests {
             }
         }
         assert!(loops > 40, "only {loops} loops");
+    }
+
+    /// A cut in this program put back what an earlier cut replaced.
+    #[test]
+    fn a_repair_ends() {
+        generate(106_544, Target::Hlsl2018, false);
     }
 
     #[test]
