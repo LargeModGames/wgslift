@@ -208,6 +208,24 @@ fn long_flat_code_translates() {
 }
 
 #[test]
+fn long_rows_inside_each_other_translate() {
+    let rows = |start: &str, link: &str, levels: usize| {
+        let row = format!("{})", link.repeat(63));
+        format!("x = {}{start}{};", "(".repeat(levels), row.repeat(levels))
+    };
+    translate_on_thread(vec![
+        shader(&rows("x", " + t.y", 13)),
+        shader(&rows("x", " && t.y > 2", 13)),
+        shader(&rows("t.xyz", " < t.yzw", 13)),
+        shader(&format!(
+            "x = {}x{};",
+            format!("({}", "t.y > 2 ? 1 : ".repeat(63)).repeat(13),
+            ")".repeat(13)
+        )),
+    ]);
+}
+
+#[test]
 fn a_long_row_of_tests_is_split() {
     let arms = |then: &str| -> String {
         (0..40)

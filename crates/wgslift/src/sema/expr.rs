@@ -287,8 +287,16 @@ struct Branch {
     effects: bool,
 }
 
-/// The most operators of a long row in one IR expression.
+/// The most levels of a long row in one IR expression. A walk over an expression uses
+/// the stack for each level.
 const CHAIN_PART: usize = 64;
+
+/// The levels of an expression.
+fn levels(e: &Expr) -> usize {
+    let mut below = 0;
+    super::children(e, &mut |x| below = below.max(levels(x)));
+    below + 1
+}
 
 /// A number without a type suffix.
 #[derive(Clone, Copy)]
@@ -1321,9 +1329,11 @@ impl Analyzer<'_> {
             Some(Number::Float(_)) => Some(Scalar::Float),
             _ => self.literal_type(first),
         };
+        let mut depth = levels(&value);
         for (i, (op, e)) in rest[folded..].iter().enumerate() {
             if self.is_short_circuit(*op) {
                 let b = self.branch(e)?;
+                depth = depth.max(levels(&b.value)) + 1;
                 value = self.short_circuit(*op, value, b, e.span)?;
             } else {
                 let mark = self.pending_len();
@@ -1334,11 +1344,12 @@ impl Analyzer<'_> {
                     self.adapt_number(literal, &mut value, &b.ty);
                 }
                 self.adapt(e, &mut b, &value.ty);
+                depth = depth.max(levels(&b)) + 1;
                 value = self.binary(*op, value, b, e.span)?;
             }
-            // A walk over the value uses the stack for each operator in it.
-            if (i + 1) % CHAIN_PART == 0 {
+            if depth > CHAIN_PART {
                 value = self.snapshot(value);
+                depth = 1;
             }
         }
         Ok(value)
@@ -2010,13 +2021,13 @@ impl Analyzer<'_> {
             self.operands(&all)?
         };
         let mut value = values.pop().expect("the last value");
-        for i in 1.. {
-            let (Some(a), Some(cond)) = (values.pop(), values.pop()) else {
-                break;
-            };
+        let mut depth = levels(&value);
+        while let (Some(a), Some(cond)) = (values.pop(), values.pop()) {
+            depth = depth.max(levels(&a)).max(levels(&cond)) + 1;
             value = self.select([cond, a, value], span)?;
-            if i % CHAIN_PART == 0 {
+            if depth > CHAIN_PART {
                 value = self.snapshot(value);
+                depth = 1;
             }
         }
         Ok(value)
