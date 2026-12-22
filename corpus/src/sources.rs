@@ -79,6 +79,8 @@ pub struct Rule {
     pub entries: Vec<String>,
     /// The stage of `entries`, or the stage that detection keeps.
     pub stage: Option<Stage>,
+    /// The start of a function that the project removes before it compiles the file.
+    pub remove: Option<String>,
     #[serde(flatten)]
     pub build: Build,
 }
@@ -181,6 +183,7 @@ impl Source {
             files: Vec::new(),
             entries: Vec::new(),
             stage: None,
+            remove: None,
             build: self.build.clone(),
         }]
     }

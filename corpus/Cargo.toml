@@ -9,8 +9,10 @@ name = "corpus"
 path = "src/main.rs"
 
 [dependencies]
+naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+wgslift = { path = "../crates/wgslift" }
 
 # Not a member of the main workspace: it downloads other projects and is not published.
 [workspace]
