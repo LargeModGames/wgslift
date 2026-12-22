@@ -11,6 +11,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: the largest `float` prints as `3.4028234e38f`. Tint rejected the earlier
   `3.4028235e38f`, so shaders with a `legacy_multiply` product of large values failed
   in Chrome.
+- `wgslift`: a value that a later operand changes is read first, as fxc does:
+  `x + (x = 5)`, `f(a, a = 5)`, `a[i] = i++` and `float2(a, a = 5)` used the changed
+  value. The indexes of `a[i][j]` are evaluated from right to left.
 
 ## [0.2.0] - 2026-12-01
 

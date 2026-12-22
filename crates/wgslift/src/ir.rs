@@ -130,7 +130,7 @@ pub struct Function {
 pub type Block = Vec<Stmt>;
 
 /// The variable at the start of a place or a read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Root {
     /// A local, by index.
     Local(usize),

@@ -2,17 +2,24 @@
 //!
 //! A side effect inside an expression (an assignment, `++`, a call with `out`
 //! arguments) becomes a statement before the current statement. HLSL evaluates
-//! every operand of `&&`, `||` and `?:`, so this keeps the meaning.
+//! every operand of `&&`, `||` and `?:`, so this keeps the meaning. Operands and
+//! arguments are evaluated from left to right, and the indexes of `a[i][j]` from
+//! right to left, as fxc does: `settle` keeps a value that a later operand changes.
+
+use std::collections::HashSet;
 
 use wgslift_syntax::ast::{self, BinaryOp as AstBinary, ExprKind as K, UnaryOp as AstUnary};
 use wgslift_syntax::{FileId, Span};
 
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use super::scope::enumerator;
-use super::{Analyzer, R, Reported, intrinsic_out_args, intrinsics, is_const_expr, zero};
+use super::{
+    Analyzer, R, Reported, intrinsic_out_args, intrinsics, is_const_expr, visit_block, visit_expr,
+    zero,
+};
 use crate::ir::{
-    Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, ParamDir, Place, Root, Space, Stmt,
-    UnaryOp,
+    Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, Module, ParamDir, Place, Root, Space,
+    Stmt, UnaryOp,
 };
 use crate::types::{SamplerDim, Scalar, Type};
 use crate::{Dialect, Stage};
@@ -50,6 +57,84 @@ impl CallArg {
             CallArg::Value(v) => v.ty.clone(),
             CallArg::Place(t) => t.value_type(),
         }
+    }
+}
+
+/// The variables that code reads and writes, through its calls too.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Effects {
+    reads: HashSet<Root>,
+    writes: HashSet<Root>,
+    /// It calls a function whose body is not analyzed yet.
+    unknown: bool,
+}
+
+impl Effects {
+    /// The effects of `stmts` on globals, for the callers of the function.
+    pub fn of_body(stmts: &[Stmt], module: &Module, functions: &[Effects]) -> Effects {
+        let mut effects = Effects::default();
+        effects.add_block(stmts, module, functions);
+        effects.reads.retain(|r| matches!(r, Root::Global(_)));
+        effects.writes.retain(|r| matches!(r, Root::Global(_)));
+        effects
+    }
+
+    fn add_block(&mut self, stmts: &[Stmt], module: &Module, functions: &[Effects]) {
+        let mut roots = Vec::new();
+        visit_block(
+            stmts,
+            &mut |e| self.add_node(e, module, functions),
+            &mut |root| roots.push(root),
+        );
+        self.writes.extend(roots);
+    }
+
+    fn of_value(value: &Expr, module: &Module, functions: &[Effects]) -> Effects {
+        let mut effects = Effects::default();
+        visit_expr(value, &mut |e| effects.add_node(e, module, functions));
+        effects
+    }
+
+    /// Adds what the expression `e` does itself, without its operands.
+    fn add_node(&mut self, e: &Expr, module: &Module, functions: &[Effects]) {
+        match &e.kind {
+            ExprKind::Var(root @ Root::Local(_)) => {
+                self.reads.insert(*root);
+            }
+            ExprKind::Var(root @ Root::Global(g)) if module.globals[*g].space == Space::Private => {
+                self.reads.insert(*root);
+            }
+            ExprKind::Call(f, args) => {
+                for arg in args {
+                    if let Arg::Ref(id) = arg {
+                        self.reads.insert(Root::Local(*id));
+                        self.writes.insert(Root::Local(*id));
+                    }
+                }
+                match functions.get(*f) {
+                    Some(callee) => {
+                        self.reads.extend(&callee.reads);
+                        self.writes.extend(&callee.writes);
+                        self.unknown |= callee.unknown;
+                    }
+                    None => self.unknown = true,
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Running `self` after `later` instead of before it can give another result.
+    fn conflicts(&self, later: &Effects) -> bool {
+        let global = |e: &Effects| {
+            let any = |set: &HashSet<Root>| set.iter().any(|r| matches!(r, Root::Global(_)));
+            e.unknown || any(&e.reads) || any(&e.writes)
+        };
+        !self.reads.is_disjoint(&later.writes)
+            || !self.writes.is_disjoint(&later.writes)
+            || !self.writes.is_disjoint(&later.reads)
+            || (self.unknown && global(later))
+            || (later.unknown && global(self))
     }
 }
 
@@ -251,6 +336,51 @@ impl Analyzer<'_> {
             kind: ExprKind::Var(Root::Local(id)),
             ty,
         }
+    }
+
+    /// The values of operands, evaluated from left to right.
+    pub fn operands(&mut self, list: &[&ast::Expr]) -> R<Vec<Expr>> {
+        let mut values = Vec::new();
+        for e in list {
+            values.push((self.expr(e)?, self.pending_len()));
+        }
+        self.settle(values.iter_mut().map(|(v, mark)| (v, *mark)));
+        Ok(values.into_iter().map(|(v, _)| v).collect())
+    }
+
+    /// Keeps each value that the pending statements after its mark change in a
+    /// local at that mark. The marks go up.
+    fn settle<'e>(&mut self, values: impl DoubleEndedIterator<Item = (&'e mut Expr, usize)>) {
+        let mut end = self.pending_len();
+        let mut later = Effects::default();
+        for (value, mark) in values.rev() {
+            if mark < end {
+                let pre = &self.func.as_ref().expect("has statements").pre[mark..end];
+                later.add_block(pre, &self.module, &self.effects);
+                end = mark;
+            }
+            if later.writes.is_empty() && !later.unknown {
+                continue;
+            }
+            if Effects::of_value(value, &self.module, &self.effects).conflicts(&later) {
+                let id = self.new_local("", value.ty.clone());
+                let kept = Expr {
+                    kind: ExprKind::Var(Root::Local(id)),
+                    ty: value.ty.clone(),
+                };
+                let init = Some(std::mem::replace(value, kept));
+                self.state().pre.insert(mark, Stmt::Local { id, init });
+            }
+        }
+    }
+
+    /// Keeps the indexes of `target` as they were at `mark`.
+    fn settle_place(&mut self, target: &mut Target, mark: usize) {
+        let indexes = target.place.path.iter_mut().filter_map(|a| match a {
+            Access::Index(i) => Some((i, mark)),
+            _ => None,
+        });
+        self.settle(indexes);
     }
 
     fn scalar_convert(&mut self, v: Expr, to: Scalar) -> Expr {
@@ -502,7 +632,7 @@ impl Analyzer<'_> {
             K::Ident(name) => self.ident(name, e.span),
             K::Unary(op, x) => self.unary(*op, x, e.span, true),
             K::Binary(op, a, b) => {
-                let (a, b) = (self.expr(a)?, self.expr(b)?);
+                let [a, b] = self.pair(a, b)?;
                 self.binary(*op, a, b, e.span)
             }
             K::Assign(op, target, value) => self.assign(*op, target, value, e.span, true),
@@ -517,7 +647,7 @@ impl Analyzer<'_> {
             K::Call(callee, args) => self.call(callee, args, e.span),
             K::Construct(t, args) => {
                 let ty = self.resolve_type(t)?;
-                let args = args.iter().map(|a| self.expr(a)).collect::<R<Vec<_>>>()?;
+                let args = self.operands(&args.iter().collect::<Vec<_>>())?;
                 self.construct(ty, args, e.span)
             }
             K::Cast(t, x) => {
@@ -530,12 +660,19 @@ impl Analyzer<'_> {
                 self.member(base, name)
             }
             K::Index(x, i) => {
+                let mut index = self.index_value(i)?;
+                let mark = self.pending_len();
                 let base = self.expr(x)?;
-                let index = self.index_value(i)?;
+                self.settle(std::iter::once((&mut index, mark)));
                 self.index(base, index, e.span)
             }
             _ => Err(self.error(e.span, "this expression is not supported")),
         }
+    }
+
+    fn pair(&mut self, a: &ast::Expr, b: &ast::Expr) -> R<[Expr; 2]> {
+        let values = self.operands(&[a, b])?;
+        Ok(values.try_into().expect("two operands"))
     }
 
     /// Evaluates an expression for its effects only, as an expression statement.
@@ -569,7 +706,7 @@ impl Analyzer<'_> {
     /// Keeps the calls in an unused value.
     fn keep_effects(&mut self, v: Expr, span: Span) {
         let mut has_call = false;
-        super::visit_expr(&v, &mut |x| {
+        visit_expr(&v, &mut |x| {
             has_call |= matches!(x.kind, ExprKind::Call(..))
         });
         if matches!(v.kind, ExprKind::Call(..)) {
@@ -931,8 +1068,10 @@ impl Analyzer<'_> {
         span: Span,
         want_value: bool,
     ) -> R<Expr> {
-        let place = self.place(target)?;
+        let mut place = self.place(target)?;
+        let mark = self.pending_len();
         let mut v = self.expr(value)?;
+        self.settle_place(&mut place, mark);
         if let Some(op) = op {
             let current = self.read(&place);
             v = self.binary(op, current, v, span)?;
@@ -948,8 +1087,8 @@ impl Analyzer<'_> {
     }
 
     fn ternary(&mut self, c: &ast::Expr, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
-        let cond = self.expr(c)?;
-        let (a, b) = (self.expr(a)?, self.expr(b)?);
+        let values = self.operands(&[c, a, b])?;
+        let [cond, a, b] = values.try_into().expect("three operands");
         let ty = if a.ty == b.ty {
             a.ty.clone()
         } else {
@@ -1327,12 +1466,14 @@ impl Analyzer<'_> {
                 t
             }
             K::Index(x, i) => {
+                let index = self.index_value(i)?;
+                let mut index = self.reuse(index);
+                let mark = self.pending_len();
                 let mut t = self.place(x)?;
+                self.settle(std::iter::once((&mut index, mark)));
                 if t.swizzle.is_some() {
                     return Err(self.error(e.span, "cannot index a swizzle"));
                 }
-                let index = self.index_value(i)?;
-                let index = self.reuse(index);
                 let (ty, access) = match t.ty.clone() {
                     Type::Array(element, _) => (*element, Access::Index(index)),
                     Type::Vector(s, _) => (Type::Scalar(s), Access::Index(index)),
@@ -1479,6 +1620,7 @@ impl Analyzer<'_> {
         }
         let outs = intrinsic_out_args(name, args.len()).unwrap_or(&[]);
         let mut lowered = Vec::new();
+        let mut marks = Vec::new();
         let mut write_back = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let (value, place) = if outs.contains(&i) {
@@ -1519,7 +1661,14 @@ impl Analyzer<'_> {
                 place,
                 span: a.span,
             });
+            marks.push(self.pending_len());
         }
+        self.settle(
+            lowered
+                .iter_mut()
+                .zip(marks)
+                .map(|(a, m)| (&mut a.value, m)),
+        );
         match intrinsics::lower(self, name, lowered, span) {
             Lowered::Done(e) => {
                 for (target, tmp, arg_span) in write_back {
@@ -1759,6 +1908,7 @@ impl Analyzer<'_> {
         }
         let sig = self.signatures[index].clone();
         let mut call_args = Vec::new();
+        let mut marks = Vec::new();
         let mut write_back = Vec::new();
         let mut shift = 0;
         for (i, p) in sig.params.iter().enumerate() {
@@ -1779,6 +1929,7 @@ impl Analyzer<'_> {
                 self.state().local_names = names;
                 let v = v?;
                 call_args.push(Arg::Value(self.convert(v, &p.ty, span, false)));
+                marks.push(self.pending_len());
                 continue;
             };
             let (arg, at) = match lowered.get_mut(i).and_then(Option::take) {
@@ -1816,7 +1967,13 @@ impl Analyzer<'_> {
             })?;
             shift += added;
             call_args.push(call_arg);
+            marks.push(at + added);
         }
+        let values = call_args.iter_mut().zip(marks);
+        self.settle(values.filter_map(|(arg, mark)| match arg {
+            Arg::Value(v) => Some((v, mark)),
+            Arg::Ref(_) => None,
+        }));
         let call = Expr {
             kind: ExprKind::Call(index, call_args),
             ty: sig.ret.clone(),

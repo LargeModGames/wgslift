@@ -1142,3 +1142,63 @@ fn a_global_whose_value_calls_a_function_keeps_the_call() {
     );
     assert!(output.wgsl.contains("bump()"), "{}", output.wgsl);
 }
+
+#[test]
+fn a_value_that_a_later_operand_changes_is_read_first() {
+    // The results fxc folds for the same bodies are in the comments.
+    let cases: [(&str, &[&str]); 7] = [
+        // 1 * 10 + 5
+        (
+            "float a = 1; return g(a, a = 5);",
+            &["let v: f32 = a;", "a = 5.0f;", "g(v, a)"],
+        ),
+        // v[0] + v[2]
+        (
+            "int i = 0; float4 v = uv.xyxy; return v[i] + v[i = 2];",
+            &["let v_1: f32 = v[i];", "i = 2i;", "v_1 + v[i]"],
+        ),
+        // a[2][2]: the last index comes first
+        (
+            "int i = 0; float a[3][3] = {1, 2, 3, 4, 5, 6, 7, 8, 9}; return a[i][i = 2];",
+            &["i = 2i;", "a[i][i]"],
+        ),
+        // a[1][0]
+        (
+            "int i = 0; float a[2][2] = {1, 2, 3, 4}; return a[i = 1][i];",
+            &["let v: i32 = i;", "i = 1i;", "a[i][v]"],
+        ),
+        // float2(2, 5)
+        (
+            "float a = 2; return float2(a, a = 5).xyxy;",
+            &["let v: f32 = a;", "a = 5.0f;", "vec2<f32>(v, a)"],
+        ),
+        // The target's index is read before the value.
+        (
+            "int i = 1; float a[4] = {0, 0, 0, 0}; a[i] = i++; return a[1];",
+            &["let v_1: i32 = i;", "a[v_1] = "],
+        ),
+        // A compound assignment reads its target after the value: 3 + 3.
+        (
+            "float a = 2; a += (a = 3); return a;",
+            &["a = 3.0f;", "a = a + a;"],
+        ),
+    ];
+    for (body, expected) in cases {
+        let source = format!(
+            "float g(float a, float b) {{ return a * 10 + b; }}
+            float4 main(float2 uv : TEXCOORD0) : SV_Target {{ {body} }}"
+        );
+        let options = Options {
+            dialect: Dialect::modern(),
+            ..Default::default()
+        };
+        let wgsl = translate_ok(&source, options).wgsl;
+        let mut rest = wgsl.as_str();
+        for line in expected {
+            let at = rest
+                .find(line)
+                .unwrap_or_else(|| panic!("no `{line}` in order for `{body}`:\n{wgsl}"));
+            rest = &rest[at + line.len()..];
+        }
+    }
+}

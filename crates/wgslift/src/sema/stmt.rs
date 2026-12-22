@@ -376,8 +376,15 @@ impl Analyzer<'_> {
                 Ok(self.convert(v, ty, e.span, false))
             }
             ast::Initializer::List(items, list_span) => {
+                let mut parts = Vec::new();
+                self.list_values(items, &mut parts, span)?;
                 let mut scalars = Vec::new();
-                self.flatten_list(items, &mut scalars, span)?;
+                for (v, e) in self.operands(&parts)?.into_iter().zip(&parts) {
+                    if !v.ty.is_numeric() {
+                        return Err(self.error(e.span, "a `{}` list takes numbers only"));
+                    }
+                    scalars.extend(self.flatten(v, e.span));
+                }
                 let total = scalars.len();
                 let mut it = scalars.into_iter();
                 let value = self.build(ty, &mut it, *list_span)?;
@@ -396,22 +403,17 @@ impl Analyzer<'_> {
         }
     }
 
-    fn flatten_list(
+    /// The expressions in a `{}` list, nested lists included.
+    fn list_values<'e>(
         &mut self,
-        items: &[ast::Initializer],
-        out: &mut Vec<Expr>,
+        items: &'e [ast::Initializer],
+        out: &mut Vec<&'e ast::Expr>,
         span: Span,
     ) -> R<()> {
         for item in items {
             match item {
-                ast::Initializer::List(inner, _) => self.flatten_list(inner, out, span)?,
-                ast::Initializer::Expr(e) => {
-                    let v = self.expr(e)?;
-                    if !v.ty.is_numeric() {
-                        return Err(self.error(e.span, "a `{}` list takes numbers only"));
-                    }
-                    out.extend(self.flatten(v, e.span));
-                }
+                ast::Initializer::List(inner, _) => self.list_values(inner, out, span)?,
+                ast::Initializer::Expr(e) => out.push(e),
                 ast::Initializer::SamplerState(_, span) => {
                     return Err(self.error(*span, "`sampler_state` is not a value"));
                 }

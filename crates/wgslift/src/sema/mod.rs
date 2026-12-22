@@ -94,6 +94,7 @@ pub(crate) fn analyze(
         open_enum: Vec::new(),
         functions: HashMap::new(),
         signatures: Vec::new(),
+        effects: Vec::new(),
         func: None,
         errors: false,
         scope: String::new(),
@@ -297,6 +298,8 @@ pub(crate) struct Analyzer<'a> {
     pub functions: HashMap<String, Vec<usize>>,
     /// The signatures, by function index.
     pub signatures: Vec<Signature>,
+    /// The effects of the functions in `module.functions`.
+    pub effects: Vec<expr::Effects>,
     pub func: Option<FnState>,
     pub errors: bool,
     /// The namespaces and struct around the code that is being analyzed, for
@@ -1045,6 +1048,7 @@ impl Analyzer<'_> {
         };
         let Some(body) = &f.body else {
             self.module.functions.push(placeholder(&sig, f.span));
+            self.effects.push(Default::default());
             return;
         };
         let mut state = FnState {
@@ -1078,6 +1082,8 @@ impl Analyzer<'_> {
         if sig.ret != Type::Void && !matches!(stmts.last(), Some(Stmt::Return(_))) {
             stmts.push(Stmt::Return(Some(zero(&sig.ret))));
         }
+        let effects = expr::Effects::of_body(&stmts, &self.module, &self.effects);
+        self.effects.push(effects);
         self.module.functions.push(ir::Function {
             name: sig.name.clone(),
             params,
