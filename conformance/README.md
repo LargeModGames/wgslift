@@ -105,8 +105,8 @@ them are at fault, and the interpreter needs a rule or a fix.
 
 A line names each side with a wrong value, or the reason that naga or a compiler gives.
 For an `Unknown` line, run the seed again with `--backend none`: when the worker dies
-again, FXC or DXC crashes. The exit code is the one of `run`, but a `Reference` line does
-not count.
+again, FXC or DXC crashes. A `d3d9` program needs `--backend vulkan`, which leaves DXC
+out. The exit code is the one of `run`, but a `Reference` line does not count.
 
 **The rules.** `check::Rule` names everything that a program must not do, because HLSL
 leaves it open or because FXC and DXC differ by right. The generator replaces the parts
