@@ -102,7 +102,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | Assignments, `++`, `--` and the comma in an expression | all | statements before the expression |
 | `out` and `inout` | all | pointers to a copy. The copies go back after the call, in the order of the parameters |
 | Overloads, default arguments, methods, namespaces | all that have them | functions with other names, and the arguments written out |
-| A `case` that falls into the next one | all | a copy of the code of the next `case` |
+| A `case` that falls into the next one | `modern` | a copy of the code of the next `case`. FXC rejects this; wgslift accepts it in all dialects |
 | A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first |
 | A uniform that the shader writes | `d3d9` | a private copy that starts with the value of the host |
 | Swizzles as targets, `m._m00_m11 = v` | all | one assignment for each component |
@@ -235,7 +235,7 @@ Do not depend on these: the two Direct3D compilers, or two GPUs, can already dif
 | Float to int conversion of a NaN or of a value out of range. Direct3D 11 and 12 give 0 and the nearest int | `i32(x)`; on wgpu the largest value was 2147483520, and a NaN gave -2147483648 |
 | `a / b` and `a % b` on ints with `b == 0`. A constant 0 is an error | the WGSL operator, which gives `a` and 0 |
 | The order of the arguments of a call. FXC goes from left to right, DXC from right to left | from left to right |
-| The order of the indexes in `a[f()][g()]` | from right to left, as DXC |
+| The order of the indexes in `a[f()][g()]`. FXC and DXC run the last index of an array first; for a matrix they differ | from left to right in a read, from right to left in the target of an assignment |
 | A variable without a value, also `groupshared` | WGSL sets it to 0 |
 | Derivatives, and samples without a level, in a branch that only some pixels of a quad take | the same freedom. See `uniformity` below |
 | `atan2(0, 0)` | `atan2`, which gave 0, pi/2 or NaN on different back ends |
