@@ -4,9 +4,27 @@ use std::process::Command;
 use conformance::directive;
 use conformance::report::{Class, Report};
 
-/// Cases that show a known difference between wgslift and the reference. Remove a
-/// line when wgslift gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 0] = [];
+/// Cases that show a known difference between wgslift and the reference, or that wgslift
+/// cannot translate yet. Remove a line when wgslift gets the fix.
+const KNOWN_FAILURES: [(&str, Class); 17] = [
+    ("compute/atomic_signed.hlsl", Class::Unsupported),
+    ("compute/atomics.hlsl", Class::Unsupported),
+    ("compute/byte_address.hlsl", Class::Unsupported),
+    ("compute/byte_address_types.hlsl", Class::Unsupported),
+    ("compute/control_flow.hlsl", Class::Unsupported),
+    ("compute/float_to_int.hlsl", Class::Unsupported),
+    ("compute/groupshared_sum.hlsl", Class::Unsupported),
+    ("compute/integer_edges.hlsl", Class::Unsupported),
+    ("compute/special_floats.hlsl", Class::Unsupported),
+    ("compute/struct_functions.hlsl", Class::Unsupported),
+    ("compute/structured_float.hlsl", Class::Unsupported),
+    ("compute/structured_matrix.hlsl", Class::Unsupported),
+    ("compute/structured_struct.hlsl", Class::Unsupported),
+    ("compute/texture_reads.hlsl", Class::Unsupported),
+    ("compute/thread_ids.hlsl", Class::Unsupported),
+    ("compute/typed_buffer.hlsl", Class::Unsupported),
+    ("modern/texture_objects.hlsl", Class::Unsupported),
+];
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("cases")
@@ -40,13 +58,15 @@ fn only_the_known_cases_fail() {
         .arg(&json)
         .status()
         .expect("the command starts");
-    assert_eq!(status.code(), Some(i32::from(!KNOWN_FAILURES.is_empty())));
+    let wrong = |(_, class): &(&str, Class)| *class != Class::Unsupported;
+    let code = i32::from(KNOWN_FAILURES.iter().any(wrong));
+    assert_eq!(status.code(), Some(code));
     let text = std::fs::read_to_string(json).expect("the reports exist");
     let reports: Vec<Report> = serde_json::from_str(&text).expect("the reports are JSON");
     let mut failures: Vec<(&str, Class)> = reports
         .iter()
         .flat_map(|r| r.pairs.iter().map(|p| (r.name.as_str(), p.class)))
-        .filter(|(_, class)| !matches!(class, Class::Match | Class::Unsupported))
+        .filter(|(_, class)| *class != Class::Match)
         .collect();
     failures.sort_by_key(|(name, _)| *name);
     failures.dedup();
