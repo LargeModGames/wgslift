@@ -58,7 +58,8 @@ const SKIP: [&str; 26] = [
     "int matrix in a uniform",
     "matrix with one row or column in a uniform",
     "struct with a struct or an array in a uniform",
-    // naga panics for SPIR-V when it is in a uniform, and its HLSL loses the writes.
+    // In a uniform naga panics for SPIR-V, or writes SPIR-V that resets the GPU. Its HLSL loses
+    // the writes.
     "matrix with two columns in a struct",
     // naga copies between the two matrix orders of HLSL, and DXC mixes the elements.
     "array of matrices in a struct",
