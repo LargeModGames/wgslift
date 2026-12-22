@@ -8,9 +8,10 @@
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
+use std::ops::Range;
 
 use wgslift_syntax::ast::{self, BinaryOp as AstBinary, ExprKind as K, UnaryOp as AstUnary};
-use wgslift_syntax::{FileId, Span};
+use wgslift_syntax::{Diagnostic, FileId, Span};
 
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use super::scope::enumerator;
@@ -918,12 +919,38 @@ impl Analyzer<'_> {
 
     /// The values of operands, evaluated from left to right.
     pub fn operands(&mut self, list: &[&ast::Expr]) -> R<Vec<Expr>> {
-        let mut values = Vec::new();
+        Ok(self.operands_with_doubts(list)?.0)
+    }
+
+    /// The operands, and the number of doubts before each one.
+    fn operands_with_doubts(&mut self, list: &[&ast::Expr]) -> R<(Vec<Expr>, Vec<usize>)> {
+        let (mut values, mut doubts) = (Vec::new(), Vec::new());
         for e in list {
+            doubts.push(self.doubts.len());
             values.push((self.expr(e)?, self.pending_len()));
         }
         self.settle(values.iter_mut().map(|(v, mark)| (v, *mark)));
-        Ok(values.into_iter().map(|(v, _)| v).collect())
+        Ok((values.into_iter().map(|(v, _)| v).collect(), doubts))
+    }
+
+    /// Drops the `doubts` in code that never runs, because it needs the constant `cond` to
+    /// be `needed`.
+    pub fn drop_doubts(&mut self, cond: &Expr, needed: bool, doubts: Range<usize>) {
+        if doubts.is_empty() {
+            return;
+        }
+        let Some(value) = self.value_of(cond) else {
+            return;
+        };
+        let is_true = |c: &Literal| match *c {
+            Literal::Bool(b) => b,
+            Literal::Int(i) => i != 0,
+            Literal::Uint(u) => u != 0,
+            Literal::Float(f) => f != 0.0,
+        };
+        if value.iter().all(|c| is_true(c) != needed) {
+            self.doubts.drain(doubts);
+        }
     }
 
     /// Keeps each value that later code changes in a local at its mark: the pending
@@ -1340,7 +1367,9 @@ impl Analyzer<'_> {
 
     fn logic(&mut self, op: AstBinary, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
         let a = self.expr(a)?;
+        let doubts = self.doubts.len();
         let b = self.branch(b)?;
+        self.drop_doubts(&a, op == AstBinary::And, doubts..self.doubts.len());
         self.short_circuit(op, a, b, span)
     }
 
@@ -1785,7 +1814,11 @@ impl Analyzer<'_> {
             && let Some(divisor) = self.value_of(&b)
             && (divisor.iter()).any(|c| matches!(c, Literal::Int(0) | Literal::Uint(0)))
         {
-            return Err(self.error(span, "integer division by zero"));
+            let message = "integer division by zero";
+            self.doubts.push(match self.in_function() {
+                true => Diagnostic::warning(span, message),
+                false => Diagnostic::error(span, message),
+            });
         }
         Ok(self.componentwise(bop, a, b))
     }
@@ -1811,7 +1844,9 @@ impl Analyzer<'_> {
             BinaryOp::Div | BinaryOp::Rem
                 if a.ty.scalar().map(Scalar::base) == Some(Scalar::Uint)
                     && self.dialect.constant_buffers
-                    && self.value_of(&b).is_none() =>
+                    && self
+                        .value_of(&b)
+                        .is_none_or(|v| v.contains(&Literal::Uint(0))) =>
             {
                 return self.unsigned_division(bop, a, b);
             }
@@ -2110,14 +2145,21 @@ impl Analyzer<'_> {
         if self.dialect.short_circuit && self.in_function() {
             let cond = self.expr(c)?;
             let mark = self.pending_len();
-            let (mut x, mut y) = (self.branch(a)?, self.branch(b)?);
+            let start = self.doubts.len();
+            let mut x = self.branch(a)?;
+            let middle = self.doubts.len();
+            let mut y = self.branch(b)?;
+            self.drop_doubts(&cond, false, middle..self.doubts.len());
+            self.drop_doubts(&cond, true, start..middle);
             if !numbers {
                 self.adapt(a, &mut x.value, &y.value.ty);
                 self.adapt(b, &mut y.value, &x.value.ty);
             }
             return self.select_branch(cond, mark, x, y, span);
         }
-        let mut values = self.operands(&[c, a, b])?;
+        let (mut values, doubts) = self.operands_with_doubts(&[c, a, b])?;
+        self.drop_doubts(&values[0], false, doubts[2]..self.doubts.len());
+        self.drop_doubts(&values[0], true, doubts[1]..doubts[2]);
         if let [_, x, y] = values.as_mut_slice()
             && !numbers
         {
@@ -2430,35 +2472,34 @@ impl Analyzer<'_> {
         self.settle([(&mut index, mark), (&mut base, end)].into_iter());
         // `float1` is `float` here.
         if matches!(base.ty, Type::Scalar(_)) {
-            self.check_index(&index, &base.ty, span)?;
+            self.check_index(&index, &base.ty, span);
             return Ok(base);
         }
         if base.ty.element().is_none() {
             let message = format!("cannot index {}", type_name(&base.ty));
             return Err(self.error(span, message));
         }
-        self.check_index(&index, &base.ty, span)?;
+        self.check_index(&index, &base.ty, span);
         Ok(base.at(index))
     }
 
     /// Reports a constant index that is out of bounds.
-    fn check_index(&mut self, index: &Expr, ty: &Type, span: Span) -> R<()> {
+    fn check_index(&mut self, index: &Expr, ty: &Type, span: Span) {
         let len = match *ty {
             Type::Array(_, n) => n,
             Type::Vector(_, n) | Type::Matrix { rows: n, .. } => u32::from(n),
             Type::Scalar(_) => 1,
-            _ => return Ok(()),
+            _ => return,
         };
         let i = match self.value_of(index).as_deref() {
             Some([Literal::Int(i)]) => i64::from(*i),
             Some([Literal::Uint(i)]) => i64::from(*i),
-            _ => return Ok(()),
+            _ => return,
         };
-        if (0..i64::from(len)).contains(&i) {
-            return Ok(());
+        if !(0..i64::from(len)).contains(&i) {
+            let message = format!("the index {i} is out of bounds for {}", type_name(ty));
+            self.doubts.push(Diagnostic::error(span, message));
         }
-        let message = format!("the index {i} is out of bounds for {}", type_name(ty));
-        Err(self.error(span, message))
     }
 
     // Places.
@@ -2663,20 +2704,20 @@ impl Analyzer<'_> {
                             "a computed index of a swizzle that is written is not supported";
                         return Err(self.unsupported(e.span, message));
                     };
-                    self.check_index(&index, &t.value_type(), e.span)?;
+                    self.check_index(&index, &t.value_type(), e.span);
                     let pick = fold::index(&value).and_then(|i| picks.get(i).cloned());
                     t.swizzle = Some(pick.into_iter().collect());
                     return Ok(t);
                 }
                 if matches!(t.ty, Type::Scalar(_)) {
-                    self.check_index(&index, &t.ty, e.span)?;
+                    self.check_index(&index, &t.ty, e.span);
                     return Ok(t);
                 }
                 let Some(ty) = t.ty.element() else {
                     let message = format!("cannot index {}", type_name(&t.ty));
                     return Err(self.error(e.span, message));
                 };
-                self.check_index(&index, &t.ty, e.span)?;
+                self.check_index(&index, &t.ty, e.span);
                 let access = Access::Index(index);
                 t.ty = ty;
                 t.place.path.push(access);

@@ -567,7 +567,7 @@ pub(super) fn literal_text(literal: Literal) -> (String, bool) {
 }
 
 /// The locals that `block` assigns or passes by pointer.
-fn written_locals(block: &Block, out: &mut HashSet<usize>) {
+pub(crate) fn written_locals(block: &Block, out: &mut HashSet<usize>) {
     let expr = |e: &Expr, out: &mut HashSet<usize>| {
         crate::sema::visit_expr(e, &mut |e| {
             if let ExprKind::Call(_, args) = &e.kind {

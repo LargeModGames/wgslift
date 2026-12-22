@@ -2,15 +2,17 @@
 //! creates the shader and rejects a result that is infinite, NaN or out of range,
 //! where HLSL has a value, so those are replaced by the value.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::{const_expr_builtin, top_exprs_mut};
+use super::const_expr_builtin;
 use crate::ir::{
-    BinaryOp, Expr, ExprKind, Global, Literal, Module, Root, Space, StructDef, UnaryOp,
+    Access, BinaryOp, Expr, ExprKind, Function, Global, Literal, Local, Module, Place, Root, Space,
+    Stmt, StructDef, UnaryOp,
 };
 use crate::types::{Scalar, Type};
+use crate::wgsl::written_locals;
 
 /// The scalar components of a constant, in HLSL order.
 #[derive(Debug, Clone)]
@@ -99,6 +101,12 @@ pub(crate) struct Folder<'a> {
     constants: HashMap<usize, Folded>,
     /// The `const` locals of the function.
     locals: Option<&'a Locals>,
+    /// The locals that the function being folded never writes.
+    lets: Locals,
+    /// The types of all locals of that function.
+    types: Vec<Type>,
+    /// The constants that become variables of that function, with the first new local.
+    variables: Vec<Expr>,
     /// The expression is the value of a global.
     in_global: bool,
 }
@@ -122,6 +130,9 @@ pub(crate) fn value(e: &Expr, module: &Module, locals: Option<&Locals>) -> Optio
         globals: &module.globals,
         constants: HashMap::new(),
         locals,
+        lets: HashMap::new(),
+        types: Vec::new(),
+        variables: Vec::new(),
         in_global: false,
     };
     folder.fold(&mut e.clone()).value
@@ -136,6 +147,9 @@ pub(crate) fn fold_module(module: &mut Module, finite: bool) {
         globals: &[],
         constants: HashMap::new(),
         locals: None,
+        lets: HashMap::new(),
+        types: Vec::new(),
+        variables: Vec::new(),
         in_global: true,
     };
     for (g, global) in module.globals.iter_mut().enumerate() {
@@ -155,10 +169,9 @@ pub(crate) fn fold_module(module: &mut Module, finite: bool) {
         }
     }
     folder.in_global = false;
+    folder.globals = &module.globals;
     for f in &mut module.functions {
-        top_exprs_mut(&mut f.body, &mut |e| {
-            folder.fold(e);
-        });
+        folder.function(f);
     }
     if finite {
         super::visit_module_mut(module, &|e| {
@@ -174,6 +187,123 @@ pub(crate) fn fold_module(module: &mut Module, finite: bool) {
 }
 
 impl Folder<'_> {
+    fn function(&mut self, f: &mut Function) {
+        self.types = f.locals.iter().map(|l| l.ty.clone()).collect();
+        let mut written = HashSet::new();
+        written_locals(&f.body, &mut written);
+        self.lets.clear();
+        self.block(&mut f.body, &written);
+        let mut start = Vec::new();
+        for value in self.variables.drain(..) {
+            let id = f.locals.len();
+            f.locals.push(Local {
+                name: String::new(),
+                ty: value.ty.clone(),
+                written: true,
+            });
+            start.push(Stmt::Local { id, init: None });
+            let place = Place {
+                root: Root::Local(id),
+                path: Vec::new(),
+            };
+            start.push(Stmt::Assign(place, value));
+        }
+        f.body.splice(0..0, start);
+    }
+
+    fn block(&mut self, block: &mut [Stmt], written: &HashSet<usize>) {
+        for s in block {
+            match s {
+                Stmt::Local { id, init } => {
+                    let value = init.as_mut().and_then(|e| self.fold(e).value);
+                    if init.is_some() && !written.contains(id) {
+                        self.lets.insert(*id, value);
+                    }
+                }
+                Stmt::Assign(place, value) => {
+                    self.place(place);
+                    self.fold(value);
+                }
+                Stmt::Eval(e) | Stmt::Return(Some(e)) => {
+                    self.fold(e);
+                }
+                Stmt::If(cond, a, b) => {
+                    self.fold(cond);
+                    self.block(a, written);
+                    self.block(b, written);
+                }
+                Stmt::Loop {
+                    body,
+                    continuing,
+                    break_if,
+                } => {
+                    self.block(body, written);
+                    self.block(continuing, written);
+                    if let Some(e) = break_if {
+                        self.fold(e);
+                    }
+                }
+                Stmt::Switch(e, cases) => {
+                    self.fold(e);
+                    for (_, b) in cases {
+                        self.block(b, written);
+                    }
+                }
+                Stmt::Block(b) => self.block(b, written),
+                Stmt::Return(None) | Stmt::Break | Stmt::Continue | Stmt::Discard => {}
+            }
+        }
+    }
+
+    /// Folds the indexes of `place`.
+    fn place(&mut self, place: &mut Place) {
+        let mut ty = match place.root {
+            Root::Local(id) => self.types.get(id).cloned(),
+            Root::Global(g) => self.globals.get(g).map(|g| g.ty.clone()),
+        };
+        for access in &mut place.path {
+            ty = match (access, ty) {
+                (Access::Index(i), ty) => {
+                    let at = self.fold(i).value;
+                    if let (Some(at), Some(ty)) = (at, &ty) {
+                        self.in_bounds(i, &at, ty);
+                    }
+                    ty.and_then(|t| t.element())
+                }
+                (Access::Field(i), Some(Type::Struct(s))) => {
+                    Some(self.structs[s].fields[*i].ty.clone())
+                }
+                _ => None,
+            };
+        }
+    }
+
+    /// Whether the constant index `at` exists in a value of type `ty`. WGSL rejects one that
+    /// does not, also where it never runs, so such an index becomes a variable.
+    fn in_bounds(&mut self, i: &mut Expr, at: &Value, ty: &Type) -> bool {
+        let len = match *ty {
+            Type::Array(_, n) => n as usize,
+            Type::Vector(_, n) | Type::Matrix { rows: n, .. } => usize::from(n),
+            _ => return true,
+        };
+        let inside = len == 0 || index(at).is_some_and(|at| at < len);
+        if !inside {
+            *i = self.variable(at, &i.ty);
+        }
+        inside
+    }
+
+    /// A variable with a constant value, which WGSL does not use while it creates the shader.
+    fn variable(&mut self, value: &Value, ty: &Type) -> Expr {
+        let value = literal(value, ty, self.structs);
+        let known = self.variables.iter().position(|v| *v == value);
+        let i = known.unwrap_or_else(|| {
+            self.variables.push(value);
+            self.variables.len() - 1
+        });
+        Expr::var(Root::Local(self.types.len() + i), ty.clone())
+    }
+
     fn fold(&mut self, e: &mut Expr) -> Folded {
         let mut special = false;
         let mut valid = true;
@@ -224,7 +354,10 @@ impl Folder<'_> {
                 *special |= folded.special;
                 return folded.value.clone();
             }
-            ExprKind::Var(Root::Local(id)) => return self.locals?.get(id)?.clone(),
+            ExprKind::Var(Root::Local(id)) => {
+                let known = self.lets.get(id).or_else(|| self.locals?.get(id));
+                return known?.clone();
+            }
             ExprKind::Field(x, i) => {
                 let Type::Struct(s) = x.ty else { return None };
                 let fields = &self.structs[s].fields;
@@ -236,10 +369,12 @@ impl Folder<'_> {
                     ..x
                 });
             }
-            ExprKind::Index(..) => {
-                let x = part();
-                let i = index(&part()?)?;
-                return x?.part(i, n);
+            ExprKind::Index(x, i) => {
+                let (value, at) = (part(), part()?);
+                if !self.in_bounds(i, &at, &x.ty) {
+                    return None;
+                }
+                return value?.part(index(&at)?, n);
             }
             ExprKind::Swizzle(_, picks) => {
                 let x = part()?;
@@ -287,6 +422,12 @@ impl Folder<'_> {
                         **b = literal(&masked, &b.ty, self.structs);
                     }
                 }
+                if let (BinaryOp::Div | BinaryOp::Rem, Some(by)) = (*op, &right)
+                    && by.contains(&Literal::Int(0)) | by.contains(&Literal::Uint(0))
+                {
+                    **b = self.variable(by, &b.ty);
+                    return None;
+                }
                 let (left, right) = (left?, right?);
                 if *op == BinaryOp::MatMul {
                     let floats = mat_mul(&a.ty, &b.ty, &left.floats()?, &right.floats()?)?;
@@ -297,10 +438,16 @@ impl Folder<'_> {
                 }
             }
             ExprKind::Select { .. } => {
-                let (cond, accept, reject) = (part()?, part()?, part()?);
+                let (cond, accept, reject) = (part()?, part(), part());
+                // The value of a global has no effects, so the other side is not needed.
+                if self.in_global {
+                    *valid &= accept.is_some() && reject.is_some();
+                } else if accept.is_none() || reject.is_none() {
+                    return None;
+                }
                 let pick = |i| match cond.at(i)? {
-                    Literal::Bool(true) => accept.at(i),
-                    _ => reject.at(i),
+                    Literal::Bool(true) => accept.as_ref()?.at(i),
+                    _ => reject.as_ref()?.at(i),
                 };
                 (0..n).map(pick).collect::<Option<_>>()?
             }

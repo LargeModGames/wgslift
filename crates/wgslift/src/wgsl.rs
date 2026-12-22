@@ -17,6 +17,7 @@ use crate::types::{Resource, Type};
 use crate::{Stage, Target, Uniformity};
 
 use body::Body;
+pub(crate) use body::written_locals;
 use names::Namer;
 
 /// Settings for the printer.

@@ -75,11 +75,15 @@ impl Analyzer<'_> {
             } => {
                 let c = self.condition(cond)?;
                 out.extend(self.take_pre());
+                let start = self.doubts.len();
                 let then = self.sub_block(then);
+                let middle = self.doubts.len();
                 let otherwise = otherwise
                     .as_deref()
                     .map(|o| self.sub_block(o))
                     .unwrap_or_default();
+                self.drop_doubts(&c, false, middle..self.doubts.len());
+                self.drop_doubts(&c, true, start..middle);
                 out.push(Stmt::If(c, then, otherwise));
             }
             K::IfChain { arms, otherwise } => self.if_chain(arms, otherwise.as_deref(), out)?,
@@ -214,7 +218,11 @@ impl Analyzer<'_> {
         let mut tests = Vec::new();
         for (cond, then) in arms {
             let cond = self.condition(cond)?;
-            tests.push((self.take_pre(), cond, self.sub_block(then)));
+            let pre = self.take_pre();
+            let doubts = self.doubts.len();
+            let then = self.sub_block(then);
+            self.drop_doubts(&cond, true, doubts..self.doubts.len());
+            tests.push((pre, cond, then));
         }
         let otherwise = otherwise.map(|o| self.sub_block(o)).unwrap_or_default();
         self.tests(tests, otherwise, out);

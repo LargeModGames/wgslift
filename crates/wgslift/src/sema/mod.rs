@@ -113,6 +113,7 @@ pub(crate) fn analyze(
         stage: settings.stage,
         entry: None,
         stage_problems: Vec::new(),
+        doubts: Vec::new(),
         problem: None,
         globals_problem: None,
         unsupported_names: HashMap::new(),
@@ -202,6 +203,12 @@ pub(crate) fn analyze(
     let entry = a.entry?;
     a.module.entry = entry;
     a.report_stage_problems();
+    for doubt in std::mem::take(&mut a.doubts) {
+        match doubt.severity {
+            Severity::Warning => a.warning(doubt.span, doubt.message),
+            _ => drop(a.error(doubt.span, doubt.message)),
+        }
+    }
     if let Some(f) = find_recursion(&a.module, entry) {
         let f = &a.module.functions[f];
         let message = format!(
@@ -385,6 +392,8 @@ pub(crate) struct Analyzer<'a> {
     entry: Option<usize>,
     /// What the stage does not have, with the function that uses it.
     stage_problems: Vec<(usize, Span, String)>,
+    /// The problems with constants, such as a division by zero, in code that may never run.
+    doubts: Vec<Diagnostic>,
     /// The first unsupported part of the declaration that is being analyzed.
     problem: Option<Problem>,
     /// The first unsupported variable of `$Globals`: the offsets after it are not known.
@@ -706,7 +715,9 @@ impl Analyzer<'_> {
         let folding = std::mem::replace(&mut self.folding, true);
         let state = self.func.as_ref().map(|s| (s.pre.len(), s.locals.len()));
         let (messages, errors) = (self.diagnostics.len(), self.errors);
+        let doubts = self.doubts.len();
         let result = lower(self);
+        self.doubts.truncate(doubts);
         self.folding = folding;
         self.errors = errors;
         let messages = self.diagnostics.split_off(messages);
@@ -2437,10 +2448,6 @@ fn visit_block_mut(block: &mut [Stmt], f: &dyn Fn(&mut Expr), root: &dyn Fn(&mut
 }
 
 /// Calls `f` on every expression in a block that is not part of another one.
-fn top_exprs_mut(block: &mut [Stmt], f: &mut dyn FnMut(&mut Expr)) {
-    walk_block_mut(block, f, &|_| {});
-}
-
 fn walk_block_mut(block: &mut [Stmt], f: &mut dyn FnMut(&mut Expr), root: &dyn Fn(&mut Root)) {
     for s in block {
         match s {

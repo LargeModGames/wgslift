@@ -1443,3 +1443,81 @@ fn a_bool_next_to_a_small_type_takes_the_type_of_the_dialect() {
         ),
     ]);
 }
+
+#[test]
+fn a_constant_can_be_out_of_range_in_code_that_never_runs() {
+    check_both(&[
+        (
+            "static const int N=0;",
+            "float r=1; if(N!=0) r=5/N; return r;",
+            Some([1., 1., 1., 1.]),
+            Some([1., 1., 1., 1.]),
+        ),
+        (
+            "static const int N=0;",
+            "int k=7; float r=N!=0?k/N:3; r+=N>0&&k/N>1; return float4(r,k%5,0,0);",
+            None,
+            Some([3., 2., 0., 0.]),
+        ),
+        (
+            "static const uint N=0;",
+            "uint k=7; float r=2; if(N>0) r=k%N; else r=k+N; return r;",
+            Some([7., 7., 7., 7.]),
+            Some([7., 7., 7., 7.]),
+        ),
+        (
+            "static const int N=5;",
+            "float b[3]={1,2,3}; float r=4; if(N<3) r=b[N]; if(N>=3) r+=b[N-3]; return r;",
+            Some([7., 7., 7., 7.]),
+            Some([7., 7., 7., 7.]),
+        ),
+        (
+            "static const int N=5;",
+            "float b[3]={1,2,3}; if(N<3) b[N]=9; return float4(b[0],b[1],b[2],6);",
+            None,
+            Some([1., 2., 3., 6.]),
+        ),
+        (
+            "",
+            "int n=0; int k=5; float r=1; if(n!=0) r=k/n; return r;",
+            Some([1., 1., 1., 1.]),
+            Some([1., 1., 1., 1.]),
+        ),
+        (
+            "",
+            "int a=5; float b[3]={1,2,3}; float r=8; if(a<3) r=b[a]; return r;",
+            Some([8., 8., 8., 8.]),
+            Some([8., 8., 8., 8.]),
+        ),
+        (
+            "",
+            "int a=-1; float3 b=float3(1,2,3); float r=8; if(a>=0) r=b[a]; return r;",
+            Some([8., 8., 8., 8.]),
+            Some([8., 8., 8., 8.]),
+        ),
+        (
+            "",
+            "uint s=33; int k=3; return float4(k<<s,(256u>>s),k<<(s&1),0);",
+            Some([6., 128., 6., 0.]),
+            Some([6., 128., 6., 0.]),
+        ),
+        (
+            "",
+            "int3 d=int3(1,0,2); int3 k=int3(7,8,9); float3 r=1; if(all(d!=0)) r=k/d; return float4(r,0);",
+            Some([1., 1., 1., 0.]),
+            Some([1., 1., 1., 0.]),
+        ),
+        (
+            "",
+            "int a=2147483647; int b=a+1; uint c=4294967295u; uint d=c+2; return float4(b<0,d,a*2,0);",
+            Some([1., 1., -2., 0.]),
+            Some([1., 1., -2., 0.]),
+        ),
+        (
+            "",
+            "int n=5; float b[3]={1,2,3}; if(n<3) b[n]=9; return float4(b[0],b[1],b[2],0);",
+            Some([1., 2., 3., 0.]),
+            Some([1., 2., 3., 0.]),
+        ),
+    ]);
+}
