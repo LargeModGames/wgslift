@@ -478,13 +478,44 @@ impl Parser<'_> {
     fn struct_body(&mut self, def: &mut StructDef) -> PResult<()> {
         self.expect(Punct::LBrace)?;
         let outer = std::mem::replace(&mut self.in_struct, true);
+        let outer_bodies = std::mem::take(&mut self.method_bodies);
         let members = self.members_of(&def.name.name);
         self.open.push(members);
-        let parsed = self.nested(|p| p.body_list(|p| p.struct_entry(def)));
+        let parsed = self.nested(|p| {
+            let parsed = p.body_list(|p| p.struct_entry(def));
+            p.method_bodies(&mut def.methods);
+            parsed
+        });
         self.open.pop();
+        self.method_bodies = outer_bodies;
         self.in_struct = outer;
         def.span = self.since(def.span);
         parsed.map(|_| ())
+    }
+
+    /// Parses the bodies of the methods. They come last because they can use the names
+    /// of all members.
+    // Not inlined: its frame would count for each level of nested structs.
+    #[inline(never)]
+    fn method_bodies(&mut self, methods: &mut [Function]) {
+        let end = self.pos;
+        self.in_struct = false;
+        let mut bodies = std::mem::take(&mut self.method_bodies).into_iter();
+        for block in methods.iter_mut().filter_map(|m| m.body.as_mut()) {
+            let Some(body) = bodies.find(|b| b.span == block.span) else {
+                break;
+            };
+            let open = std::mem::replace(&mut self.open, body.open);
+            self.pos = body.pos;
+            if let Ok(parsed) = self.nested(Self::block) {
+                *block = parsed;
+            }
+            self.open = open;
+            if self.errors == MAX_ERRORS {
+                return;
+            }
+        }
+        self.pos = end;
     }
 
     /// One entry of a struct body.
@@ -529,7 +560,10 @@ impl Parser<'_> {
         self.declare_type(&name.name);
         self.expect(Punct::LBrace)?;
         let mut inner = Vec::new();
-        self.nested(|p| p.body_list(|p| p.item(&mut inner)))?;
+        let in_struct = std::mem::replace(&mut self.in_struct, false);
+        let parsed = self.nested(|p| p.body_list(|p| p.item(&mut inner)));
+        self.in_struct = in_struct;
+        parsed?;
         let mut methods = Vec::new();
         for item in inner {
             match item {
@@ -796,7 +830,10 @@ impl Parser<'_> {
         self.enter_outer(name);
         self.open_scope();
         let parsed = self.nested(|p| p.function_rest(&mut function));
-        self.close_scope();
+        // The body of a method still needs the scope.
+        if !(self.in_struct && function.body.is_some()) {
+            self.close_scope();
+        }
         self.open.truncate(outer);
         parsed?;
         function.span = self.since(function.span);
@@ -822,11 +859,21 @@ impl Parser<'_> {
         if self.at(Punct::Lt) {
             self.annotations()?;
         }
-        if !self.at(Punct::Semi) && !self.at(Punct::Comma) {
-            let in_struct = std::mem::replace(&mut self.in_struct, false);
-            let body = self.block();
-            self.in_struct = in_struct;
-            function.body = Some(body?);
+        if self.in_struct && self.at(Punct::LBrace) {
+            let (start, pos) = (self.here(), self.pos);
+            self.skip_block()?;
+            let span = self.since(start);
+            self.method_bodies.push(MethodBody {
+                span,
+                pos,
+                open: self.open.clone(),
+            });
+            function.body = Some(Block {
+                stmts: Vec::new(),
+                span,
+            });
+        } else if !self.at(Punct::Semi) && !self.at(Punct::Comma) {
+            function.body = Some(self.block()?);
         }
         Ok(())
     }

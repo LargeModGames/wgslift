@@ -31,7 +31,7 @@ impl Parser<'_> {
     }
 
     /// Skips a `{}` block.
-    fn skip_block(&mut self) -> PResult<()> {
+    pub(super) fn skip_block(&mut self) -> PResult<()> {
         self.expect(Punct::LBrace)?;
         let mut depth = 1usize;
         while depth > 0 {

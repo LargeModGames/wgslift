@@ -249,6 +249,7 @@ pub fn parse_tokens(
         scopes: vec![Scope::default()],
         open: vec![0],
         method_templates: HashSet::new(),
+        method_bodies: Vec::new(),
         unnamed: 0,
         in_struct: false,
         angles: 0,
@@ -271,6 +272,15 @@ pub fn parse_tokens(
     TranslationUnit { items }
 }
 
+/// The body of a method, which is parsed after its struct.
+struct MethodBody {
+    span: Span,
+    /// The token of the `{`.
+    pos: usize,
+    /// The open scopes at the `{`.
+    open: Vec<usize>,
+}
+
 struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
@@ -281,6 +291,8 @@ struct Parser<'a> {
     open: Vec<usize>,
     /// The names of the methods that are templates.
     method_templates: HashSet<String>,
+    /// The bodies of the methods of the struct that the parser is in.
+    method_bodies: Vec<MethodBody>,
     /// How many structs without a name there were.
     unnamed: usize,
     /// The parser is in the body of a struct.

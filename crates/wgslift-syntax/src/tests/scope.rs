@@ -99,6 +99,40 @@ fn a_name_is_looked_up_in_its_scopes() {
 }
 
 #[test]
+fn a_method_sees_the_later_members() {
+    let text = "typedef float2 V; float f(float a);\n\
+        struct S {\n\
+          float g() { return (V)-1; } float h(int f), V;\n\
+          template<typename T> T k(T a) { return this.m<T>((T)a); }\n\
+          template<typename T> T m(T a) { struct V { float g() { return x; } float x; } v; return (V)a; }\n\
+        };";
+    let unit = ok(text);
+    let [.., Item::Struct(s)] = &unit.items[..] else {
+        panic!()
+    };
+    let last = |i: usize| match &s.methods[i]
+        .body
+        .as_ref()
+        .unwrap()
+        .stmts
+        .last()
+        .unwrap()
+        .kind
+    {
+        StmtKind::Return(Some(e)) => sexpr(e),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(last(0), "(Sub V 1)");
+    assert!(s.methods[1].body.is_none());
+    assert_eq!(last(2), "(call (<1> (. this m)) (cast T a))");
+    assert_eq!(last(3), "(cast V a)");
+    assert_eq!(
+        errors("struct S { float f() { x +; } float g() { z } } s").len(),
+        3
+    );
+}
+
+#[test]
 fn a_variable_ends_with_its_statement() {
     for statement in [
         "if (float V = x) x = 1;",
