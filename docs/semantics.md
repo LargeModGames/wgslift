@@ -24,9 +24,9 @@ The class depends on the dialect:
 
 | Name on this page | `Dialect` | Reference |
 | --- | --- | --- |
-| `d3d9` | `d3d9_legacy()`, the default | FXC, `vs_3_0` and `ps_3_0` |
+| `d3d9` | `d3d9_legacy()` | FXC, `vs_3_0` and `ps_3_0` |
 | `d3d11` | `d3d11()` | FXC, shader models 4 and 5 |
-| `modern` | `modern()` | DXC, shader model 6, HLSL 2021 |
+| `modern` | `modern()`, the default | DXC, shader model 6, HLSL 2021 |
 
 The WGSL on this page is shortened: `a`, `b` and `x` stand for expressions. An operand
 that is not a name goes into a `let` first, so it runs once.
@@ -45,7 +45,7 @@ These hold for all dialects that have the feature, except for infinities and NaN
 | `a / b`, `a % b` on ints with `b != 0` | the same operators; both truncate |
 | `sin`, `cos`, `exp`, `exp2`, `floor`, `ceil`, `trunc`, `frac`, `min`, `max`, `step`, `saturate`, `cross`, `reflect` | the function with the same purpose |
 | `lerp`, `mad`, `rcp` | `mix(a, b, x)`, `a * b + c`, `1.0 / x` |
-| `round` in `d3d11` and `modern` | `round`: halves go to the even number |
+| `round` in `d3d11` and `modern` | `round`: halves go to the even number. A constant in `d3d11` rounds them up, as FXC does |
 | `mul(m, v)`, `mul(v, m)` | `*`, with the operands in the order that the layout of the matrix needs |
 | `if`, `for`, `while`, `do`, `break`, `continue`, `discard`, `clip` | `if`, `loop`, `discard` |
 | `Sample`, `SampleBias`, `SampleLevel`, `SampleGrad`, `Gather`, `tex2D`, `tex2Dlod` and the others | `textureSample`, `textureSampleBias`, `textureSampleLevel`, `textureSampleGrad`, `textureGather` |
@@ -101,12 +101,14 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `&&`, `\|\|`, `?:` | `d3d9`, `d3d11` | `&`, `\|` and `select`: all operands run |
 | `&&`, `\|\|`, `?:` | `modern` | an `if` when an operand has a side effect, else as above |
 | `x + (x = 5)`, `g * f()` | all | `let` before the side effect, so the operands run from left to right |
+| `a[i++] = i` | all | a `let` for the part that runs first: the index in `d3d9` and `d3d11`, the value in `modern`, as in FXC and DXC |
 | Assignments, `++`, `--` and the comma in an expression | all | statements before the expression |
 | `out` and `inout` | all | pointers to a copy. The copies go back after the call, in the order of the parameters |
 | Overloads, default arguments, methods, namespaces | all that have them | functions with other names, and the arguments written out |
 | A `case` that falls into the next one | `modern` | a copy of the code of the next `case`. FXC rejects this; wgslift accepts it in all dialects |
 | A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first |
 | A uniform that the shader writes | `d3d9` | a private copy that starts with the value of the host |
+| Bit fields | `modern` | bits of an integer that the fields share, in the order of DXC |
 | Swizzles as targets, `m._m00_m11 = v` | all | one assignment for each component |
 | Functions with resources as parameters | all | a copy of the function for each set of resources |
 | Matrices with one row or one column, and matrices of ints and bools | all | an array of rows |
@@ -157,7 +159,7 @@ The attributes of a vertex shader take the locations 0, 1, 2 and so on, in the o
 the declarations. Between a vertex and a pixel shader, `TEXCOORDn` has `@location(n)` and
 `COLORn` has `@location(n + 8)`, so two shaders that are translated on their own fit
 together. Every other semantic takes the first free location, in the order of the
-declarations, and so does the second one of a pair such as `TEXCOORD8` and `COLOR0`. When
+declarations. So does `COLOR0` in a shader that also has `TEXCOORD8`, with a warning. When
 the two stages declare those in another order, set `Options::locations` in both. In a
 vertex shader an entry sets the attribute and the output with that semantic.
 
@@ -170,8 +172,8 @@ does not have that, set a lower number in `Options::locations`.
 | HLSL | WGSL |
 | --- | --- |
 | `GroupMemoryBarrierWithGroupSync` | `workgroupBarrier()` |
-| `DeviceMemoryBarrierWithGroupSync` | `storageBarrier()`, which orders buffers |
-| `AllMemoryBarrierWithGroupSync` | `workgroupBarrier()` and `storageBarrier()` |
+| `DeviceMemoryBarrierWithGroupSync` | `storageBarrier()`, and `textureBarrier()` when the shader has an `RWTexture` |
+| `AllMemoryBarrierWithGroupSync` | `workgroupBarrier()` and the same |
 | `WaveIsFirstLane()` | `subgroupExclusiveAdd(1u) == 0u` |
 | `WaveReadLaneAt` | `subgroupShuffle`, because the index of `subgroupBroadcast` must be constant |
 | `WaveActiveAllEqual` | a comparison with `subgroupBroadcastFirst`, and `subgroupAll` |
@@ -186,12 +188,11 @@ wgslift warns about each of these, except where the table says so.
 | `float16_t`, `int16_t`, `uint16_t` | `modern` | 32 bits. `(int16_t)40000` stays 40000 | mask the integers in the source |
 | `half`, `min16float` and the other minimum types | all | 32 bits, without a warning: HLSL allows it | |
 | `GroupMemoryBarrier` and the others without `WithGroupSync` | `d3d11`, `modern` | they also wait for the other threads. In a branch that only some threads take, WGSL forbids them: Tint and Chrome reject the module, naga does not | use the form `WithGroupSync` where all threads pass |
-| A barrier between a write and a read of one `RWTexture` | `d3d11`, `modern` | nothing orders the two: WGSL has `textureBarrier()` for this, and wgslift does not print it. No warning | read the texture in the next dispatch, or use an `RWStructuredBuffer` |
 | An offset of `Gather` that is computed or outside of -8 to 7, and any offset on a 1D texture | `d3d11`, `modern` | the position moves by the offset, which can round to another texel | use `Load` |
 | The mip levels of a 1D texture | all | WebGPU allows one level, so bias and gradients have no effect. No warning | use a 2D texture of height 1 |
 | `precise` | `d3d11`, `modern` | no effect, without a warning: WGSL has no such word | |
 | Formats of `RWTexture2D<float4>` and the others | `d3d11`, `modern` | the format that holds a texel exactly, such as `rgba32float`. No warning | name the format of the texture with `[[vk::image_format]]` or `Options::texture_formats` |
-| Reads and writes of one `RWTexture` | `d3d11`, `modern` | WebGPU allows them for `RWTexture2D<float>`, `<int>` and `<uint>`. More components need its feature `texture-formats-tier2` | read from one texture and write to another |
+| Reads and writes of one `RWTexture` | `d3d11`, `modern` | WebGPU allows them for `RWTexture2D<float>`, `<int>` and `<uint>`. More components need its feature `texture-formats-tier2`, and some formats, such as `rg32float`, are an error | read from one texture and write to another, or name another format |
 | Products that can be 0 times infinity | `d3d9` | exact by default, faster with [`input_limit`](#options-that-change-results) | |
 
 Small differences that are left:
@@ -200,9 +201,10 @@ Small differences that are left:
   `inf == inf` is false there, and `<`, `>` and `!=` are true for a NaN.
 - In `d3d9`, 0 times infinity inside of `lerp`, `cross`, `refract` and `faceforward`. WGSL
   has a function for each, and the product in it is NaN, where Direct3D 9 has 0.
+- In `d3d9`, a global with a value and without the word `uniform`, such as `float a = 1.5;`, is
+  a constant. FXC makes it a uniform with a default value. There is no warning.
 - `a % b` on floats in `d3d9` and `d3d11`. FXC divides first and WGSL does not, so the last
-  bits differ: by 2e-6 at most for numbers up to 16. In `d3d9`, `a % 0` is NaN, and 0 in
-  Direct3D 9. `fmod` does not have these differences.
+  bits differ: by 2e-6 at most for numbers up to 16. `fmod` does not have this difference.
 - `smoothstep(y, 0, x)` with a `y` that is exactly 0 at run time, and `smoothstep` with
   minus infinity as both edges.
 - `isinf` is true in `ps_3_0` also above 2^126, where `rcp` gives 0. In wgslift it is true
@@ -210,8 +212,6 @@ Small differences that are left:
   and `frexp` of an infinity, are 0 in Direct3D 9 and NaN in wgslift.
 - In `modern`, `&&`, `||` and `?:` in the value of a global variable run all operands. It
   matters only when an operand has a side effect.
-- In `modern`, a function of the shader with the name and the parameters of an intrinsic
-  is called, with a warning. DXC calls the intrinsic.
 - In `modern`, plain numbers that give more than 32 bits, such as `5000000000 * 2`, are an
   error. DXC converts the 64-bit result.
 - In `modern`, `cond ? 3000000000 : -1` converts both numbers to a uint, so the second one
@@ -232,12 +232,16 @@ hints: `[unroll]`, `[loop]`, `[flatten]`, `[branch]`, `[fastopt]`, `[RootSignatu
 state in `sampler_state` and in effect files, and annotations. Set the filter and the
 address modes of a sampler in the host.
 
-These are also dropped without a message, and they can change the result:
+Dropped with a warning:
 
 - `[earlydepthstencil]`: a pixel that fails the depth test still writes to an
   `RWStructuredBuffer`.
+- `[WaveSize]`: WebGPU chooses the number of lanes.
+- The value of a global variable that is a uniform, and of a `groupshared` variable.
+
+These are dropped without a message, and they can change the result:
+
 - `[WaveOpsIncludeHelperLanes]`.
-- `_centroid` at the end of a Direct3D 9 semantic, such as `TEXCOORD0_centroid`.
 - `[[vk::offset]]`: a member stays at its Direct3D offset.
 - `[[vk::index(1)]]` for blending with two sources: every output has a `@location` and none
   has a `@blend_src`.
@@ -253,9 +257,9 @@ Do not depend on these: the two Direct3D compilers, or two GPUs, can already dif
 | What | wgslift |
 | --- | --- |
 | Float to int conversion of a NaN or of a value out of range. Direct3D 11 and 12 give 0 and the nearest int | `i32(x)`; on wgpu the largest value was 2147483520, and a NaN gave -2147483648 |
-| `a / b` and `a % b` on ints with `b == 0`. A constant 0 is an error | the WGSL operator, which gives `a` and 0 |
-| The order of the arguments of a call. FXC goes from left to right, DXC from right to left | from left to right |
-| The order of the indexes in `a[f()][g()]`. FXC and DXC run the last index of an array first; for a matrix they differ | from left to right in a read, from right to left in the target of an assignment |
+| `a / b` and `a % b` on ints with `b == 0` | the WGSL operator, which gives `a` and 0. A constant 0 gives a warning |
+| The order of the arguments of a call. FXC goes from left to right. DXC goes from right to left for DXIL and from left to right for SPIR-V | from left to right. In `modern`, a warning where the order matters |
+| The order of the indexes in `a[f()][g()]`. FXC and DXC run the last index of an array first; for a matrix they differ | the last index first |
 | A variable without a value, also `groupshared` | WGSL sets it to 0 |
 | Derivatives, and samples without a level, in a branch that only some pixels of a quad take | the same freedom. See `uniformity` below |
 | `atan2(0, 0)` | `atan2`, which gave 0, pi/2 or NaN on different back ends |
@@ -307,6 +311,7 @@ request that from the adapter.
 Each field of `Dialect` switches one rule. Start with a constructor and change a field when
 the source needs it:
 
+<!-- from: crates/wgslift/tests/guides.rs -->
 ```rust
 let mut dialect = wgslift::Dialect::d3d11();
 dialect.short_circuit = true;
