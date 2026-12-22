@@ -309,29 +309,20 @@ impl Planner {
             }
         }
         // Members that share a register with one that has no type have none either.
-        loop {
-            let mut changed = false;
-            let mut end = 0;
-            for &i in &order {
-                if range(i).0 < end && slots[i].take().is_some() {
-                    changed = true;
-                }
-                if slots[i].is_none() {
-                    end = end.max(range(i).1);
-                }
+        let mut rest = order.as_slice();
+        while let Some(&first) = rest.first() {
+            let mut end = range(first).1;
+            let shares = |i: &&usize| {
+                let shares = range(**i).0 < end;
+                end = end.max(range(**i).1);
+                shares
+            };
+            let count = 1 + rest[1..].iter().take_while(shares).count();
+            let (run, tail) = rest.split_at(count);
+            if run.iter().any(|&i| slots[i].is_none()) {
+                run.iter().for_each(|&i| slots[i] = None);
             }
-            let mut start = u32::MAX;
-            for &i in order.iter().rev() {
-                if range(i).1 > start && slots[i].take().is_some() {
-                    changed = true;
-                }
-                if slots[i].is_none() {
-                    start = start.min(range(i).0);
-                }
-            }
-            if !changed {
-                break;
-            }
+            rest = tail;
         }
         let empty = Part {
             field: None,
@@ -397,7 +388,7 @@ impl Planner {
             });
             rest = tail;
         }
-        (with_attributes(fields), parts.into())
+        (with_attributes(fields, structs), parts.into())
     }
 
     /// A value in a storage buffer, at a place with the alignment `limit`.
@@ -616,9 +607,22 @@ fn stored_struct(
     (Type::Struct(structs.len() - 1), Repr::Struct(parts))
 }
 
+/// The alignment of a type without the `@align` attributes inside, which naga ignores.
+fn own_align(ty: &Type, structs: &[StructDef]) -> u32 {
+    match ty {
+        Type::Array(element, _) => own_align(element, structs),
+        Type::Struct(s) => {
+            let fields = structs[*s].fields.iter();
+            let aligns = fields.map(|f| own_align(&f.ty, structs));
+            aligns.max().unwrap_or(4)
+        }
+        _ => vector_align(lines(ty, true).1),
+    }
+}
+
 /// The struct fields for slots in offset order, with the attributes that put each one
 /// at its offset.
-fn with_attributes(slots: Vec<Slot>) -> Vec<(Field, Slot)> {
+fn with_attributes(slots: Vec<Slot>, structs: &[StructDef]) -> Vec<(Field, Slot)> {
     let next: Vec<Option<(u32, u32)>> = slots
         .iter()
         .skip(1)
@@ -630,7 +634,7 @@ fn with_attributes(slots: Vec<Slot>) -> Vec<(Field, Slot)> {
         .zip(next)
         .map(|(slot, next)| {
             let mut field = Field::new(slot.name.clone(), slot.ty.clone());
-            field.align = (slot.wide() && slot.align < 16).then_some(16);
+            field.align = (slot.wide() && own_align(&slot.ty, structs) < 16).then_some(16);
             let end = slot.offset + slot.taken();
             field.size = match next {
                 Some((offset, align)) if round_up(end, align) != offset => {
