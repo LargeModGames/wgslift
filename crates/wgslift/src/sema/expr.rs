@@ -613,6 +613,31 @@ fn scalar_cost(from: Scalar, to: Scalar) -> Cost {
     }
 }
 
+/// How the source writes `op`.
+fn symbol(op: AstBinary) -> &'static str {
+    match op {
+        AstBinary::Mul => "*",
+        AstBinary::Div => "/",
+        AstBinary::Rem => "%",
+        AstBinary::Add => "+",
+        AstBinary::Sub => "-",
+        AstBinary::Shl => "<<",
+        AstBinary::Shr => ">>",
+        AstBinary::Lt => "<",
+        AstBinary::Gt => ">",
+        AstBinary::Le => "<=",
+        AstBinary::Ge => ">=",
+        AstBinary::Eq => "==",
+        AstBinary::Ne => "!=",
+        AstBinary::BitAnd => "&",
+        AstBinary::BitXor => "^",
+        AstBinary::BitOr => "|",
+        AstBinary::And => "&&",
+        AstBinary::Or => "||",
+        _ => "?",
+    }
+}
+
 /// Nothing converts to an enum, and a scoped enum to nothing, without a cast.
 fn converts_implicitly(from: Scalar, to: Scalar) -> bool {
     let scoped = matches!(from, Scalar::Enum(e) if e.scoped);
@@ -1364,8 +1389,17 @@ impl Analyzer<'_> {
             K::Unary(op, x) => self.unary(*op, x, e.span, true),
             K::Binary(op, a, b) if self.is_short_circuit(*op) => self.logic(*op, a, b, e.span),
             K::Binary(op, a, b) => {
-                let [a, b] = self.pair(a, b)?;
-                self.binary(*op, a, b, e.span)
+                let mut x = self.expr(a)?;
+                if matches!(x.ty, Type::Struct(_)) {
+                    return self.operator_call(x, a, symbol(*op), std::slice::from_ref(b), e.span);
+                }
+                let mark = self.pending_len();
+                let mut y = self.expr(b)?;
+                let end = self.pending_len();
+                self.settle([(&mut x, mark), (&mut y, end)].into_iter());
+                self.adapt(a, &mut x, &y.ty);
+                self.adapt(b, &mut y, &x.ty);
+                self.binary(*op, x, y, e.span)
             }
             K::Chain(first, rest) => self.chain(first, rest),
             K::Assign(op, target, value) => self.assign(*op, target, value, e.span, true),
@@ -1395,15 +1429,7 @@ impl Analyzer<'_> {
                 self.size_of(&ty, e.span)
             }
             K::SizeOf(x) => {
-                let state = self.func.as_ref().map(|s| (s.pre.len(), s.locals.len()));
-                let doubts = self.doubts.len();
-                let ty = self.expr(x)?.ty;
-                // The value is not computed.
-                self.doubts.truncate(doubts);
-                if let Some((pre, locals)) = state {
-                    self.state().pre.truncate(pre);
-                    self.state().locals.truncate(locals);
-                }
+                let ty = self.type_of(x)?;
                 self.size_of(&ty, e.span)
             }
             K::Member(x, name) if matches!(x.kind, K::Specialize(..)) => {
@@ -1418,6 +1444,11 @@ impl Analyzer<'_> {
                 self.supported_root(x)?;
                 if let Some(texel) = self.texel_read(x, i, e.span)? {
                     return Ok(texel);
+                }
+                let overloaded = self.methods.contains_key("operator[]");
+                if overloaded && matches!(self.type_of(x)?, Type::Struct(_)) {
+                    let object = self.expr(x)?;
+                    return self.operator_call(object, x, "[]", std::slice::from_ref(i), e.span);
                 }
                 let index = self.index_value(i)?;
                 let mark = self.pending_len();
@@ -1435,6 +1466,19 @@ impl Analyzer<'_> {
         self.array_type(base, &dims, t.span)
     }
 
+    /// The type of `e`, which does not run.
+    fn type_of(&mut self, e: &ast::Expr) -> R<Type> {
+        let state = self.func.as_ref().map(|s| (s.pre.len(), s.locals.len()));
+        let doubts = self.doubts.len();
+        let ty = self.expr(e)?.ty;
+        self.doubts.truncate(doubts);
+        if let Some((pre, locals)) = state {
+            self.state().pre.truncate(pre);
+            self.state().locals.truncate(locals);
+        }
+        Ok(ty)
+    }
+
     /// The bytes of a value in a structured buffer.
     fn size_of(&mut self, ty: &Type, span: Span) -> R<Expr> {
         if *ty == Type::Void || is_resource(element(ty)) {
@@ -1444,7 +1488,7 @@ impl Analyzer<'_> {
         let layout = Layout::of(ty, false, Rule::Tight, &self.module.structs);
         let mut other_size = false;
         layout.scalars(&mut |s| {
-            other_size |= matches!(s.precision(), Precision::Widened | Precision::Lowered);
+            other_size |= !matches!(s.precision(), Precision::Exact | Precision::Raised);
         });
         if other_size {
             let message = "`sizeof` of a type with 16-bit or 64-bit values is not supported";
@@ -1454,20 +1498,15 @@ impl Analyzer<'_> {
     }
 
     fn logic(&mut self, op: AstBinary, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
+        let object = a;
         let a = self.expr(a)?;
+        if matches!(a.ty, Type::Struct(_)) {
+            return self.operator_call(a, object, symbol(op), std::slice::from_ref(b), span);
+        }
         let doubts = self.doubts.len();
         let b = self.branch(b)?;
         self.drop_doubts(&a, op == AstBinary::And, doubts..self.doubts.len());
         self.short_circuit(op, a, b, span)
-    }
-
-    fn pair(&mut self, a: &ast::Expr, b: &ast::Expr) -> R<[Expr; 2]> {
-        let mut values = self.operands(&[a, b])?;
-        if let [x, y] = values.as_mut_slice() {
-            self.adapt(a, x, &y.ty);
-            self.adapt(b, y, &x.ty);
-        }
-        Ok(values.try_into().expect("two operands"))
     }
 
     /// Gives `value`, when `e` is a plain number, the type of the `other` operand.
@@ -1515,7 +1554,11 @@ impl Analyzer<'_> {
         };
         let mut depth = levels(&value);
         for (i, (op, e)) in rest[folded..].iter().enumerate() {
-            if self.is_short_circuit(*op) {
+            if matches!(value.ty, Type::Struct(_)) {
+                let args = std::slice::from_ref(e);
+                value = self.operator_call(value, first, symbol(*op), args, e.span)?;
+                depth = levels(&value);
+            } else if self.is_short_circuit(*op) {
                 let b = self.branch(e)?;
                 depth = depth.max(levels(&b.value)) + 1;
                 value = self.short_circuit(*op, value, b, e.span)?;
@@ -1795,7 +1838,8 @@ impl Analyzer<'_> {
             s.error(
                 span,
                 format!(
-                    "cannot use `{op:?}` on {} and {}",
+                    "cannot use `{}` on {} and {}",
+                    symbol(op),
                     type_name(&a.ty),
                     type_name(&b.ty)
                 ),
@@ -2942,6 +2986,14 @@ impl Analyzer<'_> {
         }
         let global = key.as_ref().is_some_and(|k| self.globals.contains_key(k));
         if self.lookup_scoped(name).is_some() || self.this_field(name).is_some() || global {
+            let object = ast::Expr {
+                kind: K::Ident(name.to_string()),
+                span: at,
+            };
+            let value = self.expr(&object)?;
+            if matches!(value.ty, Type::Struct(_)) {
+                return self.operator_call(value, &object, "()", args, span);
+            }
             return Err(self.error(at, format!("`{name}` is a variable, not a function")));
         }
         let intrinsic = intrinsics::takes(name, args.len());
@@ -3214,6 +3266,37 @@ impl Analyzer<'_> {
         } else {
             CallArg::Value(self.expr(object)?)
         };
+        self.call_on(receiver, object, method, template, args, span)
+    }
+
+    /// Calls the operator `name` that the struct of `object` overloads.
+    fn operator_call(
+        &mut self,
+        value: Expr,
+        object: &ast::Expr,
+        name: &str,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> R<Expr> {
+        let method = ast::Ident {
+            name: format!("operator{name}"),
+            span,
+        };
+        self.call_on(CallArg::Value(value), object, &method, None, args, span)
+    }
+
+    /// Calls `method` on the lowered `receiver`, which is `object` in the source.
+    fn call_on(
+        &mut self,
+        receiver: CallArg,
+        object: &ast::Expr,
+        method: &ast::Ident,
+        template: Option<&[ast::TypeArg]>,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> R<Expr> {
+        let all = self.methods.get(&method.name).cloned();
+        let all = all.unwrap_or_default();
         let ty = receiver.ty();
         // The methods of the struct, or of the nearest base that has one with this
         // name: a method hides the ones of its bases.

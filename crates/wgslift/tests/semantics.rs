@@ -1589,6 +1589,36 @@ fn indexes_conditions_and_endless_loops_run_as_in_both_compilers() {
 }
 
 #[test]
+fn a_struct_can_overload_operators() {
+    check_both(&[
+        (
+            "struct V{float x;float y; V operator+(V o){V r;r.x=x+o.x;r.y=y+o.y;return r;} V operator*(float s){V r;r.x=x*s;r.y=y*s;return r;} bool operator==(V o){return x==o.x&&y==o.y;}};",
+            "V a={1,2}; V b={3,4}; V c=a+b*2; return float4(c.x,c.y,a==a,a==b);",
+            None,
+            Some([7., 10., 1., 0.]),
+        ),
+        (
+            "struct V{float x; float operator()(float k){return x*k;} float operator[](int i){return x+i;} float operator-(){return -x;} bool operator!(){return x==0;}};",
+            "V a={3}; return float4(a(2),a[4],0,0);",
+            None,
+            Some([6., 7., 0., 0.]),
+        ),
+        (
+            "struct V{float x; bool operator&&(V o){return x>o.x;} float operator<(float o){return 9;} float operator,(float o){return 5;}};",
+            "V a={3}; V b={2}; return float4(a&&b,a<1,0,0);",
+            None,
+            Some([1., 9., 0., 0.]),
+        ),
+        (
+            "template<typename T> struct W{T v; W<T> operator+(W<T> o){W<T> r; r.v=v+o.v; return r;} W<T> operator*(T k){W<T> r;r.v=v*k;return r;}};",
+            "W<float2> a; a.v=float2(1,2); W<float2> b=a+a*float2(3,4)+a; return float4(b.v,0,0);",
+            None,
+            Some([5., 12., 0., 0.]),
+        ),
+    ]);
+}
+
+#[test]
 fn sizeof_counts_the_bytes_in_a_structured_buffer() {
     check_both(&[
         (
