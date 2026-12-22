@@ -282,6 +282,7 @@ const canvas = $("canvas");
 let program = null;
 let playing = !matchMedia("(prefers-reduced-motion: reduce)").matches;
 let dirty = true;
+let clock;
 let mouse = [0.4, 0.4];
 const values = new Map();
 const filled = new Set();
@@ -479,17 +480,18 @@ function openPreview(note) {
 async function runProgram(isCurrent) {
   const context = canvas.getContext("webgpu");
   program.configure(context);
-  let [time, last, frame] = [playing ? 0 : 1, performance.now(), 0];
+  let last = performance.now();
   while (isCurrent()) {
     await new Promise(requestAnimationFrame);
     const now = performance.now();
-    if (playing && program.animated) time += Math.min(0.1, (now - last) / 1000);
+    if (playing && program.animated) clock.time += Math.min(0.1, (now - last) / 1000);
     last = now;
     if (!isCurrent() || !(dirty || (playing && program.animated))) continue;
     dirty = false;
     const { results, grows, tooSlow } = await program.frame({
-      time, frame: frame++, mouse, values, filled, context, image: +$("image").value,
+      ...clock, mouse, values, filled, context, image: +$("image").value,
     });
+    if (playing) clock.frame++;
     if (!isCurrent()) return;
     if (tooSlow) {
       const seconds = (tooSlow / 1000).toFixed(1);
@@ -704,6 +706,7 @@ function openShader(shader) {
   $("bounds-checks").checked = shader.bounds_checks !== false;
   formats = Object.fromEntries(Object.entries(shader.texture_formats ?? {})
     .filter(([, format]) => FORMATS.includes(format)));
+  clock = { time: playing ? 0 : 1, frame: 0 };
   values.clear();
   filled.clear();
   clearOutput();
