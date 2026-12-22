@@ -46,12 +46,13 @@ export function samplerOf(name, { comparison }, given = {}) {
   const filter = given.filter ?? (/point|nearest/i.test(name) ? "nearest" : "linear");
   const address = given.address ?? (/clamp|edge/i.test(name) || comparison ? "clamp-to-edge"
     : /mirror/i.test(name) ? "mirror-repeat" : "repeat");
-  const text = `${filter}, ${address}`;
+  const [u, v = u] = [address].flat();
+  const text = [filter, ...new Set([u, v])].join(", ");
   return {
     text: comparison ? `less or equal, ${text}` : text,
     descriptor: {
       magFilter: filter, minFilter: filter, mipmapFilter: filter,
-      addressModeU: address, addressModeV: address, addressModeW: address,
+      addressModeU: u, addressModeV: v, addressModeW: v, maxAnisotropy: given.anisotropy ?? 1,
       ...(comparison ? { compare: "less-equal" } : {}),
     },
   };
