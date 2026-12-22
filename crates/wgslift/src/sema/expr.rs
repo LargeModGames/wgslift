@@ -1351,6 +1351,13 @@ impl Analyzer<'_> {
             });
         }
         let ty = match bop {
+            BinaryOp::Div | BinaryOp::Rem
+                if a.ty.scalar() == Some(Scalar::Uint)
+                    && self.dialect.constant_buffers
+                    && self.value_of(&b).is_none() =>
+            {
+                return self.unsigned_division(bop, a, b);
+            }
             BinaryOp::Mul => return intrinsics::product(self, a, b),
             BinaryOp::Div => return intrinsics::quotient(self, a, b),
             BinaryOp::Lt
@@ -1362,6 +1369,23 @@ impl Analyzer<'_> {
             _ => a.ty.clone(),
         };
         Expr::binary(bop, a, b, ty)
+    }
+
+    /// `a / b` or `a % b`, where Direct3D gives all ones for a `b` of 0.
+    fn unsigned_division(&mut self, bop: BinaryOp, a: Expr, b: Expr) -> Expr {
+        let ty = a.ty.clone();
+        let splat = |n: u32| intrinsics::splat(Expr::uint(n), &ty);
+        let b = self.reuse(b);
+        let bools = ty.with_scalar(Scalar::Bool);
+        let by_zero = Expr::binary(BinaryOp::Eq, b.clone(), splat(0), bools);
+        Expr {
+            kind: ExprKind::Select {
+                cond: Box::new(by_zero),
+                accept: Box::new(splat(u32::MAX)),
+                reject: Box::new(Expr::binary(bop, a, b, ty.clone())),
+            },
+            ty,
+        }
     }
 
     fn assign(

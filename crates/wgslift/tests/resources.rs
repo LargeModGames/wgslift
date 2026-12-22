@@ -771,3 +771,17 @@ fn a_struct_converts_to_one_with_the_same_scalars() {
     );
     assert!(error.contains("cannot convert"), "{error}");
 }
+
+#[test]
+fn an_unsigned_division_by_zero_gives_all_ones() {
+    let buffers = "RWStructuredBuffer<uint> o;";
+    for (value, wgsl) in [
+        ("g / id.x", "select(g / v, 4294967295u, v == 0u)"),
+        ("(id % id.y).z", "id % v"),
+        ("g / 7", "g / 7u"),
+    ] {
+        let wgsl_text = compute(buffers, &format!("uint x = {value}; o[g] = x;")).wgsl;
+        assert!(wgsl_text.contains(wgsl), "{value}\n{wgsl_text}");
+        assert_eq!(wgsl_text.contains("4294967295u"), value != "g / 7");
+    }
+}

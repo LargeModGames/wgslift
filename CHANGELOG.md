@@ -69,6 +69,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   target. The ones that the shader does not write are 0, 0 and 1.
 - `wgslift`: `SV_Position.w` in a pixel shader is the w of the vertex shader. WebGPU
   gives 1 / w.
+- `wgslift`: `a / b` and `a % b` of uints give 0xffffffff when b is 0, as in Direct3D. WGSL
+  gives a and 0. The result for ints is undefined in HLSL: fxc and dxc differ.
 - `wgslift`: more invalid HLSL is an error, as in fxc and dxc: two declarations of a
   name in one scope, writes to `const` variables, vector conditions, `float4(x)` with
   too few values, arithmetic assignments to a bool, `?:` on structs and arrays, casts
