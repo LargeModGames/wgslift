@@ -2,11 +2,14 @@ use wgslift_syntax::{FileId, Span};
 
 use super::*;
 use crate::ir::{
-    Access, Arg, BinaryOp, Expr, ExprKind, Field, Function, Global, Literal, Local, Module, Param,
-    ParamDir, Place, Root, Sample, Stmt, StructDef, UnaryOp,
+    Access, Arg, BinaryOp, BlockKind, BlockMember, Expr, ExprKind, Field, Function, Global,
+    Literal, Local, Module, Param, ParamDir, Place, Root, Sample, Stmt, StructDef, UnaryOp,
+    UniformBlock,
 };
-use crate::reflection::{IoBinding, UniformMember};
-use crate::types::Scalar;
+use crate::reflection::{
+    BindingKind, IoBinding, Layout, LayoutType, Member, Reflection, ScalarType, TextureDimension,
+};
+use crate::types::{SamplerDim, Scalar};
 
 const F2: Type = Type::Vector(Scalar::Float, 2);
 const F3: Type = Type::Vector(Scalar::Float, 3);
@@ -23,18 +26,61 @@ fn validate(source: &str) {
     .unwrap_or_else(|e| panic!("{}\n{source}", e.emit_to_string(source)));
 }
 
-fn print_valid(module: &Module) -> (String, Reflection) {
-    let (text, reflection) = print(
-        module,
+/// Lowers and prints a pixel shader, with all its uniforms in one buffer.
+fn print_with(module: &Module, uniformity: Uniformity) -> (String, Reflection) {
+    let mut module = module.clone();
+    let uniforms = module.globals.iter().enumerate();
+    let uniforms = uniforms.filter(|(_, g)| g.space == Space::Uniform);
+    module.blocks.push(UniformBlock {
+        name: UniformBlock::GLOBALS.to_string(),
+        kind: BlockKind::Merged,
+        members: uniforms
+            .map(|(global, _)| BlockMember {
+                global,
+                offset: None,
+                default: None,
+                minimum: false,
+            })
+            .collect(),
+        register: None,
+    });
+    let (interface, ..) = crate::interface::resolve(&module, Stage::Fragment, true, &[]);
+    module.interface = interface;
+    let options = crate::lower::LowerOptions {
+        group: 0,
+        bounds_checks: true,
+        formats: Vec::new(),
+    };
+    let (module, bindings) = crate::lower::lower(module, options, &mut Vec::new());
+    let printed = print(
+        &module,
         &PrintOptions {
             stage: Stage::Fragment,
-            uniformity: Uniformity::DirectiveOff,
+            uniformity,
             loop_limit: None,
-            group: 0,
         },
     );
-    validate(&text);
-    (text, reflection)
+    validate(&printed.wgsl);
+    let reflection = Reflection {
+        entry_point: printed.entry_point,
+        bindings,
+        inputs: printed.inputs,
+        outputs: printed.outputs,
+        workgroup_size: None,
+    };
+    (printed.wgsl, reflection)
+}
+
+fn print_valid(module: &Module) -> (String, Reflection) {
+    print_with(module, Uniformity::DirectiveOff)
+}
+
+/// The size and the members of the uniform buffer.
+fn uniform_buffer(reflection: &Reflection) -> Option<(u32, &[Member])> {
+    reflection.bindings.iter().find_map(|b| match &b.kind {
+        BindingKind::UniformBuffer { size, members } => Some((*size, members.as_slice())),
+        _ => None,
+    })
 }
 
 fn e(kind: ExprKind, ty: Type) -> Expr {
@@ -78,9 +124,9 @@ fn var(name: &str, ty: Type) -> Local {
 
 fn param(local: usize, dir: ParamDir, semantic: Option<&str>) -> Param {
     Param {
-        local,
         dir,
         semantic: semantic.map(str::to_string),
+        ..Param::new(local)
     }
 }
 
@@ -96,6 +142,7 @@ fn func(
         params,
         ret,
         ret_semantic: None,
+        ret_column_major: false,
         locals,
         body,
         span: Span::new(FileId(0), 0, 0),
@@ -103,16 +150,7 @@ fn func(
 }
 
 fn glob(name: &str, ty: Type, space: Space) -> Global {
-    Global {
-        name: name.to_string(),
-        ty,
-        space,
-        init: None,
-        entry_init: None,
-        span: Span::new(FileId(0), 0, 0),
-        column_major: false,
-        register: None,
-    }
+    Global::new(name, ty, space, Span::new(FileId(0), 0, 0))
 }
 
 fn set(id: usize, value: Expr) -> Stmt {
@@ -193,6 +231,7 @@ fn main(input: FragmentInput) -> FragmentOutput {
             semantic: "TEXCOORD0".to_string(),
             location: Some(0),
             builtin: None,
+            interpolation: None,
             wgsl_type: "vec2<f32>".to_string(),
         }]
     );
@@ -203,16 +242,7 @@ fn main(input: FragmentInput) -> FragmentOutput {
 #[test]
 fn keep_uniformity_prints_no_directive() {
     let module = one_function(entry(Vec::new(), Vec::new(), white()));
-    let (text, _) = print(
-        &module,
-        &PrintOptions {
-            stage: Stage::Fragment,
-            uniformity: Uniformity::Keep,
-            loop_limit: None,
-            group: 0,
-        },
-    );
-    validate(&text);
+    let (text, _) = print_with(&module, Uniformity::Keep);
     assert!(text.starts_with("fn main_1()"), "{text}");
 }
 
@@ -279,55 +309,42 @@ fn uniforms_of_each_type_are_laid_out_and_read() {
     let module = Module {
         structs: vec![StructDef {
             name: "Light".to_string(),
-            fields: vec![
-                Field {
-                    name: "dir".to_string(),
-                    ty: F3,
-                    semantic: None,
-                },
-                Field {
-                    name: "on".to_string(),
-                    ty: Type::BOOL,
-                    semantic: None,
-                },
-            ],
+            fields: vec![Field::new("dir", F3), Field::new("on", Type::BOOL)],
         }],
         globals,
         functions: vec![entry(locals, body, global(15, F4))],
         entry: 0,
+        ..Module::default()
     };
     let (text, reflection) = print_valid(&module);
     for needle in [
         "@group(0) @binding(0) var<uniform> uniforms: Uniforms;",
-        "struct UniformElement {\n    @size(16) v: f32,\n}",
         "struct Light_uniform {\n    dir: vec3<f32>,\n    on: u32,\n}",
-        "    @align(16) weights: array<UniformElement, 4>,",
-        "(uniforms.enabled != 0u)",
-        "(uniforms.flags != vec3<u32>(0u))",
-        "array<f32, 4>(uniforms.weights[0].v, uniforms.weights[1].v,",
-        "Light(uniforms.light.dir, (uniforms.light.on != 0u))",
-        "select(uniforms.view[1i].y, uniforms.weights[1i].v, \
-         (uniforms.toggles[0i].v != 0u) & (uniforms.light.on != 0u))",
+        "    weights: array<vec4<f32>, 4>,",
+        "    toggles: array<vec4<u32>, 2>,",
+        "= uniforms.enabled != 0u;",
+        "= uniforms.flags != vec3<u32>(0u);",
+        "array<f32, 4>(uniforms.weights[0i].x, uniforms.weights[1i].x,",
+        "Light(uniforms.light.dir, uniforms.light.on != 0u)",
+        "select(uniforms.view[1i].y, uniforms.weights[1i].x, \
+         (uniforms.toggles[0i].x != 0u) & (uniforms.light.on != 0u))",
     ] {
         assert!(text.contains(needle), "missing `{needle}` in\n{text}");
     }
-    let buffer = reflection.uniform_buffer.unwrap();
-    let member = |name: &str| -> UniformMember {
-        buffer
-            .members
-            .iter()
-            .find(|m| m.name == name)
-            .unwrap()
-            .clone()
-    };
-    let at = |name: &str| (member(name).offset, member(name).size);
+    let (size, members) = uniform_buffer(&reflection).unwrap();
+    let member = |name: &str| members.iter().find(|m| m.name == name).unwrap();
+    let at = |name: &str| (member(name).offset, member(name).layout.size);
     assert_eq!(at("time"), (0, 4));
     assert_eq!(at("offset"), (8, 8));
     assert_eq!(at("tint"), (16, 12));
     assert_eq!(at("count"), (28, 4));
     assert_eq!(at("mask"), (32, 4));
     assert_eq!(at("enabled"), (36, 4));
-    assert_eq!(member("enabled").wgsl_type, "u32");
+    let bool = LayoutType::Vector {
+        scalar: ScalarType::Bool,
+        components: 1,
+    };
+    assert_eq!(member("enabled").layout.ty, bool);
     assert_eq!(at("flags"), (48, 12));
     assert_eq!(at("view"), (64, 64));
     assert_eq!(at("basis"), (128, 48));
@@ -337,10 +354,9 @@ fn uniforms_of_each_type_are_laid_out_and_read() {
     assert_eq!(at("weights"), (272, 64));
     assert_eq!(at("toggles"), (336, 32));
     assert_eq!(at("light"), (368, 16));
-    assert_eq!(member("light").wgsl_type, "Light_uniform");
     assert_eq!(at("rest"), (384, 16));
-    assert_eq!(buffer.size, 400);
-    assert_eq!(buffer.binding, 0);
+    assert_eq!(size, 400);
+    assert_eq!(reflection.bindings[0].binding, 0);
 }
 
 #[test]
@@ -362,7 +378,7 @@ fn a_bool_uniform_size_rounds_up_to_sixteen() {
         ..Module::default()
     };
     let (_, reflection) = print_valid(&module);
-    assert_eq!(reflection.uniform_buffer.unwrap().size, 16);
+    assert_eq!(uniform_buffer(&reflection).unwrap().0, 16);
 }
 
 #[test]
@@ -424,21 +440,24 @@ fn samplers_of_each_dimension_bind_a_texture_and_a_sampler() {
         assert!(text.contains(needle), "missing `{needle}` in\n{text}");
     }
     assert!(!text.contains("textureSampleBias(s0_texture"), "{text}");
-    let bindings: Vec<(SamplerDim, u32, u32)> = reflection
-        .textures
-        .iter()
-        .map(|t| (t.dim, t.texture_binding, t.sampler_binding))
-        .collect();
+    let textures = reflection.bindings.iter().filter_map(|b| match b.kind {
+        BindingKind::Texture { dimension, .. } => Some((b.name.as_str(), b.binding, dimension)),
+        _ => None,
+    });
     assert_eq!(
-        bindings,
-        vec![
-            (SamplerDim::D1, 1, 2),
-            (SamplerDim::D2, 3, 4),
-            (SamplerDim::D3, 5, 6),
-            (SamplerDim::Cube, 7, 8),
-            (SamplerDim::D2, 9, 10),
+        textures.collect::<Vec<_>>(),
+        [
+            ("s0", 1, TextureDimension::D1),
+            ("s1", 3, TextureDimension::D2),
+            ("s2", 5, TextureDimension::D3),
+            ("s3", 7, TextureDimension::Cube),
+            ("s4", 9, TextureDimension::D2),
         ]
     );
+    let samplers = reflection.bindings.iter().filter(|b| {
+        matches!(b.kind, BindingKind::Sampler { comparison: false }) && b.binding % 2 == 0
+    });
+    assert_eq!(samplers.count(), 5);
 }
 
 #[test]
@@ -534,11 +553,7 @@ fn every_statement_prints_valid_wgsl() {
     let module = Module {
         structs: vec![StructDef {
             name: "S".to_string(),
-            fields: vec![Field {
-                name: "p".to_string(),
-                ty: F2,
-                semantic: None,
-            }],
+            fields: vec![Field::new("p", F2)],
         }],
         functions: vec![helper, entry(locals, body, local(1, F4))],
         entry: 1,
@@ -729,11 +744,7 @@ fn every_expression_prints_valid_wgsl() {
     let module = Module {
         structs: vec![StructDef {
             name: "S".to_string(),
-            fields: vec![Field {
-                name: "p".to_string(),
-                ty: F2,
-                semantic: None,
-            }],
+            fields: vec![Field::new("p", F2)],
         }],
         functions: vec![twice, entry(locals, body, v())],
         entry: 1,
@@ -858,9 +869,8 @@ fn the_entry_wrapper_flattens_inputs_and_collects_outputs() {
     let fields = |list: &[(&str, Type, &str)]| -> Vec<Field> {
         list.iter()
             .map(|(n, t, s)| Field {
-                name: n.to_string(),
-                ty: t.clone(),
                 semantic: (!s.is_empty()).then(|| s.to_string()),
+                ..Field::new(*n, t.clone())
             })
             .collect()
     };
@@ -917,6 +927,7 @@ fn the_entry_wrapper_flattens_inputs_and_collects_outputs() {
         globals,
         functions: vec![main],
         entry: 0,
+        ..Module::default()
     };
     let (text, reflection) = print_valid(&module);
     for needle in [
@@ -989,11 +1000,7 @@ fn reserved_and_colliding_names_are_renamed() {
     let module = Module {
         structs: vec![StructDef {
             name: "vec3f".to_string(),
-            fields: vec![Field {
-                name: "ref".to_string(),
-                ty: Type::FLOAT,
-                semantic: None,
-            }],
+            fields: vec![Field::new("ref", Type::FLOAT)],
         }],
         globals: vec![
             glob("storage", Type::FLOAT, Space::Private),
@@ -1002,6 +1009,7 @@ fn reserved_and_colliding_names_are_renamed() {
         ],
         functions: vec![main],
         entry: 0,
+        ..Module::default()
     };
     let (text, _) = print_valid(&module);
     for needle in [
@@ -1102,7 +1110,7 @@ fn private_and_const_globals_print_their_values() {
     };
     let (text, reflection) = print_valid(&module);
     assert!(text.contains("const gain: f32 = 0.5f;\nvar<private> bias: vec2<f32> = vec2<f32>(gain);\nvar<private> zero: i32;\n"), "{text}");
-    assert_eq!(reflection.uniform_buffer, None);
+    assert_eq!(uniform_buffer(&reflection), None);
 }
 
 #[test]
@@ -1136,44 +1144,42 @@ fn the_reflection_gives_array_strides_and_struct_fields() {
          float weights[4]; Light light;\n\
          float4 main() : COLOR0 { return weights[1] + light.w[0] + (light.on ? 1 : 0); }",
     );
-    let buffer = reflection.uniform_buffer.unwrap();
-    let weights = &buffer.members[0];
-    assert_eq!(
-        (weights.offset, weights.size, weights.stride),
-        (0, 64, Some(16))
-    );
-    assert_eq!(weights.members.len(), 1);
-    assert_eq!((weights.members[0].offset, weights.members[0].size), (0, 4));
-    assert_eq!(weights.members[0].wgsl_type, "f32");
-    let light = &buffer.members[1];
-    assert_eq!(light.stride, None);
-    let fields: Vec<(&str, u32, u32, &str)> = light
-        .members
-        .iter()
-        .map(|m| (m.name.as_str(), m.offset, m.size, m.wgsl_type.as_str()))
-        .collect();
-    assert_eq!(
-        fields,
-        [
-            ("dir", 0, 12, "vec3<f32>"),
-            ("on", 12, 4, "u32"),
-            ("w", 16, 32, "array<UniformElement, 2>"),
-        ]
-    );
-    assert_eq!(light.members[2].stride, Some(16));
+    let (_, members) = uniform_buffer(&reflection).unwrap();
+    let float = |components| LayoutType::Vector {
+        scalar: ScalarType::Float,
+        components,
+    };
+    let array = |len| Layout {
+        size: 16 * len,
+        ty: LayoutType::Array {
+            len,
+            stride: 16,
+            element: Box::new(Layout {
+                size: 4,
+                ty: float(1),
+            }),
+        },
+    };
+    assert_eq!((members[0].offset, &members[0].layout), (0, &array(4)));
+    let LayoutType::Struct { name, members } = &members[1].layout.ty else {
+        panic!("{members:?}");
+    };
+    assert_eq!(name, "Light");
+    assert_eq!(members[0].layout.ty, float(3));
+    assert_eq!((members[1].name.as_str(), members[1].offset), ("on", 12));
+    assert_eq!((members[2].offset, &members[2].layout), (16, &array(2)));
 }
+
 #[test]
-fn an_empty_struct_uniform_takes_sixteen_bytes() {
+fn an_empty_struct_uniform_takes_no_space() {
     let (_, reflection) =
         translate_valid("struct E {}; E e; float f; float4 main() : COLOR0 { E x = e; return f; }");
-    let buffer = reflection.uniform_buffer.unwrap();
-    let offsets: Vec<(u32, u32)> = buffer.members.iter().map(|m| (m.offset, m.size)).collect();
-    assert_eq!(offsets, [(0, 16), (16, 4)]);
-    let (_, reflection) =
-        translate_valid("struct E {}; E a[2]; float4 main() : COLOR0 { E x = a[1]; return 0; }");
-    let buffer = reflection.uniform_buffer.unwrap();
-    assert_eq!(buffer.members[0].stride, Some(16));
+    let (_, members) = uniform_buffer(&reflection).unwrap();
+    let places: Vec<(u32, u32)> = members.iter().map(|m| (m.offset, m.layout.size)).collect();
+    assert_eq!(places, [(0, 0), (0, 4)]);
+    translate_valid("struct E {}; E a[2]; float4 main() : COLOR0 { E x = a[1]; return 0; }");
 }
+
 #[test]
 fn the_lowest_switch_label_prints_as_valid_wgsl() {
     let (text, _) = translate_valid(

@@ -268,6 +268,10 @@ impl Folder<'_> {
                 let args = args.into_iter().collect::<Option<Vec<_>>>()?;
                 builtin(name, &args, n, valid)?
             }
+            ExprKind::Address(x) => {
+                part(self, x);
+                return None;
+            }
             ExprKind::Call(_, args) => {
                 for arg in args {
                     if let crate::ir::Arg::Value(x) = arg {
@@ -310,8 +314,8 @@ impl Folder<'_> {
 /// The number of scalar components of a type.
 pub(crate) fn count(ty: &Type, structs: &[StructDef]) -> usize {
     match ty {
-        Type::Void | Type::Sampler(_) => 0,
-        Type::Scalar(_) => 1,
+        Type::Void | Type::Sampler(_) | Type::Resource(_) => 0,
+        Type::Scalar(_) | Type::Atomic(_) => 1,
         Type::Vector(_, n) => usize::from(*n),
         Type::Matrix { rows, cols, .. } => usize::from(rows * cols),
         Type::Array(element, n) => count(element, structs) * *n as usize,

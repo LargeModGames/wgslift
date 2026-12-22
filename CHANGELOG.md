@@ -8,6 +8,28 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Added
 
+- `wgslift`: the texture and sampler objects of Direct3D 10 and later: `Texture1D` to
+  `TextureCubeArray`, `Texture2DMS`, `SamplerState` and `SamplerComparisonState`, with
+  `Sample`, `SampleBias`, `SampleLevel`, `SampleGrad`, `SampleCmp`, `Gather`, `Load`,
+  `GetDimensions` and `[]`. A texture that is compared becomes a depth texture.
+- `wgslift`: `Buffer`, `StructuredBuffer`, `ByteAddressBuffer` and their `RW` forms,
+  `AppendStructuredBuffer`, `ConsumeStructuredBuffer` and `RWTexture1D` to `RWTexture3D`,
+  with the byte layout of Direct3D. `Options::texture_formats` or `[[vk::image_format]]`
+  names the format of an `RWTexture`.
+- `wgslift`: compute shaders (`Stage::Compute`): `[numthreads]`, `groupshared`, the
+  barriers and the `Interlocked` functions.
+- `wgslift`: resources as function parameters and local variables, and arrays of textures
+  with constant or computed indexes. The functions are copied for each set of resources.
+- `wgslift`: `Options::bounds_checks`, on by default: a read outside of a texture or a
+  buffer gives 0 and a write there does nothing, as in Direct3D.
+- `wgslift`: `cbuffer` and `ConstantBuffer` as uniform buffers of their own with the
+  layout of Direct3D 10, `packoffset`, and any type as a uniform.
+- `wgslift`: matrices, arrays and nested structs as inputs and outputs, `linear`,
+  `centroid`, `sample`, `noperspective` and `nointerpolation`, `SV_SampleIndex`,
+  `SV_Coverage`, `SV_DepthGreaterEqual`, and `uniform` and resource parameters of the
+  entry point. `Options::locations` sets the `@location` of a semantic.
+- `wgslift-cli`: `--stage compute`, `--dialect d3d11`, `--location`, `--format` and
+  `--no-bounds-checks`.
 - `wgslift`: matrices of any component type with 1 to 4 rows and columns, such as
   `int2x2`, `bool3x3` and `float1x4`. The ones that WGSL has no type for print as an
   array of rows.
@@ -27,6 +49,20 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Changed
 
+- `wgslift`: `Reflection` has one list, `bindings`, for the uniform buffers, storage
+  buffers, textures and samplers. Each `Binding` has its HLSL name, group, binding,
+  `register` and `kind`. It replaces `uniform_buffer`, `textures` and `group`. A
+  `Member` has its `LayoutType` with the strides and the order of a matrix.
+- `wgslift`: in `Dialect::d3d11()` and `Dialect::modern()` a matrix in a buffer is
+  column-major, as in fxc and dxc. The Direct3D 9 dialect keeps the rows, unless the
+  source says `column_major`.
+- `wgslift`: `TEXCOORDn` takes location n and `COLORn` location n + 8 in every stage, so
+  a vertex and a pixel shader that are translated on their own fit together. Other
+  semantics take the first free locations.
+- `wgslift`: a pixel shader output always has 4 components, as WebGPU needs for an RGBA
+  target. The ones that the shader does not write are 0, 0 and 1.
+- `wgslift`: `SV_Position.w` in a pixel shader is the w of the vertex shader. WebGPU
+  gives 1 / w.
 - `wgslift`: more invalid HLSL is an error, as in fxc and dxc: two declarations of a
   name in one scope, writes to `const` variables, vector conditions, `float4(x)` with
   too few values, arithmetic assignments to a bool, `?:` on structs and arrays, casts

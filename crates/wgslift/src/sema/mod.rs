@@ -5,12 +5,15 @@
 //! for the globals that the shader writes, globals, function bodies, and last the
 //! removal of everything the entry point does not reach.
 
+mod blocks;
 mod expr;
 mod fold;
 mod intrinsics;
 mod lowerer;
 mod overwrite;
+mod resources;
 mod scope;
+mod specialize;
 mod stmt;
 #[cfg(test)]
 mod tests;
@@ -20,9 +23,11 @@ use std::collections::{HashMap, HashSet};
 use wgslift_syntax::ast::{self, Item, Modifier, TranslationUnit, TypeArg};
 use wgslift_syntax::{Diagnostic, Severity, Span};
 
-use crate::ir::{self, Expr, ExprKind, ParamDir, Root, Space, Stmt};
-use crate::types::{Precision, SamplerDim, Scalar, Type};
+use crate::ir::{self, BlockKind, BlockMember, Expr, ExprKind, ParamDir, Root, Space, Stmt};
+use crate::types::{Precision, Resource, SamplerDim, Scalar, Type};
 use crate::{Dialect, Stage};
+
+pub(crate) use fold::count as component_count;
 
 /// The most elements a type can hold, counted through arrays and structs.
 const MAX_ELEMENTS: u64 = 65536;
@@ -36,6 +41,8 @@ pub(crate) struct Settings<'a> {
     pub stage: Stage,
     /// The HLSL name of the entry point.
     pub entry_point: &'a str,
+    /// The locations that the host gives to semantics.
+    pub locations: &'a [(String, u32)],
     /// The dialect switches.
     pub dialect: &'a Dialect,
 }
@@ -87,6 +94,8 @@ pub(crate) fn analyze(
     let mut a = Analyzer {
         dialect: settings.dialect,
         stage: settings.stage,
+        entry: None,
+        stage_problems: Vec::new(),
         diagnostics,
         module: ir::Module::default(),
         types: HashMap::new(),
@@ -186,30 +195,37 @@ pub(crate) fn analyze(
     for flat in &flats {
         a.enter(flat);
         match &flat.item {
-            Item::Variable(v) => a.declare_globals(v, &written, false),
-            Item::Buffer(b) => b
-                .members
-                .iter()
-                .for_each(|m| a.declare_globals(m, &written, true)),
+            Item::Variable(v) => a.declare_globals(v, &written, None),
+            Item::Buffer(b) => {
+                let block = a.declare_buffer(b);
+                for m in &b.members {
+                    a.declare_globals(m, &written, Some(block));
+                }
+            }
             _ => {}
         }
     }
+    a.entry = a.find_entry(settings.entry_point);
     for (index, flat) in &declared {
         if let (Some(index), Item::Function(f)) = (index, &flat.item) {
             a.enter(flat);
+            if a.stage == Stage::Compute && a.entry == Some(*index) {
+                a.workgroup_size(f);
+            }
             a.define_function(*index, f);
         }
     }
     a.scope.clear();
     a.this_struct = None;
-    let entry = a.find_entry(settings.entry_point);
     for global in &mut a.module.globals {
         if global.ty == Type::Sampler(SamplerDim::Any) {
             global.ty = Type::Sampler(SamplerDim::D2);
         }
     }
-    let entry = entry?;
-    a.check_entry_io(entry);
+    let entry = a.entry?;
+    a.module.entry = entry;
+    a.resolve_interface(settings.locations);
+    a.report_stage_problems();
     if let Some(f) = find_recursion(&a.module, entry) {
         let f = &a.module.functions[f];
         let message = format!(
@@ -221,13 +237,37 @@ pub(crate) fn analyze(
     if a.errors {
         return None;
     }
-    a.module.entry = entry;
     a.drop_overwritten_values();
+    if let Err((span, message)) = specialize::specialize(&mut a.module) {
+        a.error(span, message);
+        return None;
+    }
     fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
     drop_write_only(&mut a.module);
     let mut module = prune(a.module);
+    check_stage(&module, settings.stage, a.diagnostics)?;
     scope::mangle(&mut module);
     Some(module)
+}
+
+/// A type by its name, with what the declaration of the name says about memory.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Named {
+    pub ty: Type,
+    /// A typedef makes its matrices `column_major`, or `row_major`.
+    pub column_major: Option<bool>,
+    /// How exact its components are in WGSL.
+    pub precision: Precision,
+}
+
+impl From<Type> for Named {
+    fn from(ty: Type) -> Named {
+        Named {
+            ty,
+            column_major: None,
+            precision: Precision::Exact,
+        }
+    }
 }
 
 /// Marks that an error was reported; the caller recovers.
@@ -302,10 +342,14 @@ struct Scan {
 pub(crate) struct Analyzer<'a> {
     pub dialect: &'a Dialect,
     pub stage: Stage,
+    /// The index of the entry point.
+    entry: Option<usize>,
+    /// What the stage does not have, with the function that uses it.
+    stage_problems: Vec<(usize, Span, String)>,
     pub diagnostics: &'a mut Vec<Diagnostic>,
     pub module: ir::Module,
     /// Struct and typedef names.
-    pub types: HashMap<String, Type>,
+    pub types: HashMap<String, Named>,
     /// Global names, by index into `module.globals`.
     pub globals: HashMap<String, usize>,
     /// The `const` globals, for constant expressions before globals exist.
@@ -359,10 +403,22 @@ impl Analyzer<'_> {
 
     // Types.
 
+    /// Reports `message` if the entry point can reach the current function: a function
+    /// for another stage can stand in the same source.
+    pub fn stage_error(&mut self, span: Span, message: impl Into<String>) {
+        let function = self.module.functions.len();
+        self.stage_problems.push((function, span, message.into()));
+    }
+
     pub fn resolve_type(&mut self, t: &ast::TypeRef) -> R<Type> {
+        Ok(self.resolve(t)?.ty)
+    }
+
+    /// The type that `t` names, with what its declaration says about memory.
+    pub fn resolve(&mut self, t: &ast::TypeRef) -> R<Named> {
         let name = t.name.name.as_str();
-        if let Some(ty) = self.local_type(name) {
-            return Ok(ty);
+        if let Some(named) = self.local_type(name) {
+            return Ok(named);
         }
         if let Some(key) = self.resolve_name(name, |n| self.types.contains_key(n)) {
             return Ok(self.types[&key].clone());
@@ -376,27 +432,36 @@ impl Analyzer<'_> {
                 if precision == Precision::Lowered {
                     self.warning(t.span, format!("`{name}` is 32-bit in WGSL"));
                 }
-                Ok(ty)
+                Ok(Named {
+                    precision,
+                    ..Named::from(ty)
+                })
             }
-            None => Err(self.error(t.span, format!("unknown type `{name}`"))),
+            None => match self.resource_type(t)? {
+                Some(ty) => Ok(ty.into()),
+                None => Err(self.error(t.span, format!("unknown type `{name}`"))),
+            },
         }
     }
 
     /// `vector<T, N>` and `matrix<T, R, C>`.
-    fn template_type(&mut self, t: &ast::TypeRef) -> R<Type> {
-        let mut scalar = Scalar::Float;
+    fn template_type(&mut self, t: &ast::TypeRef) -> R<Named> {
+        let mut element = Named::from(Type::FLOAT);
         let mut sizes = Vec::new();
         for (i, arg) in t.args.iter().enumerate() {
             match arg {
-                TypeArg::Type(inner) if i == 0 => match self.resolve_type(inner)? {
-                    Type::Scalar(s) => scalar = s,
-                    _ => return Err(self.error(inner.span, "expected a scalar type")),
-                },
+                TypeArg::Type(inner) if i == 0 => {
+                    element = self.resolve(inner)?;
+                    if !matches!(element.ty, Type::Scalar(_)) {
+                        return Err(self.error(inner.span, "expected a scalar type"));
+                    }
+                }
                 TypeArg::Expr(e) => sizes.push(self.const_int(e)?),
                 TypeArg::Type(inner) => return Err(self.error(inner.span, "expected a size")),
                 _ => return Err(self.error(t.span, "this template argument is not supported")),
             }
         }
+        let scalar = element.ty.scalar().expect("a scalar type");
         let dim = |n: i64| (1..=4).contains(&n).then_some(n as u8);
         let ty = match (t.name.name.as_str(), sizes.as_slice()) {
             ("vector", []) => Some(Type::Vector(scalar, 4)),
@@ -409,7 +474,10 @@ impl Analyzer<'_> {
             }
             _ => None,
         };
-        ty.ok_or_else(|| self.error(t.span, "this vector or matrix type is not supported"))
+        match ty {
+            Some(ty) => Ok(Named { ty, ..element }),
+            None => Err(self.error(t.span, "this vector or matrix type is not supported")),
+        }
     }
 
     /// Wraps `ty` in the array sizes of a declarator, innermost last.
@@ -568,12 +636,15 @@ impl Analyzer<'_> {
 
     fn declare_struct(&mut self, s: &ast::StructDef) {
         let mut fields = Vec::new();
+        let mut precision = Precision::Exact;
         let mut base_index = None;
         if let Some(extra) = s.bases.get(1) {
             self.error(extra.span, "a struct can derive only from one struct");
         }
         if let Some(base) = s.bases.first() {
-            match self.resolve_type(base) {
+            let named = self.resolve(base);
+            precision = named.as_ref().map_or(precision, |n| n.precision);
+            match named.map(|n| n.ty) {
                 Ok(Type::Struct(b))
                     if std::iter::successors(Some(b), |s| self.base_of.get(s).copied()).count()
                         > MAX_BASES =>
@@ -609,15 +680,16 @@ impl Analyzer<'_> {
         }
         let inherited: HashSet<String> = fields.iter().map(|f| f.name.clone()).collect();
         for decl in &s.fields {
-            let Ok(base) = self.resolve_type(&decl.ty) else {
+            let Ok(base) = self.resolve(&decl.ty) else {
                 continue;
             };
+            precision = precision.max(base.precision);
             for d in &decl.declarators {
-                let Ok(ty) = self.array_type(base.clone(), &d.array, d.span) else {
+                let Ok(ty) = self.array_type(base.ty.clone(), &d.array, d.span) else {
                     continue;
                 };
-                if matches!(element(&ty), Type::Sampler(_)) {
-                    self.error(d.span, "samplers in structs are not supported");
+                if is_resource(element(&ty)) {
+                    self.error(d.span, "resources in structs are not supported yet");
                     continue;
                 }
                 if fields[inherited.len()..]
@@ -634,9 +706,10 @@ impl Analyzer<'_> {
                     continue;
                 }
                 fields.push(ir::Field {
-                    name: d.name.name.clone(),
-                    ty,
                     semantic: d.bindings.semantic.as_ref().map(|s| s.name.clone()),
+                    interpolation: interpolation(&decl.modifiers),
+                    column_major: self.column_major(&decl.modifiers, base.column_major, &ty),
+                    ..ir::Field::new(d.name.name.clone(), ty)
                 });
             }
         }
@@ -654,16 +727,25 @@ impl Analyzer<'_> {
         } else if let Some(b) = base_index {
             self.base_of.insert(index, b);
         }
-        self.declare_type_name(s.name.name.clone(), Type::Struct(index), s.name.span);
+        let named = Named {
+            precision,
+            ..Named::from(Type::Struct(index))
+        };
+        self.declare_type_name(s.name.name.clone(), named, s.name.span);
     }
 
     fn declare_typedef(&mut self, t: &ast::Typedef) {
-        let Ok(base) = self.resolve_type(&t.ty) else {
+        let Ok(base) = self.resolve(&t.ty) else {
             return;
         };
         for (name, dims) in &t.names {
-            if let Ok(ty) = self.array_type(base.clone(), dims, name.span) {
-                self.declare_type_name(name.name.clone(), ty, name.span);
+            if let Ok(ty) = self.array_type(base.ty.clone(), dims, name.span) {
+                let named = Named {
+                    ty,
+                    column_major: blocks::majority(&t.modifiers).or(base.column_major),
+                    ..base
+                };
+                self.declare_type_name(name.name.clone(), named, name.span);
             }
         }
     }
@@ -683,17 +765,10 @@ impl Analyzer<'_> {
             } else {
                 ParamDir::In
             };
-            if p.modifiers.contains(&Modifier::Uniform) {
-                self.error(
-                    p.span,
-                    "`uniform` parameters are not supported; declare a global",
-                );
-                return None;
-            }
-            if matches!(element(&ty), Type::Sampler(_)) {
-                self.error(p.span, "sampler parameters are not supported yet");
-                return None;
-            }
+            let dir = match is_resource(element(&ty)) {
+                true => ParamDir::In,
+                false => dir,
+            };
             params.push(SigParam {
                 name: p.name.as_ref().map(|n| n.name.clone()),
                 ty,
@@ -756,7 +831,8 @@ impl Analyzer<'_> {
     /// Sets the scope of `flat`, and the struct of its object for a method.
     fn enter(&mut self, flat: &scope::Flat) {
         self.scope.clone_from(&flat.scope);
-        self.this_struct = match flat.method_of.as_ref().and_then(|s| self.types.get(s)) {
+        let object = flat.method_of.as_ref().and_then(|s| self.types.get(s));
+        self.this_struct = match object.map(|named| &named.ty) {
             Some(Type::Struct(s)) => Some(*s),
             _ => None,
         };
@@ -1001,20 +1077,31 @@ impl Analyzer<'_> {
             .is_some_and(|p| p.dir != ParamDir::In)
     }
 
-    fn declare_globals(&mut self, v: &ast::VarDecl, written: &HashSet<String>, in_buffer: bool) {
-        let Ok(base) = self.resolve_type(&v.ty) else {
+    /// Declares global variables, or the members of the constant buffer `block`.
+    fn declare_globals(
+        &mut self,
+        v: &ast::VarDecl,
+        written: &HashSet<String>,
+        block: Option<usize>,
+    ) {
+        if matches!(v.ty.name.name.as_str(), "ConstantBuffer" | "TextureBuffer") {
+            return self.declare_object_buffers(v);
+        }
+        let Ok(Named {
+            ty: base,
+            column_major,
+            precision,
+        }) = self.resolve(&v.ty)
+        else {
             return;
         };
         let is_static = v.modifiers.contains(&Modifier::Static);
         let is_const = v.modifiers.contains(&Modifier::Const);
-        if v.modifiers.contains(&Modifier::Groupshared) {
-            self.error(
-                v.span,
-                "`groupshared` needs a compute shader, which is not supported yet",
-            );
-            return;
-        }
-        let is_uniform = (in_buffer && !is_static) || v.modifiers.contains(&Modifier::Uniform);
+        let is_shared = v.modifiers.contains(&Modifier::Groupshared);
+        // From Direct3D 10 on, every global that is not `static` is in a constant buffer.
+        let exact = self.dialect.constant_buffers;
+        let is_uniform =
+            ((block.is_some() || exact) && !is_static) || v.modifiers.contains(&Modifier::Uniform);
         for d in &v.declarators {
             let unsized_array = matches!(d.array.first(), Some(None)) && d.init.is_some();
             let declared = if unsized_array {
@@ -1027,17 +1114,21 @@ impl Analyzer<'_> {
                 continue;
             };
             let name = d.name.name.clone();
-            if self.globals.contains_key(&name) {
-                self.error(d.span, format!("`{name}` is declared twice"));
+            let is_written = written.contains(&name);
+            if matches!(&ty, Type::Array(e, _) if matches!(**e, Type::Array(..)))
+                && is_resource(element(&ty))
+            {
+                self.error(d.span, "nested arrays of resources are not supported");
                 continue;
             }
-            let is_written = written.contains(&name);
-            if matches!(ty, Type::Array(..)) && matches!(element(&ty), Type::Sampler(_)) {
+            if matches!((&ty, element(&ty)), (Type::Array(..), Type::Sampler(_))) {
                 self.error(d.span, "arrays of samplers are not supported yet");
                 continue;
             }
-            let space = if matches!(ty, Type::Sampler(_)) {
+            let space = if is_resource(element(&ty)) {
                 Space::Resource
+            } else if is_shared {
+                Space::Workgroup
             } else if is_uniform {
                 Space::Uniform
             } else if is_const {
@@ -1047,28 +1138,33 @@ impl Analyzer<'_> {
             } else {
                 Space::Uniform
             };
+            let register = self.register(&d.bindings);
             let mut global = ir::Global {
-                name: name.clone(),
-                ty: ty.clone(),
-                space,
-                init: None,
-                entry_init: None,
-                span: d.span,
                 column_major: space == Space::Uniform
-                    && v.modifiers.contains(&Modifier::ColumnMajor)
-                    && matches!(element(&ty), Type::Matrix { .. }),
-                register: pixel_register(&d.bindings),
+                    && self.column_major(&v.modifiers, column_major, &ty),
+                register,
+                format: self.texture_format(v),
+                ..ir::Global::new(name.clone(), ty.clone(), space, d.span)
             };
+            let mut default = None;
             match (&d.init, space) {
                 (Some(ast::Initializer::SamplerState(..)), Space::Resource) | (None, _) => {}
                 (Some(_), Space::Resource) => {
-                    self.error(d.span, "a sampler cannot have a value");
+                    self.error(d.span, "a resource cannot have a value");
                 }
-                (Some(_), Space::Uniform) => {
+                (Some(_), Space::Workgroup) => {
+                    self.warning(d.span, "the value of a `groupshared` variable is ignored");
+                }
+                (Some(init), Space::Uniform) => {
                     self.warning(
                         d.span,
                         "the value of a uniform is ignored; the host sets it",
                     );
+                    let value = match sized_value {
+                        Some(value) => Ok(value),
+                        None => self.initializer(init, &ty, d.span),
+                    };
+                    default = value.ok().and_then(|v| Some(self.value_of(&v)?.to_vec()));
                 }
                 (Some(init), _) => {
                     let value = match sized_value {
@@ -1091,38 +1187,56 @@ impl Analyzer<'_> {
             if global.space == Space::Const && global.init.is_none() {
                 global.space = Space::Private;
             }
-            if is_written && global.space == Space::Uniform && self.dialect.writable_globals {
-                // Direct3D 9 lets a shader write a uniform: it writes its own copy.
-                let uniform = self.module.globals.len();
-                let ty = global.ty.clone();
-                self.module.globals.push(global);
-                let index = self.module.globals.len();
-                self.module.globals.push(ir::Global {
-                    name: name.clone(),
-                    ty: ty.clone(),
-                    space: Space::Private,
-                    init: None,
-                    entry_init: Some(Expr {
-                        kind: ExprKind::Var(Root::Global(uniform)),
-                        ty,
-                    }),
-                    span: d.span,
-                    column_major: false,
-                    register: None,
-                });
-                self.globals.insert(name, index);
-                continue;
-            }
-            if is_written && matches!(global.space, Space::Uniform | Space::Const) {
+            let is_uniform = global.space == Space::Uniform;
+            if is_written
+                && !(is_uniform && self.dialect.writable_globals)
+                && matches!(global.space, Space::Uniform | Space::Const)
+            {
                 self.error(
                     d.span,
                     format!("`{name}` is written, but it is a uniform or a constant"),
                 );
             }
-            let index = self.module.globals.len();
-            self.module.globals.push(global);
-            self.globals.insert(name, index);
+            let Some(index) = self.add_global(global) else {
+                continue;
+            };
+            if !is_uniform {
+                continue;
+            }
+            if exact {
+                self.check_buffer_type(precision, v.ty.span);
+            }
+            let block = block.unwrap_or_else(|| self.globals_block());
+            let offset = self.member_offset(block, &d.bindings, register, &ty);
+            self.module.blocks[block].members.push(BlockMember {
+                global: index,
+                offset,
+                default,
+                minimum: precision == Precision::Minimum
+                    && !matches!(element(&ty), Type::Struct(_)),
+            });
+            if is_written && self.dialect.writable_globals {
+                // Direct3D 9 lets a shader write a uniform: it writes its own copy.
+                self.module.globals.push(ir::Global {
+                    entry_init: Some(Expr::var(Root::Global(index), ty.clone())),
+                    ..ir::Global::new(name.clone(), ty, Space::Private, d.span)
+                });
+                self.globals.insert(name, index + 1);
+            }
         }
+    }
+
+    /// Adds a global with a new name.
+    fn add_global(&mut self, global: ir::Global) -> Option<usize> {
+        if self.globals.contains_key(&global.name) {
+            let message = format!("`{}` is declared twice", global.name);
+            self.error(global.span, message);
+            return None;
+        }
+        let index = self.module.globals.len();
+        self.globals.insert(global.name.clone(), index);
+        self.module.globals.push(global);
+        Some(index)
     }
 
     /// A private variable that the entry point overwrites before it reads it does not
@@ -1176,6 +1290,14 @@ impl Analyzer<'_> {
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
             let name = p.name.clone().unwrap_or_else(|| format!("_param{i}"));
+            let is_uniform =
+                f.params[i].modifiers.contains(&Modifier::Uniform) || is_resource(element(&p.ty));
+            if self.entry == Some(index) && is_uniform {
+                if let Some(global) = self.uniform_param(&f.params[i], &name, &p.ty) {
+                    state.scopes[0].insert(name, Root::Global(global));
+                }
+                continue;
+            }
             let local = state.locals.len();
             state.locals.push(ir::Local {
                 name: name.clone(),
@@ -1186,10 +1308,13 @@ impl Analyzer<'_> {
             if f.params[i].modifiers.contains(&Modifier::Const) {
                 state.consts.insert(local, None);
             }
+            let majority = blocks::majority(&f.params[i].modifiers);
             params.push(ir::Param {
-                local,
                 dir: p.dir,
                 semantic: p.semantic.clone(),
+                interpolation: interpolation(&f.params[i].modifiers),
+                column_major: majority.unwrap_or(self.dialect.column_major),
+                ..ir::Param::new(local)
             });
         }
         self.func = Some(state);
@@ -1205,42 +1330,109 @@ impl Analyzer<'_> {
             params,
             ret: sig.ret.clone(),
             ret_semantic: f.return_bindings.semantic.as_ref().map(|s| s.name.clone()),
+            ret_column_major: blocks::majority(&f.modifiers).unwrap_or(self.dialect.column_major),
             locals: state.locals,
             body: stmts,
             span: f.span,
         });
     }
 
-    /// Each input and output of the entry point needs a semantic that WGSL can
-    /// carry, as fxc requires.
-    fn check_entry_io(&mut self, entry: usize) {
-        let f = &self.module.functions[entry];
-        let mut check = IoCheck {
-            module: &self.module,
-            stage: self.stage,
-            problems: Vec::new(),
-            warnings: Vec::new(),
-            position_output: false,
-        };
-        for p in &f.params {
-            let local = &f.locals[p.local];
-            let output = p.dir != ParamDir::In;
-            check.value(&local.name, &local.ty, p.semantic.as_deref(), output);
+    /// Declares the `uniform` parameter `p` of the entry point as a global.
+    fn uniform_param(&mut self, p: &ast::Param, name: &str, ty: &Type) -> Option<usize> {
+        let register = self.register(&p.bindings);
+        let uniform = !is_resource(element(ty));
+        let index = self.module.globals.len();
+        self.module.globals.push(ir::Global {
+            column_major: uniform && self.column_major(&p.modifiers, None, ty),
+            register,
+            ..ir::Global::new(
+                name,
+                ty.clone(),
+                if uniform {
+                    Space::Uniform
+                } else {
+                    Space::Resource
+                },
+                p.span,
+            )
+        });
+        if uniform {
+            let block = self.globals_block();
+            let offset = self.member_offset(block, &p.bindings, register, ty);
+            self.module.blocks[block].members.push(BlockMember {
+                global: index,
+                offset,
+                default: None,
+                minimum: false,
+            });
         }
-        if f.ret != Type::Void {
-            check.value("return value", &f.ret, f.ret_semantic.as_deref(), true);
-        }
-        if check.stage == Stage::Vertex && !check.position_output {
-            check
-                .problems
-                .push("a vertex shader must write a float4 with the semantic POSITION".to_string());
-        }
-        let (span, problems, warnings) = (f.span, check.problems, check.warnings);
+        Some(index)
+    }
+
+    /// Finds what carries each input and output of the entry point. Each one needs a
+    /// semantic that WGSL has a form for.
+    fn resolve_interface(&mut self, locations: &[(String, u32)]) {
+        let legacy = !self.dialect.constant_buffers;
+        let (interface, problems, warnings) =
+            crate::interface::resolve(&self.module, self.stage, legacy, locations);
+        self.module.interface = interface;
+        let span = self.module.functions[self.module.entry].span;
         for problem in problems {
             self.error(span, problem);
         }
         for warning in warnings {
             self.warning(span, warning);
+        }
+    }
+
+    /// Reports what the stage does not have in the functions that the entry point
+    /// reaches.
+    fn report_stage_problems(&mut self) {
+        let mut reached = vec![false; self.module.functions.len()];
+        let mut stack = vec![self.module.entry];
+        for g in &self.module.globals {
+            for value in g.init.iter().chain(&g.entry_init) {
+                visit_expr(value, &mut |e| push_call(e, &mut stack));
+            }
+        }
+        while let Some(f) = stack.pop() {
+            if !std::mem::replace(&mut reached[f], true) {
+                let body = &self.module.functions[f].body;
+                visit_block(body, &mut |e| push_call(e, &mut stack), &mut |_| {});
+            }
+        }
+        for (function, span, message) in std::mem::take(&mut self.stage_problems) {
+            if reached.get(function).copied().unwrap_or(true) {
+                self.error(span, message);
+            }
+        }
+    }
+
+    /// The `[numthreads(x, y, z)]` of the compute shader `f`.
+    fn workgroup_size(&mut self, f: &ast::Function) {
+        let attribute = f.attributes.iter().find(|a| a.name.name == "numthreads");
+        let Some(attribute) = attribute else {
+            self.error(
+                f.name.span,
+                "a compute shader needs `[numthreads(x, y, z)]`",
+            );
+            return;
+        };
+        let sizes: Vec<i64> = attribute
+            .args
+            .iter()
+            .filter_map(|e| self.const_int(e).ok())
+            .collect();
+        match sizes.as_slice() {
+            // The limits of Direct3D 11.
+            &[x, y, z] if [x, y, z].iter().all(|n| (1..=1024).contains(n)) && x * y * z <= 1024 => {
+                self.module.workgroup_size = Some([x as u32, y as u32, z as u32]);
+            }
+            _ if attribute.args.len() != sizes.len() => {}
+            _ => {
+                let message = "`numthreads` needs 3 sizes from 1 with a product up to 1024";
+                self.error(attribute.span, message);
+            }
         }
     }
 
@@ -1311,6 +1503,53 @@ impl Analyzer<'_> {
     }
 }
 
+/// Reports the globals that WebGPU does not let this stage use.
+fn check_stage(module: &ir::Module, stage: Stage, diagnostics: &mut Vec<Diagnostic>) -> Option<()> {
+    let before = diagnostics.len();
+    for g in &module.globals {
+        let writable = match g.ty.resource() {
+            Some(Resource::Buffer { writable, .. }) => *writable,
+            Some(Resource::Texture(t)) => t.writable(),
+            _ => false,
+        };
+        let problem = if g.space == Space::Workgroup && stage != Stage::Compute {
+            "is `groupshared`, which works only in a compute shader"
+        } else if writable && stage == Stage::Vertex {
+            "is writable, which WebGPU does not allow in a vertex shader"
+        } else {
+            continue;
+        };
+        diagnostics.push(Diagnostic::error(g.span, format!("`{}` {problem}", g.name)));
+    }
+    (diagnostics.len() == before).then_some(())
+}
+
+/// The arguments of WGSL `@interpolate` for these modifiers. The `linear` of WGSL is the
+/// `noperspective` of HLSL.
+fn interpolation(modifiers: &[Modifier]) -> Option<&'static str> {
+    let has = |m: Modifier| modifiers.contains(&m);
+    if has(Modifier::Nointerpolation) {
+        return Some("flat");
+    }
+    match (
+        has(Modifier::Noperspective),
+        has(Modifier::Sample),
+        has(Modifier::Centroid),
+    ) {
+        (false, false, false) => None,
+        (false, true, _) => Some("perspective, sample"),
+        (false, false, true) => Some("perspective, centroid"),
+        (true, true, _) => Some("linear, sample"),
+        (true, false, true) => Some("linear, centroid"),
+        (true, false, false) => Some("linear"),
+    }
+}
+
+/// A texture, a sampler or a buffer object.
+fn is_resource(ty: &Type) -> bool {
+    matches!(ty, Type::Sampler(_) | Type::Resource(_))
+}
+
 /// The element type of an array, through every dimension.
 fn element(ty: &Type) -> &Type {
     match ty {
@@ -1354,6 +1593,7 @@ fn placeholder(sig: &Signature, span: Span) -> ir::Function {
         params: Vec::new(),
         ret: sig.ret.clone(),
         ret_semantic: None,
+        ret_column_major: false,
         locals: Vec::new(),
         body: Vec::new(),
         span,
@@ -1374,6 +1614,7 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
         | ExprKind::Convert(x)
         | ExprKind::Bitcast(x)
         | ExprKind::Splat(x) => is_const_expr(x, globals),
+        ExprKind::Address(_) => false,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             is_const_expr(a, globals) && is_const_expr(b, globals)
         }
@@ -1449,6 +1690,15 @@ fn prune(module: ir::Module) -> ir::Module {
             break;
         }
     }
+    // The members of a buffer that Direct3D lays out keep their places.
+    for block in module.blocks.iter().filter(|b| b.kind != BlockKind::Merged) {
+        if block.members.iter().any(|m| used_globals[m.global]) {
+            block
+                .members
+                .iter()
+                .for_each(|m| used_globals[m.global] = true);
+        }
+    }
     let renumber = |used: &[bool]| {
         let mut next = 0;
         used.iter()
@@ -1472,7 +1722,17 @@ fn prune(module: ir::Module) -> ir::Module {
         globals,
         functions,
         entry,
+        mut blocks,
+        workgroup_size,
+        interface,
     } = module;
+    for block in &mut blocks {
+        block.members.retain_mut(|m| {
+            let new = global_map[m.global];
+            m.global = new.unwrap_or(0);
+            new.is_some()
+        });
+    }
     let mut new_globals: Vec<ir::Global> = globals
         .into_iter()
         .zip(&used_globals)
@@ -1502,6 +1762,9 @@ fn prune(module: ir::Module) -> ir::Module {
         globals: new_globals,
         functions: new_functions,
         entry: function_map[entry].expect("the entry is used"),
+        blocks,
+        workgroup_size,
+        interface,
     }
 }
 
@@ -1524,9 +1787,9 @@ fn record_uses(body: &[Stmt], calls: &mut Vec<usize>, used_globals: &mut [bool])
         }
     }
 }
-/// Calls `f` on every expression in `e`, outermost first.
-pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
-    f(e);
+
+/// Calls `f` on every operand of `e`, not on their operands.
+pub(crate) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     match &e.kind {
         ExprKind::Literal(_) | ExprKind::Var(_) => {}
         ExprKind::Field(x, _)
@@ -1534,38 +1797,89 @@ pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Unary(_, x)
         | ExprKind::Convert(x)
         | ExprKind::Bitcast(x)
-        | ExprKind::Splat(x) => visit_expr(x, f),
+        | ExprKind::Splat(x)
+        | ExprKind::Address(x) => f(x),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
-            visit_expr(a, f);
-            visit_expr(b, f);
+            f(a);
+            f(b);
         }
-        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => {
-            list.iter().for_each(|x| visit_expr(x, f))
-        }
+        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => list.iter().for_each(f),
         ExprKind::Select {
             cond,
             accept,
             reject,
         } => {
-            visit_expr(cond, f);
-            visit_expr(accept, f);
-            visit_expr(reject, f);
+            f(cond);
+            f(accept);
+            f(reject);
         }
         ExprKind::Call(_, args) => {
             for a in args {
                 if let ir::Arg::Value(x) = a {
-                    visit_expr(x, f);
+                    f(x);
                 }
             }
         }
         ExprKind::Sample { coords, kind, .. } => {
-            visit_expr(coords, f);
+            f(coords);
             match kind {
                 ir::Sample::Plain => {}
-                ir::Sample::Level(x) | ir::Sample::Bias(x) => visit_expr(x, f),
+                ir::Sample::Level(x) | ir::Sample::Bias(x) => f(x),
                 ir::Sample::Grad(a, b) => {
-                    visit_expr(a, f);
-                    visit_expr(b, f);
+                    f(a);
+                    f(b);
+                }
+            }
+        }
+    }
+}
+
+/// Calls `f` on every expression in `e`, outermost first.
+pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+    f(e);
+    children(e, &mut |x| visit_expr(x, f));
+}
+
+/// Calls `f` on every operand of `e`, not on their operands.
+pub(crate) fn children_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    match &mut e.kind {
+        ExprKind::Literal(_) | ExprKind::Var(_) => {}
+        ExprKind::Field(x, _)
+        | ExprKind::Swizzle(x, _)
+        | ExprKind::Unary(_, x)
+        | ExprKind::Convert(x)
+        | ExprKind::Bitcast(x)
+        | ExprKind::Splat(x)
+        | ExprKind::Address(x) => f(x),
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
+            f(a);
+            f(b);
+        }
+        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => list.iter_mut().for_each(f),
+        ExprKind::Select {
+            cond,
+            accept,
+            reject,
+        } => {
+            f(cond);
+            f(accept);
+            f(reject);
+        }
+        ExprKind::Call(_, args) => {
+            for a in args {
+                if let ir::Arg::Value(x) = a {
+                    f(x);
+                }
+            }
+        }
+        ExprKind::Sample { coords, kind, .. } => {
+            f(coords);
+            match kind {
+                ir::Sample::Plain => {}
+                ir::Sample::Level(x) | ir::Sample::Bias(x) => f(x),
+                ir::Sample::Grad(a, b) => {
+                    f(a);
+                    f(b);
                 }
             }
         }
@@ -1574,53 +1888,11 @@ pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
 
 fn visit_expr_mut(e: &mut Expr, f: &dyn Fn(&mut Expr)) {
     f(e);
-    match &mut e.kind {
-        ExprKind::Literal(_) | ExprKind::Var(_) => {}
-        ExprKind::Field(x, _)
-        | ExprKind::Swizzle(x, _)
-        | ExprKind::Unary(_, x)
-        | ExprKind::Convert(x)
-        | ExprKind::Bitcast(x)
-        | ExprKind::Splat(x) => visit_expr_mut(x, f),
-        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
-            visit_expr_mut(a, f);
-            visit_expr_mut(b, f);
-        }
-        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => {
-            list.iter_mut().for_each(|x| visit_expr_mut(x, f))
-        }
-        ExprKind::Select {
-            cond,
-            accept,
-            reject,
-        } => {
-            visit_expr_mut(cond, f);
-            visit_expr_mut(accept, f);
-            visit_expr_mut(reject, f);
-        }
-        ExprKind::Call(_, args) => {
-            for a in args {
-                if let ir::Arg::Value(x) = a {
-                    visit_expr_mut(x, f);
-                }
-            }
-        }
-        ExprKind::Sample { coords, kind, .. } => {
-            visit_expr_mut(coords, f);
-            match kind {
-                ir::Sample::Plain => {}
-                ir::Sample::Level(x) | ir::Sample::Bias(x) => visit_expr_mut(x, f),
-                ir::Sample::Grad(a, b) => {
-                    visit_expr_mut(a, f);
-                    visit_expr_mut(b, f);
-                }
-            }
-        }
-    }
+    children_mut(e, &mut |x| visit_expr_mut(x, f));
 }
 
 /// Calls `f` on every expression and `root` on every assigned root in a block.
-fn visit_block(block: &[Stmt], f: &mut dyn FnMut(&Expr), root: &mut dyn FnMut(Root)) {
+pub(crate) fn visit_block(block: &[Stmt], f: &mut dyn FnMut(&Expr), root: &mut dyn FnMut(Root)) {
     for s in block {
         match s {
             Stmt::Local { init, .. } => init.iter().for_each(|e| visit_expr(e, f)),
@@ -1734,70 +2006,6 @@ fn visit_module_mut(module: &mut ir::Module, f: &dyn Fn(&mut Expr)) {
 }
 
 /// The check of the entry point's inputs and outputs.
-struct IoCheck<'m> {
-    module: &'m ir::Module,
-    stage: Stage,
-    problems: Vec<String>,
-    warnings: Vec<String>,
-    /// A vertex shader writes its clip-space position.
-    position_output: bool,
-}
-
-impl IoCheck<'_> {
-    /// Checks one value, its struct fields included.
-    fn value(&mut self, name: &str, ty: &Type, semantic: Option<&str>, output: bool) {
-        let Some(s) = semantic else {
-            if let Type::Struct(index) = ty {
-                for f in &self.module.structs[*index].fields {
-                    self.value(&f.name, &f.ty, f.semantic.as_deref(), output);
-                }
-            } else {
-                self.problems
-                    .push(format!("`{name}` of the entry point has no semantic"));
-            }
-            return;
-        };
-        let upper = s.to_ascii_uppercase();
-        let base = upper.trim_end_matches(|c: char| c.is_ascii_digit());
-        let vertex = self.stage == Stage::Vertex;
-        if vertex && output && matches!(base, "POSITION" | "SV_POSITION") {
-            if ty.size() == Some(4) {
-                self.position_output = true;
-            } else {
-                self.problems
-                    .push(format!("`{name}` with the semantic {s} must be a float4"));
-            }
-            return;
-        }
-        if vertex && output && base == "PSIZE" {
-            self.warnings.push(format!(
-                "`{name}` is dropped: WebGPU draws every point 1 pixel wide"
-            ));
-            return;
-        }
-        let supported = if vertex {
-            ["SV_POSITION", "SV_VERTEXID", "SV_INSTANCEID", ""]
-        } else {
-            ["SV_POSITION", "SV_ISFRONTFACE", "SV_DEPTH", "SV_TARGET"]
-        };
-        if base.starts_with("SV_") && !supported.contains(&base) {
-            self.problems
-                .push(format!("the semantic {s} of `{name}` is not supported yet"));
-        } else if !vertex
-            && !output
-            && matches!(base, "VFACE" | "SV_ISFRONTFACE")
-            && matches!(ty, Type::Vector(..))
-        {
-            self.problems
-                .push(format!("`{name}` with the semantic {s} must be a scalar"));
-        } else if output && !matches!(ty, Type::Scalar(_) | Type::Vector(..)) {
-            self.problems.push(format!(
-                "`{name}` of the entry point must be a scalar or a vector"
-            ));
-        }
-    }
-}
-
 /// A function that the entry point or a global's value reaches and that calls
 /// itself, directly or through other functions.
 fn find_recursion(module: &ir::Module, entry: usize) -> Option<usize> {
@@ -1969,16 +2177,6 @@ pub(crate) fn used_structs(module: &ir::Module) -> Vec<bool> {
     used
 }
 
-/// The slot of the first `register(...)` without a profile or with a pixel-shader
-/// profile.
-fn pixel_register(bindings: &ast::Bindings) -> Option<String> {
-    bindings
-        .registers
-        .iter()
-        .find(|r| r.profile.as_ref().is_none_or(|p| p.name.starts_with("ps")))
-        .map(|r| r.slot.name.clone())
-}
-
 /// Removes the stores to private globals that nothing reads, so `prune` drops
 /// those globals. A store or a value with a call stays, for the call's effects.
 fn drop_write_only(module: &mut ir::Module) {
@@ -2042,7 +2240,7 @@ fn drop_stores(block: &mut ir::Block, dead: &[bool]) {
     }
 }
 
-fn has_call(e: &Expr) -> bool {
+pub(crate) fn has_call(e: &Expr) -> bool {
     let mut found = false;
     visit_expr(e, &mut |e| found |= matches!(e.kind, ExprKind::Call(..)));
     found

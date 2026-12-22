@@ -12,6 +12,7 @@ fn run(src: &str) -> (Option<Module>, Vec<Diagnostic>) {
     assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
     let dialect = Dialect::d3d9_legacy();
     let settings = Settings {
+        locations: &[],
         stage: Stage::Fragment,
         entry_point: "main",
         dialect: &dialect,
@@ -353,6 +354,7 @@ fn predeclared_units_are_visible_in_the_values_of_source_globals() {
     let extra = wgslift_syntax::parse("<p>", "uniform float q1;", Default::default());
     let dialect = Dialect::d3d9_legacy();
     let settings = Settings {
+        locations: &[],
         stage: Stage::Fragment,
         entry_point: "main",
         dialect: &dialect,
@@ -649,7 +651,7 @@ fn a_sampler_in_a_struct_is_an_error() {
         );
         let e = errors(&src);
         assert!(
-            e.iter().any(|m| m.contains("samplers in structs")),
+            e.iter().any(|m| m.contains("resources in structs")),
             "{src}: {e:?}"
         );
     }
@@ -874,6 +876,7 @@ fn evaluate(src: &str, dialect: &Dialect, inputs: &[(&str, f32)]) -> Vec<f32> {
     let parsed = wgslift_syntax::parse("t.hlsl", src, Default::default());
     assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
     let settings = Settings {
+        locations: &[],
         stage: Stage::Fragment,
         entry_point: "main",
         dialect,

@@ -1,0 +1,739 @@
+//! Textures, samplers, buffers and compute shaders of Direct3D 10 and later.
+
+use naga::TypeInner;
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+use wgslift::reflection::{
+    BindingKind, SampleType, StorageAccess, TextureDimension, TextureFormat,
+};
+use wgslift::{Dialect, Options, Output, Stage, translate};
+
+fn options(stage: Stage) -> Options<'static> {
+    Options {
+        stage,
+        dialect: Dialect::d3d11(),
+        ..Options::default()
+    }
+}
+
+fn valid(source: &str, options: Options<'_>) -> (Output, naga::Module) {
+    let output = translate("test.hlsl", source, options).unwrap_or_else(|f| panic!("{f}{source}"));
+    let wgsl = &output.wgsl;
+    let module = naga::front::wgsl::parse_str(wgsl)
+        .unwrap_or_else(|e| panic!("{}\n{wgsl}", e.emit_to_string(wgsl)));
+    Validator::new(ValidationFlags::all(), Capabilities::default())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}\n{wgsl}", e.emit_to_string(wgsl)));
+    (output, module)
+}
+
+fn error(source: &str, stage: Stage) -> String {
+    match translate("test.hlsl", source, options(stage)) {
+        Ok(output) => panic!("no error for {source}\n{}", output.wgsl),
+        Err(failed) => failed.to_string(),
+    }
+}
+
+/// A pixel shader with these resources that returns `value`.
+fn pixel(resources: &str, value: &str) -> Output {
+    let source = format!(
+        "{resources} SamplerState s; SamplerComparisonState c;
+        float4 main(float4 p : SV_Position, float4 uv : TEXCOORD0, nointerpolation int4 i : I) : SV_Target
+        {{ return {value}; }}"
+    );
+    valid(&source, options(Stage::Fragment)).0
+}
+
+/// A compute shader with these globals and this body.
+fn compute(globals: &str, body: &str) -> Output {
+    let source = format!(
+        "{globals}
+        [numthreads(4, 2, 1)] void main(uint3 id : SV_DispatchThreadID, uint g : SV_GroupIndex)
+        {{ {body} }}"
+    );
+    valid(&source, options(Stage::Compute)).0
+}
+
+#[test]
+fn a_texture_method_becomes_a_wgsl_function() {
+    for (resources, value, wgsl) in [
+        (
+            "Texture2D t;",
+            "t.Sample(s, uv.xy)",
+            "textureSample(t, s, uv.xy)",
+        ),
+        (
+            "Texture2D<float3> t;",
+            "t.Sample(s, uv.xy, int2(1, -8)).xyzz",
+            "textureSample(t, s, uv.xy, vec2<i32>(1i, -8i)).xyz.xyzz",
+        ),
+        (
+            "Texture2D t;",
+            "t.SampleBias(s, uv.xy, uv.z)",
+            "textureSampleBias(t, s, uv.xy, uv.z)",
+        ),
+        (
+            "Texture2D t;",
+            "t.SampleLevel(s, uv.xy, 1)",
+            "textureSampleLevel(t, s, uv.xy, 1.0f)",
+        ),
+        (
+            "Texture3D t;",
+            "t.SampleGrad(s, uv.xyz, uv.x, uv.yzw)",
+            "textureSampleGrad(t, s, uv.xyz, vec3<f32>(uv.x), uv.yzw)",
+        ),
+        (
+            "Texture2DArray t;",
+            "t.Sample(s, uv.xyz)",
+            "textureSample(t, s, uv.xy, i32(round(uv.z)))",
+        ),
+        (
+            "TextureCubeArray t;",
+            "t.SampleLevel(s, uv, 0)",
+            "textureSampleLevel(t, s, uv.xyz, i32(round(uv.w)), 0.0f)",
+        ),
+        (
+            "Texture1D t;",
+            "t.SampleBias(s, uv.x, 3)",
+            "textureSample(t, s, uv.x)",
+        ),
+        (
+            "Texture1DArray t;",
+            "t.Sample(s, uv.xy)",
+            "textureSample(t, s, vec2<f32>(uv.x, 0.5f), i32(round(uv.y)))",
+        ),
+        (
+            "Texture2D t;",
+            "t.SampleCmp(c, uv.xy, uv.z)",
+            "textureSampleCompare(t, c, uv.xy, uv.z)",
+        ),
+        (
+            "TextureCube t;",
+            "t.SampleCmpLevelZero(c, uv.xyz, uv.w)",
+            "textureSampleCompareLevel(t, c, uv.xyz, uv.w)",
+        ),
+        (
+            "Texture2D t;",
+            "t.GatherBlue(s, uv.xy)",
+            "textureGather(2i, t, s, uv.xy)",
+        ),
+        (
+            "Texture2D t;",
+            "t.GatherCmp(c, uv.xy, 0.5, int2(1, 2))",
+            "textureGatherCompare(t, c, uv.xy, 0.5f, vec2<i32>(1i, 2i))",
+        ),
+        // Component i comes from the gather at offset i.
+        (
+            "Texture2D t;",
+            "t.GatherRed(s, uv.xy, int2(1, 0), int2(2, 0), int2(3, 0), int2(4, 0))",
+            "textureGather(0i, t, s, uv.xy, vec2<i32>(3i, 0i)).z",
+        ),
+        (
+            "Texture2D t;",
+            "t.SampleCmp(c, uv.xy, 1) + t.Sample(s, uv.xy).x",
+            "textureSampleCompare(t, c, uv.xy, 1.0f) + textureSample(t, s, uv.xy)",
+        ),
+    ] {
+        let output = pixel(resources, value);
+        assert!(
+            output.wgsl.contains(wgsl),
+            "no `{wgsl}` in\n{}",
+            output.wgsl
+        );
+    }
+}
+
+#[test]
+fn a_load_outside_of_a_texture_gives_zero() {
+    for (resources, value, wgsl) in [
+        (
+            "Texture2D t;",
+            "t.Load(i.xyz)",
+            "select(vec4<f32>(), textureLoad(t, i.xy, i.z), all(vec2<u32>(i.xy) < textureDimensions(t, i.z)) & (u32(i.z) < textureNumLevels(t)))",
+        ),
+        (
+            "Texture2D<float2> t;",
+            "t[p.xy].xyxy",
+            "select(vec2<f32>(), textureLoad(t, vec2<u32>(p.xy), 0u).xy, all(vec2<u32>(p.xy) < textureDimensions(t, 0u)))",
+        ),
+        (
+            "Texture2DArray<int4> t;",
+            "t.mips[1][i.xyz]",
+            "textureLoad(t, i.xy, i.z, 1u)",
+        ),
+        (
+            "Texture2DMS<float4> t;",
+            "t.Load(i.xy, i.z)",
+            "all(vec2<u32>(i.xy) < textureDimensions(t)) & (u32(i.z) < textureNumSamples(t))",
+        ),
+    ] {
+        let output = pixel(resources, value);
+        assert!(
+            output.wgsl.contains(wgsl),
+            "no `{wgsl}` in\n{}",
+            output.wgsl
+        );
+    }
+    let source = "Texture2D t; float4 main(float4 p : SV_Position) : SV_Target { return t[p.xy]; }";
+    let output = valid(
+        source,
+        Options {
+            bounds_checks: false,
+            ..options(Stage::Fragment)
+        },
+    );
+    assert!(
+        !output.0.wgsl.contains("textureDimensions"),
+        "{}",
+        output.0.wgsl
+    );
+}
+
+#[test]
+fn textures_and_samplers_are_reflected_by_their_use() {
+    let output = pixel(
+        "Texture2D color : register(t3); Texture2D shadow; Texture2D<uint> ids; Texture2DMS<float> depths;
+        Texture1DArray lines; Texture2D data;",
+        "color.Sample(s, uv.xy) + shadow.SampleCmp(c, uv.xy, 0) + ids[i.xy] + depths.Load(i.xy, 0)
+        + lines.Sample(s, uv.xy) + data[i.xy]",
+    );
+    let texture = |name: &str| {
+        let mut bindings = output.reflection.bindings.iter();
+        let binding = bindings.find(|b| b.name == name).expect("a binding");
+        match &binding.kind {
+            BindingKind::Texture {
+                dimension,
+                sample_type,
+                multisampled,
+            } => (*dimension, *sample_type, *multisampled),
+            kind => panic!("{kind:?}"),
+        }
+    };
+    use SampleType as T;
+    use TextureDimension as D;
+    assert_eq!(texture("color"), (D::D2, T::Float, false));
+    assert_eq!(texture("shadow"), (D::D2, T::Depth, false));
+    assert_eq!(texture("ids"), (D::D2, T::Uint, false));
+    assert_eq!(texture("depths"), (D::D2, T::UnfilterableFloat, true));
+    assert_eq!(texture("lines"), (D::D2Array, T::Float, false));
+    assert_eq!(texture("data"), (D::D2, T::UnfilterableFloat, false));
+    let samplers: Vec<bool> = output
+        .reflection
+        .bindings
+        .iter()
+        .filter_map(|b| match b.kind {
+            BindingKind::Sampler { comparison } => Some(comparison),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(samplers, [false, true]);
+}
+
+#[test]
+fn what_wgsl_cannot_sample_is_an_error() {
+    for (resources, value, message) in [
+        (
+            "Texture2D<uint4> t;",
+            "t.Sample(s, uv.xy)",
+            "a texture of integers cannot be sampled",
+        ),
+        (
+            "Texture2D t;",
+            "t.Sample(s, uv.xy, i.xy)",
+            "an offset must be a constant from -8 to 7",
+        ),
+        (
+            "Texture2D t;",
+            "t.Sample(s, uv.xy, int2(8, 0))",
+            "an offset must be a constant",
+        ),
+        (
+            "Texture2D t;",
+            "t.Sample(s, uv.xy, int2(1, 0), 2)",
+            "no LOD clamp",
+        ),
+        (
+            "Texture2D t;",
+            "t.Sample(c, uv.xy)",
+            "expected SamplerState, found SamplerComparisonState",
+        ),
+        (
+            "Texture2D t;",
+            "t.CalculateLevelOfDetail(s, uv.xy)",
+            "has no equivalent in WGSL",
+        ),
+        (
+            "Texture2D t;",
+            "t.Fetch(uv)",
+            "this object has no method `Fetch`",
+        ),
+        (
+            "Texture2D t;",
+            "t.SampleCmp(c, uv.xy, 0) + t.SampleBias(s, uv.xy, 1)",
+            "WGSL has no `textureSampleBias` for a texture that is compared",
+        ),
+        (
+            "Texture2D t;",
+            "t.SampleCmp(c, uv.xy, 0) + t.SampleLevel(s, uv.xy, uv.z)",
+            "a whole number as the mip level",
+        ),
+        (
+            "Texture2DMSArray<float4> t;",
+            "0",
+            "has no equivalent in WGSL",
+        ),
+        (
+            "Texture2D t[2][2];",
+            "0",
+            "nested arrays of resources are not supported",
+        ),
+        ("Texture2D t = 1;", "0", "a resource cannot have a value"),
+    ] {
+        let source = format!(
+            "{resources} SamplerState s; SamplerComparisonState c;
+            float4 main(float4 uv : TEXCOORD0, nointerpolation int4 i : I) : SV_Target {{ return {value}; }}"
+        );
+        let error = error(&source, Stage::Fragment);
+        assert!(error.contains(message), "{value}: {error}");
+    }
+}
+
+#[test]
+fn a_method_for_another_stage_matters_only_when_it_is_reached() {
+    let source = "Texture2D t; SamplerState s;
+        float4 lit(float2 uv) { return t.Sample(s, uv); }
+        float4 ps(float2 uv : TEXCOORD0) : SV_Target { return lit(uv); }
+        float4 vs(float4 p : POSITION) : SV_Position { return p; }";
+    let entry = |name: &str, stage| Options {
+        entry_point: name.to_string(),
+        ..options(stage)
+    };
+    valid(source, entry("ps", Stage::Fragment));
+    valid(source, entry("vs", Stage::Vertex));
+    let failed = translate(
+        "test.hlsl",
+        &source.replace("return p;", "return lit(p.xy);"),
+        entry("vs", Stage::Vertex),
+    );
+    let error = failed.expect_err("an error").to_string();
+    assert!(
+        error.contains("`Sample` works only in a pixel shader"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_function_gets_a_copy_for_each_set_of_resources() {
+    let output = pixel(
+        "Texture2D a; Texture2D b; Texture2D shadow;
+        float4 get(Texture2D t, SamplerState x, float2 uv) { return t.Sample(x, uv); }
+        float4 twice(Texture2D t, float2 uv) { return get(t, s_, uv) + get(b, s_, uv); }
+        float lit(Texture2D t, SamplerComparisonState x, float2 uv) { return t.SampleCmp(x, uv, 0.5); }
+        SamplerState s_;",
+        "twice(a, uv.xy) + twice(b, uv.xy) + get(a, s, uv.xy) + lit(shadow, c, uv.xy)",
+    );
+    let count = |text: &str| output.wgsl.matches(text).count();
+    assert_eq!(count("textureSample(a, s_, uv)"), 1, "{}", output.wgsl);
+    assert_eq!(count("textureSample(b, s_, uv)"), 1);
+    assert_eq!(count("textureSample(a, s, uv)"), 1);
+    assert_eq!(count("textureSampleCompare(shadow, c, uv, 0.5f)"), 1);
+    assert!(!output.wgsl.contains("t: texture"));
+}
+
+#[test]
+fn a_local_can_name_a_resource() {
+    let source = "Texture2D a; SamplerState s;
+        float4 main(float2 uv : TEXCOORD0) : SV_Target { Texture2D t = a; return t.Sample(s, uv); }";
+    let (output, _) = valid(source, options(Stage::Fragment));
+    assert!(output.wgsl.contains("textureSample(a, s, uv)"));
+}
+
+#[test]
+fn an_array_of_textures_has_a_binding_for_each_element() {
+    let output = pixel(
+        "Texture2D t[3] : register(t4);",
+        "t[2].Sample(s, uv.xy) + t[i.x].Sample(s, uv.xy)",
+    );
+    assert!(
+        output
+            .wgsl
+            .contains("textureSample(t_2, s, uv.xy) + t_at(i.x, uv.xy)")
+    );
+    assert!(
+        output
+            .wgsl
+            .contains("case 1i {\n            return textureSample(t_1, s, ")
+    );
+    let bindings = output.reflection.bindings.iter();
+    let registers: Vec<(String, u32)> = bindings
+        .filter_map(|b| Some((b.name.clone(), b.register?.index)))
+        .collect();
+    assert_eq!(
+        registers,
+        [("t_0".into(), 4), ("t_1".into(), 5), ("t_2".into(), 6)]
+    );
+    // An element that nothing uses has no binding.
+    let output = pixel("Texture2D t[3];", "t[2].Sample(s, uv.xy)");
+    assert_eq!(output.reflection.bindings.len(), 2);
+    let source = "RWTexture2D<float> t[2]; [numthreads(1, 1, 1)] void main(uint3 id : SV_GroupID) { t[id.x][id.xy] = 1; }";
+    let error = error(source, Stage::Compute);
+    assert!(error.contains("`t` needs a constant index here"), "{error}");
+}
+
+/// Element types of a structured buffer, and the strides that FXC reports.
+const STRIDES: &[(&str, u32)] = &[
+    ("float", 4),
+    ("float2", 8),
+    ("float3", 12),
+    ("float4", 16),
+    ("int3", 12),
+    ("bool", 4),
+    ("float2x3", 24),
+    ("float4x4", 64),
+    ("float3x3", 36),
+    ("float1x3", 12),
+    ("float3x1", 12),
+    ("A", 12),
+    ("B", 12),
+    ("C", 28),
+    ("D", 16),
+    ("E", 36),
+    ("F", 20),
+    ("G", 48),
+    ("H", 32),
+    ("I", 20),
+    ("J", 52),
+    ("K", 36),
+];
+
+const STRUCTS: &str =
+    "struct A{float3 a;}; struct B{float2 a;float b;}; struct C{float2x3 m;bool b;};
+    struct D{A a;float b;}; struct E{row_major float3x2 m;float3 v;}; struct F{float a;float4 b;};
+    struct G{float3 a[2];B b[2];}; struct H{A a[2];int2 c;}; struct I{float4 a;float b;};
+    struct J{column_major float3x2 m[2];uint u;}; struct K{D d;I i;};";
+
+/// The offsets of the 4-byte words of a value of type `ty` at `offset`.
+fn words(module: &naga::Module, ty: naga::Handle<naga::Type>, offset: u32, out: &mut Vec<u32>) {
+    match &module.types[ty].inner {
+        TypeInner::Scalar(_) | TypeInner::Atomic(_) => out.push(offset),
+        TypeInner::Vector { size, .. } => {
+            out.extend((0..*size as u32).map(|i| offset + i * 4));
+        }
+        TypeInner::Matrix { columns, rows, .. } => {
+            let stride = if *rows as u32 == 2 { 8 } else { 16 };
+            for c in 0..*columns as u32 {
+                out.extend((0..*rows as u32).map(|r| offset + c * stride + r * 4));
+            }
+        }
+        TypeInner::Array {
+            base,
+            size: naga::ArraySize::Constant(len),
+            stride,
+        } => (0..len.get()).for_each(|i| words(module, *base, offset + i * stride, out)),
+        TypeInner::Struct { members, .. } => {
+            for m in members {
+                words(module, m.ty, offset + m.offset, out);
+            }
+        }
+        inner => panic!("{inner:?}"),
+    }
+}
+
+#[test]
+fn a_structured_buffer_has_no_padding() {
+    for (ty, expected) in STRIDES {
+        let source = format!(
+            "{STRUCTS} StructuredBuffer<{ty}> b; RWStructuredBuffer<{ty}> o;
+            [numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) {{ o[id.y] = b[id.x]; }}"
+        );
+        let (output, module) = valid(&source, options(Stage::Compute));
+        let BindingKind::StorageBuffer {
+            stride, element, ..
+        } = &output.reflection.bindings[0].kind
+        else {
+            panic!("a buffer");
+        };
+        assert_eq!((stride, element.size), (expected, *expected), "{ty}");
+        for (_, var) in module.global_variables.iter() {
+            let TypeInner::Array { base, stride, .. } = module.types[var.ty].inner else {
+                panic!("an array");
+            };
+            let mut found = Vec::new();
+            words(&module, base, 0, &mut found);
+            found.sort_unstable();
+            let all: Vec<u32> = (0..expected / 4).map(|i| i * 4).collect();
+            assert_eq!((stride, found), (*expected, all), "{ty}:\n{}", output.wgsl);
+        }
+    }
+}
+
+#[test]
+fn an_access_outside_of_a_buffer_reads_zero_or_does_nothing() {
+    let output = compute(
+        "struct S { float4 a; float b; }; StructuredBuffer<S> b; RWStructuredBuffer<float> o;
+        float k; float side() { o[9] = 1; return k; }",
+        "S s = b[id.x]; o[id.x] = b[id.y].b + s.b; o[id.x + 1] += 2; o[id.z] = side();",
+    );
+    for text in [
+        "select(f32(), b[id.y].b, id.y < arrayLength(&b))",
+        "if !(i < arrayLength(&b)) {\n        return S_packed();",
+        "if v < arrayLength(&o) {\n        o[v] = ",
+    ] {
+        let text = text.replace("S_packed", "S");
+        assert!(
+            output.wgsl.contains(&text),
+            "no `{text}` in\n{}",
+            output.wgsl
+        );
+    }
+    // The call of `side` stays when the store does not happen.
+    let call = output.wgsl.find("= side();").expect("the call");
+    let store = output.wgsl[call..].find("if ").expect("the check after it");
+    assert!(store < 60, "{}", output.wgsl);
+}
+
+#[test]
+fn a_byte_address_buffer_is_read_and_written_by_words() {
+    let output = compute(
+        "ByteAddressBuffer b; RWByteAddressBuffer o;",
+        "uint4 v = b.Load4(id.x); o.Store2(8, v.xy); o.Store(id.y, v.z); uint n; b.GetDimensions(n); o.Store(0, n);",
+    );
+    for text in [
+        "vec4<u32>(read_b(id.x >> 2u), read_b((id.x >> 2u) + 1u), read_b((id.x >> 2u) + 2u), read_b((id.x >> 2u) + 3u))",
+        "if 3u < arrayLength(&o) {\n        o[3u] = ",
+        "if (id.y >> 2u) < arrayLength(&o) {\n        o[id.y >> 2u] = v.z;",
+        "arrayLength(&b) * 4u",
+    ] {
+        assert!(
+            output.wgsl.contains(text),
+            "no `{text}` in\n{}",
+            output.wgsl
+        );
+    }
+}
+
+#[test]
+fn atomic_operations_change_only_the_types_that_need_it() {
+    let output = compute(
+        "struct S { float a; uint n; int m; }; RWStructuredBuffer<S> b; RWByteAddressBuffer raw;
+        groupshared uint total; groupshared int4 parts[2]; groupshared float plain;",
+        "uint old; InterlockedAdd(b[id.x].n, 2, old); InterlockedMin(b[id.x].m, -1); b[id.y].n = old + b[id.z].n;
+        InterlockedMax(total, id.x); InterlockedXor(parts[1].z, 5); plain = total + parts[0].x;
+        InterlockedCompareExchange(total, 1, 2, old); InterlockedCompareStore(total, old, 3);
+        raw.InterlockedAdd(id.x, 1, old); raw.InterlockedExchange(4, old, old);",
+    );
+    for text in [
+        "    a: f32,\n    n: atomic<u32>,\n    m: atomic<i32>,\n",
+        "var<workgroup> total: atomic<u32>;",
+        "var<workgroup> parts: array<array<atomic<i32>, 4>, 2>;",
+        "var<workgroup> plain: f32;",
+        "atomicStore(&b[v_3].n, old + ",
+        "atomicXor(&parts[1i][2i], 5i)",
+        "atomicCompareExchangeWeak(&total, compare, value).exchanged",
+        "= atomicAdd(&raw[id.x >> 2u], 1u);",
+    ] {
+        assert!(
+            output.wgsl.contains(text),
+            "no `{text}` in\n{}",
+            output.wgsl
+        );
+    }
+}
+
+#[test]
+fn append_and_consume_use_a_counter() {
+    let output = compute(
+        "AppendStructuredBuffer<uint2> a; ConsumeStructuredBuffer<float> c; RWStructuredBuffer<float> r;",
+        "a.Append(id.xy); r[r.IncrementCounter()] = c.Consume(); r.DecrementCounter();",
+    );
+    let counters: Vec<&str> = output
+        .reflection
+        .bindings
+        .iter()
+        .filter(|b| b.kind == BindingKind::Counter)
+        .map(|b| b.name.as_str())
+        .collect();
+    assert_eq!(counters, ["a", "c", "r"]);
+    assert!(
+        output
+            .wgsl
+            .contains("var<storage, read_write> a_counter: atomic<u32>;")
+    );
+    assert!(output.wgsl.contains("atomicSub(&c_counter, 1u);"));
+}
+
+#[test]
+fn a_storage_texture_gets_its_format_and_access() {
+    let source = "RWTexture2D<float4> a; RWTexture2D<unorm float4> b; RWTexture2D<uint> n; RWTexture3D<float2> v;
+        [[vk::image_format(\"rgba16f\")]] RWTexture2DArray<float4> l; RWTexture1D<int> o; RWTexture2D<float4> named;
+        [numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID)
+        { a[id.xy] = 1; b[id.xy].x = 1; n[id.xy] += 1; v[id] = 1; l[id] = 1; o[id.x] = 2; named[id.xy] = 0; }";
+    let named = vec![("named".to_string(), TextureFormat::Rgba8Unorm)];
+    let options = Options {
+        texture_formats: named,
+        ..options(Stage::Compute)
+    };
+    let (output, _) = valid(source, options);
+    let found: Vec<(&str, StorageAccess)> = output
+        .reflection
+        .bindings
+        .iter()
+        .filter_map(|b| match b.kind {
+            BindingKind::StorageTexture { format, access, .. } => Some((format.name(), access)),
+            _ => None,
+        })
+        .collect();
+    use StorageAccess::{ReadWrite, Write};
+    assert_eq!(
+        found,
+        [
+            ("rgba32float", Write),
+            ("rgba8unorm", ReadWrite),
+            ("r32uint", ReadWrite),
+            ("rg32float", Write),
+            ("rgba16float", Write),
+            ("r32sint", Write),
+            ("rgba8unorm", Write),
+        ]
+    );
+    // Only the format of `b` is not one that WebGPU can always read and write.
+    let warnings: Vec<&str> = output
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("`b` is read and written with the format rgba8unorm"));
+}
+
+#[test]
+fn a_compute_shader_has_its_size_and_built_in_values() {
+    let source = "RWBuffer<uint> o;
+        [numthreads(8, 4, 2)] void main(uint2 a : SV_DispatchThreadID, int3 b : SV_GroupID, uint c : SV_GroupIndex, uint3 d : SV_GroupThreadID)
+        { o[c] = a.x + b.y + d.z; }";
+    let (output, _) = valid(source, options(Stage::Compute));
+    assert_eq!(output.reflection.workgroup_size, Some([8, 4, 2]));
+    assert!(output.wgsl.contains("@compute @workgroup_size(8, 4, 2)"));
+    let call = "main_1(input.a.xy, vec3<i32>(input.b), input.c, input.d);";
+    assert!(output.wgsl.contains(call), "{}", output.wgsl);
+}
+
+#[test]
+fn a_wrong_compute_shader_is_an_error() {
+    let body = "(uint3 id : SV_DispatchThreadID) { }";
+    for (source, message) in [
+        (format!("void main{body}"), "needs `[numthreads(x, y, z)]`"),
+        (format!("[numthreads(0, 1, 1)] void main{body}"), "needs 3 sizes from 1"),
+        (format!("[numthreads(1024, 2, 1)] void main{body}"), "a product up to 1024"),
+        (
+            "[numthreads(1, 1, 1)] void main(float2 uv : TEXCOORD0) { }".to_string(),
+            "does not exist in a compute shader",
+        ),
+        (
+            "RWTexture2D<uint> t; [numthreads(1, 1, 1)] void main() { InterlockedAdd(t[uint2(0, 0)], 1); }".to_string(),
+            "WGSL has no atomic operations on textures",
+        ),
+        (
+            "[numthreads(1, 1, 1)] void main() { uint x = 0; InterlockedAdd(x, 1); }".to_string(),
+            "needs a `groupshared` variable or an RW buffer",
+        ),
+        (
+            "StructuredBuffer<float> b; [numthreads(1, 1, 1)] void main() { b[0] = 1; }".to_string(),
+            "`b` cannot be written",
+        ),
+        (
+            "struct S { float16_t h; }; StructuredBuffer<S> b; [numthreads(1, 1, 1)] void main() { b[0]; }".to_string(),
+            "16-bit and 64-bit values in buffers are not supported",
+        ),
+    ] {
+        let error = error(&source, Stage::Compute);
+        assert!(error.contains(message), "{source}: {error}");
+    }
+    let source =
+        "RWBuffer<uint> o; float4 main(uint i : SV_VertexID) : SV_Position { o[0] = i; return 0; }";
+    let error = error(source, Stage::Vertex);
+    assert!(
+        error.contains("`o` is writable, which WebGPU does not allow in a vertex shader"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_operand_keeps_its_value_when_shared_memory_changes() {
+    let output = compute(
+        "RWStructuredBuffer<uint> b; groupshared uint n;",
+        "uint x = b[0] + (b[0] = 5); uint y = n; GroupMemoryBarrierWithGroupSync(); b[1] = x + y + n;",
+    );
+    let wgsl = &output.wgsl;
+    let read = wgsl.find(": u32 = select(u32(), b[0i]").expect("the read");
+    let store = wgsl.find("b[0i] = 5u;").expect("the store");
+    assert!(read < store, "{wgsl}");
+    let (y, barrier) = (
+        wgsl.find("let y: u32 = n;"),
+        wgsl.find("workgroupBarrier();"),
+    );
+    assert!(y.is_some() && y < barrier, "{wgsl}");
+}
+
+#[test]
+fn the_interface_follows_the_semantics_and_modifiers() {
+    let source = "struct V { float3x2 m : M; noperspective float2 a : A; centroid float b : B; sample float c : C; uint d : D; float4 p : SV_Position; };
+        float2 main(V v, uint i : SV_SampleIndex, bool f : SV_IsFrontFace, inout uint mask : SV_Coverage, out float depth : SV_DepthLessEqual) : SV_Target1
+        { depth = v.p.w; mask &= i; return v.m[2] + v.a + v.b + v.c + v.d * f; }";
+    let (output, _) = valid(source, options(Stage::Fragment));
+    for text in [
+        "@location(0) m_0: vec3<f32>,",
+        "@location(1) m_1: vec3<f32>,",
+        "@location(2) @interpolate(linear) a: vec2<f32>,",
+        "@location(3) @interpolate(perspective, centroid) b: f32,",
+        "@location(4) @interpolate(perspective, sample) c: f32,",
+        "@location(5) @interpolate(flat) d: u32,",
+        "vec4<f32>(input.p.xyz, 1.0f / input.p.w)",
+        "transpose(mat2x3<f32>(input.m_0, input.m_1))",
+        "@builtin(sample_index) i: u32,",
+        "@builtin(sample_mask) mask: u32,",
+        "@builtin(frag_depth) depth: f32,",
+        "@location(1) result: vec4<f32>,",
+        "output.result = vec4<f32>(result, 0.0f, 1.0f);",
+    ] {
+        assert!(
+            output.wgsl.contains(text),
+            "no `{text}` in\n{}",
+            output.wgsl
+        );
+    }
+}
+
+#[test]
+fn the_host_can_set_the_locations() {
+    let source = "float4 main(float3 n : NORMAL, float2 uv : TEXCOORD1, float4 t : TANGENT0) : SV_Target { return n.xyzz + uv.x + t; }";
+    let options = Options {
+        locations: vec![("normal".to_string(), 7), ("TANGENT".to_string(), 2)],
+        ..options(Stage::Fragment)
+    };
+    let (output, _) = valid(source, options);
+    let inputs = output.reflection.inputs.iter();
+    let locations: Vec<_> = inputs.map(|i| (i.semantic.as_str(), i.location)).collect();
+    assert_eq!(
+        locations,
+        [
+            ("NORMAL", Some(7)),
+            ("TEXCOORD1", Some(1)),
+            ("TANGENT0", Some(2))
+        ]
+    );
+}
+
+#[test]
+fn uniform_and_resource_parameters_of_the_entry_point_are_globals() {
+    let source = "float4 main(float2 uv : TEXCOORD0, uniform float4 k, Texture2D t : register(t2), SamplerState s) : SV_Target
+        { return t.Sample(s, uv) * k; }";
+    let (output, _) = valid(source, options(Stage::Fragment));
+    let names: Vec<&str> = output
+        .reflection
+        .bindings
+        .iter()
+        .map(|b| b.name.as_str())
+        .collect();
+    assert_eq!(names, ["$Globals", "t", "s"]);
+    assert_eq!(output.reflection.inputs.len(), 1);
+}

@@ -1,4 +1,14 @@
 use super::*;
+use reflection::{BindingKind, Member, Register};
+
+/// The uniforms outside a `cbuffer`.
+fn uniforms(reflection: &Reflection) -> &[Member] {
+    let members = reflection.bindings.iter().find_map(|b| match &b.kind {
+        BindingKind::UniformBuffer { members, .. } => Some(members.as_slice()),
+        _ => None,
+    });
+    members.unwrap_or_default()
+}
 
 fn translate_ok(source: &str, options: Options<'_>) -> Output {
     let output = translate("test.hlsl", source, options).unwrap_or_else(|f| panic!("{f}"));
@@ -180,14 +190,8 @@ fn a_written_local_does_not_change_a_global_with_its_name() {
         }",
         Options::default(),
     );
-    assert!(
-        output
-            .reflection
-            .uniform_buffer
-            .is_some_and(|b| b.members.iter().any(|u| u.name == "scale")),
-        "{}",
-        output.wgsl
-    );
+    let members = uniforms(&output.reflection);
+    assert!(members.iter().any(|u| u.name == "scale"), "{}", output.wgsl);
 }
 
 #[test]
@@ -216,7 +220,7 @@ fn a_written_global_starts_with_the_value_of_the_host_when_it_is_read_first() {
             float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ {body} return q; }}"
         );
         let output = translate_ok(&source, Options::default());
-        output.reflection.uniform_buffer.is_some()
+        !uniforms(&output.reflection).is_empty()
     };
     assert!(has_uniform("q.x += uv.x;"));
     assert!(has_uniform("q.x = uv.x;"));
@@ -294,10 +298,7 @@ fn a_sampler_array_is_a_clear_error() {
             .err()
             .unwrap_or_else(|| panic!("no error for {source}"))
             .to_string();
-        assert!(
-            error.contains("sampler") && error.contains("not supported"),
-            "{error}"
-        );
+        assert!(error.contains("sampler"), "{error}");
     }
 }
 
@@ -306,7 +307,7 @@ fn an_entry_value_without_a_semantic_is_an_error() {
     for (source, message) in [
         (
             "float4 main(float2 uv : TEXCOORD0) { return uv.xyxy; }",
-            "`return value` of the entry point has no semantic",
+            "the return value of the entry point has no semantic",
         ),
         (
             "float4 main(float2 uv) : COLOR0 { return uv.xyxy; }",
@@ -317,19 +318,19 @@ fn an_entry_value_without_a_semantic_is_an_error() {
             "`c` of the entry point has no semantic",
         ),
         (
-            "float2x2 main(float2 uv : TEXCOORD0) : COLOR0 { return float2x2(uv, uv); }",
-            "must be a scalar or a vector",
+            "float4 main(float2 uv : TEXCOORD0, out float s : SV_StencilRef) : SV_Target0 { s = 0; return uv.xyxy; }",
+            "SV_StencilRef has no equivalent in WebGPU",
         ),
         (
             "float4 main(float2 face : VFACE) : COLOR0 { return face.xyxy; }",
             "must be a scalar",
         ),
         (
-            "float4 main(uint i : SV_SampleIndex) : SV_Target { return i; }",
-            "the semantic SV_SampleIndex of `i` is not supported yet",
+            "float4 main(float i : SV_ViewportArrayIndex) : SV_Target { return i; }",
+            "`i` with the semantic SV_ViewportArrayIndex has no equivalent in WebGPU",
         ),
         (
-            "float4 main(float2 uv : TEXCOORD0, out float d : SV_DepthGreaterEqual) : SV_Target0 { d = 0; return uv.xyxy; }",
+            "float4 main(float2 uv : TEXCOORD0, uint i : SV_PrimitiveID) : SV_Target0 { return uv.xyxy; }",
             "is not supported yet",
         ),
     ] {
@@ -448,7 +449,7 @@ fn a_groupshared_global_is_a_clear_error() {
         .expect_err("an error")
         .to_string();
     assert!(
-        error.contains("`groupshared` needs a compute shader"),
+        error.contains("`cache` is `groupshared`, which works only in a compute shader"),
         "{error}"
     );
 }
@@ -534,7 +535,7 @@ fn every_resource_goes_in_the_chosen_bind_group() {
             ..Default::default()
         },
     );
-    assert_eq!(output.reflection.group, 2);
+    assert!(output.reflection.bindings.iter().all(|b| b.group == 2));
     assert_eq!(
         output.wgsl.matches("@group(2)").count(),
         3,
@@ -641,10 +642,10 @@ fn a_column_major_uniform_matrix_is_stored_by_columns() {
     let wgsl = &output.wgsl;
     assert!(wgsl.contains("m: mat3x4<f32>,"), "{wgsl}");
     assert!(wgsl.contains("r: mat4x3<f32>,"), "{wgsl}");
-    assert!(wgsl.contains("transpose(uniforms.m)"), "{wgsl}");
-    let buffer = output.reflection.uniform_buffer.expect("uniforms");
-    let m = buffer.members.iter().find(|u| u.name == "m").expect("m");
-    assert_eq!(m.size, 48);
+    assert!(wgsl.contains("transpose(uniforms.m)[1i]"), "{wgsl}");
+    let members = uniforms(&output.reflection);
+    let m = members.iter().find(|u| u.name == "m").expect("m");
+    assert_eq!(m.layout.size, 48);
 }
 
 #[test]
@@ -655,9 +656,16 @@ fn the_reflection_reports_register_slots() {
         Options::default(),
     );
     let reflection = output.reflection;
-    assert_eq!(reflection.textures[0].register.as_deref(), Some("s2"));
-    let members = reflection.uniform_buffer.expect("uniforms").members;
-    assert_eq!(members[0].register.as_deref(), Some("c4"));
+    let slot = |r: Option<Register>| r.map(|r| r.to_string());
+    let slots = reflection.bindings.iter().map(|b| slot(b.register));
+    assert_eq!(
+        slots.collect::<Vec<_>>(),
+        [None, Some("s2".to_string()), Some("s2".to_string())]
+    );
+    assert_eq!(
+        slot(uniforms(&reflection)[0].register).as_deref(),
+        Some("c4")
+    );
 }
 
 fn vertex() -> Options<'static> {
@@ -729,7 +737,7 @@ fn a_vertex_shader_rejects_pixel_shader_operations() {
 }
 
 #[test]
-fn a_long_padded_uniform_array_is_copied_through_one_helper() {
+fn a_long_padded_uniform_array_is_copied_in_a_loop() {
     let output = translate_ok(
         "float a[16]; float b[16];
         float4 main(float2 uv : TEXCOORD0) : COLOR0 {
@@ -739,9 +747,9 @@ fn a_long_padded_uniform_array_is_copied_through_one_helper() {
         Options::default(),
     );
     let wgsl = &output.wgsl;
-    assert_eq!(wgsl.matches("fn unwrap_uniform_array").count(), 1, "{wgsl}");
-    assert!(wgsl.contains("unwrap_uniform_array(uniforms.a)"), "{wgsl}");
-    assert!(!wgsl.contains("uniforms.a[15].v"), "{wgsl}");
+    assert_eq!(wgsl.matches("fn read_").count(), 2, "{wgsl}");
+    assert!(wgsl.contains("= read_a();"), "{wgsl}");
+    assert!(!wgsl.contains("uniforms.a[15i]"), "{wgsl}");
 }
 
 #[test]

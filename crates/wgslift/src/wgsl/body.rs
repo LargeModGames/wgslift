@@ -4,14 +4,12 @@ use std::collections::HashSet;
 use std::fmt::Write;
 
 use crate::ir::{
-    Access, Arg, BinaryOp, Block, Expr, ExprKind, Literal, ParamDir, Place, Root, Sample, Space,
-    Stmt, UnaryOp,
+    Access, Arg, BinaryOp, Block, Expr, ExprKind, Literal, ParamDir, Place, Root, Stmt, UnaryOp,
 };
-use crate::types::{SamplerDim, Type};
+use crate::types::Type;
 
 use super::Printer;
 use super::names::Namer;
-use super::uniforms::Repr;
 
 /// Expressions nested deeper than this are moved into `let` temporaries. naga's
 /// WGSL parser stops at a recursion depth of 200.
@@ -115,7 +113,9 @@ impl<'p, 'm> Body<'p, 'm> {
         declared_locals(&func.body, &mut declared);
         declared.extend(func.params.iter().map(|p| p.local));
         for id in 0..func.locals.len() {
-            if !declared.contains(&id) {
+            // A resource that a parameter named is a global now.
+            let is_resource = matches!(func.locals[id].ty, Type::Resource(_) | Type::Sampler(_));
+            if !declared.contains(&id) && !is_resource {
                 let line = format!("var {}: {};", body.locals[id], p.ty(&func.locals[id].ty));
                 body.line(1, &line);
             }
@@ -188,7 +188,7 @@ impl<'p, 'm> Body<'p, 'm> {
             Stmt::Eval(e) => {
                 let text = self.top(e);
                 self.flush(indent);
-                if matches!(e.kind, ExprKind::Call(..)) {
+                if matches!(e.kind, ExprKind::Call(..)) || e.ty == Type::Void {
                     self.line(indent, &format!("{text};"));
                 } else {
                     self.line(indent, &format!("_ = {text};"));
@@ -309,11 +309,11 @@ impl<'p, 'm> Body<'p, 'm> {
                 Access::Index(index) => {
                     let index = self.inner(index, 1);
                     text = format!("{text}[{index}]");
-                    ty = element(&ty);
+                    ty = ty.element().unwrap_or(ty);
                 }
                 Access::Component(c) => {
                     text = format!("{text}.{}", component(*c));
-                    ty = element(&ty);
+                    ty = ty.element().unwrap_or(ty);
                 }
             }
         }
@@ -346,13 +346,6 @@ impl<'p, 'm> Body<'p, 'm> {
             let name = self.namer.name("t");
             self.lets.push(format!("{} {name} = {text};", self.hoist));
             return (name, true);
-        }
-        if matches!(
-            e.kind,
-            ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..)
-        ) && let Some((text, repr)) = self.uniform_path(e, depth)
-        {
-            return self.p.uniforms.read(&repr, &text, &self.p.table());
         }
         let d = depth + 1;
         let p = self.p;
@@ -430,73 +423,16 @@ impl<'p, 'm> Body<'p, 'm> {
                 let args = join(args.collect());
                 (format!("{}({args})", p.names.functions[*f]), true)
             }
-            ExprKind::Builtin(name, args) => (format!("{name}({})", self.list(args, d)), true),
-            ExprKind::Sample {
-                sampler,
-                coords,
-                kind,
-            } => (self.sample(*sampler, coords, kind, d), true),
-        }
-    }
-
-    fn sample(&mut self, sampler: usize, coords: &Expr, kind: &Sample, depth: usize) -> String {
-        let texture = &self.p.names.globals[sampler];
-        let smp = &self.p.names.samplers[sampler];
-        let one_d = self.p.module.globals[sampler].ty == Type::Sampler(SamplerDim::D1);
-        let coords = self.inner(coords, depth);
-        match kind {
-            // A 1D texture has no mip levels, so a level, a bias or gradients change
-            // nothing.
-            _ if one_d => format!("textureSample({texture}, {smp}, {coords})"),
-            Sample::Level(level) => {
-                let level = self.inner(level, depth);
-                format!("textureSampleLevel({texture}, {smp}, {coords}, {level})")
-            }
-            Sample::Plain => format!("textureSample({texture}, {smp}, {coords})"),
-            Sample::Bias(bias) => {
-                let bias = self.inner(bias, depth);
-                format!("textureSampleBias({texture}, {smp}, {coords}, {bias})")
-            }
-            Sample::Grad(dx, dy) => {
-                let dx = self.inner(dx, depth);
-                let dy = self.inner(dy, depth);
-                format!("textureSampleGrad({texture}, {smp}, {coords}, {dx}, {dy})")
-            }
-        }
-    }
-
-    /// For a read of a uniform or a part of one: the stored value's text and form.
-    fn uniform_path(&mut self, e: &Expr, depth: usize) -> Option<(String, Repr)> {
-        match &e.kind {
-            ExprKind::Var(Root::Global(g)) if self.p.module.globals[*g].space == Space::Uniform => {
-                let repr = self.p.uniforms.globals.get(g)?.clone();
-                let text = format!("{}.{}", self.p.names.uniform_var, self.p.names.globals[*g]);
-                Some((text, repr))
-            }
-            ExprKind::Index(base, index) => {
-                let (text, repr) = self.uniform_path(base, depth + 1)?;
-                let index = self.inner(index, depth + 1);
-                let (suffix, elem) = match repr {
-                    Repr::Array { elem, wrap, .. } => {
-                        (if wrap.is_some() { ".v" } else { "" }, *elem)
-                    }
-                    Repr::Value(ty) => ("", Repr::Value(element(&ty))),
-                    Repr::Bool(_) => ("", Repr::Bool(1)),
-                    // A row of a transposed matrix is not one stored column.
-                    Repr::Transposed(_) => return None,
-                    other => ("", other),
+            ExprKind::Builtin(name, args) => {
+                // This function gives a struct; the program needs only one field.
+                let field = match *name {
+                    "atomicCompareExchangeWeak" => ".exchanged",
+                    _ => "",
                 };
-                Some((format!("{text}[{index}]{suffix}"), elem))
+                (format!("{name}({}){field}", self.list(args, d)), true)
             }
-            ExprKind::Field(base, f) => {
-                let (text, repr) = self.uniform_path(base, depth + 1)?;
-                let Repr::Struct(s) = repr else {
-                    return None;
-                };
-                let text = format!("{text}.{}", self.p.names.fields[s][*f]);
-                Some((text, self.p.uniforms.field(s, *f)))
-            }
-            _ => None,
+            ExprKind::Address(x) => (format!("&{}", self.operand(x, d)), true),
+            ExprKind::Sample { .. } => unreachable!("lowered to a built-in function"),
         }
     }
 }
@@ -526,16 +462,6 @@ fn declared_locals(block: &Block, out: &mut HashSet<usize>) {
             Stmt::Block(b) => declared_locals(b, out),
             _ => {}
         }
-    }
-}
-
-/// The type of one element, row or component of `ty`.
-fn element(ty: &Type) -> Type {
-    match ty {
-        Type::Array(elem, _) => (**elem).clone(),
-        Type::Matrix { scalar, cols, .. } => Type::vector(*scalar, *cols),
-        Type::Vector(s, _) => Type::Scalar(*s),
-        other => other.clone(),
     }
 }
 

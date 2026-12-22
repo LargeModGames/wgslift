@@ -21,7 +21,7 @@ use crate::ir::{
     Access, Arg, BinaryOp, Block, Expr, ExprKind, Global, Literal, Module, ParamDir, Place, Root,
     Space, Stmt, UnaryOp,
 };
-use crate::types::{SamplerDim, Scalar, Type};
+use crate::types::{BufferKind, Resource, SamplerDim, Scalar, TextureShape, Type};
 use crate::{Dialect, Stage};
 
 /// An assignment target with its type. A swizzle of more than one component is
@@ -149,6 +149,24 @@ impl Effects {
         effects
     }
 
+    /// Adds the effects of an atomic operation or a barrier.
+    fn add_builtin(&mut self, name: &str, args: &[Expr], module: &Module) {
+        if name.ends_with("Barrier") {
+            // The writes of the other threads become visible.
+            let shared = |g: &usize| is_shared(&module.globals[*g]);
+            let globals = (0..module.globals.len()).filter(shared);
+            self.writes.extend(globals.map(Root::Global));
+        } else if (name.starts_with("atomic") || name == "compareExchange")
+            && let Some(ExprKind::Address(part)) = args.first().map(|a| &a.kind)
+        {
+            visit_expr(part, &mut |e| {
+                if let ExprKind::Var(root @ Root::Global(_)) = e.kind {
+                    self.writes.insert(root);
+                }
+            });
+        }
+    }
+
     pub fn reads_global(&self, global: usize) -> bool {
         self.unknown || self.reads.contains(&Root::Global(global))
     }
@@ -159,14 +177,25 @@ impl Effects {
             ExprKind::Var(root @ Root::Local(_)) => {
                 self.reads.insert(*root);
             }
-            ExprKind::Var(root @ Root::Global(g)) if module.globals[*g].space == Space::Private => {
+            ExprKind::Var(root @ Root::Global(g))
+                if module.globals[*g].space == Space::Private || is_shared(&module.globals[*g]) =>
+            {
                 self.reads.insert(*root);
             }
+            ExprKind::Builtin(name, args) => self.add_builtin(name, args, module),
             ExprKind::Call(f, args) => {
                 for arg in args {
-                    if let Arg::Ref(id) = arg {
-                        self.reads.insert(Root::Local(*id));
-                        self.writes.insert(Root::Local(*id));
+                    match arg {
+                        Arg::Ref(id) => {
+                            self.reads.insert(Root::Local(*id));
+                            self.writes.insert(Root::Local(*id));
+                        }
+                        // The function can write a resource that it gets.
+                        Arg::Value(v) => {
+                            if let (Type::Resource(_), ExprKind::Var(root)) = (&v.ty, &v.kind) {
+                                self.writes.insert(*root);
+                            }
+                        }
                     }
                 }
                 match functions.get(*f) {
@@ -194,6 +223,16 @@ impl Effects {
             || !self.writes.is_disjoint(&later.reads)
             || (self.unknown && global(later))
             || (later.unknown && global(self))
+    }
+}
+
+/// Memory that other threads can write too.
+fn is_shared(global: &Global) -> bool {
+    match super::element(&global.ty).resource() {
+        Some(Resource::Buffer { writable, .. }) => *writable,
+        Some(Resource::Texture(t)) => t.writable(),
+        Some(Resource::Sampler { .. }) => false,
+        None => global.space == Space::Workgroup,
     }
 }
 
@@ -282,6 +321,44 @@ pub(crate) fn type_name(ty: &Type) -> String {
         Type::Array(t, n) => format!("{}[{n}]", type_name(t)),
         Type::Struct(_) => "a struct".into(),
         Type::Sampler(_) => "sampler".into(),
+        Type::Resource(r) => resource_name(r),
+        Type::Atomic(s) => scalar(*s).into(),
+    }
+}
+
+fn resource_name(r: &Resource) -> String {
+    let rw = |writable| if writable { "RW" } else { "" };
+    match r {
+        Resource::Sampler { comparison: false } => "SamplerState".into(),
+        Resource::Sampler { comparison: true } => "SamplerComparisonState".into(),
+        Resource::Texture(t) => {
+            let shape = match t.shape {
+                TextureShape::D1 => "1D",
+                TextureShape::D2 => "2D",
+                TextureShape::D3 => "3D",
+                TextureShape::Cube => "Cube",
+            };
+            let samples = if t.multisampled { "MS" } else { "" };
+            let array = if t.array { "Array" } else { "" };
+            let texel = type_name(&t.texel);
+            format!(
+                "{}Texture{shape}{samples}{array}<{texel}>",
+                rw(t.writable())
+            )
+        }
+        Resource::Buffer {
+            kind,
+            element,
+            writable,
+            ..
+        } => {
+            let rw = rw(*writable);
+            match kind {
+                BufferKind::Structured => format!("{rw}StructuredBuffer<{}>", type_name(element)),
+                BufferKind::Typed => format!("{rw}Buffer<{}>", type_name(element)),
+                BufferKind::Bytes => format!("{rw}ByteAddressBuffer"),
+            }
+        }
     }
 }
 
@@ -472,20 +549,13 @@ impl Analyzer<'_> {
                 (Space::Private, None, Some(value))
             };
             let g = self.module.globals.len();
+            let span = Span::new(FileId(0), 0, 0);
             self.module.globals.push(Global {
-                name: String::new(),
-                ty: ty.clone(),
-                space,
                 init,
                 entry_init,
-                span: Span::new(FileId(0), 0, 0),
-                column_major: false,
-                register: None,
+                ..Global::new("", ty.clone(), space, span)
             });
-            return Expr {
-                kind: ExprKind::Var(Root::Global(g)),
-                ty,
-            };
+            return Expr::var(Root::Global(g), ty);
         }
         let id = self.new_local("", ty.clone());
         self.state().pre.push(Stmt::Local {
@@ -510,7 +580,7 @@ impl Analyzer<'_> {
 
     /// Keeps each value that later code changes in a local at its mark: the pending
     /// statements after the mark, and the calls in the later values. The marks go up.
-    fn settle<'e>(&mut self, values: impl DoubleEndedIterator<Item = (&'e mut Expr, usize)>) {
+    pub fn settle<'e>(&mut self, values: impl DoubleEndedIterator<Item = (&'e mut Expr, usize)>) {
         let mut end = self.pending_len();
         let mut later = Effects::default();
         for (value, mark) in values.rev() {
@@ -531,6 +601,23 @@ impl Analyzer<'_> {
             }
             later.add(effects);
         }
+    }
+
+    /// Keeps the indexes in the path `path` as they were at `mark`.
+    pub fn settle_indexes(&mut self, path: &mut Expr, mark: usize) {
+        fn collect<'e>(e: &'e mut Expr, out: &mut Vec<&'e mut Expr>) {
+            match &mut e.kind {
+                ExprKind::Index(x, i) => {
+                    out.push(i);
+                    collect(x, out);
+                }
+                ExprKind::Field(x, _) | ExprKind::Swizzle(x, _) => collect(x, out),
+                _ => {}
+            }
+        }
+        let mut indexes = Vec::new();
+        collect(path, &mut indexes);
+        self.settle(indexes.into_iter().map(|i| (i, mark)));
     }
 
     /// Keeps the indexes of `target` as they were at `mark`.
@@ -886,6 +973,9 @@ impl Analyzer<'_> {
                 self.member(base, name)
             }
             K::Index(x, i) => {
+                if let Some(texel) = self.texel_read(x, i, e.span)? {
+                    return Ok(texel);
+                }
                 let mut index = self.index_value(i)?;
                 let mark = self.pending_len();
                 let base = self.expr(x)?;
@@ -1643,7 +1733,7 @@ impl Analyzer<'_> {
     // Places.
 
     /// The field `name` of the object of the current method.
-    fn this_field(&self, name: &str) -> Option<Target> {
+    pub fn this_field(&self, name: &str) -> Option<Target> {
         let fields = &self.module.structs[self.this_struct?].fields;
         let i = fields.iter().position(|f| f.name == name)?;
         let Some(Root::Local(this)) = self.lookup_scoped("this") else {
@@ -1696,7 +1786,7 @@ impl Analyzer<'_> {
                     field
                 } else if let Some(g) = global {
                     let global = &self.module.globals[g];
-                    if global.space != Space::Private {
+                    if global.space != Space::Private && !is_shared(global) {
                         return Err(self.error(e.span, format!("`{name}` cannot be written")));
                     }
                     Target {
@@ -1793,8 +1883,13 @@ impl Analyzer<'_> {
                 t
             }
             K::Index(x, i) => {
-                let index = self.index_value(i)?;
-                let mut index = self.reuse(index);
+                let mut index = match self.path_resource(x) {
+                    Some(Resource::Texture(t)) => self.texel_position(&t, i)?,
+                    _ => {
+                        let index = self.index_value(i)?;
+                        self.reuse(index)
+                    }
+                };
                 let mark = self.pending_len();
                 let mut t = self.place(x)?;
                 self.settle(std::iter::once((&mut index, mark)));
@@ -1853,6 +1948,29 @@ impl Analyzer<'_> {
 
     /// Stores a value of the target's type. A swizzle stores each component.
     pub fn store(&mut self, t: &Target, value: Expr, span: Span) {
+        if let (Some(sw), Root::Global(g)) = (&t.swizzle, t.place.root)
+            && matches!(
+                self.module.globals[g].ty.resource(),
+                Some(Resource::Texture(_))
+            )
+        {
+            // A store to a texture writes the whole texel.
+            let value = self.snapshot(value);
+            let whole = Target {
+                swizzle: None,
+                ..t.clone()
+            };
+            let old = self.read(&whole);
+            let old = self.snapshot(old);
+            let size = t.ty.size().unwrap_or(1);
+            let parts = (0..size).map(|i| match sw.iter().position(|c| c.index == i) {
+                Some(k) => value.clone().swizzle(vec![k as u8]),
+                None => old.clone().swizzle(vec![i]),
+            });
+            let texel = Expr::construct(parts.collect(), t.ty.clone());
+            self.emit_stmt(Stmt::Assign(t.place.clone(), texel), span);
+            return;
+        }
         match &t.swizzle {
             None => self.emit_stmt(Stmt::Assign(t.place.clone(), value), span),
             Some(sw) if sw.len() == 1 => {
@@ -1873,12 +1991,14 @@ impl Analyzer<'_> {
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Expr], span: Span) -> R<Expr> {
         let name = match &callee.kind {
             K::Ident(name) => name,
-            K::Member(object, method) if self.methods.contains_key(&method.name) => {
-                return self.method_call(object, method, args, span);
+            K::Member(object, method) => return self.method_call(object, method, None, args, span),
+            K::Specialize(inner, targs) => {
+                if let K::Member(object, method) = &inner.kind {
+                    return self.method_call(object, method, Some(targs), args, span);
+                }
+                return Err(self.error(callee.span, "function templates are not supported yet"));
             }
-            _ => {
-                return Err(self.error(callee.span, "methods and indirect calls are not supported"));
-            }
+            _ => return Err(self.error(callee.span, "this cannot be called")),
         };
         let key = self.resolve_name(name, |n| {
             self.globals.contains_key(n) || self.functions.contains_key(n)
@@ -1912,6 +2032,9 @@ impl Analyzer<'_> {
             let with_object: Vec<ast::Expr> =
                 std::iter::once(this).chain(args.iter().cloned()).collect();
             return self.user_call(name, &overloads, &with_object, None, span);
+        }
+        if let Some(value) = self.memory_function(name, args, span)? {
+            return Ok(value);
         }
         let outs = intrinsic_out_args(name, args.len()).unwrap_or(&[]);
         let mut lowered = Vec::new();
@@ -1988,10 +2111,16 @@ impl Analyzer<'_> {
         &mut self,
         object: &ast::Expr,
         method: &ast::Ident,
+        template: Option<&[ast::TypeArg]>,
         args: &[ast::Expr],
         span: Span,
     ) -> R<Expr> {
-        let all = self.methods[&method.name].clone();
+        if self.path_resource(object).is_some() {
+            let object = self.expr(object)?;
+            return self.resource_method(object, method, template, args, span);
+        }
+        let all = self.methods.get(&method.name).cloned();
+        let all = all.unwrap_or_default();
         // Lowered once, as a place only when a method can write it.
         let writes = all.iter().any(|&f| self.writes_param(f, 0));
         let receiver = if writes && self.writable_root(object) {
@@ -2041,7 +2170,10 @@ impl Analyzer<'_> {
         let Some(name) = super::root_name(e) else {
             return false;
         };
-        let private = |g: usize| self.module.globals[g].space == Space::Private;
+        let private = |g: usize| {
+            let global = &self.module.globals[g];
+            global.space == Space::Private || is_shared(global)
+        };
         match self.lookup_scoped(name) {
             Some(Root::Local(_)) => true,
             Some(Root::Global(g)) => private(g),
@@ -2089,7 +2221,10 @@ impl Analyzer<'_> {
                 let state = self.func.as_ref();
                 state.is_some_and(|s| !s.consts.contains_key(id))
             }
-            ExprKind::Var(Root::Global(g)) => self.module.globals[*g].space == Space::Private,
+            ExprKind::Var(Root::Global(g)) => {
+                let global = &self.module.globals[*g];
+                global.space == Space::Private || is_shared(global)
+            }
             ExprKind::Field(x, _) | ExprKind::Index(x, _) => self.is_place(x),
             ExprKind::Swizzle(x, picks) => {
                 let distinct = (1..picks.len()).all(|i| !picks[..i].contains(&picks[i]));
@@ -2145,7 +2280,7 @@ impl Analyzer<'_> {
         target
     }
 
-    fn pending_len(&self) -> usize {
+    pub fn pending_len(&self) -> usize {
         self.func.as_ref().map_or(0, |s| s.pre.len())
     }
 

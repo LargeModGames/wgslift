@@ -8,8 +8,8 @@
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Item, Modifier};
 
-use super::Analyzer;
 use super::expr::type_name;
+use super::{Analyzer, Named};
 use crate::ir::{Expr, ExprKind, Literal};
 use crate::types::{Scalar, Type};
 
@@ -22,7 +22,7 @@ pub(crate) struct LocalName {
 }
 
 pub(crate) enum LocalKind {
-    Type(Type),
+    Type(Named),
     Value(i64, Scalar),
 }
 
@@ -247,10 +247,10 @@ impl Analyzer<'_> {
     }
 
     /// A type that the current function declares.
-    pub fn local_type(&self, name: &str) -> Option<Type> {
+    pub fn local_type(&self, name: &str) -> Option<Named> {
         let state = self.func.as_ref()?;
         state.local_names.iter().rev().find_map(|n| match &n.kind {
-            LocalKind::Type(ty) if n.name == name => Some(ty.clone()),
+            LocalKind::Type(named) if n.name == name => Some(named.clone()),
             _ => None,
         })
     }
@@ -304,13 +304,13 @@ impl Analyzer<'_> {
 
     /// Declares a struct, typedef or enum name: in the current function, or
     /// globally.
-    pub fn declare_type_name(&mut self, name: String, ty: Type, span: Span) {
+    pub fn declare_type_name(&mut self, name: String, named: Named, span: Span) {
         if self.in_function() {
-            self.declare_local(name, LocalKind::Type(ty));
-        } else if self.types.get(&name).is_some_and(|old| *old != ty) {
+            self.declare_local(name, LocalKind::Type(named));
+        } else if self.types.get(&name).is_some_and(|old| *old != named) {
             self.error(span, format!("the type `{name}` is declared twice"));
         } else {
-            self.types.insert(name, ty);
+            self.types.insert(name, named);
         }
     }
 
@@ -332,7 +332,7 @@ impl Analyzer<'_> {
         let ty = Type::Scalar(scalar);
         let enum_name = e.name.as_ref().map(|n| qualify(outer, &n.name));
         if let Some(name) = &enum_name {
-            self.declare_type_name(name.clone(), ty.clone(), e.span);
+            self.declare_type_name(name.clone(), ty.clone().into(), e.span);
         }
         let range = match scalar {
             Scalar::Uint => 0..=i64::from(u32::MAX),

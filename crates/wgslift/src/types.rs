@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::reflection::{StorageAccess, TextureFormat};
+
 /// A scalar type. HLSL `half`, `double` and the `min16` types become `Float`:
 /// WGSL has 32-bit floats only, without extensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -45,6 +47,79 @@ pub enum SamplerDim {
     Any,
 }
 
+/// The shape of a Direct3D 10 texture object, without its array and sample counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextureShape {
+    /// `Texture1D`
+    D1,
+    /// `Texture2D`
+    D2,
+    /// `Texture3D`
+    D3,
+    /// `TextureCube`
+    Cube,
+}
+
+/// How a shader uses a texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextureKind {
+    /// It samples or loads: `texture_2d<f32>`.
+    Sampled,
+    /// It compares: `texture_depth_2d`. The lowering sets this.
+    Depth,
+    /// An `RWTexture`. The lowering sets its format and access.
+    Storage(Option<(TextureFormat, StorageAccess)>),
+}
+
+/// A texture object such as `Texture2D<float4>` or `RWTexture3D<uint>`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Texture {
+    /// The shape of one layer.
+    pub shape: TextureShape,
+    /// It has layers.
+    pub array: bool,
+    /// It has samples: `Texture2DMS`.
+    pub multisampled: bool,
+    /// How the shader uses it.
+    pub kind: TextureKind,
+    /// The scalar or vector that one texel gives.
+    pub texel: Type,
+}
+
+/// The kinds of buffer objects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BufferKind {
+    /// `StructuredBuffer<T>`
+    Structured,
+    /// `Buffer<T>`
+    Typed,
+    /// `ByteAddressBuffer`, read as 32-bit words.
+    Bytes,
+}
+
+/// A Direct3D 10 and later resource object.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Resource {
+    /// A texture.
+    Texture(Texture),
+    /// `SamplerState`, or `SamplerComparisonState`.
+    Sampler {
+        /// It is a `SamplerComparisonState`.
+        comparison: bool,
+    },
+    /// A buffer of `element`s.
+    Buffer {
+        /// Its kind.
+        kind: BufferKind,
+        /// The type of one element.
+        element: Type,
+        /// An element is a matrix, or an array of them, by columns.
+        column_major: bool,
+        /// It is an `RW` buffer.
+        writable: bool,
+    },
+}
+
 /// A type. Vectors have 2 to 4 components: HLSL `float1` is the scalar `float`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Type {
@@ -71,15 +146,25 @@ pub enum Type {
     Struct(usize),
     /// A texture and sampler pair.
     Sampler(SamplerDim),
+    /// A Direct3D 10 resource object.
+    Resource(Box<Resource>),
+    /// An integer in memory that atomic operations use.
+    Atomic(Scalar),
 }
 
-/// Where an HLSL scalar type name came from, when it is not exact in WGSL.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where an HLSL scalar type name came from, when it is not exact in WGSL. A struct
+/// has the greatest one of its fields.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Precision {
     /// The type is exact.
     Exact,
-    /// A 16-bit or minimum-precision type, which is 32-bit in WGSL. This is safe.
+    /// `half`, which has 32 bits by default in HLSL too.
     Raised,
+    /// A minimum-precision type, which is 32-bit in WGSL. This is safe, but it does not
+    /// share a register of a constant buffer with other types.
+    Minimum,
+    /// A 16-bit type, which is 32-bit in WGSL. Only its size in a buffer differs.
+    Widened,
     /// A 64-bit type, which is 32-bit in WGSL. Precision is lost.
     Lowered,
 }
@@ -89,6 +174,8 @@ impl Type {
     pub const FLOAT: Type = Type::Scalar(Scalar::Float);
     /// `int`
     pub const INT: Type = Type::Scalar(Scalar::Int);
+    /// `uint`
+    pub const UINT: Type = Type::Scalar(Scalar::Uint);
     /// `bool`
     pub const BOOL: Type = Type::Scalar(Scalar::Bool);
 
@@ -111,10 +198,19 @@ impl Type {
     }
 
     /// The type of one row of a matrix, one element of an array or one component
-    /// of a vector.
+    /// of a vector. For a texture or a buffer, the type of one texel or element.
     pub fn element(&self) -> Option<Type> {
         match self {
             Type::Array(element, _) => Some((**element).clone()),
+            Type::Resource(r) => match &**r {
+                Resource::Texture(t) => Some(t.texel.clone()),
+                Resource::Buffer {
+                    kind: BufferKind::Bytes,
+                    ..
+                }
+                | Resource::Sampler { .. } => None,
+                Resource::Buffer { element, .. } => Some(element.clone()),
+            },
             Type::Vector(s, _) => Some(Type::Scalar(*s)),
             Type::Matrix { scalar, cols, .. } => Some(Type::vector(*scalar, *cols)),
             _ => None,
@@ -158,14 +254,14 @@ impl Type {
             ("half", Scalar::Float, Precision::Raised),
             ("double", Scalar::Float, Precision::Lowered),
             ("float64_t", Scalar::Float, Precision::Lowered),
-            ("min16float", Scalar::Float, Precision::Raised),
-            ("min10float", Scalar::Float, Precision::Raised),
-            ("min16int", Scalar::Int, Precision::Raised),
-            ("min16uint", Scalar::Uint, Precision::Raised),
-            ("min12int", Scalar::Int, Precision::Raised),
-            ("int16_t", Scalar::Int, Precision::Raised),
-            ("uint16_t", Scalar::Uint, Precision::Raised),
-            ("float16_t", Scalar::Float, Precision::Raised),
+            ("min16float", Scalar::Float, Precision::Minimum),
+            ("min10float", Scalar::Float, Precision::Minimum),
+            ("min16int", Scalar::Int, Precision::Minimum),
+            ("min16uint", Scalar::Uint, Precision::Minimum),
+            ("min12int", Scalar::Int, Precision::Minimum),
+            ("int16_t", Scalar::Int, Precision::Widened),
+            ("uint16_t", Scalar::Uint, Precision::Widened),
+            ("float16_t", Scalar::Float, Precision::Widened),
             ("int32_t", Scalar::Int, Precision::Exact),
             ("uint32_t", Scalar::Uint, Precision::Exact),
             ("float32_t", Scalar::Float, Precision::Exact),
@@ -236,35 +332,11 @@ impl Type {
         }
     }
 
-    /// Size and alignment in the WGSL uniform address space, in bytes.
-    /// `None` for a type that cannot be in a uniform buffer.
-    pub fn uniform_layout(
-        &self,
-        struct_layout: &dyn Fn(usize) -> Option<(u32, u32)>,
-    ) -> Option<(u32, u32)> {
+    /// The resource object, for a type that is one.
+    pub fn resource(&self) -> Option<&Resource> {
         match self {
-            // A bool is not host-shareable; it travels as a u32.
-            Type::Scalar(_) => Some((4, 4)),
-            Type::Vector(_, 2) => Some((8, 8)),
-            Type::Vector(_, 3) => Some((12, 16)),
-            Type::Vector(_, _) => Some((16, 16)),
-            Type::Matrix { rows, .. } => {
-                let (row, row_align) = self.element()?.uniform_layout(struct_layout)?;
-                if self.is_wgsl_matrix() {
-                    return Some((u32::from(*rows) * row_align, row_align));
-                }
-                let stride = round_up(row, row_align.max(16));
-                (stride == round_up(row, row_align))
-                    .then_some((stride * u32::from(*rows), row_align.max(16)))
-            }
-            Type::Array(element, len) => {
-                let (size, align) = element.uniform_layout(struct_layout)?;
-                // Uniform arrays need a stride that is a multiple of 16.
-                let stride = round_up(size, align.max(16));
-                (stride == round_up(size, align)).then_some((stride * len, align.max(16)))
-            }
-            Type::Struct(index) => struct_layout(*index),
-            Type::Void | Type::Sampler(_) => None,
+            Type::Resource(r) => Some(r),
+            _ => None,
         }
     }
 }
@@ -297,6 +369,33 @@ impl fmt::Display for WgslType<'_> {
             }
             Type::Struct(index) => f.write_str(&(self.struct_name)(*index)),
             Type::Sampler(_) => f.write_str("sampler"),
+            Type::Atomic(s) => write!(f, "atomic<{}>", s.wgsl()),
+            Type::Resource(r) => match &**r {
+                Resource::Sampler { comparison: false } => f.write_str("sampler"),
+                Resource::Sampler { comparison: true } => f.write_str("sampler_comparison"),
+                Resource::Buffer { element, .. } => {
+                    write!(f, "array<{}>", element.wgsl(self.struct_name))
+                }
+                Resource::Texture(t) => {
+                    let shape = match t.shape {
+                        TextureShape::D1 if !t.array => "1d",
+                        TextureShape::D1 | TextureShape::D2 => "2d",
+                        TextureShape::D3 => "3d",
+                        TextureShape::Cube => "cube",
+                    };
+                    let array = if t.array { "_array" } else { "" };
+                    let scalar = t.texel.scalar().unwrap_or(Scalar::Float).wgsl();
+                    let samples = if t.multisampled { "_multisampled" } else { "" };
+                    match t.kind {
+                        TextureKind::Depth => write!(f, "texture_depth{samples}_{shape}{array}"),
+                        TextureKind::Storage(Some((format, access))) => {
+                            let (format, access) = (format.name(), access.name());
+                            write!(f, "texture_storage_{shape}{array}<{format}, {access}>")
+                        }
+                        _ => write!(f, "texture{samples}_{shape}{array}<{scalar}>"),
+                    }
+                }
+            },
         }
     }
 }
@@ -347,22 +446,5 @@ mod tests {
             show(Type::Array(Box::new(Type::Vector(Scalar::Float, 2)), 4)),
             "array<vec2<f32>, 4>"
         );
-    }
-
-    #[test]
-    fn uniform_layout_follows_wgsl() {
-        let none = |_: usize| None;
-        let layout = |t: Type| t.uniform_layout(&none);
-        assert_eq!(layout(Type::FLOAT), Some((4, 4)));
-        assert_eq!(layout(Type::Vector(Scalar::Float, 3)), Some((12, 16)));
-        assert_eq!(layout(Type::matrix(3, 3)), Some((48, 16)));
-        assert_eq!(layout(Type::matrix(2, 2)), Some((16, 8)));
-        assert_eq!(
-            layout(Type::Array(Box::new(Type::Vector(Scalar::Float, 4)), 3)),
-            Some((48, 16))
-        );
-        // An array of floats would have a 4-byte stride, which uniform buffers refuse.
-        assert_eq!(layout(Type::Array(Box::new(Type::FLOAT), 4)), None);
-        assert_eq!(layout(Type::Sampler(SamplerDim::D2)), None);
     }
 }

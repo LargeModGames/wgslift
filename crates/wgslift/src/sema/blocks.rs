@@ -1,0 +1,219 @@
+//! Constant buffers: the uniforms outside a `cbuffer`, the members of each `cbuffer`,
+//! and `ConstantBuffer<T>`.
+
+use wgslift_syntax::Span;
+use wgslift_syntax::ast::{self, Modifier};
+
+use super::expr::type_name;
+use super::{Analyzer, element};
+use crate::Stage;
+use crate::ir::{BlockKind, BlockMember, Global, Space, UniformBlock};
+use crate::reflection::Register;
+use crate::types::{Precision, Type};
+
+impl Analyzer<'_> {
+    /// Adds a `cbuffer` or `tbuffer`, and answers its index.
+    pub fn declare_buffer(&mut self, b: &ast::BufferBlock) -> usize {
+        if !self.dialect.constant_buffers {
+            return self.globals_block();
+        }
+        let register = self.register(&b.bindings);
+        self.add_block(b.name.name.clone(), BlockKind::Buffer, register)
+    }
+
+    /// The block of the uniforms outside a `cbuffer`.
+    pub fn globals_block(&mut self) -> usize {
+        let name = UniformBlock::GLOBALS;
+        let known = self.module.blocks.iter().position(|b| b.name == name);
+        known.unwrap_or_else(|| {
+            let kind = if self.dialect.constant_buffers {
+                BlockKind::Buffer
+            } else {
+                BlockKind::Merged
+            };
+            self.add_block(name.to_string(), kind, None)
+        })
+    }
+
+    fn add_block(&mut self, name: String, kind: BlockKind, register: Option<Register>) -> usize {
+        self.module.blocks.push(UniformBlock {
+            name,
+            kind,
+            members: Vec::new(),
+            register,
+        });
+        self.module.blocks.len() - 1
+    }
+
+    /// Declares the variables of `ConstantBuffer<T> a, b;` or `TextureBuffer<T> a, b;`.
+    pub fn declare_object_buffers(&mut self, v: &ast::VarDecl) {
+        let [ast::TypeArg::Type(inner)] = v.ty.args.as_slice() else {
+            let message = format!("`{}` needs one struct type", v.ty.name.name);
+            self.error(v.ty.span, message);
+            return;
+        };
+        let Ok(named) = self.resolve(inner) else {
+            return;
+        };
+        if !matches!(named.ty, Type::Struct(_)) {
+            let message = format!(
+                "`{}` holds a struct, not {}",
+                v.ty.name.name,
+                type_name(&named.ty)
+            );
+            self.error(inner.span, message);
+            return;
+        }
+        self.check_buffer_type(named.precision, inner.span);
+        for d in &v.declarators {
+            if !d.array.is_empty() {
+                self.error(d.span, "arrays of constant buffers are not supported yet");
+                continue;
+            }
+            let register = self.register(&d.bindings);
+            let global = Global::new(
+                d.name.name.clone(),
+                named.ty.clone(),
+                Space::Uniform,
+                d.span,
+            );
+            let Some(index) = self.add_global(global) else {
+                continue;
+            };
+            let block = self.add_block(d.name.name.clone(), BlockKind::Object, register);
+            self.module.blocks[block].members.push(BlockMember {
+                global: index,
+                offset: None,
+                default: None,
+                minimum: false,
+            });
+        }
+    }
+
+    /// The offset that a `packoffset`, or a `register(c4)` outside a `cbuffer`, gives a
+    /// variable of type `ty` in `block`.
+    pub fn member_offset(
+        &mut self,
+        block: usize,
+        bindings: &ast::Bindings,
+        register: Option<Register>,
+        ty: &Type,
+    ) -> Option<u32> {
+        let block = &self.module.blocks[block];
+        if block.kind == BlockKind::Merged {
+            return None;
+        }
+        let Some(pack) = &bindings.packoffset else {
+            let r = register.filter(|r| r.class == 'c' && block.name == UniformBlock::GLOBALS)?;
+            return self.register_offset(r.index, bindings.registers[0].span);
+        };
+        let slot = pack.slot.name.to_ascii_lowercase();
+        let register = slot.strip_prefix('c').and_then(|n| match n {
+            "" => Some(0),
+            n => n.parse::<u32>().ok(),
+        });
+        let component = match pack.component.as_ref().map(|c| c.name.as_str()) {
+            None | Some("x" | "r") => Some(0),
+            Some("y" | "g") => Some(1),
+            Some("z" | "b") => Some(2),
+            Some("w" | "a") => Some(3),
+            _ => None,
+        };
+        let Some((register, component)) = register.zip(component) else {
+            self.error(pack.span, "expected an offset such as `packoffset(c4.y)`");
+            return None;
+        };
+        // Only a vector can start inside a register, and it cannot leave it.
+        let room = match ty.size() {
+            Some(n) => component + u32::from(n) <= 4,
+            None => component == 0,
+        };
+        if !room {
+            let message = format!("{} does not fit at this offset", type_name(ty));
+            self.error(pack.span, message);
+            return None;
+        }
+        Some(self.register_offset(register, pack.span)? + component * 4)
+    }
+
+    /// The offset of register `index`, which must be in a constant buffer.
+    fn register_offset(&mut self, index: u32, span: Span) -> Option<u32> {
+        if index >= 4096 {
+            self.error(span, "a constant buffer has at most 4096 registers");
+            return None;
+        }
+        Some(index * 16)
+    }
+
+    /// A buffer holds the matrices of a declaration by columns: `modifiers` are the
+    /// ones before it, and `typedef` is what its type name says.
+    pub fn column_major(&self, modifiers: &[Modifier], typedef: Option<bool>, ty: &Type) -> bool {
+        matches!(element(ty), Type::Matrix { .. })
+            && majority(modifiers)
+                .or(typedef)
+                .unwrap_or(self.dialect.column_major)
+    }
+
+    /// Reports a type that has another size in WGSL, for a value in a buffer.
+    pub fn check_buffer_type(&mut self, precision: Precision, span: Span) {
+        if matches!(precision, Precision::Widened | Precision::Lowered) {
+            self.error(
+                span,
+                "16-bit and 64-bit values in buffers are not supported",
+            );
+        }
+    }
+
+    /// The slot of the first `register(...)` for every profile or for one of the stage.
+    pub fn register(&mut self, bindings: &ast::Bindings) -> Option<Register> {
+        let stage = match self.stage {
+            Stage::Fragment => "ps",
+            Stage::Vertex => "vs",
+            Stage::Compute => "cs",
+        };
+        let register = bindings.registers.iter().find(|r| {
+            r.profile
+                .as_ref()
+                .is_none_or(|p| p.name.to_ascii_lowercase().starts_with(stage))
+        })?;
+        let slot = register.slot.name.to_ascii_lowercase();
+        let mut digits = slot.chars();
+        let class = digits.next().filter(char::is_ascii_alphabetic);
+        let number = match digits.as_str() {
+            "" if register.subcomponent.is_some() => Some(0),
+            n => n.parse::<u32>().ok(),
+        };
+        let offset = match &register.subcomponent {
+            Some(e) => u32::try_from(self.const_int(e).ok()?).ok(),
+            None => Some(0),
+        };
+        let space = match &register.space {
+            Some(s) => s
+                .name
+                .strip_prefix("space")
+                .and_then(|n| n.parse::<u32>().ok()),
+            None => Some(0),
+        };
+        let index = number.zip(offset).and_then(|(n, o)| n.checked_add(o));
+        match (class, index, space) {
+            (Some(class), Some(index), Some(space)) => Some(Register {
+                class,
+                index,
+                space,
+            }),
+            _ => {
+                self.error(register.span, "expected a register such as `t0` or `c4`");
+                None
+            }
+        }
+    }
+}
+
+/// The order of matrices that the last `row_major` or `column_major` sets.
+pub(crate) fn majority(modifiers: &[Modifier]) -> Option<bool> {
+    modifiers.iter().rev().find_map(|m| match m {
+        Modifier::ColumnMajor => Some(true),
+        Modifier::RowMajor => Some(false),
+        _ => None,
+    })
+}

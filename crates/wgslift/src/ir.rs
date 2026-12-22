@@ -4,6 +4,8 @@
 
 use wgslift_syntax::Span;
 
+use crate::interface::Interface;
+use crate::reflection::{Register, TextureFormat};
 use crate::types::Type;
 
 /// A whole translated program.
@@ -17,6 +19,55 @@ pub struct Module {
     pub functions: Vec<Function>,
     /// The index of the entry-point function.
     pub entry: usize,
+    /// The constant buffers, by index.
+    pub blocks: Vec<UniformBlock>,
+    /// The `numthreads` of a compute shader.
+    pub workgroup_size: Option<[u32; 3]>,
+    /// What carries the values of the entry point.
+    pub interface: Interface,
+}
+
+/// The kinds of constant buffers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockKind {
+    /// All uniforms of a Direct3D 9 shader, at offsets of WGSL. A uniform that the
+    /// shader does not use takes no place.
+    Merged,
+    /// A `cbuffer`, or the uniforms outside one, at the offsets of Direct3D 10.
+    Buffer,
+    /// A `ConstantBuffer<T>`: its one member is the whole buffer.
+    Object,
+}
+
+/// One variable in a constant buffer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockMember {
+    /// Its global.
+    pub global: usize,
+    /// The offset in bytes that a `packoffset` or a `register` gives it.
+    pub offset: Option<u32>,
+    /// The components of its initial value, in HLSL order.
+    pub default: Option<Vec<Literal>>,
+    /// It has a minimum-precision type.
+    pub minimum: bool,
+}
+
+/// A constant buffer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UniformBlock {
+    /// The HLSL name. `$Globals` holds the uniforms outside a `cbuffer`.
+    pub name: String,
+    /// What it is.
+    pub kind: BlockKind,
+    /// Its members in order.
+    pub members: Vec<BlockMember>,
+    /// Its `register(...)`.
+    pub register: Option<Register>,
+}
+
+impl UniformBlock {
+    /// The name of the block that holds the uniforms outside a `cbuffer`.
+    pub const GLOBALS: &str = "$Globals";
 }
 
 /// A struct.
@@ -37,19 +88,44 @@ pub struct Field {
     pub ty: Type,
     /// The HLSL semantic, for entry-point inputs and outputs.
     pub semantic: Option<String>,
+    /// The arguments of WGSL `@interpolate`, for entry-point inputs and outputs.
+    pub interpolation: Option<&'static str>,
+    /// A matrix, or array of them, that buffers hold column by column.
+    pub column_major: bool,
+    /// The WGSL `@align` attribute.
+    pub align: Option<u32>,
+    /// The WGSL `@size` attribute.
+    pub size: Option<u32>,
+}
+
+impl Field {
+    /// A plain field.
+    pub fn new(name: impl Into<String>, ty: Type) -> Field {
+        Field {
+            name: name.into(),
+            ty,
+            semantic: None,
+            interpolation: None,
+            column_major: false,
+            align: None,
+            size: None,
+        }
+    }
 }
 
 /// Where a module-scope declaration lives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Space {
-    /// A member of the uniform buffer.
+    /// A member of a uniform block, or a uniform buffer after the lowering.
     Uniform,
     /// A `var<private>`: one copy per invocation, writable.
     Private,
     /// A module-scope `const`.
     Const,
-    /// A texture and sampler pair.
+    /// A texture, a sampler or a storage buffer.
     Resource,
+    /// A `groupshared` variable: a `var<workgroup>`.
+    Workgroup,
 }
 
 /// A module-scope declaration.
@@ -68,10 +144,32 @@ pub struct Global {
     pub entry_init: Option<Expr>,
     /// Where it was declared.
     pub span: Span,
-    /// A uniform matrix, or array of them, stored column by column.
+    /// A matrix, or array of them, that a buffer holds column by column.
     pub column_major: bool,
-    /// The pixel-shader slot of its `register(...)`, such as `s1` or `c4`.
-    pub register: Option<String>,
+    /// Its `register(...)`.
+    pub register: Option<Register>,
+    /// The format that the source asks for a storage texture.
+    pub format: Option<TextureFormat>,
+    /// The WGSL group and binding, set by the lowering.
+    pub binding: Option<(u32, u32)>,
+}
+
+impl Global {
+    /// A global without a value.
+    pub fn new(name: impl Into<String>, ty: Type, space: Space, span: Span) -> Global {
+        Global {
+            name: name.into(),
+            ty,
+            space,
+            init: None,
+            entry_init: None,
+            span,
+            column_major: false,
+            register: None,
+            format: None,
+            binding: None,
+        }
+    }
 }
 
 /// How a parameter passes its value.
@@ -94,6 +192,23 @@ pub struct Param {
     pub dir: ParamDir,
     /// The HLSL semantic, for the entry point.
     pub semantic: Option<String>,
+    /// The arguments of WGSL `@interpolate`, for the entry point.
+    pub interpolation: Option<&'static str>,
+    /// A matrix that the interface holds column by column.
+    pub column_major: bool,
+}
+
+impl Param {
+    /// A plain `in` parameter.
+    pub fn new(local: usize) -> Param {
+        Param {
+            local,
+            dir: ParamDir::In,
+            semantic: None,
+            interpolation: None,
+            column_major: false,
+        }
+    }
 }
 
 /// A local variable of a function. Parameters are locals too.
@@ -118,6 +233,8 @@ pub struct Function {
     pub ret: Type,
     /// The semantic of the return value, for the entry point.
     pub ret_semantic: Option<String>,
+    /// The return value is a matrix that the interface holds column by column.
+    pub ret_column_major: bool,
     /// All locals, parameters included, by index.
     pub locals: Vec<Local>,
     /// The statements.
@@ -209,6 +326,17 @@ pub enum Literal {
     Uint(u32),
     /// An `f32`.
     Float(f32),
+}
+
+impl Literal {
+    /// The value as an index, when it is one.
+    pub fn index(self) -> Option<u32> {
+        match self {
+            Literal::Int(i) => u32::try_from(i).ok(),
+            Literal::Uint(u) => Some(u),
+            _ => None,
+        }
+    }
 }
 
 /// Unary operators.
@@ -317,6 +445,9 @@ pub enum ExprKind {
     Call(usize, Vec<Arg>),
     /// A call of a WGSL built-in function, by its WGSL name.
     Builtin(&'static str, Vec<Expr>),
+    /// `&x`: the address of a variable or a part of one, for a built-in function. Its
+    /// type is the type of `x`.
+    Address(Box<Expr>),
     /// A texture sample through a sampler global.
     Sample {
         /// The sampler global.
@@ -357,6 +488,10 @@ impl Expr {
         if matches!(self.ty, Type::Scalar(_)) && comps == [0] {
             return self;
         }
+        if let ExprKind::Swizzle(inner, outer) = self.kind {
+            let comps = comps.iter().map(|c| outer[usize::from(*c)]).collect();
+            return inner.swizzle(comps);
+        }
         Expr {
             ty: Type::vector(scalar, comps.len() as u8),
             kind: ExprKind::Swizzle(Box::new(self), comps),
@@ -384,6 +519,22 @@ impl Expr {
         Expr {
             kind: ExprKind::Literal(Literal::Float(value)),
             ty: Type::FLOAT,
+        }
+    }
+
+    /// A `u32` literal.
+    pub fn uint(value: u32) -> Expr {
+        Expr {
+            kind: ExprKind::Literal(Literal::Uint(value)),
+            ty: Type::UINT,
+        }
+    }
+
+    /// A call of a WGSL built-in function.
+    pub fn builtin(name: &'static str, args: Vec<Expr>, ty: Type) -> Expr {
+        Expr {
+            kind: ExprKind::Builtin(name, args),
+            ty,
         }
     }
 

@@ -290,8 +290,8 @@ impl Analyzer<'_> {
 
     fn local_decl(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
         let base = self.resolve_type(&v.ty)?;
-        if matches!(base, Type::Sampler(_)) {
-            return Err(self.error(v.span, "local samplers are not supported"));
+        if super::is_resource(&base) {
+            return self.local_resource(v);
         }
         // A `static` local keeps its value between calls: it is a private global.
         let is_static =
@@ -308,14 +308,9 @@ impl Analyzer<'_> {
                 };
                 let g = self.module.globals.len();
                 self.module.globals.push(ir::Global {
-                    name: d.name.name.clone(),
-                    ty,
-                    space: Space::Private,
                     init,
                     entry_init,
-                    span: d.span,
-                    column_major: false,
-                    register: None,
+                    ..ir::Global::new(d.name.name.clone(), ty, Space::Private, d.span)
                 });
                 let scope = self.state().scopes.last_mut().expect("one scope at least");
                 scope.insert(d.name.name.clone(), Root::Global(g));
@@ -480,7 +475,7 @@ impl Analyzer<'_> {
                     .map(|f| self.build(f, it, span))
                     .collect::<R<Vec<_>>>()?
             }
-            Type::Void | Type::Sampler(_) => {
+            Type::Void | Type::Sampler(_) | Type::Resource(_) | Type::Atomic(_) => {
                 return Err(self.error(span, "this type has no `{}` value"));
             }
         };

@@ -3,7 +3,9 @@
 //! The front end is the `wgslift-syntax` crate. This crate checks the types, lowers
 //! the program to a typed IR and prints WGSL.
 
+mod interface;
 mod ir;
+mod lower;
 pub mod reflection;
 mod sema;
 #[cfg(test)]
@@ -19,13 +21,16 @@ pub use wgslift_syntax as syntax;
 use wgslift_syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
 
 /// The shader stage of the entry point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Stage {
     /// A pixel shader: a WGSL `@fragment` function.
+    #[default]
     Fragment,
     /// A vertex shader: a WGSL `@vertex` function.
     Vertex,
+    /// A compute shader: a WGSL `@compute` function.
+    Compute,
 }
 
 /// What to do about WGSL's rule that derivatives and implicit-level sampling run
@@ -60,6 +65,13 @@ pub struct Dialect {
     pub writable_globals: bool,
     /// A variable that a `for` initializer declares stays visible after the loop.
     pub for_init_outer_scope: bool,
+    /// Each `cbuffer` is a uniform buffer of its own, `$Globals` holds the globals that
+    /// are not `static`, and every variable lies at its Direct3D 10 offset. Without
+    /// this, all uniforms that the shader uses share one buffer at offsets of WGSL.
+    pub constant_buffers: bool,
+    /// Buffers hold a matrix without `row_major` or `column_major` by columns, as HLSL
+    /// does. Without this, they hold it by rows.
+    pub column_major: bool,
     /// The uniformity policy.
     pub uniformity: Uniformity,
 }
@@ -74,6 +86,8 @@ impl Dialect {
             short_circuit: false,
             writable_globals: true,
             for_init_outer_scope: true,
+            constant_buffers: false,
+            column_major: false,
             uniformity: Uniformity::DirectiveOff,
         }
     }
@@ -96,6 +110,8 @@ impl Dialect {
             short_circuit: false,
             writable_globals: false,
             for_init_outer_scope: true,
+            constant_buffers: true,
+            column_major: true,
             uniformity: Uniformity::DirectiveOff,
         }
     }
@@ -131,6 +147,17 @@ pub struct Options<'a> {
     pub loop_limit: Option<u32>,
     /// The bind group of the uniform buffer, the textures and the samplers.
     pub group: u32,
+    /// The `@location` of semantics, for vertex outputs and pixel inputs, such as
+    /// `("NORMAL", 3)`. Without one, `TEXCOORD0` takes 0, `COLOR0` takes 8, and each
+    /// other semantic takes the first free one, in the order of the declarations.
+    pub locations: Vec<(String, u32)>,
+    /// A read outside of a texture or a storage buffer gives 0, and a write there does
+    /// nothing, as in Direct3D. Without the checks, WebGPU can read or write any other
+    /// element of the same resource.
+    pub bounds_checks: bool,
+    /// The formats of the `RWTexture` variables, by name. HLSL does not name the format,
+    /// so the default is the one that holds a texel exactly, such as `rgba32float`.
+    pub texture_formats: Vec<(String, reflection::TextureFormat)>,
 }
 
 impl Default for Options<'_> {
@@ -145,6 +172,9 @@ impl Default for Options<'_> {
             includes: None,
             loop_limit: None,
             group: 0,
+            locations: Vec::new(),
+            bounds_checks: true,
+            texture_formats: Vec::new(),
         }
     }
 }
@@ -197,6 +227,9 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         includes,
         loop_limit,
         group,
+        locations,
+        bounds_checks,
+        texture_formats,
     } = options;
     let parsed = wgslift_syntax::parse(
         name,
@@ -238,6 +271,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
     }
     let settings = sema::Settings {
         stage,
+        locations: &locations,
         entry_point: &entry_point,
         dialect: &dialect,
     };
@@ -247,18 +281,32 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(failed(diagnostics, files));
     }
-    let (wgsl, reflection) = wgsl::print(
+    let options = lower::LowerOptions {
+        group,
+        bounds_checks,
+        formats: texture_formats,
+    };
+    let (module, bindings) = lower::lower(module, options, &mut diagnostics);
+    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+        return Err(failed(diagnostics, files));
+    }
+    let printed = wgsl::print(
         &module,
         &wgsl::PrintOptions {
             stage,
             uniformity: dialect.uniformity,
             loop_limit,
-            group,
         },
     );
     Ok(Output {
-        wgsl,
-        reflection,
+        wgsl: printed.wgsl,
+        reflection: Reflection {
+            entry_point: printed.entry_point,
+            bindings,
+            inputs: printed.inputs,
+            outputs: printed.outputs,
+            workgroup_size: module.workgroup_size,
+        },
         diagnostics,
         files,
     })
