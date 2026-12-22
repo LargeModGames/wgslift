@@ -6,6 +6,7 @@ use crate::{Options, Parsed, parse};
 mod decl;
 mod effect;
 mod limits;
+mod mutate;
 mod stmt;
 
 fn ok(text: &str) -> TranslationUnit {

@@ -705,7 +705,7 @@ impl Parser<'_> {
             self.declare_template(&function.name.name);
         }
         let mark = self.vars.len();
-        let parsed = self.function_rest(&mut function);
+        let parsed = self.nested(|p| p.function_rest(&mut function));
         self.end_scope(mark);
         parsed?;
         function.span = self.since(function.span);

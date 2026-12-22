@@ -86,6 +86,14 @@ fn the_deepest_accepted_nesting_fits_a_small_stack() {
 }
 
 #[test]
+fn functions_in_functions_do_not_overflow() {
+    on_small_stack(2048, || {
+        let e = errors(&"void f() { ".repeat(20_000));
+        assert!(e[0].contains("nested more than"), "{e:?}");
+    });
+}
+
+#[test]
 fn rows_inside_brackets_add_up() {
     let row = "a + a * (".repeat(MAX_DEPTH / 2);
     let text = function(&format!("x = {row}a{};", ")".repeat(MAX_DEPTH / 2)));
