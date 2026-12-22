@@ -164,8 +164,6 @@ pub(crate) struct Mapper<'a> {
     pub stage: Stage,
     /// The rules of Direct3D 9: `VPOS`, `VFACE` and `POSITION` are system values.
     pub legacy: bool,
-    /// The vertex shader writes `SV_Position`, so `POSITION` is a plain value.
-    pub has_position: bool,
     /// The locations that the host gives to semantics.
     pub locations: &'a [(String, u32)],
     /// The fields, by struct, that some code can read.
@@ -178,18 +176,6 @@ pub(crate) struct Mapper<'a> {
 }
 
 impl Mapper<'_> {
-    /// A value with this type and semantic holds an `SV_Position`.
-    fn writes_position(&self, ty: &Type, semantic: Option<&str>) -> bool {
-        match (semantic, ty) {
-            (Some(s), _) => s.to_ascii_uppercase().starts_with("SV_POSITION"),
-            (None, Type::Struct(s)) => {
-                let mut fields = self.structs[*s].fields.iter();
-                fields.any(|f| self.writes_position(&f.ty, f.semantic.as_deref()))
-            }
-            _ => false,
-        }
-    }
-
     /// The parts of an input, or of an output.
     pub fn tree(&mut self, value: &Value<'_>, output: bool) -> Tree {
         let mut semantic = value.semantic.map(Semantic::new);
@@ -299,7 +285,7 @@ impl Mapper<'_> {
             (Stage::Vertex, false, "SV_VERTEXID") => Some(Builtin::VertexIndex),
             (Stage::Vertex, false, "SV_INSTANCEID") => Some(Builtin::InstanceIndex),
             (Stage::Vertex, true, "SV_POSITION") => Some(Builtin::Position),
-            (Stage::Vertex, true, "POSITION") if self.legacy || !self.has_position => {
+            (Stage::Vertex, true, "POSITION") if self.legacy => {
                 (semantic.index == 0).then_some(Builtin::Position)
             }
             (Stage::Vertex, true, "PSIZE") => return Ok(Slot::Dropped),
@@ -403,7 +389,6 @@ pub(crate) fn resolve(
         structs: &module.structs,
         stage,
         legacy,
-        has_position: false,
         locations,
         reads: read_fields(module),
         clip_distances: 0,
@@ -433,9 +418,6 @@ pub(crate) fn resolve(
         (value, p.dir)
     });
     let params: Vec<(Value<'_>, ParamDir)> = params.collect();
-    let outputs = params.iter().filter(|(_, dir)| *dir != ParamDir::In);
-    let mut outputs = outputs.map(|(value, _)| value).chain([&ret]);
-    mapper.has_position = outputs.any(|v| mapper.writes_position(v.ty, v.semantic));
     let mut interface = Interface {
         params: params
             .iter()
@@ -460,9 +442,13 @@ pub(crate) fn resolve(
         tree.leaves(&mut |l| position |= l.slot == Slot::Builtin(Builtin::Position));
     }
     if stage == Stage::Vertex && !position {
-        let name = if legacy { "POSITION" } else { "SV_Position" };
-        let message = format!("a vertex shader must write a float4 with the semantic {name}");
-        mapper.problems.push(message);
+        mapper.problems.push(if legacy {
+            "a vertex shader must write a float4 with the semantic POSITION".into()
+        } else {
+            "a vertex shader must write a float4 with the semantic SV_Position; one without \
+             it feeds a hull or geometry shader, which WebGPU does not have"
+                .into()
+        });
     }
     (interface, mapper.problems, mapper.warnings)
 }

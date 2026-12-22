@@ -1305,3 +1305,31 @@ fn a_function_with_the_name_of_an_intrinsic_leaves_the_other_types_to_it() {
     };
     assert!(warns(Dialect::modern()) && !warns(Dialect::d3d11()));
 }
+
+#[test]
+fn position_without_sv_is_a_plain_value_after_direct3d_9() {
+    let vertex = |dialect, source: &str| {
+        let options = Options {
+            stage: Stage::Vertex,
+            dialect,
+            ..Options::default()
+        };
+        translate("test.hlsl", source, options).map_err(|failed| failed.to_string())
+    };
+    let source = "float4 main(float4 p : POSITION) : POSITION { return p; }";
+    assert!(vertex(Dialect::d3d9_legacy(), source).is_ok());
+    for dialect in [Dialect::d3d11(), Dialect::modern()] {
+        let error = vertex(dialect.clone(), source).unwrap_err();
+        assert!(error.contains("with the semantic SV_Position"), "{error}");
+        let both = "float4 main(float4 p : POSITION, out float3 world : POSITION) : SV_Position
+            { world = p.xyz; return p; }";
+        let output = vertex(dialect, both).unwrap();
+        let places: Vec<_> = output
+            .reflection
+            .outputs
+            .iter()
+            .map(|o| o.location)
+            .collect();
+        assert_eq!(places, [None, Some(0)]);
+    }
+}
