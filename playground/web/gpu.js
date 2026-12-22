@@ -20,6 +20,8 @@ const FAST = 100;
 const SLOW = 1000;
 const MAX_THREADS = 1 << 20;
 
+export const nameOf = ({ name, array_index: index }) => (index === null ? name : `${name}[${index}]`);
+
 export const kindOf = ({ kind }) =>
   typeof kind === "string" ? [kind, {}] : Object.entries(kind)[0];
 
@@ -505,7 +507,7 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
 
   const makeResource = (binding) => {
     const [kind, info] = kindOf(binding);
-    const { name } = binding;
+    const name = nameOf(binding);
     switch (kind) {
       case "UniformBuffer": {
         const buffer = own(device.createBuffer({
@@ -532,7 +534,7 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
           size,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC,
         }));
-        const counted = reflection.bindings.find((b) => b.name === name && kindOf(b)[1].stride);
+        const counted = reflection.bindings.find((b) => nameOf(b) === name && kindOf(b)[1].stride);
         const data = counter ? new Uint32Array([elements(kindOf(counted)[1].stride)]).buffer
           : numbers(size, stride, element);
         if (writable) {

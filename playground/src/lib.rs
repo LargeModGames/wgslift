@@ -332,6 +332,18 @@ mod tests {
     }
 
     #[test]
+    fn a_feature_has_its_webgpu_name() {
+        let source = "RWTexture2D<float4> image;
+            [numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { image[id.xy] = 1; }";
+        let change = json!({ "texture_formats": { "image": "bgra8unorm" } });
+        let result = run("compute", "d3d11", change, source);
+        assert_eq!(
+            result["reflection"]["features"],
+            json!(["bgra8unorm-storage"])
+        );
+    }
+
+    #[test]
     fn naga_checks_clip_distances() {
         let wgsl = "enable clip_distances;
             struct Output {

@@ -1,4 +1,4 @@
-import { compile, kindOf, leaves, read } from "./gpu.js";
+import { compile, kindOf, leaves, nameOf, read } from "./gpu.js";
 
 const $ = (id) => document.getElementById(id);
 const LOOP_LIMIT = 10_000;
@@ -261,7 +261,7 @@ function showReflection(reflection) {
   $("tables").replaceChildren(
     ...table("Bindings", ["Name", "Group", "Binding", "Register", "Kind", "Format"],
       reflection.bindings.map((b) => [
-        b.name, b.group, b.binding, registerName(b.register), kindText(b),
+        nameOf(b), b.group, b.binding, registerName(b.register), kindText(b),
         kindOf(b)[1].format && formatSelect(b.name, kindOf(b)[1].format),
       ])),
     ...table("Buffer members", ["Name", "Buffer", "Offset", "Size", "Type", "Register"], members),

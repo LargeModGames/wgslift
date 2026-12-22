@@ -118,6 +118,9 @@ const cases = [
     compute("RWStructuredBuffer<uint> o", "if (id.x > 5) o[20 + id.x] = 1;"),
     `texts("#results .note")[0].split(". ").at(-1)`,
     "Not in the table: 2 changed values, the first in element 26."],
+  ["an array of buffers", "compute",
+    compute("RWStructuredBuffer<uint> o[2]", "o[0][0] = 3; o[1][0] = 7;"),
+    `texts("#tables tr td:first-child").slice(0, 2)`, ["o[0]", "o[1]"]],
   ["no result of the shader before", "pixel", pixel("float k = -3;", "k"), `texts("#results *")`, []],
   ["a slider with its value", "pixel", pixel("float k = -3;", "k"), inputs, ["-3", "-3"]],
   ["a value of the user", "pixel", pixel("float k = -3;", "k"),
@@ -141,6 +144,9 @@ const cases = [
       menu.dispatchEvent(new Event("change"));
       return [menu.isConnected, document.activeElement.value];
     })()`, [false, "rgba8unorm"]],
+  ["a multisampled texture", "pixel",
+    pixel("Texture2DMS<float4> t; float samples() { uint w, h, n; t.GetDimensions(w, h, n); return n; }",
+      "t.Load(0, 0) * samples()"), `texts("#check-preview dd")`, ["draws 512 x 288"]],
   ["a type that it does not fit", "compute",
     compute("RWTexture2D<uint4> image", "image[id.xy] = 1;"), `texts("#tables select")`, ["rgba32uint"]],
   ["the shader of the user after an example", "pixel", pixel("/* mine */", "1"),
