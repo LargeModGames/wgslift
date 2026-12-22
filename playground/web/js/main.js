@@ -1,0 +1,1035 @@
+import { $, REPOSITORY, calm, count, element, icon, marked, narrow, wide } from "./dom.js";
+import { createEditor } from "./editor.js";
+import { fillGallery, markExample } from "./gallery.js";
+import { Player, createProgram, openDevice } from "./gpu/index.js";
+import { hlsl, wgsl } from "./languages.js";
+import { showAbout } from "./panels/about.js";
+import { refreshViews, showBindings } from "./panels/bindings.js";
+import { showControls } from "./panels/controls.js";
+import { showOptions } from "./panels/options.js";
+import { showValues } from "./panels/values.js";
+import { createSeam } from "./seam.js";
+import {
+  BLANK, changedFiles, exampleOf, fetchExample, fetchIndex, isChanged, keep, linkOf, openExample, openFree, openOwn,
+} from "./session.js";
+import { DIALECTS, readLink } from "./share.js";
+import { splitter } from "./splitter.js";
+import { isTrusted, load, look, saveLook, trust } from "./storage.js";
+import { entryPoints, loadCompiler, translate } from "./translator.js";
+
+const root = document.documentElement;
+const main = $("main");
+
+let index = [];
+let session = null;
+let entries = [];
+// The last translation: the passes and which one the page shows.
+let passes = [];
+let pass = 0;
+// The passes of the last good one. They stay on the page after an error.
+let good = [];
+let messages = [];
+let message = 0;
+let warningsOpen = false;
+
+const errorsOf = () => messages.filter((m) => m.severity === "error");
+const compare = () => root.classList.contains("compare") && !narrow.matches;
+
+// ---- Editors ----
+
+const source = createEditor($("source"), {
+  language: hlsl, label: "HLSL",
+  keys: "Press Escape, then Tab, to leave the editor. F8 goes to the next error.",
+  on: {
+    change: () => edited(), caret: () => seam?.caret(), submit: () => compileNow(),
+    hover: (at) => seam?.hover(source, at), press: () => seam?.press(source), scroll: () => seam?.scrolled(source),
+  },
+});
+const output = createEditor($("output"), {
+  language: wgsl, label: "WGSL", readOnly: true, keys: "This text is read only.",
+  on: {
+    caret: () => seam?.caret(), submit: () => compileNow(), hover: (at) => seam?.hover(output, at),
+    press: () => seam?.press(output), scroll: () => seam?.scrolled(output),
+  },
+});
+const seam = createSeam($("seam"), source, output);
+
+function showFiles() {
+  const changed = new Set(changedFiles(session));
+  const wrong = new Set(errorsOf().map((m) => m.file));
+  $("files").replaceChildren(...session.example.files.map((file) => {
+    const button = element("button", { type: "button", textContent: file, onclick: () => showFile(file) });
+    button.setAttribute("aria-pressed", file === source.name);
+    button.classList.toggle("changed", changed.has(file));
+    button.classList.toggle("wrong", wrong.has(file));
+    if (changed.has(file)) button.title = "Changed";
+    return button;
+  }));
+  const own = isChanged(session);
+  $("reset").disabled = !own && !before;
+  $("reset").textContent = before ? "Undo reset" : "Reset";
+}
+
+// The pass that shows the WGSL of a file, or -1.
+function passOf(file) {
+  const main = passes.findLastIndex((p) => p.file === file && p.entry === "main");
+  return main < 0 ? passes.findLastIndex((p) => p.file === file) : main;
+}
+
+function showFile(file) {
+  if (file === source.name) return;
+  source.show(file);
+  if (passOf(file) >= 0) pass = passOf(file);
+  showFiles();
+  showOutput(false);
+  mark();
+}
+
+// ---- Opening ----
+
+let before = null;
+
+function open(next) {
+  if (keepTimer) keepNow();
+  session = next;
+  before = null;
+  entries = [];
+  passes = good = messages = [];
+  pass = -1;
+  warningsOpen = false;
+  stopped = blocked = null;
+  const { example } = session;
+  source.load(session.files, example.files[0]);
+  output.output("", false);
+  $("pick").firstElementChild.textContent = example.title;
+  document.title = `${example.title}, wgslift playground`;
+  $("canvas").setAttribute("aria-label", `The picture of ${example.title}`);
+  markExample(example.id);
+  showAbout(example, openHelp);
+  showBindings(null, {});
+  main.classList.toggle("plain", !Object.keys(example.parameters ?? {}).length);
+  showControls([], "", null);
+  showValues([]);
+  $("canvas").classList.add("waiting");
+  player?.pause();
+  showPoster();
+  showFiles();
+  showMessages();
+  showPicture();
+  return compile();
+}
+
+async function openAddress() {
+  let link = null;
+  let problem = "";
+  try {
+    link = await readLink(location.hash);
+  } catch (error) {
+    problem = error.message;
+  }
+  if (location.hash === "#own") return open(openOwn());
+  const id = index.some((e) => e.id === link?.id) ? link.id : null;
+  if (link && link.id !== null && !id) problem = `There is no example "${link.id}", so this is another one.`;
+  const isFree = link?.id === null && Object.keys(link.files).length > 0;
+  let next;
+  if (isFree) {
+    next = openFree(link.files, link.options, "link");
+    next.values = link.values;
+  } else {
+    const example = await fetchExample(id ?? index[0].id);
+    next = openExample(example, id && link.files ? link : null);
+  }
+  if (!next.trusted) next.trusted = !isFree && !isChanged(next) ? true : await isTrusted(next.files);
+  await open(next);
+  if (problem) say("bad", problem);
+}
+
+const startFree = (files, options) => {
+  history.pushState(null, "", "#own");
+  return open(openFree(files, options));
+};
+
+// ---- Translation ----
+
+let timer;
+let turn = 0;
+
+function edited() {
+  if (!session) return;
+  before = null;
+  clearTimeout(timer);
+  timer = setTimeout(compile, 120);
+}
+
+function compileNow() {
+  if (stopped) again();
+  else compile();
+}
+
+const settings = () => {
+  const { dialect, target, bounds_checks, loop_limit } = session.options;
+  return { translate, dialect, target, settings: { bounds_checks, loop_limit } };
+};
+
+// The entry point of a free shader is the one in its text, unless the user chose another.
+async function findEntry(opened) {
+  const { options, files, example } = opened;
+  const file = example.files[0];
+  const ask = { file, files, stage: options.stage, dialect: options.dialect, entry: options.entry, target: "webgpu", bounds_checks: true };
+  const found = await entryPoints(ask, files[file]);
+  if (opened === session) entries = found;
+  if (!found.length || found.some((e) => e.name === options.entry && e.stage === options.stage)) return;
+  const next = found.find((e) => e.name === options.entry) ?? (options.fixed ? null : found[0]);
+  if (next) Object.assign(options, { entry: next.name, stage: next.stage });
+}
+
+function takeTexts() {
+  session.files = Object.fromEntries(session.example.files.map((f) => [f, source.textOf(f)]));
+}
+
+async function compile() {
+  clearTimeout(timer);
+  const mine = ++turn;
+  const opened = session;
+  takeTexts();
+  const slow = setTimeout(() => say("", "Compiling"), 200);
+  let result;
+  try {
+    if (opened.free) await findEntry(opened);
+    result = await createProgram(null, exampleOf(opened), settings());
+  } catch (error) {
+    result = { passes: [], problems: [{ kind: "failure", message: error.message, bug: error.kind === "trap" }] };
+  }
+  clearTimeout(slow);
+  if (mine !== turn) return;
+  if (!opened.trusted && !opened.free && !isChanged(opened)) opened.trusted = true;
+  passes = result.passes;
+  collect(result.problems);
+  if (pass < 0 || pass >= passes.length) pass = Math.max(0, passOf(source.name));
+  const works = !errorsOf().length;
+  if (works) good = passes;
+  showStatus();
+  showOutput(true);
+  showMessages();
+  showFiles();
+  showPicture();
+  showOptionsNow();
+  keepSoon();
+  // After a lost device nothing starts by itself.
+  if (works && opened.trusted && stopped?.reason !== "lost") run();
+}
+
+// All messages: errors first, each one once.
+function collect(problems) {
+  const seen = new Set();
+  const list = passes.flatMap(({ result }, i) => [
+    ...(result?.diagnostics ?? []).map((d) => ({
+      severity: d.severity, text: d.message, file: d.file, line: d.line, column: d.column,
+      from: d.start, to: d.start + d.length,
+    })),
+    ...(result?.naga ? [{ severity: "error", text: `naga rejects the WGSL: ${result.naga}`, pass: i, bug: true }] : []),
+  // The page is the host, and it sets the uniforms.
+  ]).filter((m) => m.text !== "the value of a uniform is ignored; the host sets it");
+  for (const p of problems) {
+    if (p.kind === "browser") {
+      list.push({ severity: "error", text: `This browser rejects the WGSL. This is a bug in wgslift: ${p.message}`,
+        pass: passes.findIndex((t) => t.pass === p.pass && (!p.stage || t.stage === p.stage)),
+        wgslLine: p.line, bug: true });
+    } else if (p.kind === "example" || p.kind === "failure" || (p.kind === "translate" && !list.length)) {
+      list.push({ severity: "error", text: p.message, bug: p.bug });
+    }
+  }
+  messages = list.filter((m) => {
+    const key = `${m.text} ${m.file} ${m.from}`;
+    return !seen.has(key) && seen.add(key);
+  }).sort((a, b) => (b.severity === "error") - (a.severity === "error"));
+  message = 0;
+}
+
+function say(kind, text) {
+  const box = $("translated");
+  box.className = kind;
+  if (box.textContent !== text) box.textContent = text;
+}
+
+const duration = (ms) => (ms < 0.1 ? "less than 0.1 ms" : `${ms.toFixed(ms < 100 ? 1 : 0)} ms`);
+
+function showStatus() {
+  const errors = errorsOf().length;
+  const warnings = messages.length - errors;
+  const time = passes.reduce((sum, p) => sum + (p.result?.milliseconds ?? 0), 0);
+  if (errors) say("bad", count(errors, "error"));
+  else say("good", `Translated ${passes.length > 1 ? `${passes.length} entry points ` : ""}in ${duration(time)}`);
+  $("warnings").hidden = !warnings;
+  $("warnings").textContent = count(warnings, "warning");
+  $("naga").textContent = errors ? "" : `naga accepts ${passes.length > 1 ? "all" : "it"}`;
+  $("browser").textContent = "";
+}
+
+// ---- WGSL ----
+
+let shownPass = null;
+
+function showOutput(flash) {
+  // After an error the last good text stays, in grey.
+  const list = passes[pass]?.result?.wgsl ? passes : good;
+  const stale = list === good && good !== passes;
+  const now = list[pass] ?? list[0];
+  const key = now ? `${now.file} ${now.entry}` : null;
+  output.output(now?.result.wgsl ?? "", flash && key === shownPass);
+  if (key !== shownPass) output.scrollTo(0);
+  shownPass = key;
+  output.stale(stale);
+  const text = now?.result.wgsl;
+  const lines = text ? text.trimEnd().split("\n").length : 0;
+  $("length").textContent = !now ? "" : `${now.stage}${list.length > 1 ? "" : ` ${now.entry}`}, ${count(lines, "line")}, ${
+    (text.length / 1024).toFixed(1)} KB`;
+  $("pass").hidden = list.length < 2;
+  $("pass").replaceChildren(...list.map((p, i) => element("option", {
+    value: i, textContent: `${p.file.replace(/\.\w+$/, "")}: ${p.entry}`, selected: p === now,
+  })));
+  $("copy").disabled = $("download").disabled = !text;
+  seam.update();
+  const { options } = session;
+  showBindings(now, {
+    light: seam.name, format: session.free ? (name, format) => {
+      options.formats = { ...options.formats, [name]: format };
+      compile();
+    } : null,
+    json: (button, text) => copy(button, text),
+  });
+  $("open-options").firstElementChild.textContent = `${DIALECTS[options.dialect]}${now ? `, ${now.stage}` : ""}`;
+}
+
+const blink = (button, text, kind = "done") => {
+  button.dataset.label ??= button.textContent;
+  button.textContent = text;
+  button.classList.add(kind);
+  clearTimeout(button.timer);
+  button.timer = setTimeout(() => {
+    button.textContent = button.dataset.label;
+    button.classList.remove(kind);
+  }, 1800);
+};
+
+async function copy(button, text, done = "Copied") {
+  try {
+    await navigator.clipboard.writeText(text);
+    blink(button, done);
+    return true;
+  } catch {
+    blink(button, "Not copied", "held");
+    return false;
+  }
+}
+
+const wgslName = () => {
+  const { file, entry } = good[pass] ?? good[0];
+  return `${file.replace(/\.\w+$/, "")}${entry === "main" ? "" : `.${entry}`}.wgsl`;
+};
+
+// ---- Messages ----
+
+const places = (m) => m.from !== null && m.from !== undefined && source.textOf(m.file) !== undefined;
+
+function mark() {
+  source.diagnose(messages.filter((m) => m.file === source.name && places(m))
+    .map((m) => ({ from: m.from, to: m.to, severity: m.severity, message: m.text })));
+  output.paint("wrong", messages.filter((m) => m.wgslLine && m.pass === pass).map((m) => {
+    const from = lineStart(m.wgslLine);
+    return { from, to: from };
+  }));
+}
+
+// The place of a line in the WGSL.
+function lineStart(line) {
+  const { doc } = output.view.state;
+  return doc.line(Math.min(line, doc.lines)).from;
+}
+
+function showMessages() {
+  mark();
+  const m = messages[message];
+  const strip = $("strip");
+  strip.hidden = !m || (m.severity !== "error" && !warningsOpen);
+  if (strip.hidden) return;
+  strip.classList.toggle("warn", m.severity !== "error");
+  const file = m.file && m.file !== source.name ? `${m.file}:` : "";
+  const [place, text] = $("problem").children;
+  place.textContent = m.line ? `${file}${m.line}:${m.column}` : m.wgslLine ? `WGSL ${m.wgslLine}`
+    : m.severity === "error" ? "Error" : "Warning";
+  text.replaceChildren(...marked(m.text));
+  $("problem").disabled = !places(m) && !m.wgslLine;
+  const [number] = document.querySelector(".steps").children;
+  number.textContent = `${message + 1} of ${messages.length}`;
+  document.querySelector(".steps").hidden = messages.length < 2;
+  $("report").hidden = !m.bug;
+  if (m.bug) $("report").href = report(m);
+  offerRescue();
+}
+
+// The text of an example can become another shader, which the passes do not fit.
+async function offerRescue() {
+  const button = $("rescue");
+  button.hidden = true;
+  if (session.free || !errorsOf().length) return;
+  const file = source.name;
+  const names = passes.filter((p) => p.file === file).map((p) => p.entry);
+  if (!names.length) return;
+  const mine = turn;
+  const { dialect } = session.options;
+  const found = await entryPoints({ file, files: session.files, stage: "pixel", dialect, entry: "main", target: "webgpu", bounds_checks: true },
+    session.files[file]).catch(() => []);
+  if (mine !== turn || !found.length || names.every((n) => found.some((e) => e.name === n))) return;
+  button.hidden = false;
+  button.textContent = "Open as your own shader";
+  button.onclick = () => startFree({ "shader.hlsl": session.files[file] }, { dialect });
+}
+
+function goTo(step) {
+  if (!messages.length) return;
+  message = (message + step + messages.length) % messages.length;
+  if (messages[message].severity !== "error") warningsOpen = true;
+  visit();
+}
+
+function visit() {
+  const m = messages[message];
+  if (places(m)) {
+    if (narrow.matches) showTab("hlsl");
+    showFile(m.file);
+    source.go(m.from, m.to);
+  } else if (m.wgslLine) {
+    if (!compare()) showTab("wgsl");
+    pass = m.pass;
+    showOutput(false);
+    output.go(lineStart(m.wgslLine));
+  }
+  showMessages();
+}
+
+// Opens GitHub with a text that the user can read and change. It sends nothing by itself.
+function report(m) {
+  const { file, entry, stage } = passes[m.pass ?? pass] ?? { file: source.name };
+  const text = session.files[file];
+  const body = `${m.text}\n\nDialect: ${session.options.dialect}, stage: ${stage}, entry point: ${entry}\nBrowser: ${
+    navigator.userAgent}\n\n\`\`\`hlsl\n${text.slice(0, 4000)}${text.length > 4000 ? "\n// cut here" : ""}\n\`\`\`\n`;
+  return `${REPOSITORY}/issues/new?${new URLSearchParams({ title: m.text.split("\n")[0].slice(0, 120), body })}`;
+}
+
+// ---- The picture ----
+
+let gpu = null;
+let gpuProblem = null;
+let player = null;
+let program = null;
+let programSession = null;
+// Why the picture stands still: a stop of the player, or a need that the device does not meet.
+let stopped = null;
+let blocked = null;
+let waitsForFrame = false;
+let acted = false;
+
+const REASONS = {
+  "no-webgpu": "This browser has no WebGPU, so the shader does not run here.",
+  "no-adapter": "This browser has WebGPU, but it found no graphics card for it.",
+  "no-device": "The graphics card is there, but the browser cannot use it. A restart of the browser can help.",
+};
+
+function showPoster() {
+  const poster = $("poster");
+  const { example, trusted } = session;
+  const has = !!example.poster && trusted;
+  poster.hidden = !has;
+  const url = `examples/${example.id}/${example.poster}`;
+  if (has && poster.getAttribute("src") !== url) poster.src = url;
+}
+
+function notice(text, ...buttons) {
+  $("notice").hidden = false;
+  $("transport").hidden = true;
+  $("notice").replaceChildren(element("p", { textContent: text }), ...buttons.map(([textContent, onclick]) =>
+    element("button", { type: "button", textContent, onclick })));
+}
+
+function showPicture() {
+  const { trusted, example } = session;
+  $("ask").hidden = trusted;
+  const changed = changedFiles(session);
+  $("ask").lastElementChild.textContent = session.free ? "" : `${changed.join(", ") || "Options"}, changed from ${example.title}`;
+  const recorded = $("poster").hidden ? "" : "Recorded picture. ";
+  if (trusted && gpuProblem) notice(recorded + REASONS[gpuProblem]);
+  else if (trusted && blocked) notice(recorded + blocked);
+  else if (trusted && errorsOf().length && programSession !== session) {
+    notice(messages[0].bug ? `${recorded}The shader does not run.` : "The shader runs when it has no errors.");
+  }
+  else if (trusted && stopped) {
+    const slow = stopped.reason === "slow";
+    const text = slow ? `One frame took ${(stopped.milliseconds / 1000).toFixed(1)} s, so it stopped.`
+      : stopped.reason === "lost" ? "The graphics device was lost." : `The browser stopped the shader. ${stopped.message ?? ""}`;
+    notice(text, ...(slow ? [["Run at half size", () => {
+      setScale("0.5");
+      again();
+    }]] : []), ["Run again", again]);
+  } else {
+    $("notice").hidden = true;
+    $("transport").hidden = false;
+  }
+  if (!$("notice").hidden && programSession !== session) {
+    main.classList.add("plain");
+    showControls([], "The controls work when the shader runs.", null);
+    showTab();
+  }
+  for (const button of $("transport").querySelectorAll("button")) button.disabled = !program || !trusted;
+  $("held").hidden = !(errorsOf().length && program && programSession === session);
+}
+
+async function useDevice() {
+  if (gpu || gpuProblem) return !!gpu;
+  try {
+    gpu = await openDevice();
+  } catch (error) {
+    gpuProblem = REASONS[error.reason] ? error.reason : "no-device";
+    return false;
+  }
+  player = new Player($("canvas"), gpu, { onFrame, onStop });
+  player.scale = $("scale").value === "auto" ? "auto" : Number($("scale").value);
+  return true;
+}
+
+let building = false;
+let buildAgain = false;
+
+// One build at a time, and each program that is built is shown: it can own resources of the old one.
+async function run() {
+  buildAgain = true;
+  if (building) return;
+  building = true;
+  while (buildAgain) {
+    buildAgain = false;
+    await build().catch((error) => {
+      blocked = `The shader does not run: ${error.message}`;
+    });
+    showPicture();
+  }
+  building = false;
+}
+
+async function build() {
+  const opened = session;
+  if (!await useDevice()) return;
+  const start = performance.now();
+  const next = await createProgram(gpu, exampleOf(opened), {
+    ...settings(), format: navigator.gpu.getPreferredCanvasFormat(), previous: program,
+  });
+  const time = performance.now() - start;
+  const current = opened === session;
+  if (current) {
+    const need = next.problems.find((p) => p.kind === "feature" || p.kind === "limit");
+    blocked = need ? `Needs ${need.feature ?? need.message}. This device does not have it.` : null;
+    if (next.problems.some((p) => p.kind === "browser" || p.kind === "example")) {
+      collect(next.problems);
+      showStatus();
+      showMessages();
+      const [{ wgslLine, pass: at }] = messages;
+      if (wgslLine && at === pass) output.go(lineStart(wgslLine), undefined, false);
+    }
+  }
+  if (!next.program) return;
+  setValues(next.program, opened.values);
+  // The first frames have a small size, and one that is too slow stops it: see onStop.
+  if (!await player.show(next.program)) return;
+  const isNew = programSession !== opened;
+  program = next.program;
+  programSession = opened;
+  if (opened !== session) return;
+  stopped = null;
+  waitsForFrame = true;
+  if (isNew && calm.matches && !acted) await player.seek(opened.example.still ?? 0);
+  else if (isNew) player.play();
+  if (program.blank) blocked = "A vertex shader alone draws nothing. It is translated and checked.";
+  $("browser").textContent = `WebGPU built ${passes.length > 1 ? `${passes.length} pipelines` : "it"} in ${time.toFixed(0)} ms`;
+  good = passes = next.passes.length ? next.passes : passes;
+  showBindings(passes[pass], { light: seam.name, format: null, json: copy });
+  fillControls();
+  showPlaying();
+}
+
+// Gives the program the values of the session, and the first one for each other parameter.
+function setValues(target, values) {
+  for (const { path, initial, value } of target.parameters) {
+    const list = values[path] ?? [initial].flat();
+    if (String(list) !== String(value)) target.set(path, list.length === 1 ? list[0] : list);
+  }
+}
+
+function fillControls() {
+  const { parameters, usesCamera, usesPointer } = program;
+  $("canvas").classList.toggle("drag", usesCamera);
+  const hint = usesCamera ? "Drag the picture to turn the camera."
+    : usesPointer ? "The shader reads the pointer: move it over the picture." : "";
+  main.classList.toggle("plain", !parameters.length);
+  showControls(parameters.map((p) => ({ ...p, value: session.values[p.path] ?? p.initial })),
+    parameters.length ? hint : "This shader has no values to change.", (path, list) => {
+      if (list) session.values[path] = list;
+      else delete session.values[path];
+      setValues(program, session.values);
+      acted = true;
+      before = null;
+      showFiles();
+      keepSoon();
+    });
+  showTab();
+}
+
+const clock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${(time % 60).toFixed(1).padStart(4, "0")}`;
+const paces = [];
+let spokeAt = 0;
+let valuesAt = 0;
+
+function onFrame({ time, width, height, gpuMilliseconds, frameMilliseconds }) {
+  if (waitsForFrame && programSession === session) {
+    waitsForFrame = false;
+    $("canvas").classList.remove("waiting");
+    $("poster").hidden = true;
+    showPicture();
+  }
+  $("time").textContent = clock(time);
+  const size = `${width} x ${height}`;
+  if ($("pixels").textContent !== size) $("pixels").textContent = size;
+  const now = performance.now();
+  paces.push(now);
+  while (paces[0] < now - 1000) paces.shift();
+  if (now - spokeAt > 500) {
+    spokeAt = now;
+    $("rate").textContent = player.playing && paces.length > 1 ? `${paces.length - 1} fps` : "";
+    $("cost").textContent = gpuMilliseconds ? `GPU ${gpuMilliseconds.toFixed(1)} ms`
+      : frameMilliseconds ? `frame ${frameMilliseconds.toFixed(1)} ms` : "";
+  }
+  if (now - valuesAt > 500 || !player.playing) {
+    valuesAt = now;
+    readValues();
+  }
+}
+
+// A compute shader without a texture has no picture: the page shows its buffers.
+async function readValues() {
+  const all = good.flatMap((p) => p.result.reflection.bindings);
+  if (programSession !== session || good.some((p) => p.stage === "pixel") || all.some((b) => b.kind.type === "storage-texture")) return;
+  const names = [...new Set(all.filter((b) => b.kind.type === "counter" || b.kind.writable).map((b) => b.name))];
+  const lists = await Promise.all(names.map(async (name) => ({ name, ...await player.read(name) })));
+  if (programSession === session) showValues(lists.filter((l) => l.kind === "buffer"));
+}
+
+function onStop(info) {
+  stopped = info;
+  if (info.reason === "lost") {
+    player.destroy();
+    gpu = player = program = programSession = null;
+    $("held").hidden = true;
+  }
+  showPicture();
+  showPlaying();
+}
+
+function again() {
+  acted = true;
+  stopped = null;
+  gpuProblem = null;
+  if (programSession !== session) return compile();
+  player.restart();
+  player.play();
+  showPicture();
+  showPlaying();
+}
+
+function showPlaying() {
+  const playing = !!player?.playing;
+  $("play").setAttribute("aria-label", playing ? "Pause" : "Play");
+  $("play").querySelector("use").setAttribute("href", playing ? "#i-pause" : "#i-play");
+  if (!playing) $("rate").textContent = "";
+}
+
+const transport = {
+  play() {
+    if (player.playing) player.pause();
+    else player.play();
+  },
+  step() {
+    player.pause();
+    player.step();
+  },
+  restart: () => player.restart(),
+};
+function press(name) {
+  if (!player || !program || stopped || !session.trusted) return;
+  acted = true;
+  transport[name]();
+  showPlaying();
+}
+
+function setScale(value) {
+  $("scale").value = value;
+  if (player) player.scale = value === "auto" ? "auto" : Number(value);
+}
+
+function fullScreen() {
+  const stage = $("view").parentNode;
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (stage.requestFullscreen) stage.requestFullscreen().catch(solo);
+  else solo();
+}
+
+let sleeper;
+function wake() {
+  const stage = $("stage");
+  stage.classList.add("awake");
+  clearTimeout(sleeper);
+  sleeper = setTimeout(() => stage.classList.remove("awake"), 2000);
+}
+
+const solo = () => root.classList.toggle("solo");
+
+// ---- Tabs and layout ----
+
+const TABS = ["hlsl", "wgsl", "controls", "bindings", "about"];
+let tab = look.tab;
+
+// The tabs that the layout has. The other panels are always on the page, or not at all.
+const usedTabs = () => (narrow.matches ? TABS : compare() ? TABS.slice(2)
+  : TABS.filter((t) => t !== "hlsl" && (t !== "controls" || !wide.matches)));
+
+function showTab(name) {
+  if (name) {
+    tab = name;
+    saveLook({ tab });
+  }
+  const used = usedTabs();
+  const now = used.includes(tab) ? tab : used[0];
+  for (const t of TABS) {
+    const button = $(`tab-${t}`);
+    button.hidden = !used.includes(t);
+    button.setAttribute("aria-selected", t === now);
+    button.tabIndex = t === now ? 0 : -1;
+  }
+  $("source").hidden = narrow.matches && now !== "hlsl";
+  $("panel-wgsl").hidden = used.includes("wgsl") && now !== "wgsl";
+  $("panel-controls").hidden = used.includes("controls") ? now !== "controls" : main.classList.contains("plain");
+  $("panel-bindings").hidden = now !== "bindings";
+  $("panel-about").hidden = now !== "about";
+  $("status").hidden = narrow.matches && now === "wgsl";
+  $("files").hidden = narrow.matches && (now !== "hlsl" || session?.example.files.length < 2);
+  seam.arrange(compare());
+  if (name === "wgsl") requestAnimationFrame(() => seam.meet());
+  showViews();
+}
+
+function setLayout(layout) {
+  root.classList.toggle("compare", layout === "compare");
+  saveLook({ layout });
+  arrange();
+}
+
+const PLACES = { x: "--split", y: "--lift" };
+const placeKey = (axis) => (axis === "x" && compare() ? "compare" : axis);
+
+function arrange() {
+  for (const button of document.querySelectorAll("[data-layout]")) {
+    button.setAttribute("aria-pressed", (button.dataset.layout === "compare") === compare());
+  }
+  for (const [axis, property] of Object.entries(PLACES)) {
+    const value = look[placeKey(axis)];
+    if (value === undefined) main.style.removeProperty(property);
+    else main.style.setProperty(property, `${value}${axis === "x" ? "vw" : "vh"}`);
+  }
+  if (narrow.matches) main.append($("files"));
+  else document.querySelector(".top .gap").before($("files"));
+  showTab();
+}
+
+const split = (box, axis, measure) => splitter(box, {
+  axis, get: measure,
+  set(value) {
+    // A small rest snaps to nothing: that closes the pane.
+    const rest = axis === "x" ? innerWidth * value / 100 : innerHeight * (100 - value) / 100 - 72;
+    look[placeKey(axis)] = axis === "x" && rest < 120 ? 0 : axis === "y" && rest < 90 ? 100 : value;
+    arrangePlaces(axis);
+  },
+  reset() {
+    delete look[placeKey(axis)];
+    arrange();
+  },
+  end: () => saveLook({}),
+});
+function arrangePlaces(axis) {
+  main.style.setProperty(PLACES[axis], `${look[placeKey(axis)]}${axis === "x" ? "vw" : "vh"}`);
+  seam.moved();
+}
+split($("seam"), "x", () => $("seam").offsetLeft / innerWidth * 100);
+split($("lift"), "y", () => $("view").offsetHeight / innerHeight * 100);
+
+let viewTimer;
+function showViews() {
+  clearInterval(viewTimer);
+  if ($("panel-bindings").hidden) return;
+  const refresh = () => player && program && !document.hidden && refreshViews((name) => player.read(name));
+  refresh();
+  viewTimer = setInterval(refresh, 1000);
+}
+
+// ---- Keeping, sharing, reset ----
+
+let keepTimer = 0;
+function keepSoon() {
+  clearTimeout(keepTimer);
+  keepTimer = setTimeout(keepNow, 400);
+}
+
+// Gives false when nothing keeps the changes.
+function keepNow() {
+  clearTimeout(keepTimer);
+  keepTimer = 0;
+  takeTexts();
+  if (session.home === "local") return keep(session);
+  keepInAddress(session);
+  return true;
+}
+
+async function keepInAddress(opened) {
+  const hash = await linkOf(opened);
+  if (opened.trusted) await trust(opened.files).catch(() => {});
+  if (opened === session) history.replaceState(null, "", hash);
+}
+
+async function share() {
+  const hash = await linkOf(session);
+  const url = new URL(hash, location.href).href;
+  const size = url.length < 200 ? "" : `, ${(url.length / 1024).toFixed(1)} KB`;
+  if (!await copy($("share"), url, `Link copied${size}`)) {
+    history.replaceState(null, "", hash);
+    blink($("share"), "The link is in the address", "held");
+  }
+  if (session.trusted) trust(session.files).catch(() => {});
+}
+
+function putBack({ files, values, options }) {
+  session.values = { ...values };
+  session.options = { ...options };
+  for (const [file, text] of Object.entries(files)) source.edit(file, text);
+}
+
+function reset() {
+  const { files, values, options, example } = session;
+  if (before) {
+    const last = before;
+    putBack(last);
+    before = null;
+  } else {
+    const old = { files, values, options };
+    putBack({ files: example.text, values: {}, options: { ...options, dialect: example.dialect, target: "webgpu", bounds_checks: true, loop_limit: null, formats: {} } });
+    before = old;
+  }
+  clearTimeout(timer);
+  if (programSession === session) {
+    setValues(program, session.values);
+    fillControls();
+  }
+  compile();
+}
+
+// ---- Options, help ----
+
+function setTheme(theme) {
+  if (theme === "light") root.dataset.theme = "light";
+  else delete root.dataset.theme;
+  saveLook({ theme });
+}
+
+function showOptionsNow() {
+  if ($("options").matches(":popover-open")) return;
+  showOptions({ options: session.options, free: session.free, entries, theme: look.theme ?? "dark", changed: isChanged(session) }, {
+    change(changes) {
+      if (changes.entry) changes.fixed = true;
+      Object.assign(session.options, changes);
+      compile();
+    },
+    setTheme, reset, help: openHelp,
+  });
+}
+
+const [CTRL, ALT] = /Mac|iP/.test(navigator.platform) ? ["Cmd", "Option"] : ["Ctrl", "Alt"];
+const KEYS = {
+  "Everywhere": [
+    [`${CTRL} Enter`, "translate now, and run a stopped shader"],
+    [`${CTRL} S`, "save in this browser. The page saves by itself, too"],
+    ["F8, Shift F8", "next and previous message"], [`${ALT} 1 to 5`, "HLSL, WGSL, controls, bindings, about"],
+    [`${ALT} P, ${ALT} C`, "picture layout, compare layout"], ["\\", "only the picture, and back"], ["?", "this list"],
+  ],
+  "In the editor": [
+    ["Esc, then Tab", "leave the editor"], [`${CTRL} F`, "search"], [`${CTRL} /`, "comment"],
+    [`${CTRL} Shift [ ]`, "fold and unfold"], [`${CTRL} Z, ${CTRL} Y`, "undo and redo"],
+  ],
+  "On the picture": [
+    ["Space", "pause and play"], [".", "one frame"], ["0", "restart"], ["F", "full screen"],
+    ["Arrows", "turn the camera"],
+  ],
+  "On the seam": [["Arrows", "move the border"], ["Home, End", "close one side"]],
+};
+
+function openHelp() {
+  const help = $("help");
+  const close = element("button", { type: "button", ariaLabel: "Close" });
+  close.append(icon("close"));
+  close.onclick = () => help.close();
+  help.replaceChildren(
+    element("header", {}, element("h2", { id: "help-title", textContent: "Keyboard" }), close),
+    ...Object.entries(KEYS).flatMap(([title, keys]) => [
+      element("h3", { textContent: title }),
+      element("dl", {}, ...keys.flatMap(([key, text]) => [
+        element("dt", { textContent: key }), element("dd", { textContent: text }),
+      ])),
+    ]),
+  );
+  help.showModal();
+}
+
+// ---- Events ----
+
+$("run").addEventListener("click", async () => {
+  session.trusted = true;
+  acted = true;
+  await trust(session.files).catch(() => {});
+  showPicture();
+  $("canvas").focus();
+  run();
+});
+$("share").addEventListener("click", share);
+$("reset").addEventListener("click", reset);
+$("play").addEventListener("click", () => press("play"));
+$("step").addEventListener("click", () => press("step"));
+$("restart").addEventListener("click", () => press("restart"));
+$("full").addEventListener("click", fullScreen);
+$("scale").addEventListener("change", () => setScale($("scale").value));
+$("view").addEventListener("dblclick", (event) => event.target.closest(".frame") && solo());
+$("stage").addEventListener("pointermove", wake);
+$("problem").addEventListener("click", visit);
+$("problem-back").addEventListener("click", () => goTo(-1));
+$("problem-next").addEventListener("click", () => goTo(1));
+$("warnings").addEventListener("click", () => {
+  warningsOpen = !warningsOpen;
+  message = Math.max(0, messages.findIndex((m) => m.severity !== "error"));
+  showMessages();
+});
+$("copy").addEventListener("click", () => copy($("copy"), output.text));
+$("download").addEventListener("click", () => {
+  const url = URL.createObjectURL(new Blob([output.text], { type: "text/plain" }));
+  element("a", { href: url, download: wgslName() }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+});
+$("pass").addEventListener("change", () => {
+  pass = Number($("pass").value);
+  const { file } = (good[pass] ?? passes[pass]);
+  if (file !== source.name && source.textOf(file) !== undefined) {
+    source.show(file);
+    showFiles();
+  }
+  showOutput(false);
+  mark();
+});
+$("options").addEventListener("toggle", showOptionsNow);
+for (const button of document.querySelectorAll("[data-layout]")) {
+  button.addEventListener("click", () => setLayout(button.dataset.layout));
+}
+for (const name of TABS) $(`tab-${name}`).addEventListener("click", () => showTab(name));
+document.querySelector("[role=tablist]").addEventListener("keydown", (event) => {
+  const used = usedTabs();
+  const at = used.findIndex((t) => $(`tab-${t}`).getAttribute("aria-selected") === "true");
+  const next = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: used.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault();
+  const name = used[(next + used.length) % used.length];
+  showTab(name);
+  $(`tab-${name}`).focus();
+});
+
+// Where a key means a text and not a command.
+const writes = (target) => target.closest?.("input, select, textarea, [contenteditable=true], dialog, [popover]");
+
+addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || !session) return;
+  const [target] = event.composedPath();
+  const { key, code } = event;
+  const control = event.ctrlKey || event.metaKey;
+  const run = (action) => {
+    event.preventDefault();
+    action();
+  };
+  if (key === "F8") return run(() => goTo(event.shiftKey ? -1 : 1));
+  if (control && key === "Enter") return run(compileNow);
+  if (control && key === "s") {
+    return run(() => (keepNow() ? say("good", session.home === "local" ? "Saved in this browser" : "Saved in the address")
+      : say("bad", "This browser does not save it")));
+  }
+  if (event.altKey && !control) {
+    const digit = /^Digit([1-5])$/.exec(code)?.[1];
+    if (digit) {
+      return run(() => {
+        const name = TABS[digit - 1];
+        if (name !== "hlsl" || narrow.matches) showTab(name);
+        if (name === "hlsl") source.view.focus();
+        else if (name === "wgsl") output.view.focus();
+        else $(`panel-${name}`).focus();
+      });
+    }
+    if (code === "KeyP") return run(() => setLayout("picture"));
+    if (code === "KeyC") return run(() => setLayout("compare"));
+    return;
+  }
+  if (control || writes(target)) return;
+  if (key === "?") return run(openHelp);
+  if (key === "\\") return run(solo);
+  if (key === "Escape" && root.classList.contains("solo")) return run(solo);
+  if (target !== $("canvas") && !document.fullscreenElement && !root.classList.contains("solo")) return;
+  if (key === " " && target.closest("button")) return;
+  const action = { " ": () => press("play"), ".": () => press("step"), 0: () => press("restart"), f: fullScreen }[key.toLowerCase()];
+  if (action) return run(action);
+  const way = { ArrowLeft: [-0.04, 0], ArrowRight: [0.04, 0], ArrowUp: [0, -0.04], ArrowDown: [0, 0.04] }[key];
+  if (way && program?.usesCamera) run(() => player.turn(...way));
+});
+
+// The keyboard of a phone makes the visible part of the page lower.
+let highest = 0;
+let lastWidth = 0;
+function fit() {
+  const { width, height } = visualViewport;
+  if (width !== lastWidth) [lastWidth, highest] = [width, 0];
+  highest = Math.max(highest, height);
+  const typing = narrow.matches && source.view.hasFocus && height < highest * 0.75;
+  root.classList.toggle("typing", typing);
+  root.style.setProperty("--height", typing ? `${height}px` : "100dvh");
+  if (typing) scrollTo(0, 0);
+}
+visualViewport?.addEventListener("resize", fit);
+for (const query of [narrow, wide]) query.addEventListener("change", arrange);
+new ResizeObserver(() => seam.moved()).observe($("seam"));
+addEventListener("hashchange", openAddress);
+addEventListener("pagehide", () => keepTimer && keepNow());
+
+// ---- Start ----
+
+arrange();
+const patience = setTimeout(() => say("", "Loading the compiler, 0.7 MB"), 400);
+const compiler = loadCompiler();
+try {
+  index = await fetchIndex();
+  fillGallery(index, {
+    "Pixel shader": () => startFree({ "shader.hlsl": BLANK.pixel }, { stage: "pixel" }),
+    "Compute shader": () => startFree({ "shader.hlsl": BLANK.compute }, { stage: "compute" }),
+    ...(load("own") && { "Continue your last one": () => (location.hash = "#own") }),
+  });
+  await compiler.finally(() => clearTimeout(patience));
+  await openAddress();
+} catch (error) {
+  clearTimeout(patience);
+  say("bad", `${error.message}. Reload the page to try again.`);
+}

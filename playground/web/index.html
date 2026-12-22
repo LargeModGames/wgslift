@@ -2,96 +2,132 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; connect-src 'self'; img-src data:">
-<meta name="description" content="Translate HLSL to WGSL in the browser, with the bindings, the checks and a live preview.">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Write HLSL and read the WGSL that wgslift makes from it, next to the running shader. The compiler runs in your browser.">
+<meta name="theme-color" content="#0b0b0b">
 <title>wgslift playground: HLSL to WGSL</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="style.css">
-<script type="module" src="app.js"></script>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/martian-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/plex-condensed-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="modulepreload" href="vendor/codemirror.js">
+<script src="js/start.js"></script>
+<script type="module" src="js/main.js"></script>
 </head>
 <body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3v10M10.5 3v10"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="m4.5 3 8 5-8 5z"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 16 16"><path d="M3.5 3v10M13 3.5 6.5 8l6.5 4.5z"/></symbol>
+  <symbol id="i-step" viewBox="0 0 16 16"><path d="M12.5 3v10M3 3.5 9.5 8 3 12.5z"/></symbol>
+  <symbol id="i-full" viewBox="0 0 16 16"><path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3"/></symbol>
+  <symbol id="i-options" viewBox="0 0 16 16"><path d="M2 5h5M11 5h3M2 11h3M9 11h5"/><circle cx="9" cy="5" r="2"/><circle cx="7" cy="11" r="2"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 4 6 8l4 4"/></symbol>
+  <symbol id="i-next" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+</svg>
+
 <header class="top">
-  <h1>wgslift playground</h1>
-  <p>HLSL to WGSL in your browser. Nothing leaves this page.</p>
-  <button id="share" type="button">Copy link</button>
-  <a href="https://github.com/LargeModGames/wgslift">Source code</a>
+  <h1><a class="mark" href="https://github.com/LargeModGames/wgslift">wgslift</a></h1>
+  <p class="tagline">HLSL to WGSL</p>
+  <button id="pick" class="pick" type="button" popovertarget="gallery" title="Examples"><span></span><svg><use href="#i-down"/></svg></button>
+  <div id="files" class="files" role="group" aria-label="Files"></div>
+  <span class="gap"></span>
+  <button id="share" type="button" title="Copies a link that holds the source. Nothing is uploaded.">Share</button>
+  <button id="reset" type="button" disabled>Reset</button>
+  <button id="open-options" type="button" popovertarget="options" aria-label="Compiler options"><span></span><svg><use href="#i-options"/></svg></button>
+  <div class="layouts" role="group" aria-label="Layout">
+    <button type="button" data-layout="picture" title="Alt P">Picture</button>
+    <button type="button" data-layout="compare" title="Alt C">Compare</button>
+  </div>
 </header>
-<form id="settings" class="settings">
-  <label>Example <select id="example"><option value="" disabled>Your shader</option></select></label>
-  <label>Stage
-    <select id="stage">
-      <option value="pixel">Pixel</option>
-      <option value="vertex">Vertex</option>
-      <option value="compute">Compute</option>
-    </select>
-  </label>
-  <label>Dialect
-    <select id="dialect">
-      <option value="d3d9">Direct3D 9</option>
-      <option value="d3d11">Direct3D 11</option>
-      <option value="modern">HLSL 2021</option>
-    </select>
-  </label>
-  <label>Entry point <input id="entry" value="main" size="8" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-  <label>WGSL for
-    <select id="target">
-      <option value="webgpu">Browsers</option>
-      <option value="naga">naga and wgpu</option>
-    </select>
-  </label>
-  <label>Loop limit <input id="loop-limit" type="number" min="1" step="1" placeholder="none"></label>
-  <label class="check"><input id="bounds-checks" type="checkbox" checked> Bounds checks</label>
-</form>
-<div role="status"><dl class="checks">
-  <div id="check-translation"><dt>Translation</dt><dd></dd></div>
-  <div id="check-naga"><dt>naga</dt><dd></dd></div>
-  <div id="check-browser"><dt>This browser</dt><dd></dd></div>
-  <div id="check-preview"><dt>Preview</dt><dd></dd></div>
-</dl></div>
-<main>
-  <section class="pane hlsl" aria-labelledby="hlsl-title">
-    <header><h2 id="hlsl-title">HLSL</h2></header>
-    <div class="code" id="editor">
-      <pre class="gutter" aria-hidden="true"></pre>
-      <div class="layers">
-        <pre class="marks" aria-hidden="true"></pre>
-        <pre class="text" aria-hidden="true"></pre>
-        <textarea id="source" aria-labelledby="hlsl-title" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off" wrap="off"></textarea>
+
+<main id="main">
+  <section class="hlsl" aria-label="HLSL source">
+    <div id="source" class="code"></div>
+    <div id="strip" class="strip" hidden>
+      <button id="problem" type="button"><b></b><span></span></button>
+      <a id="report" target="_blank" rel="noopener" hidden>Prepare a report</a>
+      <button id="rescue" type="button" hidden></button>
+      <div class="steps">
+        <span></span>
+        <button id="problem-back" type="button" aria-label="Previous message" title="Shift F8"><svg><use href="#i-back"/></svg></button>
+        <button id="problem-next" type="button" aria-label="Next message" title="F8"><svg><use href="#i-next"/></svg></button>
       </div>
     </div>
-    <ol id="messages" class="messages" aria-label="Diagnostics"></ol>
+    <footer class="line" id="status"><span id="translated" role="status"></span><button id="warnings" type="button" hidden></button><span id="naga"></span><span id="browser"></span></footer>
   </section>
-  <section class="pane wgsl" aria-labelledby="wgsl-title">
-    <header><h2 id="wgsl-title">WGSL</h2><button id="copy" type="button">Copy</button></header>
-    <div class="code" id="output" tabindex="0" role="region" aria-labelledby="wgsl-title">
-      <pre class="gutter" aria-hidden="true"></pre>
-      <div class="layers"><pre class="text"></pre></div>
+
+  <div id="seam" class="seam" role="separator" aria-orientation="vertical" aria-label="Width of the HLSL" tabindex="0" title="Drag to resize. Double click for the usual width."><svg aria-hidden="true"></svg></div>
+
+  <section class="stage" id="stage" aria-label="Picture">
+    <div class="view" id="view">
+      <div class="frame">
+        <canvas id="canvas" tabindex="0" role="img" aria-describedby="picture-keys"></canvas>
+        <img id="poster" alt="" hidden>
+      </div>
+      <div id="values" class="values" tabindex="0" role="region" aria-label="Values in the buffers" hidden></div>
+      <div id="ask" class="ask" hidden>
+        <p>This shader came from a link. Read it first: it runs on your graphics card.</p>
+        <button id="run" class="primary" type="button">Run it</button>
+        <small></small>
+      </div>
     </div>
-    <ol id="wgsl-messages" class="messages" aria-label="Messages about the WGSL"></ol>
-  </section>
-  <section class="pane preview" aria-labelledby="preview-title">
-    <header>
-      <h2 id="preview-title">Preview</h2>
-      <select id="image" aria-label="Image" hidden></select>
-      <button id="play" type="button" hidden></button>
-      <button id="again" type="button" hidden>Run again</button>
-    </header>
-    <div class="run">
-      <canvas id="canvas" role="img" aria-label="The image of the shader" hidden></canvas>
-      <p id="no-preview" hidden></p>
-      <div id="results"></div>
-      <div id="controls"></div>
+    <p id="picture-keys" class="aside">Space pauses, period draws one frame, zero restarts, F fills the screen, and the arrow keys turn the camera.</p>
+    <div class="bar">
+      <div id="transport" class="transport" role="group" aria-label="Animation">
+        <button id="play" type="button" title="Space on the picture"><svg><use href="#i-pause"/></svg></button>
+        <button id="restart" type="button" aria-label="Restart" title="Restart (0 on the picture)"><svg><use href="#i-restart"/></svg></button>
+        <button id="step" type="button" aria-label="Next frame" title="Next frame (. on the picture)"><svg><use href="#i-step"/></svg></button>
+        <span id="time" class="num">00:00.0</span>
+        <span class="gap"></span>
+        <span id="held" class="held" hidden>last good frame</span>
+        <span id="rate" class="num dim"></span>
+        <span id="cost" class="num dim"></span>
+        <label class="size"><span id="pixels" class="num"></span><select id="scale" aria-label="Size of the picture">
+          <option value="auto">Automatic size</option>
+          <option value="1">Full size</option>
+          <option value="0.71">Half the pixels</option>
+          <option value="0.5">Half size</option>
+          <option value="0.35">A third</option>
+        </select></label>
+      </div>
+      <div id="notice" class="notice" role="status" hidden><p></p></div>
+      <button id="full" type="button" aria-label="Full screen" title="Full screen (F on the picture)"><svg><use href="#i-full"/></svg></button>
     </div>
   </section>
+
+  <div class="tabs">
+    <div id="lift" class="lift" role="separator" aria-orientation="horizontal" aria-label="Height of the picture" tabindex="0"></div>
+    <div role="tablist" aria-label="Panels">
+      <button type="button" role="tab" id="tab-hlsl" data-tab="hlsl">HLSL</button>
+      <button type="button" role="tab" id="tab-wgsl" data-tab="wgsl" aria-controls="panel-wgsl">WGSL</button>
+      <button type="button" role="tab" id="tab-controls" data-tab="controls" aria-controls="panel-controls">Controls</button>
+      <button type="button" role="tab" id="tab-bindings" data-tab="bindings" aria-controls="panel-bindings">Bindings</button>
+      <button type="button" role="tab" id="tab-about" data-tab="about" aria-controls="panel-about">About</button>
+    </div>
+  </div>
+
+  <section class="wgsl" id="panel-wgsl" aria-label="WGSL output">
+    <div id="output" class="code"></div>
+    <footer class="line">
+      <select id="pass" aria-label="Entry point"></select>
+      <span id="length" class="num dim"></span>
+      <span class="gap"></span>
+      <button id="copy" type="button">Copy</button>
+      <button id="download" type="button">Download</button>
+    </footer>
+  </section>
+  <section class="controls" id="panel-controls" aria-label="Controls" tabindex="-1"></section>
+  <section class="panel" id="panel-bindings" aria-label="Bindings" tabindex="-1"></section>
+  <section class="panel" id="panel-about" aria-label="About" tabindex="-1"></section>
 </main>
-<section class="reflection" aria-labelledby="reflection-title">
-  <h2 id="reflection-title">Reflection</h2>
-  <div id="tables"></div>
-  <details>
-    <summary>Reflection as JSON</summary>
-    <pre id="json" tabindex="0"></pre>
-  </details>
-</section>
+
+<nav id="gallery" class="gallery" popover aria-label="Examples"></nav>
+<form id="options" class="options" popover aria-label="Compiler options"></form>
+<dialog id="help" class="help" aria-labelledby="help-title"></dialog>
 </body>
 </html>
