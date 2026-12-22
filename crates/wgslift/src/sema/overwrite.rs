@@ -1,8 +1,10 @@
 //! Finds the private variables that the entry point overwrites before it reads them.
 
+use std::collections::HashMap;
+
 use super::expr::Effects;
 use super::visit_expr;
-use crate::ir::{Access, Block, Expr, ExprKind, Module, Root, Stmt};
+use crate::ir::{Access, Arg, Block, Expr, ExprKind, Module, Root, Stmt};
 use crate::types::Type;
 
 /// One bit for each component that has a new value.
@@ -26,6 +28,8 @@ pub(super) fn reads_first(
         reads: false,
         breaks: ALL,
         continues: ALL,
+        returns: ALL,
+        calls: HashMap::new(),
     };
     scan.block(block, scan.absent);
     scan.reads
@@ -40,6 +44,10 @@ struct Scan<'a> {
     /// What every `break` and `continue` of the innermost loop or switch has written.
     breaks: Written,
     continues: Written,
+    /// What every `return` of the current function has written.
+    returns: Written,
+    /// What a function has written at its end, for what was written before the call.
+    calls: HashMap<(usize, Written), Written>,
 }
 
 impl Scan<'_> {
@@ -53,19 +61,14 @@ impl Scan<'_> {
 
     fn stmt(&mut self, s: &Stmt, written: Written) -> Written {
         match s {
-            Stmt::Local { init, .. } => {
-                init.iter().for_each(|e| self.read(e, written));
-                written
-            }
-            Stmt::Eval(e) => {
-                self.read(e, written);
-                written
-            }
+            Stmt::Local { init, .. } => init.as_ref().map_or(written, |e| self.value(e, written)),
+            Stmt::Eval(e) => self.value(e, written),
             Stmt::Assign(place, value) => {
-                self.read(value, written);
+                let before = written;
+                let written = self.value(value, written);
                 for step in &place.path {
                     if let Access::Index(i) = step {
-                        self.read(i, written);
+                        self.read(i, before);
                     }
                 }
                 match place.path.as_slice() {
@@ -115,12 +118,37 @@ impl Scan<'_> {
                 ALL
             }
             Stmt::Return(value) => {
-                value.iter().for_each(|e| self.read(e, written));
+                let written = value.as_ref().map_or(written, |e| self.value(e, written));
+                self.returns &= written;
                 ALL
             }
             Stmt::Discard => written,
             Stmt::Block(b) => self.block(b, written),
         }
+    }
+
+    /// Reads the value of a statement. Answers what is written after it: only a call that
+    /// is the whole value is followed.
+    fn value(&mut self, e: &Expr, written: Written) -> Written {
+        let ExprKind::Call(f, args) = &e.kind else {
+            self.read(e, written);
+            return written;
+        };
+        for arg in args {
+            if let Arg::Value(e) = arg {
+                self.read(e, written);
+            }
+        }
+        if let Some(after) = self.calls.get(&(*f, written)) {
+            return *after;
+        }
+        let outer = [&mut self.breaks, &mut self.continues, &mut self.returns]
+            .map(|x| std::mem::replace(x, ALL));
+        let module = self.module;
+        let after = self.block(&module.functions[*f].body, written) & self.returns;
+        [self.breaks, self.continues, self.returns] = outer;
+        self.calls.insert((*f, written), after);
+        after
     }
 
     fn is_vector(&self) -> bool {

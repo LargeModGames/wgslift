@@ -239,6 +239,32 @@ fn a_written_global_starts_with_the_value_of_the_host_when_it_is_read_first() {
 }
 
 #[test]
+fn a_global_that_a_function_overwrites_first_is_no_uniform() {
+    let has_uniform = |functions: &str, body: &str| {
+        let source = format!(
+            "float4 q; {functions}
+            float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ {body} return q; }}"
+        );
+        let output = translate_ok(&source, Options::default());
+        !uniforms(&output.reflection).is_empty()
+    };
+    let set = "void set(float a) { q = a; }";
+    assert!(!has_uniform(set, "set(uv.x);"));
+    assert!(has_uniform(set, "if (uv.x > 0) set(1);"));
+    assert!(has_uniform(set, "set(q.x);"));
+    let early = "float early(float a) { if (a > 0) { q = 1; return 2; } return a; }";
+    assert!(has_uniform(early, "early(uv.x);"));
+    let both = "float both(float a) { if (a > 0) { q = 1; return 2; } q = a; return a; }";
+    assert!(!has_uniform(both, "float b = both(uv.x);"));
+    assert!(has_uniform(both, "q.x += both(uv.x);"));
+    let parts = "void yzw(float a) { q.yzw = q.x + a; } void all(float a) { q.x = a; yzw(a); }";
+    assert!(!has_uniform(parts, "all(uv.x);"));
+    assert!(has_uniform(parts, "yzw(uv.x);"));
+    let in_loop = "void some(float a) { for (int i = 0; i < 3; i++) { if (i > a) break; q = 1; } }";
+    assert!(has_uniform(in_loop, "some(uv.x);"));
+}
+
+#[test]
 fn a_vector_template_without_a_size_keeps_its_scalar_type() {
     let output = translate_ok(
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { vector<int> v = int4(uv.x, 1, 2, 3); return v; }",
