@@ -69,6 +69,44 @@ fn check_errors(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn select_and_or_work_by_component() {
+    check(&[
+        (
+            "return select(bool4(1,0,1,0), float4(1,2,3,4), float4(5,6,7,8));",
+            [1., 6., 3., 8.],
+        ),
+        (
+            "return select(int4(2,0,-1,0), 1, float4(5,6,7,8));",
+            [1., 6., 1., 8.],
+        ),
+        (
+            "int4 i=int4(1,2,3,4); return select(true, i, 7.5);",
+            [1., 2., 3., 4.],
+        ),
+        (
+            "return float4(select(bool2x2(1,0,0,1), int2x2(1,2,3,4), 9));",
+            [1., 9., 9., 4.],
+        ),
+        (
+            "return float4(select(bool2(1,0), 5, 6u), select(0.5, true, false), select(false, int(-1), 2));",
+            [5., 6., 1., 2.],
+        ),
+        (
+            "return float4(and(bool2(1,0), true), or(bool2(1,0), int2(0,3)));",
+            [1., 0., 1., 1.],
+        ),
+        (
+            "return float4(and(bool2x2(1,1,0,0), bool2x2(1,0,1,0)));",
+            [1., 0., 0., 0.],
+        ),
+        (
+            "return float4(or(0.5, 0), and(1u, 0), and(2, 4), or(false, false));",
+            [1., 0., 1., 0.],
+        ),
+    ]);
+}
+
+#[test]
 fn the_types_of_the_arguments_decide_the_type_of_the_result() {
     check(&[
         (

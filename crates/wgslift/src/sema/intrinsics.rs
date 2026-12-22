@@ -38,7 +38,7 @@ pub(crate) fn lower(
     }
     if cx.stage() == crate::Stage::Vertex {
         let fragment_only = matches!(name, "fwidth" | "clip")
-            || matches!(name, "ddx" | "ddy")
+            || name.starts_with("dd")
             || texture_function(name, args.len())
                 .is_some_and(|(_, form)| !matches!(form, Form::Level | Form::Grad));
         if fragment_only {
@@ -49,7 +49,7 @@ pub(crate) fn lower(
     if let Some((dim, form)) = texture_function(name, args.len()) {
         return sample(cx, name, dim, form, args);
     }
-    let result = if let Some((wgsl, elem, abs_input)) = componentwise(name, args.len()) {
+    let result = if let Some((wgsl, elem, abs_input)) = componentwise(name) {
         lower_componentwise(cx, name, wgsl, elem, abs_input, args, span)
     } else {
         match name {
@@ -59,10 +59,13 @@ pub(crate) fn lower(
             "log10" => log10(cx, args, span),
             "sign" => sign(cx, args, span),
             "dot" => dot(cx, args, span),
+            "dot2add" => dot2add(cx, args),
             "length" | "distance" | "normalize" | "reflect" => geometric(cx, name, args, span),
             "cross" => cross(cx, args),
             "determinant" | "transpose" => matrix_function(cx, name, args),
             "all" | "any" => all_any(cx, name, args),
+            "and" | "or" => and_or(cx, name, args, span),
+            "select" => select_function(cx, args, span),
             "isnan" | "isinf" | "isfinite" | "isnormal" => bits::classify(cx, name, args, span),
             "refract" | "faceforward" => refract_faceforward(cx, name, args, span),
             "ldexp" | "rcp" | "mad" => arithmetic(cx, name, args, span),
@@ -87,15 +90,15 @@ pub(crate) fn lower(
 fn argument_counts(name: &str) -> Option<&'static [usize]> {
     Some(match name {
         "D3DCOLORtoUBYTE4" | "abs" | "acos" | "all" | "any" | "asin" | "atan" | "ceil" | "clip"
-        | "cos" | "cosh" | "ddx" | "ddy" | "degrees" | "determinant" | "exp" | "exp2" | "floor"
-        | "frac" | "fwidth" | "isfinite" | "isinf" | "isnan" | "isnormal" | "length" | "log"
-        | "log10" | "log2" | "normalize" | "radians" | "rcp" | "round" | "rsqrt" | "saturate"
-        | "sign" | "sin" | "sinh" | "sqrt" | "tan" | "tanh" | "transpose" | "trunc" => &[1],
-        "atan2" | "cross" | "distance" | "dot" | "dst" | "fmod" | "frexp" | "ldexp" | "max"
-        | "min" | "modf" | "mul" | "pow" | "reflect" | "step" => &[2],
-        "clamp" | "faceforward" | "lerp" | "lit" | "mad" | "refract" | "sincos" | "smoothstep" => {
-            &[3]
-        }
+        | "cos" | "cosh" | "ddx" | "ddx_coarse" | "ddx_fine" | "ddy" | "ddy_coarse"
+        | "ddy_fine" | "degrees" | "determinant" | "exp" | "exp2" | "floor" | "frac" | "fwidth"
+        | "isfinite" | "isinf" | "isnan" | "isnormal" | "length" | "log" | "log10" | "log2"
+        | "normalize" | "radians" | "rcp" | "round" | "rsqrt" | "saturate" | "sign" | "sin"
+        | "sinh" | "sqrt" | "tan" | "tanh" | "transpose" | "trunc" => &[1],
+        "and" | "atan2" | "cross" | "distance" | "dot" | "dst" | "fmod" | "frexp" | "ldexp"
+        | "max" | "min" | "modf" | "mul" | "or" | "pow" | "reflect" | "step" => &[2],
+        "clamp" | "dot2add" | "faceforward" | "fma" | "lerp" | "lit" | "mad" | "refract"
+        | "select" | "sincos" | "smoothstep" => &[3],
         "tex1D" | "tex2D" | "tex3D" | "texCUBE" => &[2, 4],
         "tex1Dgrad" | "tex2Dgrad" | "tex3Dgrad" | "texCUBEgrad" => &[4],
         "tex1Dbias" | "tex1Dlod" | "tex1Dproj" | "tex2Dbias" | "tex2Dlod" | "tex2Dproj"
@@ -164,10 +167,14 @@ fn clamp_as_min_max(e: Expr) -> Expr {
 /// The component types an intrinsic takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Elem {
+    /// Bool only: a number converts to whether it is not 0.
+    Bool,
     /// Float only: other inputs convert to float.
     Float,
     /// Int, uint or float. Bools alone become floats.
     Number,
+    /// The widest type of the inputs.
+    Any,
 }
 
 /// The shape of an argument or a result.
@@ -200,44 +207,47 @@ impl Shape {
 /// The intrinsics that map one to one to a component-wise WGSL built-in: the
 /// WGSL name, the component types, and whether the first input takes `abs()`
 /// under `abs_domain_math`.
-fn componentwise(name: &str, arity: usize) -> Option<(&'static str, Elem, bool)> {
+fn componentwise(name: &str) -> Option<(&'static str, Elem, bool)> {
     use Elem::{Float, Number};
-    Some(match (name, arity) {
-        ("abs", 1) => ("abs", Number, false),
-        ("saturate", 1) => ("saturate", Float, false),
-        ("frac", 1) => ("fract", Float, false),
-        ("rsqrt", 1) => ("inverseSqrt", Float, true),
-        ("sqrt", 1) => ("sqrt", Float, true),
-        ("log", 1) => ("log", Float, true),
-        ("log2", 1) => ("log2", Float, true),
-        ("exp", 1) => ("exp", Float, false),
-        ("exp2", 1) => ("exp2", Float, false),
+    Some(match name {
+        "abs" => ("abs", Number, false),
+        "saturate" => ("saturate", Float, false),
+        "frac" => ("fract", Float, false),
+        "rsqrt" => ("inverseSqrt", Float, true),
+        "sqrt" => ("sqrt", Float, true),
+        "log" => ("log", Float, true),
+        "log2" => ("log2", Float, true),
+        "exp" => ("exp", Float, false),
+        "exp2" => ("exp2", Float, false),
         // Direct3D takes one derivative for each 2x2 quad; `dpdx` leaves the choice open.
-        ("ddx", 1) => ("dpdxCoarse", Float, false),
-        ("ddy", 1) => ("dpdyCoarse", Float, false),
-        ("fwidth", 1) => ("fwidthCoarse", Float, false),
-        ("sin", 1) => ("sin", Float, false),
-        ("cos", 1) => ("cos", Float, false),
-        ("tan", 1) => ("tan", Float, false),
-        ("sinh", 1) => ("sinh", Float, false),
-        ("cosh", 1) => ("cosh", Float, false),
-        ("tanh", 1) => ("tanh", Float, false),
-        ("asin", 1) => ("asin", Float, false),
-        ("acos", 1) => ("acos", Float, false),
-        ("atan", 1) => ("atan", Float, false),
-        ("floor", 1) => ("floor", Float, false),
-        ("ceil", 1) => ("ceil", Float, false),
-        ("round", 1) => ("round", Float, false),
-        ("trunc", 1) => ("trunc", Float, false),
-        ("degrees", 1) => ("degrees", Float, false),
-        ("radians", 1) => ("radians", Float, false),
-        ("atan2", 2) => ("atan2", Float, false),
-        ("step", 2) => ("step", Float, false),
-        ("min", 2) => ("min", Number, false),
-        ("max", 2) => ("max", Number, false),
-        ("lerp", 3) => ("mix", Float, false),
-        ("smoothstep", 3) => ("smoothstep", Float, false),
-        ("clamp", 3) => ("clamp", Number, false),
+        "ddx" | "ddx_coarse" => ("dpdxCoarse", Float, false),
+        "ddy" | "ddy_coarse" => ("dpdyCoarse", Float, false),
+        "ddx_fine" => ("dpdxFine", Float, false),
+        "ddy_fine" => ("dpdyFine", Float, false),
+        "fwidth" => ("fwidthCoarse", Float, false),
+        "sin" => ("sin", Float, false),
+        "cos" => ("cos", Float, false),
+        "tan" => ("tan", Float, false),
+        "sinh" => ("sinh", Float, false),
+        "cosh" => ("cosh", Float, false),
+        "tanh" => ("tanh", Float, false),
+        "asin" => ("asin", Float, false),
+        "acos" => ("acos", Float, false),
+        "atan" => ("atan", Float, false),
+        "floor" => ("floor", Float, false),
+        "ceil" => ("ceil", Float, false),
+        "round" => ("round", Float, false),
+        "trunc" => ("trunc", Float, false),
+        "degrees" => ("degrees", Float, false),
+        "radians" => ("radians", Float, false),
+        "atan2" => ("atan2", Float, false),
+        "step" => ("step", Float, false),
+        "min" => ("min", Number, false),
+        "max" => ("max", Number, false),
+        "fma" => ("fma", Float, false),
+        "lerp" => ("mix", Float, false),
+        "smoothstep" => ("smoothstep", Float, false),
+        "clamp" => ("clamp", Number, false),
         _ => return None,
     })
 }
@@ -334,6 +344,8 @@ fn common(
     };
     let widest = args.iter().filter_map(|a| a.value.ty.scalar()).max();
     let scalar = match (elem, widest) {
+        (Elem::Bool, _) => Scalar::Bool,
+        (Elem::Any, Some(s)) => s,
         (Elem::Number, Some(s)) if s != Scalar::Bool => s,
         _ => Scalar::Float,
     };
@@ -378,7 +390,10 @@ fn apply(
             .iter()
             .map(|a| match a.ty {
                 Type::Matrix { .. } => a.clone().row(i),
-                _ => splat(a.clone(), &column_ty),
+                _ => splat(
+                    a.clone(),
+                    &Type::vector(a.ty.scalar().unwrap_or(scalar), cols),
+                ),
             })
             .collect();
         columns.push(f(cx, parts, &column_ty));
@@ -501,6 +516,18 @@ fn dot(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     } else {
         dot_of(cx, a, b)
     })
+}
+
+/// `dot2add(a, b, c)` is `dot(a, b) + c`.
+fn dot2add(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Option<Expr> {
+    let float2 = Type::Vector(Scalar::Float, 2);
+    let types = [&float2, &float2, &Type::FLOAT];
+    let mut values = Vec::new();
+    for (a, ty) in args.into_iter().zip(types) {
+        values.push(param(cx, "dot2add", a, ty)?);
+    }
+    let [a, b, c]: [Expr; 3] = values.try_into().expect("three arguments");
+    Some(binary(BinaryOp::Add, dot_of(cx, a, b), c, Type::FLOAT))
 }
 
 fn geometric(
@@ -773,6 +800,38 @@ fn all_any(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>) -> Option<
         ("any", BinaryOp::Or)
     };
     Some(reduce(cx, wgsl, join, BinaryOp::Ne, a.value))
+}
+
+/// `and(a, b)` and `or(a, b)` work by component and compute both sides.
+fn and_or(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let (shape, scalar) = common(cx, name, &args, Elem::Bool, span)?;
+    let values = fit(cx, args, shape, scalar);
+    let op = if name == "and" {
+        BinaryOp::And
+    } else {
+        BinaryOp::Or
+    };
+    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
+        let b = p.pop().unwrap();
+        binary(op, p.pop().unwrap(), b, ty.clone())
+    }))
+}
+
+/// `select(cond, a, b)`: `a` where `cond` is true, by component.
+fn select_function(cx: &mut dyn Lowerer, mut args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let (shape, _) = common(cx, "select", &args, Elem::Any, span)?;
+    let cond = args.remove(0);
+    let (_, scalar) = common(cx, "select", &args, Elem::Any, span)?;
+    let bools = match cond.value.ty.size() {
+        Some(1) => Type::BOOL,
+        _ => shape.ty(Scalar::Bool),
+    };
+    let mut values = vec![cx.coerce(cond.value, &bools, cond.span)];
+    values.extend(fit(cx, args, shape, scalar));
+    Some(apply(cx, shape, scalar, values, &mut |_, mut p, _| {
+        let (reject, accept) = (p.pop().unwrap(), p.pop().unwrap());
+        select(p.pop().unwrap(), accept, reject)
+    }))
 }
 
 /// Tests every component of `value` against zero with `cmp` (a bool is its own
