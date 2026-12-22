@@ -120,6 +120,7 @@ struct Generator {
     can_return: bool,
     /// Only expressions without side effects.
     pure: bool,
+    in_index: bool,
 }
 
 /// The program of a seed, without anything that HLSL leaves open.
@@ -174,6 +175,7 @@ impl Generator {
             can_continue: false,
             can_return: true,
             pure: false,
+            in_index: false,
         }
     }
 
@@ -528,12 +530,15 @@ impl Generator {
             let id = self.pick(&counters);
             return self.name(id);
         }
-        if constant || self.chance(50) {
+        // A computed index reads an array too, so without an end there is always another one.
+        if constant || self.in_index || self.chance(50) {
             let at = self.below(n) as f64;
             return self.make(&Type::INT, Op::Literal(vec![at]), Vec::new());
         }
         let int = |v: f64| Expr::literal(&Type::INT, vec![v]);
+        self.in_index = true;
         let value = self.quiet(&Type::INT);
+        self.in_index = false;
         if n.is_power_of_two() && !self.d3d9() {
             let args = vec![value, int(last)];
             return self.make(&Type::INT, Op::Binary(Binary::BitAnd), args);
@@ -1783,6 +1788,21 @@ mod tests {
             g.cut(violation);
         }
         assert_eq!(rules, [Rule::Rounded, Rule::Special]);
+    }
+
+    /// Each read of this array needs three more indexes.
+    #[test]
+    fn an_index_ends() {
+        let mut g = Generator::new(0, Target::Hlsl2018, false);
+        let pair = |ty| Type::Array(Box::new(ty), 2);
+        let id = g.var(pair(pair(pair(Type::INT))), Kind::Local);
+        g.scope.push(id);
+        let mut reads = 0;
+        for _ in 0..200 {
+            g.index(4, false)
+                .visit(&mut |e| reads += usize::from(e.op == Op::Var(id)));
+        }
+        assert!(reads > 20, "only {reads} reads");
     }
 
     #[test]
