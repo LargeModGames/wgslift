@@ -101,6 +101,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   gives a and 0. The result for ints is undefined in HLSL: fxc and dxc differ.
 - `wgslift`: nothing after a part that wgslift cannot translate is reported in the same
   function, because it often follows from it.
+- `wgslift`: plain integers follow the compiler of the dialect. In FXC they have 32 bits,
+  and `0x10` and `010` are `uint`. In DXC they have 64 bits and take the type of the other
+  operand, so `(float)(1 << 31)` is positive. A result that needs more than 32 bits is an
+  error. `float3(1, -2, 3)` no longer prints `f32(-2i)`.
 - `wgslift`: more invalid HLSL is an error, as in fxc and dxc: two declarations of a
   name in one scope, writes to `const` variables, vector conditions, `float4(x)` with
   too few values, arithmetic assignments to a bool, `?:` on structs and arrays, casts

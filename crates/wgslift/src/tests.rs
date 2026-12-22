@@ -865,7 +865,11 @@ fn an_enum_rejects_a_bad_type_and_a_value_out_of_range() {
         ),
     ] {
         let source = format!("{source} float4 main() : COLOR0 {{ return 0; }}");
-        let error = translate("test.hlsl", &source, Options::default())
+        let options = Options {
+            dialect: Dialect::modern(),
+            ..Default::default()
+        };
+        let error = translate("test.hlsl", &source, options)
             .expect_err("an error")
             .to_string();
         assert!(error.contains(message), "{error}");

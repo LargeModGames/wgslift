@@ -321,8 +321,8 @@ fn integer_operators_work_on_constants_out_of_range() {
             [21., -3., -3., 3.],
         ),
         (
-            "return float4(1<<33, 2147483647+1 < 0, 0xFFu<<28 == 0xF0000000u, 1 << 31 < 0);",
-            [2., 1., 1., 1.],
+            "return float4(1u<<33, 0xFFu<<28 == 0xF0000000u, 7/-2, -7%4);",
+            [2., 1., -3., -3.],
         ),
         (
             "uint u=0xF0000000; return float4(sign(u),abs(-3),(-u) == 0x10000000u,-1u == 0xFFFFFFFFu);",
@@ -341,6 +341,43 @@ fn integer_operators_work_on_constants_out_of_range() {
             [1., 0., 1., -1.],
         ),
     ]);
+}
+
+/// The results of FXC and of DXC.
+#[test]
+fn plain_integers_have_32_bits_in_fxc_and_64_in_dxc() {
+    let cases = [
+        (
+            "int x=-8; return float4(x/0x2 < 0, x > 0x5, x > 3000000000, x/010 < 0);",
+            [0., 1., 1., 0.],
+            [1., 0., 1., 1.],
+        ),
+        (
+            "return float4(3000000000, 4294967295, -0x1 > 0, -2147483648);",
+            [-1294967296., -1., 1., -2147483648.],
+            [3e9, 4294967296., 0., -2147483648.],
+        ),
+        (
+            "return float4(1<<33 == 2, 2147483647+1 < 0, 1<<31 < 0, 0x10-0x20 < 0);",
+            [1., 1., 1., 0.],
+            [0., 0., 0., 1.],
+        ),
+        (
+            "uint u=1; return float4(-8>>u, 0x80000000>>31, max(-8,0x5), 0xFFFFFFFF > -1);",
+            [-4., 1., 4294967296., 0.],
+            [2147483648., 1., 5., 1.],
+        ),
+        (
+            "int x=1; x+=0xFFFFFFFF; return float4(x, 65535*65536+65535 < 0, max(x-1,4294967294), ~0x1);",
+            [0., 1., -1., 4294967296.],
+            [0., 0., -1., -2.],
+        ),
+    ];
+    for (body, fxc, dxc) in cases {
+        check_in(Dialect::d3d9_legacy(), "", &[(body, fxc)]);
+        check_in(Dialect::d3d11(), "", &[(body, fxc)]);
+        check_in(Dialect::modern(), "", &[(body, dxc)]);
+    }
 }
 
 #[test]

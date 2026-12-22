@@ -238,3 +238,36 @@ fn overloads_can_differ_in_types_that_are_equal_in_wgsl() {
         assert!(output.wgsl.contains(part), "{part}\n{}", output.wgsl);
     }
 }
+
+#[test]
+fn the_form_of_a_number_chooses_an_overload() {
+    let types = ["half", "float", "double", "int", "uint"];
+    let functions: String = (types.iter().zip(1..))
+        .map(|(ty, i)| format!("float f({ty} x) {{ return {i}; }}\n"))
+        .collect();
+    let (fxc, dxc) = (Dialect::d3d11(), Dialect::modern());
+    for (number, dialect, ty) in [
+        ("0x1", &fxc, "uint"),
+        ("1 + 010", &fxc, "uint"),
+        ("3000000000", &fxc, "int"),
+        ("1u", &dxc, "uint"),
+        ("1.0h", &fxc, "half"),
+        ("1.0h", &dxc, "float"),
+        ("1.0L", &fxc, "double"),
+        ("1.0L", &dxc, "double"),
+    ] {
+        let options = Options {
+            dialect: dialect.clone(),
+            ..Options::default()
+        };
+        let source = format!("{functions} float4 main() : SV_Target {{ return f({number}); }}");
+        let wgsl = translate("test.hlsl", &source, options)
+            .unwrap_or_else(|e| panic!("{number}: {e}"))
+            .wgsl;
+        let value = 1 + types.iter().position(|t| *t == ty).expect("a type");
+        assert!(
+            wgsl.contains(&format!("return {value}.0f;")),
+            "{number}\n{wgsl}"
+        );
+    }
+}

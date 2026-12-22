@@ -257,53 +257,24 @@ const CHAIN_PART: usize = 64;
 /// A number without a type suffix.
 #[derive(Clone, Copy)]
 pub(super) enum Number {
+    Bool(bool),
     Int(i64),
     Float(f64),
 }
 
-/// The value of an expression of plain numbers. HLSL computes the ones with a float
-/// in double precision.
-pub(super) fn literal_number(e: &ast::Expr) -> Option<Number> {
-    use Number::{Float, Int};
-    Some(match &e.kind {
-        K::Literal(ast::Literal::Float(text)) => Float(text.parse().ok()?),
-        K::Literal(ast::Literal::Int(text)) if text == "0" || !text.starts_with('0') => {
-            Int(text.parse().ok()?)
-        }
-        K::Unary(AstUnary::Plus, x) => literal_number(x)?,
-        K::Unary(AstUnary::Neg, x) => match literal_number(x)? {
-            Int(i) => Int(i.checked_neg()?),
-            Float(f) => Float(-f),
-        },
-        K::Binary(op, a, b) => {
-            let b = literal_number(b)?;
-            fold_numbers(*op, literal_number(a)?, b)?
-        }
-        K::Chain(first, rest) => {
-            let fold = |a, (op, b): &_| fold_numbers(*op, a, literal_number(b)?);
-            rest.iter().try_fold(literal_number(first)?, fold)?
-        }
-        _ => return None,
-    })
+/// The value of an integer literal without its suffix.
+fn parse_int(digits: &str) -> Option<u64> {
+    let hex = digits.strip_prefix("0x").or(digits.strip_prefix("0X"));
+    match (hex, digits.strip_prefix('0')) {
+        (Some(hex), _) => u64::from_str_radix(hex, 16).ok(),
+        (None, Some(octal)) if !octal.is_empty() => u64::from_str_radix(octal, 8).ok(),
+        _ => digits.parse().ok(),
+    }
 }
 
-fn fold_numbers(op: AstBinary, a: Number, b: Number) -> Option<Number> {
-    use Number::{Float, Int};
-    let float = |n: &Number| match n {
-        Int(i) => *i as f64,
-        Float(f) => *f,
-    };
-    Some(match (op, b, a) {
-        (AstBinary::Add, Int(b), Int(a)) => Int(a.checked_add(b)?),
-        (AstBinary::Sub, Int(b), Int(a)) => Int(a.checked_sub(b)?),
-        (AstBinary::Mul, Int(b), Int(a)) => Int(a.checked_mul(b)?),
-        (AstBinary::Div, Int(b), Int(a)) => Int(a.checked_div(b)?),
-        (AstBinary::Add, b, a) => Float(float(&a) + float(&b)),
-        (AstBinary::Sub, b, a) => Float(float(&a) - float(&b)),
-        (AstBinary::Mul, b, a) => Float(float(&a) * float(&b)),
-        (AstBinary::Div, b, a) => Float(float(&a) / float(&b)),
-        _ => return None,
-    })
+/// A hexadecimal or octal literal.
+fn has_radix(text: &str) -> bool {
+    text.len() > 1 && text.starts_with('0')
 }
 
 /// The value of a void call: it has no use.
@@ -618,30 +589,135 @@ fn common_scalar(a: Scalar, b: Scalar) -> Scalar {
     }
 }
 
-/// The type of an expression of plain numbers, which takes the type of what it is
-/// combined with.
-fn literal_type(e: &ast::Expr) -> Option<Scalar> {
-    use AstBinary::{And, Eq, Ge, Gt, Le, Lt, Ne, Or};
-    let keeps_type = |op: &AstBinary| !matches!(op, Lt | Gt | Le | Ge | Eq | Ne | And | Or);
-    let both = |a, b| Some(literal_type(a)?.max(literal_type(b)?));
-    match &e.kind {
-        K::Literal(ast::Literal::Float(text)) => {
-            (!text.ends_with(['f', 'F', 'h', 'H', 'l', 'L'])).then_some(Scalar::Float)
-        }
-        K::Literal(ast::Literal::Int(text)) => {
-            (!text.ends_with(['u', 'U', 'l', 'L'])).then_some(Scalar::Int)
-        }
-        K::Unary(AstUnary::Plus | AstUnary::Neg | AstUnary::BitNot, x) => literal_type(x),
-        K::Binary(op, a, b) if keeps_type(op) => both(a, b),
-        K::Chain(first, rest) => rest.iter().try_fold(literal_type(first)?, |ty, (op, x)| {
-            keeps_type(op).then_some(ty.max(literal_type(x)?))
-        }),
-        K::Ternary(_, a, b) => both(a, b),
-        _ => None,
-    }
-}
-
 impl Analyzer<'_> {
+    // Plain numbers.
+
+    /// The value of an expression of plain numbers. FXC and DXC compute the ones with a
+    /// float in double precision, and DXC the others with 64 bits.
+    pub(super) fn literal_number(&self, e: &ast::Expr) -> Option<Number> {
+        use Number::{Float, Int};
+        match &e.kind {
+            K::Literal(ast::Literal::Float(text)) => Some(Float(text.parse().ok()?)),
+            K::Literal(ast::Literal::Int(text)) if self.dialect.fxc && has_radix(text) => None,
+            K::Literal(ast::Literal::Int(text)) => self.int(i64::try_from(parse_int(text)?).ok()),
+            K::Unary(AstUnary::Plus, x) => self.literal_number(x),
+            K::Unary(AstUnary::Neg, x) => match self.literal_number(x)? {
+                Int(i) => self.int(i.checked_neg()),
+                Float(f) => Some(Float(-f)),
+                Number::Bool(_) => None,
+            },
+            K::Unary(AstUnary::BitNot, x) => match self.literal_number(x)? {
+                Int(i) => Some(Int(!i)),
+                _ => None,
+            },
+            K::Binary(op, a, b) => {
+                let b = self.literal_number(b)?;
+                self.fold_numbers(*op, self.literal_number(a)?, b)
+            }
+            K::Chain(first, rest) => {
+                let fold = |a, (op, b): &_| self.fold_numbers(*op, a, self.literal_number(b)?);
+                rest.iter().try_fold(self.literal_number(first)?, fold)
+            }
+            _ => None,
+        }
+    }
+
+    /// An integer that a plain number can have.
+    fn int(&self, value: Option<i64>) -> Option<Number> {
+        let fits = |n: &i64| !self.dialect.fxc || i32::try_from(*n).is_ok();
+        value.filter(fits).map(Number::Int)
+    }
+
+    fn fold_numbers(&self, op: AstBinary, a: Number, b: Number) -> Option<Number> {
+        use Number::{Bool, Float, Int};
+        let (a, b) = match (a, b) {
+            (Int(a), Int(b)) => {
+                let bits = b as u32 & if self.dialect.fxc { 31 } else { 63 };
+                return match op {
+                    AstBinary::Add => self.int(a.checked_add(b)),
+                    AstBinary::Sub => self.int(a.checked_sub(b)),
+                    AstBinary::Mul => self.int(a.checked_mul(b)),
+                    AstBinary::Div => self.int(a.checked_div(b)),
+                    AstBinary::Rem => self.int(a.checked_rem(b)),
+                    AstBinary::Shl => self.int(Some(a << bits)),
+                    AstBinary::Shr => self.int(Some(a >> bits)),
+                    AstBinary::BitAnd => self.int(Some(a & b)),
+                    AstBinary::BitOr => self.int(Some(a | b)),
+                    AstBinary::BitXor => self.int(Some(a ^ b)),
+                    AstBinary::Lt => Some(Bool(a < b)),
+                    AstBinary::Gt => Some(Bool(a > b)),
+                    AstBinary::Le => Some(Bool(a <= b)),
+                    AstBinary::Ge => Some(Bool(a >= b)),
+                    AstBinary::Eq => Some(Bool(a == b)),
+                    AstBinary::Ne => Some(Bool(a != b)),
+                    _ => None,
+                };
+            }
+            (Float(a), Float(b)) => (a, b),
+            (Int(a), Float(b)) => (a as f64, b),
+            (Float(a), Int(b)) => (a, b as f64),
+            _ => return None,
+        };
+        Some(Float(match op {
+            AstBinary::Add => a + b,
+            AstBinary::Sub => a - b,
+            AstBinary::Mul => a * b,
+            AstBinary::Div => a / b,
+            _ => return None,
+        }))
+    }
+
+    /// The constant for a computed plain number.
+    fn number(&mut self, value: Number, span: Span) -> R<Expr> {
+        let literal = match value {
+            // The sign of a computed NaN depends on the machine.
+            Number::Float(f) if f.is_nan() => return Ok(Expr::float(f32::NAN)),
+            Number::Float(f) => return Ok(Expr::float(f as f32)),
+            Number::Bool(b) => Literal::Bool(b),
+            Number::Int(n) => match (i32::try_from(n), u32::try_from(n)) {
+                (Ok(n), _) => Literal::Int(n),
+                (_, Ok(n)) => Literal::Uint(n),
+                _ => return Err(self.error(span, format!("`{n}` does not fit in 32 bits"))),
+            },
+        };
+        let scalar = match literal {
+            Literal::Bool(_) => Scalar::Bool,
+            Literal::Uint(_) => Scalar::Uint,
+            _ => Scalar::Int,
+        };
+        Ok(Expr {
+            kind: ExprKind::Literal(literal),
+            ty: Type::Scalar(scalar),
+        })
+    }
+
+    /// The type of an expression of plain numbers, which takes the type of what it is
+    /// combined with. In FXC a hexadecimal or octal number is a `uint`, and one above the
+    /// range of `int` is an `int`.
+    fn literal_type(&self, e: &ast::Expr) -> Option<Scalar> {
+        use AstBinary::{And, Eq, Ge, Gt, Le, Lt, Ne, Or};
+        let keeps_type = |op: &AstBinary| !matches!(op, Lt | Gt | Le | Ge | Eq | Ne | And | Or);
+        let both = |a, b| Some(self.literal_type(a)?.max(self.literal_type(b)?));
+        match &e.kind {
+            K::Literal(ast::Literal::Float(text)) => {
+                (!text.ends_with(['f', 'F', 'h', 'H', 'l', 'L'])).then_some(Scalar::Float)
+            }
+            K::Literal(ast::Literal::Int(text)) => {
+                let typed = self.dialect.fxc && self.literal_number(e).is_none();
+                (!typed && !text.ends_with(['u', 'U', 'l', 'L'])).then_some(Scalar::Int)
+            }
+            K::Unary(AstUnary::Plus | AstUnary::Neg | AstUnary::BitNot, x) => self.literal_type(x),
+            K::Binary(op, a, b) if keeps_type(op) => both(a, b),
+            K::Chain(first, rest) => rest
+                .iter()
+                .try_fold(self.literal_type(first)?, |ty, (op, x)| {
+                    keeps_type(op).then_some(ty.max(self.literal_type(x)?))
+                }),
+            K::Ternary(_, a, b) => both(a, b),
+            _ => None,
+        }
+    }
+
     // Building blocks.
 
     pub fn emit_stmt(&mut self, stmt: Stmt, span: Span) {
@@ -1084,10 +1160,9 @@ impl Analyzer<'_> {
 
     pub fn expr(&mut self, e: &ast::Expr) -> R<Expr> {
         if matches!(e.kind, K::Unary(..) | K::Binary(..))
-            && let Some(Number::Float(f)) = literal_number(e)
+            && let Some(n) = self.literal_number(e)
         {
-            // The sign of a computed NaN depends on the machine.
-            return Ok(Expr::float(if f.is_nan() { f32::NAN } else { f as f32 }));
+            return self.number(n, e.span);
         }
         match &e.kind {
             K::Literal(lit) => self.literal(lit, e.span),
@@ -1158,16 +1233,27 @@ impl Analyzer<'_> {
         Ok(values.try_into().expect("two operands"))
     }
 
-    /// Gives `value`, when `e` is a plain number, the type of the `other` operand. Only
-    /// the types that WGSL does not have need this: the others give the same result.
+    /// Gives `value`, when `e` is a plain number, the type of the `other` operand.
     fn adapt(&mut self, e: &ast::Expr, value: &mut Expr, other: &Type) {
-        let is_enum = other.scalar() == Some(Scalar::UintEnum);
-        let Some(scalar) = other.scalar().filter(|s| *s != s.base() && !is_enum) else {
+        self.adapt_number(self.literal_type(e), value, other);
+    }
+
+    fn adapt_number(&mut self, literal: Option<Scalar>, value: &mut Expr, other: &Type) {
+        let (Some(literal), Some(scalar)) = (literal, other.scalar()) else {
             return;
         };
-        let fits = |ty| ty == Scalar::Int || scalar.base() == Scalar::Float;
-        if literal_type(e).is_some_and(fits) {
-            *value = self.scalar_convert(value.clone(), scalar);
+        let to = match scalar {
+            Scalar::UintEnum => Scalar::Int,
+            other => other,
+        };
+        let adapts = match to.base() {
+            Scalar::Bool => false,
+            Scalar::Float => to != Scalar::Float,
+            // In FXC it stays an `int`, which decides how `-8 >> u` shifts.
+            _ => literal == Scalar::Int && (to != to.base() || !self.dialect.fxc),
+        };
+        if adapts {
+            *value = self.scalar_convert(value.clone(), to);
         }
     }
 
@@ -1175,20 +1261,23 @@ impl Analyzer<'_> {
     fn chain(&mut self, first: &ast::Expr, rest: &[(AstBinary, ast::Expr)]) -> R<Expr> {
         // The literals at the start fold in double precision, as they do in a short row.
         let mut folded = 0;
-        let mut number = literal_number(first);
+        let mut number = self.literal_number(first);
         while let (Some(a), Some((op, b))) = (number, rest.get(folded)) {
-            match literal_number(b).and_then(|b| fold_numbers(*op, a, b)) {
+            let b = self.literal_number(b);
+            match b.and_then(|b| self.fold_numbers(*op, a, b)) {
                 Some(n) => number = Some(n),
                 None => break,
             }
             folded += 1;
         }
         let mut value = match number {
-            Some(Number::Float(f)) if folded > 0 => Expr::float(f as f32),
-            _ => {
-                folded = 0;
-                self.expr(first)?
-            }
+            Some(n) if folded > 0 => self.number(n, first.span)?,
+            _ => self.expr(first)?,
+        };
+        let literal = match number {
+            Some(Number::Bool(_)) => None,
+            Some(Number::Float(_)) => Some(Scalar::Float),
+            _ => self.literal_type(first),
         };
         for (i, (op, e)) in rest[folded..].iter().enumerate() {
             if self.is_short_circuit(*op) {
@@ -1199,8 +1288,8 @@ impl Analyzer<'_> {
                 let mut b = self.expr(e)?;
                 let end = self.pending_len();
                 self.settle([(&mut value, mark), (&mut b, end)].into_iter());
-                if i == 0 && folded == 0 {
-                    self.adapt(first, &mut value, &b.ty);
+                if i == 0 {
+                    self.adapt_number(literal, &mut value, &b.ty);
                 }
                 self.adapt(e, &mut b, &value.ty);
                 value = self.binary(*op, value, b, e.span)?;
@@ -1262,28 +1351,27 @@ impl Analyzer<'_> {
                 let value: f64 = digits
                     .parse()
                     .map_err(|_| self.error(span, format!("a bad number `{text}`")))?;
-                (Literal::Float(value as f32), Type::FLOAT)
+                let scalar = match text.as_bytes().last() {
+                    Some(b'l' | b'L') => Scalar::Double,
+                    Some(b'h' | b'H') if self.dialect.fxc => Scalar::Half,
+                    _ => Scalar::Float,
+                };
+                (Literal::Float(value as f32), Type::Scalar(scalar))
             }
             ast::Literal::Int(text) => {
                 let digits = text.trim_end_matches(['u', 'U', 'l', 'L']);
-                let unsigned = text[digits.len()..].contains(['u', 'U']);
-                let value = if let Some(hex) = digits
-                    .strip_prefix("0x")
-                    .or_else(|| digits.strip_prefix("0X"))
-                {
-                    u64::from_str_radix(hex, 16).ok()
-                } else if digits.len() > 1 && digits.starts_with('0') {
-                    u64::from_str_radix(&digits[1..], 8).ok()
+                let value = parse_int(digits)
+                    .ok_or_else(|| self.error(span, format!("a bad integer `{text}`")))?;
+                let value = u32::try_from(value)
+                    .map_err(|_| self.error(span, format!("`{text}` does not fit in 32 bits")))?;
+                // `3000000000` is a negative `int` in FXC. In DXC it has 64 bits.
+                let unsigned = if self.dialect.fxc {
+                    has_radix(digits)
                 } else {
-                    digits.parse().ok()
+                    value > i32::MAX as u32
                 };
-                let value =
-                    value.ok_or_else(|| self.error(span, format!("a bad integer `{text}`")))?;
-                if unsigned || value > i32::MAX as u64 {
-                    let v = u32::try_from(value).map_err(|_| {
-                        self.error(span, format!("`{text}` does not fit in 32 bits"))
-                    })?;
-                    (Literal::Uint(v), Type::Scalar(Scalar::Uint))
+                if unsigned || text[digits.len()..].contains(['u', 'U']) {
+                    (Literal::Uint(value), Type::Scalar(Scalar::Uint))
                 } else {
                     (Literal::Int(value as i32), Type::INT)
                 }
@@ -1746,16 +1834,21 @@ impl Analyzer<'_> {
     }
 
     fn ternary(&mut self, c: &ast::Expr, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
+        let numbers = self.literal_type(a).and(self.literal_type(b)).is_some();
         if self.dialect.short_circuit && self.in_function() {
             let cond = self.expr(c)?;
             let mark = self.pending_len();
             let (mut x, mut y) = (self.branch(a)?, self.branch(b)?);
-            self.adapt(a, &mut x.value, &y.value.ty);
-            self.adapt(b, &mut y.value, &x.value.ty);
+            if !numbers {
+                self.adapt(a, &mut x.value, &y.value.ty);
+                self.adapt(b, &mut y.value, &x.value.ty);
+            }
             return self.select_branch(cond, mark, x, y, span);
         }
         let mut values = self.operands(&[c, a, b])?;
-        if let [_, x, y] = values.as_mut_slice() {
+        if let [_, x, y] = values.as_mut_slice()
+            && !numbers
+        {
             self.adapt(a, x, &y.ty);
             self.adapt(b, y, &x.ty);
         }
@@ -2400,9 +2493,12 @@ impl Analyzer<'_> {
         let count = args.len();
         let scalars = args.iter().zip(source).filter_map(|(a, e)| {
             let scalar = a.value.ty.scalar()?;
-            (scalar != scalar.base() || literal_type(e).is_none()).then_some(scalar)
+            (scalar != scalar.base() || self.literal_type(e).is_none()).then_some(scalar)
         });
         let scalar = scalars.reduce(common_scalar).unwrap_or(Scalar::Float);
+        for (a, e) in args.iter_mut().zip(source) {
+            self.adapt(e, &mut a.value, &Type::Scalar(scalar));
+        }
         args.iter_mut().for_each(|a| a.value.ty.erase());
         match intrinsics::lower(self, name, args, span) {
             Lowered::Done(mut e) => {
@@ -2676,7 +2772,7 @@ impl Analyzer<'_> {
                 ParamDir::InOut => into.zip(back).map(|(x, y)| plus(x, y)),
             }
         };
-        let literals: Vec<Option<Scalar>> = args.iter().map(literal_type).collect();
+        let literals: Vec<Option<Scalar>> = args.iter().map(|a| self.literal_type(a)).collect();
         let costs: Vec<Option<Cost>> = many
             .iter()
             .map(|&f| {

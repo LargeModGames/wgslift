@@ -676,7 +676,7 @@ impl Analyzer<'_> {
 
     /// The value of a constant integer expression.
     pub fn const_int(&mut self, e: &ast::Expr) -> R<i64> {
-        if let Some(expr::Number::Int(n)) = expr::literal_number(e) {
+        if let Some(expr::Number::Int(n)) = self.literal_number(e) {
             return Ok(n);
         }
         let value = match self.constant_value(|a| a.expr(e)) {
