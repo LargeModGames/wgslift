@@ -220,7 +220,9 @@ Small differences that are left:
 ## Unsupported
 
 Code without a WGSL form is an error, but only when the entry point needs it. A file that
-also holds a geometry shader translates as long as you ask for its pixel shader.
+also holds a geometry shader translates as long as you ask for its pixel shader. Types and
+names are checked in the whole file, so a type or a function that wgslift does not know,
+such as `RayQuery` or `WaveMatch`, is an error in unused code too.
 [features.md](features.md) has the list and the messages.
 
 Dropped without a message, because the result is the same or Direct3D has them only as
@@ -228,8 +230,15 @@ hints: `[unroll]`, `[loop]`, `[flatten]`, `[branch]`, `[fastopt]`, `[RootSignatu
 state in `sampler_state` and in effect files, and annotations. Set the filter and the
 address modes of a sampler in the host.
 
-`[earlydepthstencil]` is also dropped without a message, and it does change the result:
-a pixel that fails the depth test still writes to an `RWStructuredBuffer`.
+These are also dropped without a message, and they can change the result:
+
+- `[earlydepthstencil]`: a pixel that fails the depth test still writes to an
+  `RWStructuredBuffer`.
+- `[WaveOpsIncludeHelperLanes]`.
+- `_centroid` at the end of a Direct3D 9 semantic, such as `TEXCOORD0_centroid`.
+- `[[vk::offset]]`: a member stays at its Direct3D offset.
+- `[[vk::index(1)]]` for blending with two sources: every output has a `@location` and none
+  has a `@blend_src`.
 
 Direct3D 9 draws a pixel half a pixel away from where Direct3D 10 and WebGPU draw it.
 wgslift does not correct this. A port of a Direct3D 9 renderer drops the half-pixel offset
