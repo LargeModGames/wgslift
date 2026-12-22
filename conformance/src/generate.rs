@@ -23,12 +23,18 @@ const NESTED: &str = "constant condition of a ?: with a vector in a constructor"
 pub(crate) const EQUAL_EDGES: &str = "smoothstep with two equal edges";
 pub(crate) const WIDE_SHIFT: &str = "uint vector shifted by a vector with a count above 31";
 pub(crate) const OVERFLOW_TEST: &str = "largest uint divided by a uint";
-const SKIP: [&str; 20] = [
+const SWIZZLE_INDEX: &str = "write to an element of a swizzle";
+const SCALAR_REFLECT: &str = "reflect and faceforward of scalars";
+const SINGLE: &str = "float1x1 to a larger type";
+const SKIP: [&str; 23] = [
     "asfloat, asint, asuint",
     "countbits, reversebits, firstbitlow, firstbithigh",
     "isnan and modf of a matrix",
     "select, and, or",
     "cast of 0 to a struct",
+    SWIZZLE_INDEX,
+    SCALAR_REFLECT,
+    SINGLE,
     "overload with an out parameter",
     OVERLOAD_WRITE,
     SQUARE,
@@ -250,8 +256,10 @@ impl Generator {
             // The text of a method comes before the constants, so it cannot name one.
             _ if self.owner.is_some() => self.numeric(),
             0 => {
-                let ty = self.numeric();
-                let n = self.pick(&[2, 3, 4, 4, 5, 8]);
+                let (ty, n) = match self.below(4) {
+                    0 => (self.any_type(), self.below(2) + 2),
+                    _ => (self.numeric(), self.pick(&[2, 3, 4, 4, 5, 8])),
+                };
                 Type::Array(Box::new(ty), n)
             }
             1 if !self.program.structs.is_empty() => {
@@ -271,7 +279,8 @@ impl Generator {
                     || !skips("struct with a struct or an array in a uniform"))
                     && fields.iter().all(|t| self.uniform(t))
             }
-            Type::Array(ty, _) => self.uniform(ty),
+            // Each compiler has other names for the elements of an array of arrays.
+            Type::Array(ty, _) => !matches!(**ty, Type::Array(..)) && self.uniform(ty),
             Type::Num(base, Shape::Matrix(rows, columns)) => {
                 // DXC reads a matrix with one register from the start of the register.
                 let line = *rows == 1 || *columns == 1;
@@ -326,9 +335,9 @@ impl Generator {
                 Op::Select => {
                     matches!(e.ty, Type::Num(_, Shape::Matrix(..))) && skips(GLOBAL_SELECT)
                 }
-                Op::Intrinsic("lerp" | "smoothstep" | "determinant" | "transpose" | "reflect") => {
-                    skips(GLOBAL_FUNCTION)
-                }
+                Op::Intrinsic(
+                    "lerp" | "smoothstep" | "determinant" | "transpose" | "reflect" | "faceforward",
+                ) => skips(GLOBAL_FUNCTION),
                 _ => false,
             }
         });
@@ -501,6 +510,14 @@ impl Generator {
                     return self.make(want, Op::Index, vec![e, index]);
                 }
                 let all: Vec<usize> = (0..shape.size()).collect();
+                // DXC loses this write.
+                if n == 1 && all.len() > 1 && write && self.d3d9() && !skips(SWIZZLE_INDEX) {
+                    let parts = self.parts(&all, 2, true);
+                    let pair = Type::vector(want.base(), 2);
+                    let pair = self.make(&pair, Op::Swizzle(parts), vec![e]);
+                    let index = self.index(2, true);
+                    return self.make(want, Op::Index, vec![pair, index]);
+                }
                 let parts = self.parts(&all, n, write);
                 self.make(want, Op::Swizzle(parts), vec![e])
             }
@@ -653,7 +670,10 @@ impl Generator {
         };
         let from = match self.below(20) {
             0 | 1 => ty.with_base(self.base()),
-            2 if shape != Shape::Scalar => Type::Num(ty.base(), Shape::Scalar),
+            2 if shape != Shape::Scalar => match skips(SINGLE) || self.chance(80) {
+                true => Type::Num(ty.base(), Shape::Scalar),
+                false => Type::Num(ty.base(), Shape::Matrix(1, 1)),
+            },
             3 => match shape {
                 Shape::Scalar => Type::vector(ty.base(), self.below(3) + 2),
                 Shape::Vector(n) if n < 4 => Type::vector(ty.base(), n + 1),
@@ -1003,16 +1023,19 @@ impl Generator {
                 ];
                 self.make(ty, Op::Intrinsic("fmod"), args)
             }
-            // DXC crashes when the program indexes a vector that modf wrote as a whole.
+            // DXC crashes when the program indexes a vector that modf wrote as a whole, and
+            // frexp keeps the sign in shader model 3 only.
             11 if !self.pure
                 && (self.d3d9() || shape == Shape::Scalar)
                 && (!matches!(shape, Shape::Matrix(..))
                     || !skips("isnan and modf of a matrix")) =>
             {
+                let names = ["modf", "frexp"];
+                let name = self.pick(&names[..if self.d3d9() { 1 } else { 2 }]);
                 match self.path(ty, true) {
-                    Some(whole) => {
-                        let args = vec![self.expr(ty, depth), whole];
-                        self.make(ty, Op::Intrinsic("modf"), args)
+                    Some(place) => {
+                        let args = vec![self.expr(ty, depth), place];
+                        self.make(ty, Op::Intrinsic(name), args)
                     }
                     None => self.binary(ty, depth),
                 }
@@ -1042,12 +1065,17 @@ impl Generator {
         let (name, args) = match shape {
             Shape::Scalar => match self.below(4) {
                 0 => ("determinant", vec![matrix(inner, inner)]),
+                1 if !skips(SCALAR_REFLECT) => match self.chance(50) {
+                    true => ("reflect", vec![ty.clone(); 2]),
+                    false => ("faceforward", vec![ty.clone(); 3]),
+                },
                 _ => return self.dot(float, depth),
             },
             Shape::Vector(3) if self.chance(30) => ("cross", vec![ty.clone(), ty.clone()]),
-            Shape::Vector(n) => match self.below(5) {
-                0 => ("reflect", vec![ty.clone(), ty.clone()]),
-                1 | 2 => ("mul", vec![Type::vector(float, inner), matrix(inner, n)]),
+            Shape::Vector(n) => match self.below(6) {
+                0 => ("reflect", vec![ty.clone(); 2]),
+                1 => ("faceforward", vec![ty.clone(); 3]),
+                2 | 3 => ("mul", vec![Type::vector(float, inner), matrix(inner, n)]),
                 _ => ("mul", vec![matrix(n, inner), Type::vector(float, inner)]),
             },
             Shape::Matrix(rows, columns) => match self.below(3) {
@@ -1075,14 +1103,21 @@ impl Generator {
             let side = Expr::literal(&float, vec![side]);
             self.make(&float, Op::Binary(Binary::Div), vec![center, side])
         };
-        let (u, v) = (coordinate(8.0), coordinate(4.0));
-        let level = self.below(3) as f64;
-        let mut args = vec![u, v];
-        args.extend([0.0, level].map(|v| Expr::literal(&float, vec![v])));
-        let at = self.make(&Type::vector(Base::Float, 4), Op::Construct, args);
+        let mut args = vec![coordinate(8.0), coordinate(4.0)];
+        // A texture without mips needs no derivatives to find the level.
+        let one = matches!(&self.program.vars[id].kind, Kind::Texture(t) if t.mips == 1);
+        let name = if one && self.chance(70) {
+            "tex2D"
+        } else {
+            let level = self.below(3) as f64;
+            args.extend([0.0, level].map(|v| Expr::literal(&float, vec![v])));
+            "tex2Dlod"
+        };
+        let at = Type::vector(Base::Float, args.len());
+        let at = self.make(&at, Op::Construct, args);
         let texture = self.name(id);
         let color = Type::vector(Base::Float, 4);
-        let color = self.make(&color, Op::Intrinsic("tex2Dlod"), vec![texture, at]);
+        let color = self.make(&color, Op::Intrinsic(name), vec![texture, at]);
         let n = ty.num()?.1.size();
         (n <= 4 && !matches!(ty, Type::Num(_, Shape::Matrix(..))))
             .then(|| self.descend(color, ty, false))
@@ -1105,7 +1140,10 @@ impl Generator {
                 let power = self.expr(ty, depth);
                 self.make(ty, Op::Intrinsic("pow"), vec![base, power])
             }
-            3 => self.same("atan2", 2, ty, depth),
+            3 => {
+                let name = self.pick(&["atan2", "ldexp"]);
+                self.same(name, 2, ty, depth)
+            }
             4 => self.same("smoothstep", 3, ty, depth),
             5 if matches!(shape, Shape::Vector(_)) => self.same("normalize", 1, ty, depth),
             5 | 6 if shape == Shape::Scalar => {
@@ -1150,6 +1188,7 @@ impl Generator {
                 };
                 out.extend(self.assignment(&ty, 3).map(Stmt::Expr));
             }
+            9 if self.approximate && self.chance(50) => out.extend(self.sincos()),
             9 | 10 => {
                 let functions = self.program.functions.len();
                 if functions > 0 {
@@ -1179,6 +1218,14 @@ impl Generator {
             _ if self.nesting < MAX_NESTING => out.push(self.repeat(depth)),
             _ => self.declare(out),
         }
+    }
+
+    fn sincos(&mut self) -> Option<Stmt> {
+        let ty = self.numeric().with_base(Base::Float);
+        let (sin, cos) = (self.path(&ty, true)?, self.path(&ty, true)?);
+        let args = vec![self.expr(&ty, 2), sin, cos];
+        let call = self.make(&Type::Sampler, Op::Intrinsic("sincos"), args);
+        Some(Stmt::Expr(call))
     }
 
     /// A value from outside the program, which no compiler knows.
@@ -1689,7 +1736,7 @@ pub fn drop_idle(program: &mut Program) {
                     Op::Assign(_)
                         | Op::Step { .. }
                         | Op::Call(_)
-                        | Op::Intrinsic("modf" | "sincos" | "clip")
+                        | Op::Intrinsic("modf" | "frexp" | "sincos" | "clip")
                 );
             });
             active

@@ -76,6 +76,14 @@ fn type_name(ty: &Type) -> (String, String) {
     }
 }
 
+/// True for a matrix or an array of them.
+fn is_matrix(ty: &Type) -> bool {
+    match ty {
+        Type::Array(ty, _) => is_matrix(ty),
+        _ => matches!(ty, Type::Num(_, Shape::Matrix(..))),
+    }
+}
+
 fn field_name(i: usize) -> char {
     (b'a' + i as u8) as char
 }
@@ -168,8 +176,11 @@ impl Printer<'_> {
         if block && !uniforms.is_empty() {
             writeln!(self.out, "cbuffer Constants {{")?;
         }
-        for id in &uniforms {
-            let line = self.declaration(*id);
+        for &id in &uniforms {
+            let mut line = self.declaration(id);
+            if id % 3 == 0 && is_matrix(&program.vars[id].ty) {
+                line = format!("row_major {line}");
+            }
             writeln!(self.out, "{}{line};", if block { "    " } else { "" })?;
         }
         if block && !uniforms.is_empty() {

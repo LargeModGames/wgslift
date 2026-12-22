@@ -444,7 +444,7 @@ impl Effects {
 
 /// The parameters of an intrinsic that it writes.
 fn writes(name: &str, i: usize) -> bool {
-    matches!((name, i), ("modf", 1) | ("sincos", 1 | 2))
+    matches!((name, i), ("modf" | "frexp", 1) | ("sincos", 1 | 2))
 }
 
 /// The rules that need no values.
@@ -1303,7 +1303,7 @@ impl Run<'_> {
                 let at = self.eval(&e.args[1])?;
                 return self.sample(e, &at);
             }
-            "modf" | "sincos" => {
+            "modf" | "frexp" | "sincos" => {
                 let x = self.eval(&e.args[0])?;
                 let first = self.place(&e.args[1])?;
                 let each = |f: &dyn Fn(Num) -> Result<Num, Rule>| {
@@ -1314,6 +1314,19 @@ impl Run<'_> {
                     let whole = each(&|x| stable(&[x], &|x| x[0].trunc()))?;
                     self.store(&first, &whole);
                     return self.zip(e, &x, &whole, |x, w| math.sub(x, w));
+                }
+                if name == "frexp" {
+                    let exponent = |x: &[f64]| match x[0] == 0.0 {
+                        true => 0.0,
+                        false => x[0].abs().log2().floor() + 1.0,
+                    };
+                    let exponents = each(&|x| stable(&[x], &exponent))?;
+                    self.store(&first, &exponents);
+                    // The sign of `x` is lost in shader model 5.
+                    return self.zip(e, &x, &exponents, |x, exponent| {
+                        let scale = exponent.v.exp2();
+                        math.float(x.v.abs() / scale, x.err / scale, 0.0)
+                    });
                 }
                 let second = self.place(&e.args[2])?;
                 let sin = each(&|x| math.approximate("sin", &[x]))?;
@@ -1415,7 +1428,7 @@ impl Run<'_> {
             }),
             "step" => each(&|x| math.compare(Binary::GreaterEqual, x[1], x[0])),
             "fmod" => each(&|x| math.modulo(x[0], x[1])),
-            "ldexp" => each(&|x| math.mul(x[0], Num::exact(x[1].v.exp2()))),
+            "ldexp" => each(&|x| math.mul(x[0], math.approximate("exp2", &x[1..])?)),
             "mad" => each(&|x| {
                 let product = math.binary(Binary::Mul, base, x[0], x[1])?;
                 math.binary(Binary::Add, base, product, x[2])
