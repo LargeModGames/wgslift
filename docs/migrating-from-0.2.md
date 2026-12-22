@@ -1,10 +1,14 @@
 # Migrating from 0.2
 
-What to change in a host that uses wgslift 0.2.0. `translate`, `Output`, `Failed` and the
-constructors of `Dialect` keep their names, so a host that only reads `Output::wgsl`
-compiles without changes. The reflection has a new shape, and some results differ.
+What to change in a host that uses wgslift 0.2.0.
 
-The code marked "0.2" compiles with 0.2.0, the other code with this version.
+**Set the dialect first.** The default was Direct3D 9, and is now `Dialect::modern()`. A host that
+only reads `Output::wgsl` compiles without changes, but its Direct3D 9 shaders give other results
+until it sets `dialect: Dialect::d3d9_legacy()`, or `--dialect d3d9` on the command line.
+
+The reflection has a new shape, and some results differ.
+
+The code after "0.2" compiles with 0.2.0, the other code with this version.
 
 - [The reflection](#the-reflection)
 - [Options and dialects](#options-and-dialects)
@@ -36,6 +40,7 @@ All types are in `wgslift::reflection`.
 
 0.2:
 
+<!-- unchecked: it needs wgslift 0.2.0 -->
 ```rust
 fn entries(reflection: &wgslift::Reflection) -> Vec<String> {
     let mut entries = Vec::new();
@@ -52,14 +57,17 @@ fn entries(reflection: &wgslift::Reflection) -> Vec<String> {
 
 Now:
 
+<!-- from: crates/wgslift/tests/guides.rs -->
 ```rust
 use wgslift::reflection::BindingKind;
 
-fn entries(reflection: &wgslift::Reflection) -> Vec<String> {
+pub fn entries(reflection: &wgslift::Reflection) -> Vec<String> {
     let mut entries = Vec::new();
     for binding in &reflection.bindings {
         let kind = match &binding.kind {
-            BindingKind::UniformBuffer { size, .. } => format!("uniform buffer, {size} bytes"),
+            BindingKind::UniformBuffer { size, .. } => {
+                format!("uniform buffer, {size} bytes")
+            }
             BindingKind::Texture { dimension, .. } => format!("texture {dimension:?}"),
             BindingKind::Sampler { .. } => "sampler".to_string(),
             other => panic!("the host does not support {other:?}"),
@@ -78,6 +86,7 @@ the uniform buffer is 0, and each texture and its sampler take the next two.
 
 0.2:
 
+<!-- unchecked: it needs wgslift 0.2.0 -->
 ```rust
 fn slots(reflection: &wgslift::Reflection, name: &str) -> Option<(u32, u32)> {
     let texture = reflection.textures.iter().find(|t| t.name == name)?;
@@ -87,10 +96,11 @@ fn slots(reflection: &wgslift::Reflection, name: &str) -> Option<(u32, u32)> {
 
 Now:
 
+<!-- from: crates/wgslift/tests/guides.rs -->
 ```rust
 use wgslift::reflection::{Binding, BindingKind};
 
-fn slots(reflection: &wgslift::Reflection, name: &str) -> Option<(u32, u32)> {
+pub fn slots(reflection: &wgslift::Reflection, name: &str) -> Option<(u32, u32)> {
     let find = |kind: fn(&BindingKind) -> bool| {
         let mut bindings = reflection.bindings.iter();
         bindings.find(|b: &&Binding| b.name == name && kind(&b.kind))
@@ -110,6 +120,7 @@ apart.
 
 0.2:
 
+<!-- unchecked: it needs wgslift 0.2.0 -->
 ```rust
 use wgslift::reflection::UniformMember;
 
@@ -130,12 +141,16 @@ fn write(member: &UniformMember, values: &[f32], buffer: &mut [u8]) {
 
 Now:
 
+<!-- from: crates/wgslift/tests/guides.rs -->
 ```rust
 use wgslift::reflection::{LayoutType, Member, ScalarType};
 
-fn write(member: &Member, values: &[f32], buffer: &mut [u8]) {
+pub fn write(member: &Member, values: &[f32], buffer: &mut [u8]) {
     let count = match &member.layout.ty {
-        LayoutType::Vector { scalar: ScalarType::Float, components } => *components as usize,
+        LayoutType::Vector {
+            scalar: ScalarType::Float,
+            components,
+        } => *components as usize,
         other => panic!("the host does not support {other:?}"),
     };
     for (i, value) in values[..count].iter().enumerate() {
@@ -153,7 +168,7 @@ struct. In 0.2 these were `stride` and `members` of the `UniformMember`.
 ## Options and dialects
 
 `Options` has new fields. A host that ends its `Options` with `..Default::default()` needs
-no change.
+no change for them. `Options::default()` now has the dialect `Dialect::modern()`.
 
 `Dialect::modern()` is now HLSL 2021 as DXC reads it. Four things in it differ from 0.2:
 
@@ -168,8 +183,9 @@ no change.
 For shader models 4 and 5 there is `Dialect::d3d11()`. To keep the rules of 0.2, switch
 these off:
 
+<!-- from: crates/wgslift/tests/guides.rs -->
 ```rust
-fn dialect() -> wgslift::Dialect {
+pub fn dialect_of_0_2() -> wgslift::Dialect {
     let mut dialect = wgslift::Dialect::modern();
     dialect.short_circuit = false;
     dialect.constant_buffers = false;
@@ -178,22 +194,30 @@ fn dialect() -> wgslift::Dialect {
 }
 ```
 
-`Dialect::d3d9_legacy()`, the default, keeps the one buffer and the rows.
+`Dialect::d3d9_legacy()` keeps the one buffer and the rows.
 
 A function that takes `Options` and sets `includes` needs one lifetime for both, because
 `Options` holds mutable references in two fields now:
 
+<!-- from: crates/wgslift/tests/guides.rs -->
 ```rust
 use wgslift::syntax::IncludeResolver;
 use wgslift::{Failed, Options, Output};
 
-fn compile<'a>(
+pub fn compile<'a>(
     text: &str,
     includes: &'a mut dyn IncludeResolver,
     options: Options<'a>,
 ) -> Result<Output, Failed> {
     let includes = Some(includes);
-    wgslift::translate("main.hlsl", text, Options { includes, ..options })
+    wgslift::translate(
+        "main.hlsl",
+        text,
+        Options {
+            includes,
+            ..options
+        },
+    )
 }
 ```
 
@@ -220,6 +244,7 @@ Direct3D; [semantics.md](semantics.md) has the details.
 | `smoothstep(1, 1, x)` | all | `smoothstep`, which divides by 0 | a step at 1 |
 | `SV_Position.w` in a pixel shader | all | `1 / w`, as in WebGPU | `w` |
 | `a / b`, `a % b` on uints with `b == 0` | `modern` | `a` and 0 | 0xffffffff |
+| `x % 0.0` | Direct3D 9 | the WGSL operator, a NaN | 0 |
 | A read outside of a texture with `tex.Load` or `[]` | | not supported | 0, see `Options::bounds_checks` |
 
 The `@location` of a vertex output or a pixel input did not change in the shaders that we
@@ -236,8 +261,10 @@ compared: `TEXCOORDn` has n, `COLORn` has n + 8. `Options::locations` can set ea
 | `const float a = 1; a = 2;` | `a` is `const` |
 | `if (v.xy > 0)` | a condition must be a scalar, found bool2 |
 | `b += 1` on a `bool` | a bool cannot be the target of this operator |
-| `7 / 0`, which DXC accepts | integer division by zero |
 | `a[2]` on a `float a[2]` | the index 2 is out of bounds for float[2] |
+| `float f(float x) { if (x > 0) return 1; }` | not every path through `f` returns a value |
+| a call of a function that comes later in the file | unknown function `f` with 0 arguments, which is declared after this place |
+| `Texture2D t : register(u0);` | this needs a register of the type `t` or `s` |
 | `c ? s1 : s2` on structs | the two values of `?:` have the types a struct and a struct |
 | a vertex shader with `POSITION` and no `SV_Position`, in `modern`. DXC accepts it, for a hull or geometry shader that follows | a vertex shader must write a float4 with the semantic SV_Position |
 | `cbuffer C { double a; };` and members with 16 bits, in `modern`. DXC accepts them; 0.2 gave them 32 bits | 16-bit and 64-bit values in buffers are not supported |
@@ -249,9 +276,14 @@ everywhere.
 
 ## The command line
 
-All options of 0.2 still work. `--reflect` writes the new `Reflection`, so a program that
-reads the JSON needs the same changes as above. `"dim"` is now
-`"kind": { "Texture": { "dimension": ... } }`.
+- The default dialect is `modern`. Give `--dialect d3d9` for Direct3D 9 shaders.
+- The stage comes from the source, and the entry point is `main` or the only one in the file.
+  In 0.2 the stage was `pixel` without `--stage`.
+- The exit code 1 now means an error in the shader. A file that cannot be read or written is 3,
+  and WGSL that naga rejects is 4.
+- `--reflect` writes other JSON, with a `version`. `"dim"` is now
+  `"kind": { "type": "texture", "dimension": "2d" }`. [The JSON](reflection.md#the-json) has an
+  example.
 
 ## The syntax tree
 
@@ -263,4 +295,6 @@ some old ones changed:
 - A cast has the sizes of an array type as its second field.
 - More than 16 binary operators in a row are one `Chain`, and a long `else if` list is one
   `IfChain`, so that deep trees do not overflow the stack.
+- `Namespace::name` is an `Ident`, and `BufferBlock::nested` holds the declarations inside of a
+  buffer.
 - `syntax::Options` has the new field `fxc`. Set it to `true` for the preprocessor of FXC.
