@@ -372,6 +372,7 @@ name = "wgslift-playground"
 version = "0.0.0"
 dependencies = [
  "naga",
+ "serde",
  "serde_json",
  "wasm-bindgen",
  "wgslift",

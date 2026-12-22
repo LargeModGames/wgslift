@@ -58,12 +58,14 @@
       <select id="stage">
         <option value="pixel">Pixel</option>
         <option value="vertex">Vertex</option>
+        <option value="compute">Compute</option>
       </select>
     </label>
     <label>Dialect
       <select id="dialect">
         <option value="d3d9">Direct3D 9</option>
-        <option value="modern">Modern</option>
+        <option value="d3d11">Direct3D 11</option>
+        <option value="modern">HLSL 2021</option>
       </select>
     </label>
   </div>
@@ -99,12 +101,13 @@ float4 main(float2 uv : TEXCOORD0) : COLOR0
   await init();
 
   function run() {
-    const result = JSON.parse(translate($("source").value, $("entry").value,
-      $("dialect").value === "modern", $("stage").value === "vertex"));
+    const settings = { stage: $("stage").value, dialect: $("dialect").value,
+      entry: $("entry").value, target: "webgpu", bounds_checks: true, loop_limit: 100_000 };
+    const result = JSON.parse(translate(JSON.stringify(settings), $("source").value));
     $("wgsl").textContent = result.wgsl ?? "";
     $("reflection").textContent = result.reflection
       ? JSON.stringify(result.reflection, null, 2) : "";
-    const messages = [...result.diagnostics];
+    const messages = result.diagnostics.map((d) => d.rendered);
     if (result.naga) messages.push(result.naga);
     $("messages").hidden = messages.length === 0;
     $("messages").textContent = messages.join("\n\n");
