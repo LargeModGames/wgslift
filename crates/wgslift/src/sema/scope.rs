@@ -5,6 +5,7 @@
 //! and a name is looked up from the innermost enclosing scope out, as in C++.
 //! The printer gets `N_M_x`, because WGSL names cannot hold `::`.
 
+use std::collections::{HashMap, HashSet};
 use std::ops::RangeInclusive;
 
 use wgslift_syntax::Span;
@@ -44,6 +45,8 @@ pub(crate) struct Flat {
     pub scope: String,
     /// For a method, the struct whose object is its first parameter, `this`.
     pub method_of: Option<String>,
+    /// It defines what `scope` declares, as `float S::f() { ... }` does.
+    pub outside: bool,
 }
 
 /// An entry of the work list of `flatten`.
@@ -126,9 +129,17 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             item,
             scope,
             method_of: None,
+            outside: false,
         });
     }
     out
+}
+
+/// The scope and the last part of a name written with its scope: `S` and `f` in
+/// `float S::f() { ... }`. `name` is already qualified with `scope`.
+fn written_outside<'a>(scope: &str, name: &'a str) -> Option<(&'a str, &'a str)> {
+    let start = if scope.is_empty() { 0 } else { scope.len() + 2 };
+    name[start..].rsplit_once("::")
 }
 
 /// A struct with a qualified name, then its static fields as globals and its
@@ -144,6 +155,7 @@ fn struct_members(mut s: ast::StructDef, out: &mut Vec<Flat>) {
         item,
         scope: path.clone(),
         method_of,
+        outside: false,
     };
     out.push(flat(Item::Struct(s), None));
     for mut v in statics {
@@ -248,6 +260,117 @@ impl Analyzer<'_> {
             prefix = prefix.rfind("::").map_or("", |i| &prefix[..i]);
         }
         known(name).then(|| name.to_string())
+    }
+
+    /// Moves the definitions outside a struct or namespace, `float S::f() { ... }` and
+    /// `float S::k = 1;`, into the scope that declares them.
+    pub fn place_definitions(&mut self, flats: Vec<Flat>) -> Vec<Flat> {
+        let mut out = Vec::new();
+        let mut structs = HashSet::new();
+        let mut scopes = HashSet::new();
+        // The numbers of parameters of the methods with each name.
+        let mut methods: HashMap<String, Vec<usize>> = HashMap::new();
+        // Whether each static field is `const`, and whether it still has no definition.
+        let mut fields: HashMap<String, (bool, bool)> = HashMap::new();
+        for mut flat in flats {
+            self.scope.clone_from(&flat.scope);
+            scopes.insert(flat.scope.clone());
+            let item = match flat.item {
+                Item::Function(f) if f.template.is_empty() && f.specialization.is_none() => {
+                    let Some((outer, name)) = written_outside(&flat.scope, &f.name.name) else {
+                        if flat.method_of.is_some() {
+                            let counts = methods.entry(f.name.name.clone()).or_default();
+                            counts.push(f.params.len());
+                        }
+                        out.push(Flat {
+                            item: Item::Function(f),
+                            ..flat
+                        });
+                        continue;
+                    };
+                    let Some(path) = self.resolve_name(outer, |n| scopes.contains(n)) else {
+                        let message = format!("`{outer}` is not a struct or a namespace");
+                        self.error(f.name.span, message);
+                        continue;
+                    };
+                    let name = qualify(&path, name);
+                    if f.body.is_none() {
+                        let message = format!("`{name}` outside of `{path}` needs a body");
+                        self.error(f.name.span, message);
+                        continue;
+                    }
+                    let mut f = f;
+                    let count = f.params.len() + 1;
+                    let is_method = methods.get(&name).is_some_and(|m| m.contains(&count));
+                    if is_method && !f.modifiers.contains(&Modifier::Static) {
+                        f.params.insert(0, this_param(&path, f.name.span));
+                        flat.method_of = Some(path.clone());
+                    }
+                    f.name.name = name;
+                    (flat.scope, flat.outside) = (path, true);
+                    Item::Function(f)
+                }
+                Item::Variable(mut v) => {
+                    let not_static =
+                        |m: &Modifier| matches!(m, Modifier::Uniform | Modifier::Groupshared);
+                    let is_const = v.modifiers.contains(&Modifier::Const);
+                    let all = std::mem::take(&mut v.declarators);
+                    for mut d in all {
+                        let Some((outer, name)) = written_outside(&flat.scope, &d.name.name) else {
+                            if structs.contains(&flat.scope) {
+                                let open = d.init.is_none();
+                                fields.insert(d.name.name.clone(), (is_const, open));
+                            }
+                            v.declarators.push(d);
+                            continue;
+                        };
+                        let path = self.resolve_name(outer, |n| structs.contains(n));
+                        let path = path.unwrap_or_else(|| outer.to_string());
+                        let name = qualify(&path, name);
+                        let message = match fields.get_mut(&name) {
+                            None => "is not a static field of a struct",
+                            Some((constant, _)) if *constant != is_const => {
+                                "is `const` in only one of its two declarations"
+                            }
+                            Some((_, false)) if d.init.is_some() => "has two values",
+                            Some(_) if v.modifiers.iter().any(not_static) => {
+                                "is a static field, not a uniform or `groupshared`"
+                            }
+                            Some((_, open)) => {
+                                *open = false;
+                                d.name.name = name;
+                                let one = ast::VarDecl {
+                                    declarators: vec![d],
+                                    ..v.clone()
+                                };
+                                out.push(Flat {
+                                    item: Item::Variable(one),
+                                    scope: path,
+                                    method_of: None,
+                                    outside: true,
+                                });
+                                continue;
+                            }
+                        };
+                        self.error(d.span, format!("`{name}` {message}"));
+                    }
+                    if v.declarators.is_empty() {
+                        continue;
+                    }
+                    Item::Variable(v)
+                }
+                Item::Struct(s) => {
+                    structs.insert(s.name.name.clone());
+                    scopes.insert(s.name.name.clone());
+                    Item::Struct(s)
+                }
+                other => other,
+            };
+            out.push(Flat { item, ..flat });
+        }
+        let open = fields.into_iter().filter(|(_, (_, open))| *open);
+        self.undefined_fields = open.map(|(name, _)| name).collect();
+        out
     }
 
     /// A type that the current function declares.

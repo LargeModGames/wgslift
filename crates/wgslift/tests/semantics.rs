@@ -603,3 +603,46 @@ fn a_long_row_gives_the_result_of_a_short_one() {
         (&steps, [4429., 3022., 2062., 20.]),
     ]);
 }
+
+#[test]
+fn a_definition_outside_belongs_to_the_scope_that_declares_it() {
+    check_with(
+        "float scale(float x) { return x * 100; }
+        namespace N {
+            static float k = 3;
+            float twice(float x);
+            float scale(float x) { return x * 10; }
+            struct S {
+                float a;
+                static float count;
+                static const float step;
+                float get(float b = 2);
+                float get(int2 b);
+                void add(float b);
+                float total() { add(step); return a; }
+                static float sum(float a, float b);
+                static float sum(float a);
+                float unused();
+            };
+        }
+        static float early = N::S::count;
+        float N::S::get(float b) { return scale(a) + b + k; }
+        float N::S::get(int2 b) { return this.a * b.y; }
+        void N::S::add(float b) { a += b; count += 1; }
+        static float N::S::sum(float a, float b) { return a + twice(b); }
+        static float N::S::sum(float x) { return sum(x, x); }
+        float N::twice(float x) { return x * 2 + k; }
+        static float N::S::count = 7;
+        const float N::S::step = 0.5;",
+        &[
+            (
+                "N::S s; s.a = 1; return float4(s.get(), s.get(int2(3, 4)), N::S::sum(5), N::S::sum(1, 2));",
+                [15., 4., 18., 8.],
+            ),
+            (
+                "N::S s; s.a = 1; s.add(4); float t = s.total(); return float4(t, s.a, N::S::count, early);",
+                [5.5, 5.5, 9., 7.],
+            ),
+        ],
+    );
+}

@@ -2528,11 +2528,16 @@ impl Analyzer<'_> {
             };
             !intrinsic || overloads.iter().any(user)
         }) {
-            if !overloads.iter().any(|&f| self.signatures[f].method) {
+            let is_static = |f: &usize| !self.signatures[*f].method;
+            let statics: Vec<usize> = overloads.iter().copied().filter(is_static).collect();
+            if statics.len() == overloads.len() {
                 return self.user_call(name, &overloads, args, None, span);
             }
             // A method of the object of the current method.
             if self.this_struct.is_none() {
+                if !statics.is_empty() {
+                    return self.user_call(name, &statics, args, None, span);
+                }
                 return Err(self.error(
                     callee.span,
                     format!("`{name}` is a method; call it on an object"),

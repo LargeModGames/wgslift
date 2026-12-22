@@ -1104,6 +1104,70 @@ fn a_method_that_writes_its_object_needs_a_writable_one() {
 }
 
 #[test]
+fn a_definition_outside_must_match_its_declaration() {
+    for (definition, message) in [
+        (
+            "float Q::g() { return 1; }",
+            "`Q` is not a struct or a namespace",
+        ),
+        (
+            "float S::h() { return 1; }",
+            "`S` does not declare `h` with this return type and these parameters",
+        ),
+        (
+            "float S::g(int x) { return 1; }",
+            "`S` does not declare `g` with this return type and these parameters",
+        ),
+        (
+            "float N::f() { return 1; }",
+            "`N` does not declare `f` with this return type and these parameters",
+        ),
+        ("float S::g(float x);", "`S::g` outside of `S` needs a body"),
+        (
+            "float2 S::g(float x) { return 1; }",
+            "`S::g` is declared twice with the same parameters",
+        ),
+        (
+            "static float N::y = 1;",
+            "`N::y` is not a static field of a struct",
+        ),
+        (
+            "float S::a = 1;",
+            "`S::a` is not a static field of a struct",
+        ),
+        ("int S::k = 1;", "`S::k` has another type in its struct"),
+        (
+            "const float S::k = 1;",
+            "`S::k` is `const` in only one of its two declarations",
+        ),
+        ("float S::k = 1; float S::k = 2;", "`S::k` has two values"),
+        (
+            "groupshared float S::k;",
+            "`S::k` is a static field, not a uniform or `groupshared`",
+        ),
+        (
+            "float S::k = calls();",
+            "the value of `S::k` must be known before the shader runs",
+        ),
+        ("", "`S::k` has no definition: write `S::k = ...;` after it"),
+    ] {
+        let source = format!(
+            "struct S {{ float a; static float k; float g(float x); }};
+            namespace N {{ float z; static float y; }}
+            float calls() {{ return 1; }}
+            {definition}
+            float4 main() : COLOR0 {{ return S::k; }}"
+        );
+        let error = translate("test.hlsl", &source, Options::default()).expect_err(definition);
+        assert_eq!(error.diagnostics[0].message, message);
+    }
+    translate_ok(
+        "struct S { static float k; float g(); }; float4 main() : COLOR0 { return 1; }",
+        Options::default(),
+    );
+}
+
+#[test]
 fn nested_types_and_static_members_of_a_struct_are_reachable() {
     let source = "struct Outer {
         enum Kind { Flat, Round };

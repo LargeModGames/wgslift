@@ -138,11 +138,13 @@ pub(crate) fn analyze(
         this_struct: None,
         methods: HashMap::new(),
         inout_methods: HashSet::new(),
+        undefined_fields: HashSet::new(),
     };
     // Predeclared units come first: the source can use them anywhere, also in the
     // values of its globals.
     units.rotate_left(1);
     let flats = scope::flatten(units.into_iter().flat_map(|u| u.items).collect());
+    let flats = a.place_definitions(flats);
     for flat in &flats {
         let decls = match &flat.item {
             Item::Variable(v) => std::slice::from_ref(v),
@@ -205,7 +207,7 @@ pub(crate) fn analyze(
             }
             let index = match a.problem {
                 Some(_) => None,
-                None => a.declare_function(f),
+                None => a.declare_function(f, flat.outside),
             };
             a.finish(&flat.item);
             if let (Some(i), Some(_)) = (index, &flat.method_of) {
@@ -234,6 +236,7 @@ pub(crate) fn analyze(
         a.enter(flat);
         match &flat.item {
             _ if a.problem.is_some() => {}
+            Item::Variable(v) if flat.outside => a.define_field(v),
             Item::Variable(v) => a.declare_variables(v, &written),
             Item::Buffer(b) => {
                 let block = a.declare_buffer(b);
@@ -291,6 +294,15 @@ pub(crate) fn analyze(
     fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
     drop_write_only(&mut a.module);
     let mut module = prune(a.module);
+    let undefined = |g: &&ir::Global| a.undefined_fields.contains(&g.name);
+    if let Some(g) = module.globals.iter().find(undefined) {
+        let message = format!(
+            "`{0}` has no definition: write `{0} = ...;` after it",
+            g.name
+        );
+        a.diagnostics.push(Diagnostic::error(g.span, message));
+        return None;
+    }
     if let Some(limit) = settings.input_limit {
         bounds::drop_zero_rule(&mut module, limit);
     }
@@ -482,6 +494,8 @@ pub(crate) struct Analyzer<'a> {
     pub bases: HashMap<String, usize>,
     /// The fields that derived structs copied from their bases, for the limit.
     pub copied_fields: u64,
+    /// The static fields without a value or a definition outside of the struct.
+    pub undefined_fields: HashSet<String>,
     /// The struct of the method that is being analyzed.
     pub this_struct: Option<usize>,
     /// Methods by their unqualified names, with the indexes of their overloads.
@@ -991,7 +1005,8 @@ impl Analyzer<'_> {
         }
     }
 
-    fn declare_function(&mut self, f: &ast::Function) -> Option<usize> {
+    /// `outside`: it is the definition of a function that its scope must declare.
+    fn declare_function(&mut self, f: &ast::Function, outside: bool) -> Option<usize> {
         let ret = self.resolve_type(&f.return_type).ok()?;
         let mut params = Vec::new();
         for p in &f.params {
@@ -1053,6 +1068,15 @@ impl Analyzer<'_> {
             .any(|s| types(&s.params) == types(&params) && dirs(&s.params) == dirs(&params))
         {
             let message = format!("`{name}` is declared twice with the same parameters");
+            self.error(f.name.span, message);
+            return None;
+        }
+        if outside {
+            let message = format!(
+                "`{}` does not declare `{}` with this return type and these parameters",
+                self.scope,
+                scope::unqualified(&name)
+            );
             self.error(f.name.span, message);
             return None;
         }
@@ -1514,6 +1538,53 @@ impl Analyzer<'_> {
                 });
                 self.globals.insert(name, index + 1);
             }
+        }
+    }
+
+    /// `float S::k = 3;`: the value of a static field that the struct `S` declares.
+    fn define_field(&mut self, v: &ast::VarDecl) {
+        let d = &v.declarators[0];
+        let base = self.resolve_type(&v.ty);
+        let Ok(ty) = base.and_then(|ty| self.array_type(ty, &d.array, d.span)) else {
+            return;
+        };
+        let name = &d.name.name;
+        let Some(&index) = self.globals.get(name) else {
+            return;
+        };
+        if self.module.globals[index].ty != ty {
+            let message = format!("`{name}` has another type in its struct");
+            self.error(d.span, message);
+            return;
+        }
+        let Some(init) = &d.init else {
+            return;
+        };
+        let Ok(value) = self.global_value(|a| a.initializer(init, &ty, d.span)) else {
+            return;
+        };
+        let is_const = is_const_expr(&value, &self.module.globals);
+        // The shader computes values in the order of the declarations, and this one takes
+        // the place of the field.
+        let mut early = true;
+        visit_expr(&value, &mut |e| match e.kind {
+            ExprKind::Call(..) => early = false,
+            ExprKind::Var(Root::Global(g)) => early &= self.module.globals[g].entry_init.is_none(),
+            _ => {}
+        });
+        if !early {
+            let message = format!("the value of `{name}` must be known before the shader runs");
+            self.error(d.span, message);
+            return;
+        }
+        let global = &mut self.module.globals[index];
+        if !is_const {
+            global.entry_init = Some(value);
+            return;
+        }
+        global.init = Some(value);
+        if v.modifiers.contains(&Modifier::Const) {
+            global.space = Space::Const;
         }
     }
 
