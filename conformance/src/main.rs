@@ -23,7 +23,7 @@ usage: conformance run <file or folder>... [options]
 options:
   --reference <list>  d3d9, d3d11, d3d12 in place of the references in the case
   --backend <list>    vulkan, dx12, metal, or none; the default is vulkan,dx12
-  --filter <text>     only cases with this text in the name
+  --filter <text>     only cases with this text in the name, not for `fuzz`
   --json <file>       write every report as JSON
   --jobs <n>          worker processes; the default is 4
   --timeout <s>       seconds for one case; the default is 30, or 5 for `fuzz`
@@ -90,6 +90,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         reduce: false,
         out: None,
     };
+    let fuzz = args.command == Command::Fuzz;
     let mut backends = None;
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or(format!("`{arg}` needs a value"));
@@ -112,7 +113,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                     .collect::<Result<_, _>>()?;
                 backends = Some(list);
             }
-            "--filter" => args.filter = value()?,
+            "--filter" if !fuzz => args.filter = value()?,
             "--json" => args.json = Some(value()?.into()),
             "--jobs" => args.jobs = number(value()?)?.max(1) as usize,
             "--timeout" => {
@@ -121,17 +122,17 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--images" => args.options.images = Some(value()?.into()),
             "--warp" => args.options.warp = true,
             "--verbose" => args.verbose = true,
-            "--seed" => args.seed = number(value()?)?.into(),
-            "--count" => args.count = number(value()?)?.into(),
-            "--dialect" => args.dialect = value()?,
-            "--approximate" => args.approximate = true,
-            "--reduce" => args.reduce = true,
-            "--out" => args.out = Some(value()?.into()),
-            _ if arg.starts_with('-') => return Err(format!("unknown argument `{arg}`")),
+            "--seed" if fuzz => args.seed = number(value()?)?.into(),
+            "--count" if fuzz => args.count = number(value()?)?.into(),
+            "--dialect" if fuzz => args.dialect = value()?,
+            "--approximate" if fuzz => args.approximate = true,
+            "--reduce" if fuzz => args.reduce = true,
+            "--out" if fuzz => args.out = Some(value()?.into()),
+            _ if arg.starts_with('-') || fuzz => return Err(format!("unknown argument `{arg}`")),
             _ => args.paths.push(arg.into()),
         }
     }
-    if args.paths.is_empty() && args.command != Command::Fuzz {
+    if args.paths.is_empty() && !fuzz {
         return Err("no case".to_string());
     }
     if let Some(backends) = backends {
@@ -198,7 +199,7 @@ fn print_report(report: &Report, verbose: bool) {
                  max {} ulp, max error {:e}, mean error {:e}, {} finite on one side only",
                 c.failed, c.compared, c.different, c.max_ulp, c.max_abs, c.mean_abs, c.non_finite
             );
-            for d in &c.first {
+            for d in c.first.iter().take(8) {
                 println!("    {}", difference(d));
             }
         }
@@ -279,11 +280,16 @@ fn run(args: &Args) -> Result<ExitCode, String> {
         reports.len(),
         reports.len() as f64 / seconds
     );
-    if let Some(file) = &args.json {
-        let text = serde_json::to_string_pretty(&reports).expect("a report is JSON");
-        std::fs::write(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
-    }
+    write_json(args, &reports)?;
     Ok(exit_code(&reports.iter().collect::<Vec<_>>()))
+}
+
+fn write_json(args: &Args, reports: &[Report]) -> Result<(), String> {
+    let Some(file) = &args.json else {
+        return Ok(());
+    };
+    let text = serde_json::to_string_pretty(reports).expect("a report is JSON");
+    std::fs::write(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))
 }
 
 fn exit_code(reports: &[&Report]) -> ExitCode {
@@ -297,17 +303,24 @@ fn exit_code(reports: &[&Report]) -> ExitCode {
     }
 }
 
-fn fuzz(args: &Args) -> Result<ExitCode, String> {
-    let all = [Reference::D3d9, Reference::D3d11, Reference::D3d12];
-    let references = args.options.references.clone().unwrap_or(all.to_vec());
+/// The programs that `fuzz` runs, and how.
+fn plan(args: &Args) -> Result<(Fuzz, Vec<u64>), String> {
     let targets = match args.dialect.as_str() {
         "d3d9" => vec![Language::D3d9],
         "compute" => vec![Language::Compute],
-        // FXC does not know HLSL 2021.
-        "modern" if !references.contains(&Reference::D3d12) => vec![Language::Hlsl2018],
         "modern" => vec![Language::Hlsl2018, Language::Hlsl2021],
         other => return Err(format!("unknown dialect `{other}`")),
     };
+    let all = [Reference::D3d9, Reference::D3d11, Reference::D3d12];
+    let fits = |r: &Reference| targets.iter().any(|t| t.references().contains(r));
+    let references = match args.options.references.clone() {
+        Some(list) => list,
+        None => all.into_iter().filter(fits).collect(),
+    };
+    if let Some(other) = references.iter().find(|r| !fits(r)) {
+        let (dialect, other) = (&args.dialect, Target::Reference(*other));
+        return Err(format!("`{other}` does not run the dialect `{dialect}`"));
+    }
     let fuzz = Fuzz {
         targets,
         references,
@@ -318,27 +331,45 @@ fn fuzz(args: &Args) -> Result<ExitCode, String> {
             timeout: args.timeout.unwrap_or(Duration::from_secs(5)),
             options: Options {
                 references: None,
+                // The fault is in the values of every place.
+                keep: usize::MAX,
                 ..args.options.clone()
             },
         },
     };
+    let seeds: Vec<u64> = (args.seed..args.seed + args.count)
+        .filter(|seed| fuzz.compares(*seed))
+        .collect();
+    match seeds.is_empty() {
+        true => Err("no program has two sides to compare".to_string()),
+        false => Ok((fuzz, seeds)),
+    }
+}
+
+fn fuzz(args: &Args) -> Result<ExitCode, String> {
+    let (fuzz, seeds) = plan(args)?;
+    let count = seeds.len();
     let start = Instant::now();
     let mut findings = Vec::new();
+    let mut reports = Vec::new();
     let mut matches = 0;
-    fuzz.run(args.seed..args.seed + args.count, |report, found| {
+    fuzz.run(seeds.into_iter(), |report, found| {
         matches += usize::from(found.is_empty());
         if args.verbose || !found.is_empty() {
             print_report(&report, args.verbose);
         }
         findings.extend(found);
+        if args.json.is_some() {
+            reports.push(report);
+        }
     });
     let groups = group(&fuzz, &findings);
     println!("\n{:>6}  {:9}  {:24}  failure", "count", "fault", "seeds");
     for (i, g) in groups.iter().enumerate() {
         let seeds: Vec<String> = g.seeds.iter().take(3).map(u64::to_string).collect();
         let (seeds, fault) = (seeds.join(" "), format!("{:?}", g.kind.fault));
-        let (count, text) = (g.seeds.len(), &g.kind.text);
-        println!("{count:>6}  {fault:9}  {seeds:24}  {text} {}", g.shape);
+        let (size, text) = (g.seeds.len(), &g.kind.text);
+        println!("{size:>6}  {fault:9}  {seeds:24}  {text} {}", g.shape);
         if let Some(folder) = &args.out {
             let file = folder.join(format!("{i:03}-{}.hlsl", g.case.name));
             std::fs::create_dir_all(folder)
@@ -348,10 +379,14 @@ fn fuzz(args: &Args) -> Result<ExitCode, String> {
     }
     let seconds = start.elapsed().as_secs_f64();
     println!(
-        "{} programs in {seconds:.1} s ({:.1} programs/s), {matches} match everywhere",
-        args.count,
-        args.count as f64 / seconds
+        "{count} programs in {seconds:.1} s ({:.1} programs/s), {matches} match everywhere",
+        count as f64 / seconds
     );
+    let skipped = args.count - count as u64;
+    if skipped > 0 {
+        println!("{skipped} seeds left out: their language has only one of these targets");
+    }
+    write_json(args, &reports)?;
     let ours = findings.iter().filter(|f| f.kind.fault != Fault::Reference);
     Ok(exit_code(&ours.map(|f| &f.report).collect::<Vec<_>>()))
 }
@@ -418,4 +453,42 @@ fn main() -> ExitCode {
         eprintln!("conformance: {message}");
         ExitCode::from(2)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(line: &str) -> Result<Args, String> {
+        parse_args(line.split(' ').map(str::to_string))
+    }
+
+    #[test]
+    fn an_option_of_another_command_is_an_error() {
+        assert!(parse("fuzz --seed 1 --json a.json --jobs 2").is_ok());
+        assert!(parse("run cases --filter a --json a.json").is_ok());
+        for line in [
+            "fuzz cases",
+            "fuzz --filter a",
+            "run cases --seed 1",
+            "run cases --reduce",
+        ] {
+            assert!(parse(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn a_run_without_two_sides_is_an_error() {
+        for line in [
+            "fuzz --dialect d3d9 --reference d3d11",
+            "fuzz --reference d3d9",
+            "fuzz --dialect d3d9 --backend none",
+            "fuzz --reference d3d12 --backend none",
+        ] {
+            assert!(
+                plan(&parse(line).expect("valid arguments")).is_err(),
+                "{line}"
+            );
+        }
+    }
 }

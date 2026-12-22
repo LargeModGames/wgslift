@@ -257,6 +257,18 @@ fn reason(detail: &str) -> String {
 }
 
 impl Fuzz {
+    /// The language of a seed. It does not depend on what the program runs on.
+    fn target(&self, seed: u64) -> Target {
+        self.targets[seed as usize % self.targets.len()]
+    }
+
+    /// True when the program of a seed has two sides to compare.
+    pub fn compares(&self, seed: u64) -> bool {
+        let references = self.target(seed).references().iter();
+        let references = references.filter(|r| self.references.contains(r)).count();
+        references > 0 && references + self.pool.options.backends.len() > 1
+    }
+
     pub fn case(&self, program: &Program, seed: u64) -> Case {
         let mut case = print::case(program, &format!("seed-{seed}"));
         case.references.retain(|r| self.references.contains(r));
@@ -285,8 +297,7 @@ impl Fuzz {
         mut done: impl FnMut(Report, Vec<Finding>),
     ) {
         let job = |run: &mut dyn FnMut(&Case) -> Report, seed| {
-            let target = self.targets[seed as usize % self.targets.len()];
-            let program = generate(seed, target, self.approximate);
+            let program = generate(seed, self.target(seed), self.approximate);
             let (report, kind) = self.test(run, &program, seed);
             let Some(kind) = kind else {
                 return (report, Vec::new());
@@ -328,6 +339,8 @@ impl Fuzz {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
     use crate::case::{Dialect, Scalar, Tolerance};
     use crate::compare::Tensor;
@@ -469,6 +482,34 @@ mod tests {
         let report = Report::failed("", Class::Timeout, "no result", &[D3D9, VULKAN]);
         let kind = failure(&report, &Vec::new(), 0.0).expect("a failure");
         assert_eq!(kind.fault, Fault::Unknown);
+    }
+
+    #[test]
+    fn the_targets_do_not_change_the_program_of_a_seed() {
+        let fuzz = |references: &[Reference], backends: Vec<Backend>| Fuzz {
+            targets: vec![Target::Hlsl2018, Target::Hlsl2021],
+            references: references.to_vec(),
+            approximate: false,
+            reduce: false,
+            pool: Pool {
+                jobs: 1,
+                timeout: Duration::from_secs(1),
+                options: Options {
+                    backends,
+                    ..Options::default()
+                },
+            },
+        };
+        let all = fuzz(&[Reference::D3d11, Reference::D3d12], vec![Backend::Dx12]);
+        let fxc = fuzz(&[Reference::D3d11], vec![Backend::Dx12]);
+        let only = fuzz(&[Reference::D3d11, Reference::D3d12], Vec::new());
+        for seed in 0..4 {
+            assert_eq!(all.target(seed), fxc.target(seed));
+            assert!(all.compares(seed));
+            // FXC does not know HLSL 2021, and DXC alone has no other side.
+            assert_eq!(fxc.compares(seed), seed % 2 == 0);
+            assert_eq!(only.compares(seed), seed % 2 == 0);
+        }
     }
 
     #[test]

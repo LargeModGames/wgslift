@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Write};
 
-use crate::case::{Address, Case, Dialect, Input, Reference, Sampler, Scalar, Texture, Uniform};
+use crate::case::{Address, Case, Dialect, Input, Sampler, Scalar, Texture, Uniform};
 use crate::tree::{
     Base, Binary, COORDINATE, Expr, Function, Id, Kind, Loop, Mode, Op, Program, SIDE, Shape, Stmt,
     Style, Target, Type, Var, common,
@@ -633,11 +633,10 @@ pub fn case(program: &Program, name: &str) -> Case {
             vec![0; (SIDE * SIDE * 4) as usize],
         ),
     };
-    match program.target {
-        Target::D3d9 => {}
-        Target::Hlsl2018 | Target::Compute => case.hlsl_version = "2018".to_string(),
-        Target::Hlsl2021 => case.references = vec![Reference::D3d12],
+    if matches!(program.target, Target::Hlsl2018 | Target::Compute) {
+        case.hlsl_version = "2018".to_string();
     }
+    case.references = program.target.references().to_vec();
     case.tolerance = program.tolerance;
     if program.target != Target::Compute {
         case.inputs.push(Input {

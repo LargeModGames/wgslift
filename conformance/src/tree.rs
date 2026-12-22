@@ -1,6 +1,6 @@
 //! A typed HLSL program as a tree.
 
-use crate::case::{Ramp, Texture, Tolerance};
+use crate::case::{Ramp, Reference, Texture, Tolerance};
 
 /// The render target is this many pixels wide and high.
 pub const SIDE: u32 = 8;
@@ -366,6 +366,17 @@ pub enum Target {
     Hlsl2021,
     /// A compute shader, HLSL 2018 with FXC and DXC.
     Compute,
+}
+
+impl Target {
+    /// The compilers for this language. FXC does not know HLSL 2021.
+    pub fn references(self) -> &'static [Reference] {
+        match self {
+            Target::D3d9 => &[Reference::D3d9],
+            Target::Hlsl2018 | Target::Compute => &[Reference::D3d11, Reference::D3d12],
+            Target::Hlsl2021 => &[Reference::D3d12],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
