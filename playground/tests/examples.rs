@@ -125,6 +125,7 @@ struct Draw {
 #[serde(deny_unknown_fields)]
 struct Parameter {
     label: Option<String>,
+    value: Option<Value>,
     min: Option<f64>,
     max: Option<f64>,
     step: Option<f64>,

@@ -59,9 +59,9 @@ const LIVE = [
     (f) => Array(4).fill(f.iteration), "step"],
   ["resolution", /^(resolution|viewport|(screen|viewport|render|target|output|window)size)$/,
     "size of the image that the pass writes",
-    (f, n) => (n === 3 ? [...f.size, 1] : [...f.size, 1 / f.size[0], 1 / f.size[1]]), "step"],
+    ({ size: [w, h] }, n) => [w, h, ...(n === 3 ? [1] : [1 / w, 1 / h])], "step"],
   ["texelSize", /^((texel|pixel)size|(inv|inverse|rcp)resolution)$/, "1 / resolution",
-    (f) => [1 / f.size[0], 1 / f.size[1], ...f.size], "step"],
+    ({ size: [w, h] }) => [1 / w, 1 / h, w, h], "step"],
   ["mouse", /^(mouse|cursor|pointer)(pos|position)?$/, "the pointer, 0 to 1",
     (f) => [...f.mouse, 0, 0], "view"],
   ["mouseDown", /^(mouse|cursor|pointer)(down|pressed)$/, "1 while the pointer is down",
@@ -114,14 +114,16 @@ function stepOf(range) {
   return power * [1, 2, 5, 10].find((n) => n * power >= range / 200 * 0.999);
 }
 
-// The control for a field: `given` is what the example says about it.
+// The control for a field: `given` is what the example says about it. A value there is for
+// Direct3D 9, where wgslift makes a constant of a global with an initial value.
 export function parameterOf(field, given = {}) {
+  const initial = given.value === undefined ? field.initial : [given.value].flat();
   const type = given.color || (field.color && given.color !== false) ? "color"
     : field.scalar === "uint" ? "int" : field.scalar;
-  const largest = Math.max(...field.initial.map(Math.abs));
-  const least = Math.min(...field.initial) < 0 ? -2 * largest : 0;
+  const largest = Math.max(...initial.map(Math.abs));
+  const least = Math.min(...initial) < 0 ? -2 * largest : 0;
   const { min = least, max = type === "color" ? 1 : Math.max(1, 2 * largest) } = given;
-  const value = field.columns === 1 ? field.initial[0] : field.initial;
+  const value = field.columns === 1 ? initial[0] : initial;
   return {
     path: field.path, label: given.label ?? field.last, type, size: field.columns, min, max,
     step: given.step ?? (type === "float" || type === "color" ? stepOf(max - min) : 1),
