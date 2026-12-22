@@ -81,7 +81,7 @@ pub(crate) fn lower(
         }
     };
     match result {
-        Some(expr) if name == "clamp" => Lowered::Done(clamp_as_min_max(expr)),
+        Some(expr) if name == "clamp" => Lowered::Done(clamp_as_min_max(cx, expr)),
         Some(expr) => Lowered::Done(expr),
         None => Lowered::Failed,
     }
@@ -147,24 +147,37 @@ fn unsupported(name: &str, arity: usize) -> Option<&'static str> {
 }
 
 /// HLSL's `clamp(x, low, high)` is `min(max(x, low), high)`, also when `low` is
-/// above `high`. WGSL rejects a constant `clamp` with `low` above `high`.
-fn clamp_as_min_max(e: Expr) -> Expr {
+/// above `high`. WGSL rejects a constant `clamp` with `low` above `high`. There fxc
+/// and dxc compute `low` for three constants with `x` below `low`, but dxc not for
+/// uints.
+fn clamp_as_min_max(cx: &dyn Lowerer, e: Expr) -> Expr {
     match e.kind {
         ExprKind::Builtin("clamp", args) if args.len() == 3 => {
             let [x, low, high]: [Expr; 3] = args.try_into().expect("three arguments");
-            let max = Expr {
-                kind: ExprKind::Builtin("max", vec![x, low]),
-                ty: e.ty.clone(),
+            let below = |a: &Expr, b: &Expr| {
+                let bools = e.ty.with_scalar(Scalar::Bool);
+                binary(BinaryOp::Lt, a.clone(), b.clone(), bools)
             };
+            let x_below = below(&x, &low);
+            let swapped = cx.constant(&below(&high, &low));
+            let swapped = swapped.is_some_and(|c| c.contains(&Literal::Bool(true)));
+            let signed = e.ty.scalar() != Some(Scalar::Uint);
+            let to_low = signed && swapped && cx.constant(&x).is_some();
+            let max = call("max", vec![x, low.clone()], e.ty.clone());
+            let clamped = call("min", vec![max, high], e.ty);
+            if to_low {
+                select(x_below, low, clamped)
+            } else {
+                clamped
+            }
+        }
+        ExprKind::Construct(parts) => {
+            let columns = parts.into_iter().map(|p| clamp_as_min_max(cx, p));
             Expr {
-                kind: ExprKind::Builtin("min", vec![max, high]),
+                kind: ExprKind::Construct(columns.collect()),
                 ty: e.ty,
             }
         }
-        ExprKind::Construct(parts) => Expr {
-            kind: ExprKind::Construct(parts.into_iter().map(clamp_as_min_max).collect()),
-            ty: e.ty,
-        },
         kind => Expr { kind, ty: e.ty },
     }
 }

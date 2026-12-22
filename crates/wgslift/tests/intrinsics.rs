@@ -197,6 +197,24 @@ fn pow_of_two_constants_keeps_the_sign_of_the_base() {
 }
 
 #[test]
+fn clamp_of_constants_below_low_is_low() {
+    check(&[
+        (
+            "return float4(clamp(-1.0,0.0,-1.5),clamp(5.0,3.0,1.0),clamp(2.0,3.0,1.0),clamp(0.5,0,1));",
+            [0., 1., 3., 0.5],
+        ),
+        (
+            "return float4(clamp(int(-1),int(0),int(-2)),clamp(-1,0u,float3(-1,-1.75,-0.3)));",
+            [0.; 4],
+        ),
+        (
+            "float x=2; return float4(clamp(x,3,1),clamp(x,0,1),clamp(5u,3u,2u),clamp(2,3,1));",
+            [1., 1., 2., 3.],
+        ),
+    ]);
+}
+
+#[test]
 fn half_floats_round_toward_zero() {
     check(&[
         (
