@@ -20,6 +20,7 @@ cd conformance
 cargo run -- run cases
 cargo run -- run cases/modern --filter matri --reference d3d12 --backend vulkan
 cargo run -- show cases/d3d9/round_half.hlsl
+cargo run -- fuzz --seed 5000 --count 2500 --dialect d3d9 --reduce --out found
 ```
 
 `run` prints every pair of targets without a match, and a table with the number of
@@ -38,7 +39,8 @@ The exit code of `run` is 1 after a `Mismatch` or `WgslInvalid`, 3 after an
   on Direct3D 12, where interpolated values differ in the last bits, so exact `d3d9`
   cases fail there. Trust `d3d9` results from a GPU only.
 - `cargo test` needs no GPU. `cargo test --test cases -- --ignored` runs every case on
-  the GPU and checks that only the known failures in `tests/cases.rs` fail.
+  the GPU, checks that only the known failures in `tests/cases.rs` fail, and does a
+  short `fuzz` run.
 
 ## Classes
 
@@ -71,6 +73,54 @@ distance in ulp counts the floats between two values.
 3. A difference of a few ulp is usually a fused multiply and add, or another
    approximation of a function. Give the case a tolerance and say why.
 4. Run `show` and make the shader smaller until one operation is left.
+
+## Find new differences
+
+`fuzz` makes random programs, runs each one like a case, and prints a table of the
+failures. A seed always gives the same program. `--reduce` makes each failure small and
+puts failures with the same small program in one line; `--out` writes a case file for
+each line, ready for `cases/`. About 2500 programs take a minute with 4 jobs.
+
+| File | Part |
+| --- | --- |
+| `src/tree.rs` | the program: a tree with types, not text |
+| `src/print.rs` | the HLSL text of a tree |
+| `src/check.rs` | an interpreter that computes every pixel, and the rules |
+| `src/generate.rs` | makes a tree from a seed |
+| `src/reduce.rs` | cuts a tree while it fails in the same way |
+| `src/fuzz.rs` | runs, sorts and groups the programs |
+
+The interpreter knows the right output, so the table can say who is at fault:
+
+| Fault | Meaning |
+| --- | --- |
+| `Wgslift` | every wgpu backend is wrong, or wgslift or naga rejects the shader |
+| `Backend` | one wgpu backend is wrong: naga, DXC or the driver |
+| `Reference` | FXC or DXC gives a wrong value, or rejects or breaks its own code |
+| `Unknown` | a worker died or was too slow, so there is no value to look at |
+
+The exit code is the one of `run`, but a `Reference` line does not count.
+
+**The rules.** `check::Rule` names everything that a program must not do, because HLSL
+leaves it open or because FXC and DXC differ by right. The generator replaces the parts
+that break a rule, and the reducer keeps only programs that follow all of them. When
+`d3d11` and `d3d12` disagree on a new kind of program, fix the generator or add a rule.
+
+**A loop always ends.** A loop is one node of the tree with a constant count of 1 to 16
+and a counter that nothing in the body can write. At most two loops are nested, also
+through calls. Do not add a loop in another way: an endless loop resets the GPU.
+
+**Exact numbers.** Most programs use integers and short binary fractions, so the result
+is exact and the tolerance is 0. `--approximate` adds functions such as `sin` and
+`pow` and longer fractions. The interpreter then carries the error that the Direct3D
+rules allow through the program, and the largest error of the output is the tolerance.
+
+**`SKIP`** in `src/generate.rs` lists what wgslift does not translate yet or translates
+wrong. The generator leaves it out, because it hides other failures. Remove the line
+when wgslift has the fix.
+
+`--dialect compute` makes compute shaders. They compare the references only until
+wgslift has a compute stage.
 
 ## The case format
 
