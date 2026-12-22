@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "id": "swell",
+  "title": "Swell",
+  "group": "Featured",
+  "summary": "Waves from the wind spectrum of the North Sea, under a sky that the air colours.",
+  "about": [
+    "The sea is the sum of about 100,000 waves. A compute shader gives each its height from a measured spectrum, and a fast Fourier transform in groupshared memory adds them up in every frame.",
+    "The sky comes from the light that air, dust and ozone scatter and take away. Move the sun, and all colours follow.",
+    "Try: set Wind to 16 and Clouds to 0."
+  ],
+  "shows": ["groupshared", "barriers", "templates", "RWTexture2DArray", "reversebits", "SV_VertexID", "vertex and pixel stage", "depth"],
+  "dialect": "modern",
+  "cost": "medium",
+  "poster": "poster.webp",
+  "still": 20,
+  "files": ["fft.hlsl", "waves.hlsl", "surface.hlsl", "sea.hlsl", "air.hlsl", "sky.hlsl", "bloom.hlsl", "tonemap.hlsl", "noise.hlsl", "sky.hlsli", "common.hlsli"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "noises": { "texture": "rgba16float", "size": [512, 512], "mips": 8 },
+    "sunlightTable": { "texture": "rgba16float", "size": [256, 64] },
+    "clear": { "texture": "rgba16float", "size": [256, 128] },
+    "sky": { "texture": "rgba16float", "size": [1024, 256], "mips": 8 },
+    "spectrum": { "texture": "rgba32float", "size": [256, 256, 6], "dimension": "2d-array" },
+    "rows": { "texture": "rgba32float", "size": [256, 256, 6], "dimension": "2d-array" },
+    "waves": { "texture": "rgba32float", "size": [256, 256, 6], "dimension": "2d-array" },
+    "foam": { "texture": "rgba16float", "size": [256, 256, 3], "dimension": "2d-array", "previous": true },
+    "shape": { "texture": "rgba16float", "size": [256, 256, 3], "dimension": "2d-array", "mips": 8 },
+    "slope": { "texture": "rgba16float", "size": [256, 256, 3], "dimension": "2d-array", "mips": 9 },
+    "hdr": { "texture": "rgba16float", "size": "screen" },
+    "depth": { "texture": "depth32float", "size": "screen" },
+    "bloom": { "texture": "rgba16float", "size": ["screen", 0.5], "mips": 7 }
+  },
+  "samplers": {
+    "linearClamp": { "filter": "linear", "address": "clamp-to-edge" },
+    "linearSky": { "filter": "linear", "address": ["repeat", "clamp-to-edge"] },
+    "linearWrap": { "filter": "linear", "address": "repeat" },
+    "seaSampler": { "filter": "linear", "address": "repeat", "anisotropy": 8 }
+  },
+  "passes": [
+    { "once": true, "passes": [
+      { "file": "noise.hlsl", "compute": "Noise", "threads": "noises", "bind": { "result": "noises" } },
+      { "file": "sky.hlsl", "pixel": "Smaller", "mips": "noises", "to": "noises.mip", "bind": { "larger": "noises.above" } },
+      { "file": "air.hlsl", "compute": "Sunlight", "threads": "sunlightTable", "bind": { "result": "sunlightTable" } }
+    ] },
+    { "file": "waves.hlsl", "compute": "Spectrum", "threads": "spectrum", "bind": { "result": "spectrum" } },
+    { "file": "fft.hlsl", "compute": "Rows", "threads": [128, 256, 6], "bind": { "source": "spectrum", "result": "rows" } },
+    { "file": "fft.hlsl", "compute": "Columns", "threads": [128, 256, 6], "bind": { "source": "rows", "result": "waves" } },
+    { "simulate": true, "file": "surface.hlsl", "compute": "Foam", "threads": "foam", "bind": { "before": "foam.previous", "after": "foam" } },
+    { "file": "surface.hlsl", "compute": "Shape", "threads": "shape", "bind": { "after": "shape.mip" } },
+    { "file": "surface.hlsl", "compute": "Slope", "threads": "slope", "bind": { "before": "foam", "after": "slope.mip" } },
+    { "file": "surface.hlsl", "compute": "Smaller", "mips": "shape", "threads": "shape", "bind": { "before": "shape.above", "after": "shape.mip" } },
+    { "file": "surface.hlsl", "compute": "Smaller", "mips": "slope", "threads": "slope", "bind": { "before": "slope.above", "after": "slope.mip" } },
+    { "file": "air.hlsl", "compute": "Clear", "threads": "clear", "bind": { "result": "clear" } },
+    { "file": "sky.hlsl", "compute": "Reflected", "threads": "sky", "bind": { "result": "sky.mip" } },
+    { "file": "sky.hlsl", "pixel": "Smaller", "mips": "sky", "to": "sky.mip", "bind": { "larger": "sky.above" } },
+    { "file": "sky.hlsl", "pixel": "Behind", "to": "hdr" },
+    { "file": "sea.hlsl", "vertex": "Grid", "pixel": "Shade", "to": "hdr", "depth": "depth", "draw": { "vertices": 842, "instances": 460, "topology": "triangle-strip" } },
+    { "file": "bloom.hlsl", "pixel": "Down", "to": "bloom", "bind": { "source": "hdr" } },
+    { "file": "bloom.hlsl", "pixel": "Down", "mips": "bloom", "to": "bloom.mip", "bind": { "source": "bloom.above" } },
+    { "file": "bloom.hlsl", "pixel": "Up", "mips": "bloom.reverse", "to": "bloom.mip", "blend": "alpha", "bind": { "source": "bloom.below" } },
+    { "file": "tonemap.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "Look.sunHeight": { "label": "Height of the sun", "min": -2, "max": 60, "unit": "°" },
+    "Sea.wind": { "label": "Wind", "min": 2, "max": 22, "unit": "m/s" },
+    "Sea.choppy": { "label": "Sharp crests", "min": 0, "max": 1.6 },
+    "Sea.swell": { "label": "Swell", "min": 0, "max": 1 },
+    "Sea.foamy": { "label": "Foam", "min": 0, "max": 1 },
+    "Look.cloudy": { "label": "Clouds", "min": 0, "max": 1 },
+    "Look.haze": { "label": "Clear air", "min": 2, "max": 60, "unit": "km", "curve": "log" },
+    "Look.exposure": { "label": "Exposure", "min": 0.1, "max": 8, "curve": "log" }
+  },
+  "camera": {
+    "eye": [0, 5, 0], "start": [2, 0, 1], "pitch": [-25, 12], "fov": 46,
+    "drift": { "pitch": 0.3, "yaw": 1.2, "seconds": 40 }
+  }
+}
