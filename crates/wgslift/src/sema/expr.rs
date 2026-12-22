@@ -1333,7 +1333,7 @@ impl Analyzer<'_> {
     }
 
     /// Keeps the calls in an unused value.
-    fn keep_effects(&mut self, v: Expr, span: Span) {
+    pub fn keep_effects(&mut self, v: Expr, span: Span) {
         let mut has_call = false;
         visit_expr(&v, &mut |x| {
             has_call |= matches!(x.kind, ExprKind::Call(..))

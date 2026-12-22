@@ -163,8 +163,14 @@ impl Analyzer<'_> {
                     (None, _) => {
                         return Err(self.error(s.span, "this function must return a value"));
                     }
-                    (Some(_), Type::Void) => {
-                        return Err(self.error(s.span, "this function returns nothing"));
+                    // DXC accepts the call of another `void` function here.
+                    (Some(e), Type::Void) => {
+                        let v = self.expr(e)?;
+                        if self.dialect.fxc || v.ty != Type::Void {
+                            return Err(self.error(s.span, "this function returns nothing"));
+                        }
+                        self.keep_effects(v, e.span);
+                        None
                     }
                     (Some(e), _) => {
                         let v = self.expr(e)?;

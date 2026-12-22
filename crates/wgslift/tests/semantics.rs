@@ -507,6 +507,17 @@ fn the_best_overload_is_the_one_fxc_calls() {
 }
 
 #[test]
+fn dxc_can_return_the_call_of_a_void_function() {
+    let globals = "static int n = 0; void set(int i) { n = i; }
+        void f(int i) { if (i > 3) return set(9); return set(i); }";
+    let body = "f(2); int a = n; f(4); return float4(a, n, 0, 0);";
+    let source = format!("{globals} float4 main() : SV_Target {{ {body} }}");
+    assert_eq!(run(globals, body, Dialect::modern()), [2., 9., 0., 0.]);
+    let failed = translate("test.hlsl", &source, Options::default()).unwrap_err();
+    assert!(failed.to_string().contains("this function returns nothing"));
+}
+
+#[test]
 fn a_static_in_a_buffer_can_read_the_members() {
     let source = "cbuffer C { float4 a[2]; static float s[8] = (float[8])a; float b; };
         float4 main() : SV_Target { return s[5] + b; }";
