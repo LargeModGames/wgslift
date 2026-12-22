@@ -6,6 +6,7 @@ mod fetch;
 mod milkdrop;
 #[allow(dead_code, reason = "the next commands use the rest")]
 mod pool;
+mod reference;
 #[allow(dead_code, reason = "the next commands use the rest")]
 mod report;
 #[allow(dead_code, reason = "the next commands use the rest")]
@@ -23,6 +24,7 @@ use sources::Source;
 const USAGE: &str = "\
 usage: corpus fetch  [--source <name>]...
        corpus list   [--source <name>]... [--files]
+       corpus check  [--source <name>]... [--jobs <n>]
 
 The files go into the folder WGSLIFT_CORPUS_DIR, default corpus/cache.";
 
@@ -77,6 +79,7 @@ fn run(args: &Args) -> Result<(), String> {
     match args.command.as_str() {
         "fetch" => fetch::fetch(&sources, &cache)?,
         "list" => list(&sources, &cache, jobs, args.files),
+        "check" => check(&sources, &cache, jobs)?,
         _ => return Err(USAGE.to_string()),
     }
     Ok(())
@@ -151,4 +154,52 @@ fn list(sources: &[Source], cache: &std::path::Path, jobs: usize, files: bool) {
         found.duplicates,
         found.failed.len()
     );
+}
+
+/// Compiles the shaders with FXC and DXC and prints the ones that both reject. This
+/// tests the manifest without a translation, also for the held-out sources.
+fn check(sources: &[Source], cache: &std::path::Path, jobs: usize) -> Result<(), String> {
+    let mut shaders = shaders::discover(sources, cache, jobs).shaders;
+    shaders.retain(|s| s.stage().in_webgpu() && s.source.kind == sources::SourceKind::Git);
+    let verdicts = reference::check(&shaders, cache, true, jobs)?;
+    let mut table = report::Table::new(&["source", "shaders", "valid", "invalid", "unknown"]);
+    for source in sources {
+        let count = |verdict: Option<reference::Verdict>| {
+            let own = shaders
+                .iter()
+                .zip(&verdicts)
+                .filter(|(s, _)| s.source.name == source.name);
+            own.filter(|(_, r)| verdict.is_none_or(|v| r.as_ref().is_some_and(|r| r.verdict == v)))
+                .count()
+                .to_string()
+        };
+        table.row([
+            source.name.clone(),
+            count(None),
+            count(Some(reference::Verdict::Valid)),
+            count(Some(reference::Verdict::Invalid)),
+            count(Some(reference::Verdict::Unknown)),
+        ]);
+    }
+    for (s, r) in shaders.iter().zip(&verdicts) {
+        let Some(r) = r
+            .as_ref()
+            .filter(|r| r.verdict != reference::Verdict::Valid)
+        else {
+            continue;
+        };
+        println!(
+            "{} {} {} {}",
+            s.source.name,
+            s.file,
+            s.input.entry,
+            s.stage().name()
+        );
+        for error in &r.errors {
+            println!("    {error}");
+        }
+    }
+    println!();
+    table.print();
+    Ok(())
 }
