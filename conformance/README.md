@@ -104,7 +104,9 @@ them are at fault, and the interpreter needs a rule or a fix.
 | `Unknown` | a worker died or was too slow, so nobody knows which side it was |
 
 A line names each side with a wrong value, or the reason that naga or a compiler gives.
-The exit code is the one of `run`, but a `Reference` line does not count.
+For an `Unknown` line, run the seed again with `--backend none`: when the worker dies
+again, FXC or DXC crashes. The exit code is the one of `run`, but a `Reference` line does
+not count.
 
 **The rules.** `check::Rule` names everything that a program must not do, because HLSL
 leaves it open or because FXC and DXC differ by right. The generator replaces the parts
