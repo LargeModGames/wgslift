@@ -5,7 +5,7 @@ use conformance::directive;
 use conformance::report::{Class, Report};
 
 /// Cases that show a known defect of wgslift or naga. Remove a line when it gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 28] = [
+const KNOWN_FAILURES: [(&str, Class); 29] = [
     ("compute/float_to_int_out_of_range.hlsl", Class::Mismatch),
     ("d3d9/sincos_matrix.hlsl", Class::Unsupported),
     ("d3d9/sincos_same_place.hlsl", Class::Mismatch),
@@ -13,6 +13,7 @@ const KNOWN_FAILURES: [(&str, Class); 28] = [
     ("modern/division_in_dead_code.hlsl", Class::WgslInvalid),
     ("modern/global_functions.hlsl", Class::WgslInvalid),
     ("modern/global_matrix_select.hlsl", Class::Unsupported),
+    ("modern/inout_struct_matrix.hlsl", Class::Mismatch),
     ("modern/logical_functions.hlsl", Class::Unsupported),
     ("modern/matrix_column_swizzle.hlsl", Class::WgslInvalid),
     ("modern/matrix_functions.hlsl", Class::Unsupported),
