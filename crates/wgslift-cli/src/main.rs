@@ -5,12 +5,12 @@ use std::process::ExitCode;
 
 use wgslift::reflection::{Feature, TextureFormat};
 use wgslift::syntax::IncludeResolver;
-use wgslift::{Dialect, Options, Stage, Target};
+use wgslift::{Bindings, Dialect, Options, RegisterShifts, Stage, Target};
 
 const USAGE: &str = "\
 usage: wgslift <input.hlsl> [-o <out.wgsl>] [--entry <name>] [--stage pixel|vertex|compute]
                [--dialect d3d9|d3d11|modern] [-D <name>[=<value>]]... [-I <dir>]...
-               [--group <n>] [--location <semantic>=<n>]... [--format <texture>=<format>]...
+               [--group <n>] [--bindings packed|registers] [--shift b|t|s|u=<n>]... [--location <semantic>=<n>]... [--format <texture>=<format>]...
                [--target webgpu|naga] [--no-bounds-checks] [--loop-limit <n>] [--validate] [--reflect <file.json>|-]";
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -23,6 +23,8 @@ struct Args {
     defines: Vec<(String, String)>,
     include_dirs: Vec<PathBuf>,
     group: u32,
+    /// `Bindings::Registers` when it is there.
+    shifts: Option<RegisterShifts>,
     locations: Vec<(String, u32)>,
     formats: Vec<(String, TextureFormat)>,
     target: Target,
@@ -71,6 +73,22 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "-I" => args.include_dirs.push(value()?.into()),
             "--group" => args.group = number(value()?)?,
+            "--bindings" => match value()?.as_str() {
+                "packed" => args.shifts = None,
+                "registers" => args.shifts = Some(args.shifts.unwrap_or_default()),
+                other => return Err(format!("unknown bindings `{other}`")),
+            },
+            "--shift" => {
+                let (class, shift) = pair(value()?)?;
+                let shifts = args.shifts.get_or_insert_default();
+                *match class.as_str() {
+                    "b" => &mut shifts.b,
+                    "t" => &mut shifts.t,
+                    "s" => &mut shifts.s,
+                    "u" => &mut shifts.u,
+                    _ => return Err(format!("unknown register class `{class}`")),
+                } = number(shift)?;
+            }
             "--location" => {
                 let (name, location) = pair(value()?)?;
                 args.locations.push((name, number(location)?));
@@ -150,6 +168,7 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
             defines: args.defines.clone(),
             includes: Some(&mut includes),
             group: args.group,
+            bindings: args.shifts.map_or(Bindings::Packed, Bindings::Registers),
             locations: args.locations.clone(),
             texture_formats: args.formats.clone(),
             target,
@@ -305,6 +324,8 @@ mod tests {
             "inc",
             "--group",
             "1",
+            "--shift",
+            "t=16",
             "--loop-limit",
             "500",
             "--location",
@@ -326,6 +347,7 @@ mod tests {
             [("A".into(), "2".into()), ("B".into(), "1".into())]
         );
         assert_eq!((a.group, a.loop_limit), (1, Some(500)));
+        assert_eq!(a.shifts.map(|s| (s.b, s.t)), Some((0, 16)));
     }
 
     #[test]
@@ -333,6 +355,7 @@ mod tests {
         assert!(args(&[]).is_err());
         assert!(args(&["a.hlsl", "--group"]).is_err());
         assert!(args(&["a.hlsl", "--group", "x"]).is_err());
+        assert!(args(&["a.hlsl", "--shift", "c=1"]).is_err());
         assert!(args(&["a.hlsl", "--dialect", "d3d12"]).is_err());
         assert!(args(&["a.hlsl", "--reflect", "-"]).is_err());
         assert!(args(&["a.hlsl", "--location", "NORMAL"]).is_err());
