@@ -1,0 +1,255 @@
+# Migrating from 0.2
+
+What to change in a host that uses wgslift 0.2.0. `translate`, `Output`, `Failed` and the
+constructors of `Dialect` keep their names, so a host that only reads `Output::wgsl`
+compiles without changes. The reflection has a new shape, and some results differ.
+
+The code marked "0.2" compiles with 0.2.0, the other code with this version.
+
+- [The reflection](#the-reflection)
+- [Options and dialects](#options-and-dialects)
+- [Results that differ](#results-that-differ)
+- [HLSL that is an error now](#hlsl-that-is-an-error-now)
+- [The command line](#the-command-line)
+- [The syntax tree](#the-syntax-tree)
+
+## The reflection
+
+`Reflection` has one list, `bindings`, in place of `group`, `uniform_buffer` and
+`textures`.
+
+| 0.2 | Now |
+| --- | --- |
+| `reflection.group` | `binding.group`, for each binding |
+| `reflection.uniform_buffer` | a `Binding` with `BindingKind::UniformBuffer { size, members }`. Its name is `$Globals` for the uniforms outside of a `cbuffer` |
+| `reflection.textures` | two bindings with the same `name`: a `BindingKind::Texture` and a `BindingKind::Sampler` |
+| `texture.texture_binding`, `texture.sampler_binding` | `binding.binding` |
+| `texture.dim`, a `SamplerDim` | `dimension`, a `reflection::TextureDimension` |
+| `register: Option<String>` | `register: Option<Register>`. `register.to_string()` gives `s1` as before, and `register.index` the number |
+| `UniformMember` | `Member` |
+| `member.size` | `member.layout.size` |
+| `member.wgsl_type`, `member.stride`, `member.members` | `member.layout.ty`, a `LayoutType` |
+
+All types are in `wgslift::reflection`.
+
+### Create a bind group layout
+
+0.2:
+
+```rust
+fn entries(reflection: &wgslift::Reflection) -> Vec<String> {
+    let mut entries = Vec::new();
+    if let Some(buffer) = &reflection.uniform_buffer {
+        entries.push(format!("{}: uniform buffer, {} bytes", buffer.binding, buffer.size));
+    }
+    for texture in &reflection.textures {
+        entries.push(format!("{}: texture {:?}", texture.texture_binding, texture.dim));
+        entries.push(format!("{}: sampler", texture.sampler_binding));
+    }
+    entries
+}
+```
+
+Now:
+
+```rust
+use wgslift::reflection::BindingKind;
+
+fn entries(reflection: &wgslift::Reflection) -> Vec<String> {
+    let mut entries = Vec::new();
+    for binding in &reflection.bindings {
+        let kind = match &binding.kind {
+            BindingKind::UniformBuffer { size, .. } => format!("uniform buffer, {size} bytes"),
+            BindingKind::Texture { dimension, .. } => format!("texture {dimension:?}"),
+            BindingKind::Sampler { .. } => "sampler".to_string(),
+            other => panic!("the host does not support {other:?}"),
+        };
+        entries.push(format!("{}: {kind}", binding.binding));
+    }
+    entries
+}
+```
+
+A shader of the Direct3D 9 dialect gives only these three kinds. The other kinds belong to
+the resources of Direct3D 10 and later. The numbers of the bindings are the same as in 0.2:
+the uniform buffer is 0, and each texture and its sampler take the next two.
+
+### Find the texture and the sampler of an HLSL sampler
+
+0.2:
+
+```rust
+fn slots(reflection: &wgslift::Reflection, name: &str) -> Option<(u32, u32)> {
+    let texture = reflection.textures.iter().find(|t| t.name == name)?;
+    Some((texture.texture_binding, texture.sampler_binding))
+}
+```
+
+Now:
+
+```rust
+use wgslift::reflection::{Binding, BindingKind};
+
+fn slots(reflection: &wgslift::Reflection, name: &str) -> Option<(u32, u32)> {
+    let find = |kind: fn(&BindingKind) -> bool| {
+        let mut bindings = reflection.bindings.iter();
+        bindings.find(|b: &&Binding| b.name == name && kind(&b.kind))
+    };
+    let texture = find(|k| matches!(k, BindingKind::Texture { .. }))?;
+    let sampler = find(|k| matches!(k, BindingKind::Sampler { .. }))?;
+    Some((texture.binding, sampler.binding))
+}
+```
+
+An array of samplers gives a pair for each element, and `Binding::array_index` tells them
+apart.
+
+### Write the uniforms
+
+`LayoutType` replaces the WGSL type names, so there is no text to parse.
+
+0.2:
+
+```rust
+use wgslift::reflection::UniformMember;
+
+fn write(member: &UniformMember, values: &[f32], buffer: &mut [u8]) {
+    let count = match member.wgsl_type.as_str() {
+        "f32" => 1,
+        "vec2<f32>" => 2,
+        "vec3<f32>" => 3,
+        "vec4<f32>" => 4,
+        other => panic!("the host does not support {other}"),
+    };
+    for (i, value) in values[..count].iter().enumerate() {
+        let start = member.offset as usize + i * 4;
+        buffer[start..start + 4].copy_from_slice(&value.to_le_bytes());
+    }
+}
+```
+
+Now:
+
+```rust
+use wgslift::reflection::{LayoutType, Member, ScalarType};
+
+fn write(member: &Member, values: &[f32], buffer: &mut [u8]) {
+    let count = match &member.layout.ty {
+        LayoutType::Vector { scalar: ScalarType::Float, components } => *components as usize,
+        other => panic!("the host does not support {other:?}"),
+    };
+    for (i, value) in values[..count].iter().enumerate() {
+        let start = member.offset as usize + i * 4;
+        buffer[start..start + 4].copy_from_slice(&value.to_le_bytes());
+    }
+}
+```
+
+`LayoutType::Matrix` has the `stride` from one row or column to the next, and
+`column_major` says which of the two it is. `LayoutType::Array` has the `stride` and the
+`element`, and `LayoutType::Struct` has `members` with offsets from the start of the
+struct. In 0.2 these were `stride` and `members` of the `UniformMember`.
+
+## Options and dialects
+
+`Options` has new fields. A host that ends its `Options` with `..Default::default()` needs
+no change.
+
+`Dialect::modern()` is now HLSL 2021 as DXC reads it. Three things in it differ from 0.2:
+
+- `&&`, `||` and `?:` skip the operands that they do not need.
+- Each `cbuffer` is a uniform buffer of its own, with the offsets of Direct3D 10. In 0.2
+  all uniforms shared one buffer.
+- A buffer holds a matrix by columns, as FXC and DXC do. In 0.2 it held the rows.
+
+For shader models 4 and 5 there is `Dialect::d3d11()`. To keep the rules of 0.2, switch
+these off:
+
+```rust
+fn dialect() -> wgslift::Dialect {
+    let mut dialect = wgslift::Dialect::modern();
+    dialect.short_circuit = false;
+    dialect.constant_buffers = false;
+    dialect.column_major = false;
+    dialect
+}
+```
+
+`Dialect::d3d9_legacy()`, the default, keeps the one buffer and the rows.
+
+A function that takes `Options` and sets `includes` needs one lifetime for both, because
+`Options` holds mutable references in two fields now:
+
+```rust
+use wgslift::syntax::IncludeResolver;
+use wgslift::{Failed, Options, Output};
+
+fn compile<'a>(
+    text: &str,
+    includes: &'a mut dyn IncludeResolver,
+    options: Options<'a>,
+) -> Result<Output, Failed> {
+    let includes = Some(includes);
+    wgslift::translate("main.hlsl", text, Options { includes, ..options })
+}
+```
+
+With `options: Options<'_>` the compiler reports "lifetime may not live long enough".
+
+## Results that differ
+
+Compare images before you update a baseline. Most of these make the result equal to
+Direct3D; [semantics.md](semantics.md) has the details.
+
+| What | Dialect | 0.2 | Now |
+| --- | --- | --- | --- |
+| `round(0.5)` | Direct3D 9 | 0, the even number | 1 |
+| `isnan(x)`, `isfinite(x)` | Direct3D 9 | tests of `x` | `false` and `true`, as FXC compiles them |
+| `ddx`, `ddy`, `fwidth` | all | `dpdx`, `dpdy`, `fwidth` | the `Coarse` functions |
+| A uniform that the shader reads and then writes | Direct3D 9 | starts at 0 | starts with the value of the host, so it is in the uniform buffer |
+| A pixel output with fewer than 4 components | all | an output of the same size | 4 components; the missing ones are 0, 0 and 1 |
+| `x != y` with a NaN | `modern` | can be false on Vulkan | true |
+| `1.0 / 0.0` | `modern` | the largest float | infinity |
+| `SV_Position.w` in a pixel shader | all | `1 / w`, as in WebGPU | `w` |
+| `a / b`, `a % b` on uints with `b == 0` | `modern` | `a` and 0 | 0xffffffff |
+| A read outside of a texture with `tex.Load` or `[]` | | not supported | 0, see `Options::bounds_checks` |
+
+The `@location` of a vertex output or a pixel input did not change in the shaders that we
+compared: `TEXCOORDn` has n, `COLORn` has n + 8. `Options::locations` can set each one.
+
+## HLSL that is an error now
+
+FXC and DXC also reject these. 0.2 translated them:
+
+| HLSL | Message |
+| --- | --- |
+| `for (;;) { }` without a way out | this loop never ends |
+| `float a = 1; float a = 2;` | `a` is declared twice |
+| `const float a = 1; a = 2;` | `a` is `const` |
+| `if (v.xy > 0)` | a condition must be a scalar, found bool2 |
+| `b += 1` on a `bool` | a bool cannot be the target of this operator |
+| `7 / 0` | integer division by zero |
+| `a[2]` on a `float a[2]` | the index 2 is out of bounds for float[2] |
+| `c ? s1 : s2` on structs | the two values of `?:` have the types a struct and a struct |
+| a vertex shader with `POSITION` and no `SV_Position`, in `modern` | a vertex shader must write a float4 with the semantic SV_Position |
+
+In the other direction, code for other stages no longer stops the translation: only what
+the entry point needs has to translate.
+
+## The command line
+
+All options of 0.2 still work. `--reflect` writes the new `Reflection`, so a program that
+reads the JSON needs the same changes as above. `"dim"` is now
+`"kind": { "Texture": { "dimension": ... } }`.
+
+## The syntax tree
+
+This matters only for a tool that reads `wgslift::syntax::parse(...).unit`. The tree has
+new variants for interfaces, templates, `using`, `sizeof`, bit fields and techniques, and
+some old ones changed:
+
+- `StructDef::base: Option<TypeRef>` is `bases: Vec<TypeRef>`.
+- A cast has the sizes of an array type as its second field.
+- More than 16 binary operators in a row are one `Chain`, and a long `else if` list is one
+  `IfChain`, so that deep trees do not overflow the stack.
+- `syntax::Options` has the new field `fxc`. Set it to `true` for the preprocessor of FXC.
