@@ -121,6 +121,11 @@ impl Type {
         }
     }
 
+    /// An array or a struct.
+    pub fn is_aggregate(&self) -> bool {
+        matches!(self, Type::Array(..) | Type::Struct(_))
+    }
+
     /// A matrix that is a WGSL matrix, not an array of rows.
     pub fn is_wgsl_matrix(&self) -> bool {
         matches!(

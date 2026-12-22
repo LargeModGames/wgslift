@@ -50,6 +50,12 @@ pub struct Dialect {
     /// `dot`, `normalize` and `mul`, as Direct3D 9 hardware multiplies. A quotient
     /// is `a * rcp(b)`, as fxc compiles it.
     pub legacy_multiply: bool,
+    /// `round` rounds halves up, and `lit` and `frexp` work as fxc compiles them for
+    /// shader model 3.
+    pub legacy_intrinsics: bool,
+    /// `&&`, `||` and `?:` evaluate only the operands that the result needs, as in
+    /// HLSL 2021. Earlier versions evaluate all of them.
+    pub short_circuit: bool,
     /// Global variables that the shader writes become private variables.
     pub writable_globals: bool,
     /// A variable that a `for` initializer declares stays visible after the loop.
@@ -64,17 +70,29 @@ impl Dialect {
         Dialect {
             abs_domain_math: true,
             legacy_multiply: true,
+            legacy_intrinsics: true,
+            short_circuit: false,
             writable_globals: true,
             for_init_outer_scope: true,
             uniformity: Uniformity::DirectiveOff,
         }
     }
 
-    /// Standard HLSL arithmetic and scoping, without the Direct3D 9 behaviours.
+    /// HLSL 2021 for shader model 6, as DXC reads it.
     pub fn modern() -> Dialect {
+        Dialect {
+            short_circuit: true,
+            ..Dialect::d3d11()
+        }
+    }
+
+    /// HLSL for shader models 4 and 5, as FXC reads it.
+    pub fn d3d11() -> Dialect {
         Dialect {
             abs_domain_math: false,
             legacy_multiply: false,
+            legacy_intrinsics: false,
+            short_circuit: false,
             writable_globals: false,
             for_init_outer_scope: false,
             uniformity: Uniformity::DirectiveOff,

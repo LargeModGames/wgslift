@@ -2,7 +2,7 @@
 
 use wgslift_syntax::Span;
 
-use crate::ir::{Expr, Place, Stmt};
+use crate::ir::{Expr, Literal, Place, Stmt};
 use crate::types::{SamplerDim, Type};
 use crate::{Dialect, Stage};
 
@@ -42,6 +42,9 @@ pub(crate) trait Lowerer {
     /// vector is truncated with a warning, and the component type converts.
     /// Reports an error and returns a value of type `to` when no conversion exists.
     fn coerce(&mut self, value: Expr, to: &Type, span: Span) -> Expr;
+
+    /// The components of a constant value.
+    fn constant(&self, value: &Expr) -> Option<Vec<Literal>>;
 
     /// Reports an error.
     fn error(&mut self, span: Span, message: String);

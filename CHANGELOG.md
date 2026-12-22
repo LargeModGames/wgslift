@@ -15,13 +15,34 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   at once (`m._m00_m11 = v`), and conversions between a matrix and a vector of the
   same size.
 
+- `wgslift`: `Dialect::d3d11()` for shader models 4 and 5 as FXC reads them, and the
+  switches `short_circuit` and `legacy_intrinsics`.
+- `wgslift`: casts between structs, arrays and vectors with the same number of
+  components, and from a scalar to a struct with a copy in each member.
+
 ### Changed
 
+- `wgslift`: `Dialect::modern()` is HLSL 2021: `&&`, `||` and `?:` evaluate only the
+  operands that they need. Use `Dialect::d3d11()` for the rules before 2021.
+- `wgslift`: a constant infinity or NaN keeps its value in the dialects other than
+  Direct3D 9. It used to become the largest number or 0.
+- `wgslift`: an integer division by a constant 0 and a constant index out of bounds
+  are errors.
 - `wgslift`: `Type::Matrix` has a `scalar` field. `Type::matrix(rows, cols)` makes a
   float matrix.
 
 ### Fixed
 
+- `wgslift`: a value that a function call in a later operand changes is read first,
+  and the operands of `?:` run in order: `g * f()` and `f(1) ? f(2) : f(3)`.
+- `wgslift`: constants that WGSL rejects are folded with the rules of HLSL: `1 << 33`,
+  `2147483647 + 1`, `-1u`, `1.0 / N` and `smoothstep(0.5, 0.5, x)`.
+- `wgslift`: expressions of plain float numbers are computed in double precision.
+- `wgslift`: `a & 1` on an `int`, and arguments such as `f(a < b, c > d)`, print valid
+  WGSL.
+- `wgslift`: `pow` with a constant exponent of -4 to 6, or 8, keeps the sign of the
+  base as fxc does. `mad` keeps ints, `sign` of a `uint` is 0 or 1, and `frexp` takes
+  the exponent from the bits. In the Direct3D 9 dialect `round` rounds halves up.
 - `wgslift`: `float1x3` and `float3x1` are matrices, not vectors, so `m[0]` is a row,
   and `mul(float3x1, float1x3)` is the outer product.
 

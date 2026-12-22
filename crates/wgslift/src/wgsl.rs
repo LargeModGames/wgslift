@@ -9,7 +9,7 @@ mod uniforms;
 
 use std::fmt::Write;
 
-use crate::ir::{self, Space};
+use crate::ir::{self, ExprKind, Literal, Space};
 use crate::reflection::{Reflection, TextureBinding};
 use crate::types::{SamplerDim, Type};
 use crate::{Stage, Uniformity};
@@ -49,6 +49,9 @@ struct Names {
     uniform_var: String,
     /// The private global that counts down the loop budget, and the budget.
     loop_budget: Option<(String, u32)>,
+    /// A private vector with the bits of infinity and NaN. WGSL has no literal for
+    /// them, and rejects a const-expression with such a value.
+    special_floats: Option<String>,
     /// Every module-scope name, to seed the namers of function scopes.
     module: Namer,
 }
@@ -101,6 +104,11 @@ impl<'m> Printer<'m> {
         let uniform_struct = namer.name("Uniforms");
         let uniform_var = namer.name("uniforms");
         let loop_budget = loop_limit.map(|limit| (namer.name("loop_budget"), limit));
+        let mut special = false;
+        crate::sema::visit_module(module, &mut |e| {
+            special |= matches!(e.kind, ExprKind::Literal(Literal::Float(f)) if !f.is_finite());
+        });
+        let special_floats = special.then(|| namer.name("special_floats"));
         let members: Vec<(usize, String)> = module
             .globals
             .iter()
@@ -131,6 +139,7 @@ impl<'m> Printer<'m> {
                 wrapper,
                 uniform_var,
                 loop_budget,
+                special_floats,
                 module: namer,
             },
             uniforms,
@@ -167,6 +176,12 @@ impl<'m> Printer<'m> {
         self.names.module = self.print_globals(&mut out);
         if let Some((name, _)) = &self.names.loop_budget {
             let _ = writeln!(out, "var<private> {name}: u32;\n");
+        }
+        if let Some(name) = &self.names.special_floats {
+            let _ = writeln!(
+                out,
+                "var<private> {name}: vec2<u32> = vec2<u32>(0x7f800000u, 0x7fc00000u);\n"
+            );
         }
         for f in 0..self.module.functions.len() {
             out.push_str(&Body::function(&self, f));

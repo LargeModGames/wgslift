@@ -333,9 +333,9 @@ impl<'p, 'm> Body<'p, 'm> {
         }
     }
 
-    fn list(&mut self, items: &[Expr], depth: usize) -> String {
-        let parts: Vec<String> = items.iter().map(|e| self.inner(e, depth)).collect();
-        parts.join(", ")
+    fn list<'e>(&mut self, items: impl IntoIterator<Item = &'e Expr>, depth: usize) -> String {
+        let items = items.into_iter();
+        join(items.map(|e| (Some(e), self.inner(e, depth))).collect())
     }
 
     /// The text of an expression, and whether it is a primary expression.
@@ -357,6 +357,15 @@ impl<'p, 'm> Body<'p, 'm> {
         let d = depth + 1;
         let p = self.p;
         match &e.kind {
+            ExprKind::Literal(Literal::Float(f)) if !f.is_finite() => {
+                let bits = p.names.special_floats.as_ref().expect("a name");
+                let sign = if *f < 0.0 { "-" } else { "" };
+                let part = if f.is_nan() { "y" } else { "x" };
+                (
+                    format!("{sign}bitcast<f32>({bits}.{part})"),
+                    sign.is_empty(),
+                )
+            }
             ExprKind::Literal(literal) => literal_text(*literal),
             ExprKind::Var(Root::Local(id)) if self.pointer[*id] => {
                 (format!("(*{})", self.locals[*id]), true)
@@ -394,6 +403,10 @@ impl<'p, 'm> Body<'p, 'm> {
                 let b = self.operand(b, d);
                 (format!("{a} {} {b}", binary_text(*op)), false)
             }
+            ExprKind::Bitcast(x) => (
+                format!("bitcast<{}>({})", p.ty(&e.ty), self.inner(x, d)),
+                true,
+            ),
             ExprKind::Convert(x) | ExprKind::Splat(x) => {
                 (format!("{}({})", p.ty(&e.ty), self.inner(x, d)), true)
             }
@@ -405,24 +418,17 @@ impl<'p, 'm> Body<'p, 'm> {
                 accept,
                 reject,
             } => {
-                let reject = self.inner(reject, d);
-                let accept = self.inner(accept, d);
-                let cond = self.inner(cond, d);
-                (format!("select({reject}, {accept}, {cond})"), true)
+                let args = self.list([&**reject, &**accept, &**cond], d);
+                (format!("select({args})"), true)
             }
             ExprKind::Call(f, args) => {
-                let args: Vec<String> = args
-                    .iter()
-                    .map(|arg| match arg {
-                        Arg::Value(e) => self.inner(e, d),
-                        Arg::Ref(id) if self.pointer[*id] => self.locals[*id].clone(),
-                        Arg::Ref(id) => format!("&{}", self.locals[*id]),
-                    })
-                    .collect();
-                (
-                    format!("{}({})", p.names.functions[*f], args.join(", ")),
-                    true,
-                )
+                let args = args.iter().map(|arg| match arg {
+                    Arg::Value(e) => (Some(e), self.inner(e, d)),
+                    Arg::Ref(id) if self.pointer[*id] => (None, self.locals[*id].clone()),
+                    Arg::Ref(id) => (None, format!("&{}", self.locals[*id])),
+                });
+                let args = join(args.collect());
+                (format!("{}({args})", p.names.functions[*f]), true)
             }
             ExprKind::Builtin(name, args) => (format!("{name}({})", self.list(args, d)), true),
             ExprKind::Sample {
@@ -563,6 +569,23 @@ fn binary_text(op: BinaryOp) -> &'static str {
     }
 }
 
+/// Arguments with commas between them. WGSL reads `f(a < b, c > d)` as a template
+/// list after `a`, so such a `a < b` takes parentheses.
+fn join(args: Vec<(Option<&Expr>, String)>) -> String {
+    let op = |e: Option<&Expr>| match e.map(|e| &e.kind) {
+        Some(ExprKind::Binary(op, ..)) => Some(*op),
+        _ => None,
+    };
+    let closes = |e| matches!(op(e), Some(BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Shr));
+    let last = args.iter().rposition(|(e, _)| closes(*e)).unwrap_or(0);
+    let args = args.into_iter().enumerate();
+    let args = args.map(|(i, (e, text))| match op(e) {
+        Some(BinaryOp::Lt) if i < last => format!("({text})"),
+        _ => text,
+    });
+    args.collect::<Vec<_>>().join(", ")
+}
+
 /// A literal with its type suffix, and whether it is a primary expression.
 pub(super) fn literal_text(literal: Literal) -> (String, bool) {
     match literal {
@@ -571,14 +594,6 @@ pub(super) fn literal_text(literal: Literal) -> (String, bool) {
         Literal::Int(i) => (format!("{i}i"), i >= 0),
         Literal::Uint(u) => (format!("{u}u"), true),
         Literal::Float(f) => {
-            // WGSL has no infinity or NaN literal: use the largest finite value or zero.
-            let f = if f.is_nan() {
-                0.0
-            } else if f.is_infinite() {
-                f.signum() * f32::MAX
-            } else {
-                f
-            };
             // Rust prints 3.4028235e38, which is above the maximum as a decimal.
             let text = if f.abs() == f32::MAX {
                 format!("{}3.4028234e38f", if f < 0.0 { "-" } else { "" })

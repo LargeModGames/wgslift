@@ -14,12 +14,12 @@ use wgslift_syntax::{FileId, Span};
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use super::scope::enumerator;
 use super::{
-    Analyzer, R, Reported, intrinsic_out_args, intrinsics, is_const_expr, visit_block, visit_expr,
-    zero,
+    Analyzer, R, Reported, fold, intrinsic_out_args, intrinsics, is_const_expr, visit_block,
+    visit_expr, zero,
 };
 use crate::ir::{
-    Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, Module, ParamDir, Place, Root, Space,
-    Stmt, UnaryOp,
+    Access, Arg, BinaryOp, Block, Expr, ExprKind, Global, Literal, Module, ParamDir, Place, Root,
+    Space, Stmt, UnaryOp,
 };
 use crate::types::{SamplerDim, Scalar, Type};
 use crate::{Dialect, Stage};
@@ -108,6 +108,8 @@ impl CallArg {
 pub(crate) struct Effects {
     reads: HashSet<Root>,
     writes: HashSet<Root>,
+    /// It can discard the fragment.
+    discards: bool,
     /// It calls a function whose body is not analyzed yet.
     unknown: bool,
 }
@@ -130,6 +132,15 @@ impl Effects {
             &mut |root| roots.push(root),
         );
         self.writes.extend(roots);
+        self.discards |= has_discard(stmts);
+    }
+
+    /// Adds what runs after `self`.
+    fn add(&mut self, other: Effects) {
+        self.reads.extend(other.reads);
+        self.writes.extend(other.writes);
+        self.discards |= other.discards;
+        self.unknown |= other.unknown;
     }
 
     fn of_value(value: &Expr, module: &Module, functions: &[Effects]) -> Effects {
@@ -158,6 +169,7 @@ impl Effects {
                     Some(callee) => {
                         self.reads.extend(&callee.reads);
                         self.writes.extend(&callee.writes);
+                        self.discards |= callee.discards;
                         self.unknown |= callee.unknown;
                     }
                     None => self.unknown = true,
@@ -181,9 +193,67 @@ impl Effects {
     }
 }
 
+/// An operand with the statements before it, and whether it does more than give its
+/// value.
+struct Branch {
+    value: Expr,
+    pre: Block,
+    effects: bool,
+}
+
+/// A number without a type suffix.
+enum Number {
+    Int(i64),
+    Float(f64),
+}
+
+/// The value of an expression of plain numbers. HLSL computes the ones with a float
+/// in double precision.
+fn literal_number(e: &ast::Expr) -> Option<Number> {
+    use Number::{Float, Int};
+    let float = |n: &Number| match n {
+        Int(i) => *i as f64,
+        Float(f) => *f,
+    };
+    Some(match &e.kind {
+        K::Literal(ast::Literal::Float(text)) => Float(text.parse().ok()?),
+        K::Literal(ast::Literal::Int(text)) => Int(text.parse().ok()?),
+        K::Unary(AstUnary::Plus, x) => literal_number(x)?,
+        K::Unary(AstUnary::Neg, x) => match literal_number(x)? {
+            Int(i) => Int(i.checked_neg()?),
+            Float(f) => Float(-f),
+        },
+        K::Binary(op, a, b) => match (op, literal_number(b)?, literal_number(a)?) {
+            (AstBinary::Add, Int(b), Int(a)) => Int(a.checked_add(b)?),
+            (AstBinary::Sub, Int(b), Int(a)) => Int(a.checked_sub(b)?),
+            (AstBinary::Mul, Int(b), Int(a)) => Int(a.checked_mul(b)?),
+            (AstBinary::Div, Int(b), Int(a)) => Int(a.checked_div(b)?),
+            (AstBinary::Add, b, a) => Float(float(&a) + float(&b)),
+            (AstBinary::Sub, b, a) => Float(float(&a) - float(&b)),
+            (AstBinary::Mul, b, a) => Float(float(&a) * float(&b)),
+            (AstBinary::Div, b, a) => Float(float(&a) / float(&b)),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
 /// The value of a void call: it has no use.
 pub(crate) fn void() -> Expr {
     zero(&Type::Void)
+}
+
+fn has_discard(block: &[Stmt]) -> bool {
+    block.iter().any(|s| match s {
+        Stmt::Discard => true,
+        Stmt::If(_, a, b) => has_discard(a) || has_discard(b),
+        Stmt::Loop {
+            body, continuing, ..
+        } => has_discard(body) || has_discard(continuing),
+        Stmt::Switch(_, cases) => cases.iter().any(|(_, b)| has_discard(b)),
+        Stmt::Block(b) => has_discard(b),
+        _ => false,
+    })
 }
 
 /// HLSL's name of a type, for messages.
@@ -417,8 +487,8 @@ impl Analyzer<'_> {
         Ok(values.into_iter().map(|(v, _)| v).collect())
     }
 
-    /// Keeps each value that the pending statements after its mark change in a
-    /// local at that mark. The marks go up.
+    /// Keeps each value that later code changes in a local at its mark: the pending
+    /// statements after the mark, and the calls in the later values. The marks go up.
     fn settle<'e>(&mut self, values: impl DoubleEndedIterator<Item = (&'e mut Expr, usize)>) {
         let mut end = self.pending_len();
         let mut later = Effects::default();
@@ -428,10 +498,8 @@ impl Analyzer<'_> {
                 later.add_block(pre, &self.module, &self.effects);
                 end = mark;
             }
-            if later.writes.is_empty() && !later.unknown {
-                continue;
-            }
-            if Effects::of_value(value, &self.module, &self.effects).conflicts(&later) {
+            let effects = Effects::of_value(value, &self.module, &self.effects);
+            if effects.conflicts(&later) {
                 let id = self.new_local("", value.ty.clone());
                 let kept = Expr {
                     kind: ExprKind::Var(Root::Local(id)),
@@ -440,6 +508,7 @@ impl Analyzer<'_> {
                 let init = Some(std::mem::replace(value, kept));
                 self.state().pre.insert(mark, Stmt::Local { id, init });
             }
+            later.add(effects);
         }
     }
 
@@ -591,7 +660,23 @@ impl Analyzer<'_> {
                 }
                 self.scalar_convert(v.row(0).swizzle(vec![0]), *t)
             }
-            (Type::Scalar(_), Type::Struct(_) | Type::Array(..)) if explicit => zero(to),
+            (Type::Scalar(_), Type::Struct(_) | Type::Array(..)) if explicit => {
+                let is_zero = |c: &Literal| matches!(c, Literal::Int(0) | Literal::Bool(false));
+                if fold::value(&v, &self.module).is_some_and(|v| v.iter().all(is_zero)) {
+                    return zero(to);
+                }
+                let parts = vec![self.reuse(v); fold::count(to, &self.module.structs)];
+                self.rebuild(parts, to, span)
+            }
+            (from, to_ty)
+                if explicit
+                    && (from.is_aggregate() || to_ty.is_aggregate())
+                    && fold::count(&from, &self.module.structs)
+                        == fold::count(to_ty, &self.module.structs) =>
+            {
+                let parts = self.flatten(v, span);
+                self.rebuild(parts, to, span)
+            }
             _ => {
                 self.error(
                     span,
@@ -600,6 +685,12 @@ impl Analyzer<'_> {
                 zero(to)
             }
         }
+    }
+
+    /// A value of type `to` from as many scalars as it has.
+    fn rebuild(&mut self, parts: Vec<Expr>, to: &Type, span: Span) -> Expr {
+        self.build(to, &mut parts.into_iter(), span)
+            .unwrap_or_else(|_| zero(to))
     }
 
     /// The components of `v` in another shape with as many components.
@@ -631,6 +722,25 @@ impl Analyzer<'_> {
                 (0..rows)
                     .flat_map(|r| (0..cols).map(move |c| (r, c)))
                     .map(|(r, c)| m.clone().row(r).swizzle(vec![c]))
+                    .collect()
+            }
+            Type::Array(_, n) => {
+                let v = self.reuse(v);
+                (0..n as i32)
+                    .flat_map(|i| self.flatten(v.clone().at(Expr::int(i)), span))
+                    .collect()
+            }
+            Type::Struct(s) => {
+                let v = self.reuse(v);
+                let fields = self.module.structs[s].fields.clone();
+                (0..fields.len())
+                    .flat_map(|i| {
+                        let field = Expr {
+                            kind: ExprKind::Field(Box::new(v.clone()), i),
+                            ty: fields[i].ty.clone(),
+                        };
+                        self.flatten(field, span)
+                    })
                     .collect()
             }
             other => {
@@ -710,10 +820,20 @@ impl Analyzer<'_> {
     // Expressions.
 
     pub fn expr(&mut self, e: &ast::Expr) -> R<Expr> {
+        if matches!(e.kind, K::Unary(..) | K::Binary(..))
+            && let Some(Number::Float(f)) = literal_number(e)
+        {
+            return Ok(Expr::float(f as f32));
+        }
         match &e.kind {
             K::Literal(lit) => self.literal(lit, e.span),
             K::Ident(name) => self.ident(name, e.span),
             K::Unary(op, x) => self.unary(*op, x, e.span, true),
+            K::Binary(op @ (AstBinary::And | AstBinary::Or), a, b)
+                if self.dialect.short_circuit && self.in_function() =>
+            {
+                self.short_circuit(*op, a, b, e.span)
+            }
             K::Binary(op, a, b) => {
                 let [a, b] = self.pair(a, b)?;
                 self.binary(*op, a, b, e.span)
@@ -963,6 +1083,10 @@ impl Analyzer<'_> {
         if matches!(v.ty, Type::Matrix { .. }) {
             return self.by_rows(&[v], |a, mut row| a.prefix(op, row.remove(0)));
         }
+        if op == UnaryOp::Neg && v.ty.scalar() == Some(Scalar::Uint) {
+            let ty = v.ty.clone();
+            return Expr::binary(BinaryOp::Sub, zero(&ty), v, ty);
+        }
         Expr {
             ty: v.ty.clone(),
             kind: ExprKind::Unary(op, Box::new(v)),
@@ -1036,7 +1160,11 @@ impl Analyzer<'_> {
                 };
                 let a = self.convert(a, &ty, span, false);
                 // WGSL shifts by an unsigned amount.
-                let b = self.convert(b, &ty.with_scalar(Scalar::Uint), span, false);
+                let b_ty = match bop {
+                    BinaryOp::Shl | BinaryOp::Shr => ty.with_scalar(Scalar::Uint),
+                    _ => ty,
+                };
+                let b = self.convert(b, &b_ty, span, false);
                 return Ok(self.componentwise(bop, a, b));
             }
             _ => return Err(self.error(span, "this operator is not supported")),
@@ -1073,6 +1201,13 @@ impl Analyzer<'_> {
         let (a_ty, b_ty) = (to(&a), to(&b));
         let a = self.convert(a, &a_ty, span, false);
         let b = self.convert(b, &b_ty, span, false);
+        if matches!(bop, BinaryOp::Div | BinaryOp::Rem)
+            && ty.scalar() != Some(Scalar::Float)
+            && let Some(divisor) = fold::value(&b, &self.module)
+            && (divisor.iter()).any(|c| matches!(c, Literal::Int(0) | Literal::Uint(0)))
+        {
+            return Err(self.error(span, "integer division by zero"));
+        }
         Ok(self.componentwise(bop, a, b))
     }
 
@@ -1125,23 +1260,121 @@ impl Analyzer<'_> {
         })
     }
 
-    fn ternary(&mut self, c: &ast::Expr, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
-        let values = self.operands(&[c, a, b])?;
-        let [cond, a, b] = values.try_into().expect("three operands");
-        let ty = if a.ty == b.ty {
-            a.ty.clone()
-        } else {
-            arith_type(&a.ty, &b.ty).ok_or_else(|| {
-                self.error(
-                    span,
-                    format!(
-                        "the two values of `?:` have the types {} and {}",
-                        type_name(&a.ty),
-                        type_name(&b.ty)
-                    ),
-                )
-            })?
+    /// The value of an operand, with its statements held back.
+    fn branch(&mut self, e: &ast::Expr) -> R<Branch> {
+        let mark = self.pending_len();
+        let first_new = self.state().locals.len();
+        let value = self.expr(e)?;
+        let pre = self.state().pre.split_off(mark);
+        let mut effects = Effects::of_value(&value, &self.module, &self.effects);
+        effects.add_block(&pre, &self.module, &self.effects);
+        let old = |r: &Root| !matches!(r, Root::Local(id) if *id >= first_new);
+        Ok(Branch {
+            effects: effects.unknown || effects.discards || effects.writes.iter().any(old),
+            value,
+            pre,
+        })
+    }
+
+    /// The statements that store the value of `branch` in the local `id`.
+    fn store_branch(&mut self, id: usize, branch: Branch, span: Span) -> Block {
+        let ty = self.state().locals[id].ty.clone();
+        let outer = std::mem::replace(&mut self.state().pre, branch.pre);
+        let value = match ty {
+            Type::BOOL => self.truth(branch.value, span),
+            _ => self.convert(branch.value, &ty, span, false),
         };
+        let place = Place {
+            root: Root::Local(id),
+            path: Vec::new(),
+        };
+        self.state().pre.push(Stmt::Assign(place, value));
+        std::mem::replace(&mut self.state().pre, outer)
+    }
+
+    /// `a && b` or `a || b`, where `b` runs only when `a` does not decide.
+    fn short_circuit(
+        &mut self,
+        op: AstBinary,
+        a: &ast::Expr,
+        b: &ast::Expr,
+        span: Span,
+    ) -> R<Expr> {
+        let a = self.expr(a)?;
+        let mut b = self.branch(b)?;
+        if !b.effects || a.ty.size() != Some(1) || b.value.ty.size() != Some(1) {
+            let mut a = a;
+            let mark = self.pending_len();
+            self.state().pre.append(&mut b.pre);
+            self.settle(std::iter::once((&mut a, mark)));
+            return self.binary(op, a, b.value, span);
+        }
+        let first = self.truth(a, span);
+        let id = self.new_local("", Type::BOOL);
+        self.state().locals[id].written = true;
+        let result = Expr::var(Root::Local(id), Type::BOOL);
+        self.emit_stmt(
+            Stmt::Local {
+                id,
+                init: Some(first),
+            },
+            span,
+        );
+        let then = self.store_branch(id, b, span);
+        let go_on = match op {
+            AstBinary::And => result.clone(),
+            _ => self.prefix(UnaryOp::Not, result.clone()),
+        };
+        self.emit_stmt(Stmt::If(go_on, then, Vec::new()), span);
+        Ok(result)
+    }
+
+    /// The type of `c ? a : b`.
+    fn common_type(&mut self, a: &Type, b: &Type, span: Span) -> R<Type> {
+        if a == b {
+            return Ok(a.clone());
+        }
+        arith_type(a, b).ok_or_else(|| {
+            let (a, b) = (type_name(a), type_name(b));
+            self.error(
+                span,
+                format!("the two values of `?:` have the types {a} and {b}"),
+            )
+        })
+    }
+
+    /// A value of type `ty` that one of two branches gives.
+    fn either(&mut self, cond: Expr, a: Branch, b: Branch, ty: Type, span: Span) -> Expr {
+        let cond = self.truth(cond, span);
+        let id = self.new_local("", ty.clone());
+        self.state().locals[id].written = true;
+        self.emit_stmt(Stmt::Local { id, init: None }, span);
+        let then = self.store_branch(id, a, span);
+        let otherwise = self.store_branch(id, b, span);
+        self.emit_stmt(Stmt::If(cond, then, otherwise), span);
+        Expr::var(Root::Local(id), ty)
+    }
+
+    fn ternary(&mut self, c: &ast::Expr, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
+        let [cond, a, b] = if self.dialect.short_circuit && self.in_function() {
+            let mut cond = self.expr(c)?;
+            let mark = self.pending_len();
+            let (mut a, mut b) = (self.branch(a)?, self.branch(b)?);
+            if (a.effects || b.effects) && cond.ty.size() == Some(1) {
+                let ty = self.common_type(&a.value.ty, &b.value.ty, span)?;
+                return Ok(self.either(cond, a, b, ty, span));
+            }
+            self.state().pre.append(&mut a.pre);
+            let after_a = self.pending_len();
+            self.state().pre.append(&mut b.pre);
+            let values = [(&mut cond, mark), (&mut a.value, after_a)];
+            self.settle(values.into_iter());
+            [cond, a.value, b.value]
+        } else {
+            let values = self.operands(&[c, a, b])?;
+            values.try_into().expect("three operands")
+        };
+        let ty = self.common_type(&a.ty, &b.ty, span)?;
         // A matrix condition selects per component, as a vector condition does.
         if let Some(cond_shape @ Shape::Matrix(..)) = shape(&cond.ty) {
             let common = shape(&ty).and_then(|s| common_shape(s, cond_shape));
@@ -1182,29 +1415,27 @@ impl Analyzer<'_> {
             _ => Type::Scalar(cond.ty.scalar().unwrap_or(Scalar::Bool)),
         };
         let cond = self.convert(cond, &cond_ty, span, false);
-        let cond = self.truth(cond, span);
-        let accept = self.convert(a, &ty, span, false);
-        let reject = self.convert(b, &ty, span, false);
         // WGSL `select` takes only scalars and vectors.
         if matches!(ty, Type::Matrix { .. } | Type::Array(..) | Type::Struct(_)) {
             if !self.in_function() {
                 return Err(self.error(span, "this is not allowed in the value of a global"));
             }
-            let id = self.new_local("", ty.clone());
-            self.state().locals[id].written = true;
-            let place = || Place {
-                root: Root::Local(id),
-                path: Vec::new(),
+            // Both values are computed, also when a call in one has effects.
+            let mut side = |value: Expr| {
+                let effects = Effects::of_value(&value, &self.module, &self.effects);
+                let pure = effects.writes.is_empty() && !effects.unknown && !effects.discards;
+                Branch {
+                    value: if pure { value } else { self.snapshot(value) },
+                    pre: Vec::new(),
+                    effects: false,
+                }
             };
-            self.emit_stmt(Stmt::Local { id, init: None }, span);
-            let then = vec![Stmt::Assign(place(), accept)];
-            let otherwise = vec![Stmt::Assign(place(), reject)];
-            self.emit_stmt(Stmt::If(cond, then, otherwise), span);
-            return Ok(Expr {
-                kind: ExprKind::Var(Root::Local(id)),
-                ty,
-            });
+            let (a, b) = (side(a), side(b));
+            return Ok(self.either(cond, a, b, ty, span));
         }
+        let cond = self.truth(cond, span);
+        let accept = self.convert(a, &ty, span, false);
+        let reject = self.convert(b, &ty, span, false);
         Ok(Expr {
             kind: ExprKind::Select {
                 cond: Box::new(cond),
@@ -1352,7 +1583,27 @@ impl Analyzer<'_> {
             let message = format!("cannot index {}", type_name(&base.ty));
             return Err(self.error(span, message));
         }
+        self.check_index(&index, &base.ty, span)?;
         Ok(base.at(index))
+    }
+
+    /// Reports a constant index that is out of bounds.
+    fn check_index(&mut self, index: &Expr, ty: &Type, span: Span) -> R<()> {
+        let len = match *ty {
+            Type::Array(_, n) => n,
+            Type::Vector(_, n) | Type::Matrix { rows: n, .. } => u32::from(n),
+            _ => return Ok(()),
+        };
+        let i = match fold::value(index, &self.module).as_deref() {
+            Some([Literal::Int(i)]) => i64::from(*i),
+            Some([Literal::Uint(i)]) => i64::from(*i),
+            _ => return Ok(()),
+        };
+        if (0..i64::from(len)).contains(&i) {
+            return Ok(());
+        }
+        let message = format!("the index {i} is out of bounds for {}", type_name(ty));
+        Err(self.error(span, message))
     }
 
     // Places.
@@ -1517,6 +1768,7 @@ impl Analyzer<'_> {
                     let message = format!("cannot index {}", type_name(&t.ty));
                     return Err(self.error(e.span, message));
                 };
+                self.check_index(&index, &t.ty, e.span)?;
                 let access = Access::Index(index);
                 t.ty = ty;
                 t.place.path.push(access);
@@ -2085,6 +2337,10 @@ impl Lowerer for Analyzer<'_> {
 
     fn coerce(&mut self, value: Expr, to: &Type, span: Span) -> Expr {
         self.convert(value, to, span, false)
+    }
+
+    fn constant(&self, value: &Expr) -> Option<Vec<Literal>> {
+        fold::value(value, &self.module).map(|v| v.to_vec())
     }
 
     fn error(&mut self, span: Span, message: String) {

@@ -298,6 +298,8 @@ pub enum ExprKind {
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
     /// A conversion to `ty`, which has the same shape with another component type.
     Convert(Box<Expr>),
+    /// The bits of a value as another type of the same size.
+    Bitcast(Box<Expr>),
     /// A scalar repeated into the vector `ty`.
     Splat(Box<Expr>),
     /// A vector, matrix, array or struct built from parts, as WGSL constructors take them.

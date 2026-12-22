@@ -424,7 +424,7 @@ impl Analyzer<'_> {
         Ok(())
     }
 
-    fn build(&mut self, ty: &Type, it: &mut std::vec::IntoIter<Expr>, span: Span) -> R<Expr> {
+    pub fn build(&mut self, ty: &Type, it: &mut std::vec::IntoIter<Expr>, span: Span) -> R<Expr> {
         let mut next = |a: &mut Self, scalar: &Type| match it.next() {
             Some(v) => Ok(a.convert(v, scalar, span, true)),
             None => Err(a.error(span, "too few values in the `{}` list")),

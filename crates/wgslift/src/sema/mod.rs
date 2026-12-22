@@ -6,6 +6,7 @@
 //! removal of everything the entry point does not reach.
 
 mod expr;
+mod fold;
 mod intrinsics;
 mod lowerer;
 mod scope;
@@ -212,7 +213,7 @@ pub(crate) fn analyze(
         return None;
     }
     a.module.entry = entry;
-    fold_non_finite(&mut a.module);
+    fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
     drop_write_only(&mut a.module);
     let mut module = prune(a.module);
     scope::mangle(&mut module);
@@ -1242,6 +1243,7 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
         | ExprKind::Swizzle(x, _)
         | ExprKind::Unary(_, x)
         | ExprKind::Convert(x)
+        | ExprKind::Bitcast(x)
         | ExprKind::Splat(x) => is_const_expr(x, globals),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             is_const_expr(a, globals) && is_const_expr(b, globals)
@@ -1256,227 +1258,13 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
                 && is_const_expr(accept, globals)
                 && is_const_expr(reject, globals)
         }
-        // Derivatives need a running fragment; other math is const in WGSL.
-        ExprKind::Builtin(name, args) => {
-            !name.starts_with("dpd") && !name.starts_with("fwidth") && all(args)
-        }
+        ExprKind::Builtin(name, args) => const_expr_builtin(name) && all(args),
     }
 }
 
-/// Replaces each float const-expression with an infinite or NaN component by
-/// literals, which the printer keeps finite: WGSL evaluates const-expressions when
-/// it creates the shader and rejects such a value, where fxc folds it.
-fn fold_non_finite(module: &mut ir::Module) {
-    let mut values = Vec::with_capacity(module.globals.len());
-    for global in &mut module.globals {
-        for value in global.init.iter_mut().chain(global.entry_init.iter_mut()) {
-            visit_expr_mut(value, &|e| fold_here(e, &values));
-        }
-        let value = match (&global.init, global.space) {
-            (Some(init), Space::Const) => const_floats(init, &values),
-            _ => None,
-        };
-        values.push(value);
-    }
-    for f in &mut module.functions {
-        visit_block_mut(&mut f.body, &|e| fold_here(e, &values), &|_| {});
-    }
-}
-
-fn fold_here(e: &mut Expr, values: &[Option<Vec<f32>>]) {
-    if matches!(e.kind, ExprKind::Literal(_)) {
-        return;
-    }
-    let Some(v) = const_floats(e, values).filter(|v| v.iter().any(|c| !c.is_finite())) else {
-        return;
-    };
-    let literal = |f: f32| Expr {
-        kind: ExprKind::Literal(ir::Literal::Float(f)),
-        ty: Type::FLOAT,
-    };
-    e.kind = match e.ty {
-        Type::Scalar(_) => literal(v[0]).kind,
-        _ if v.iter().all(|c| c.to_bits() == v[0].to_bits()) => {
-            ExprKind::Splat(Box::new(literal(v[0])))
-        }
-        _ => ExprKind::Construct(v.into_iter().map(literal).collect()),
-    };
-}
-
-/// Component `i` of `v`; a single value stands for all components.
-fn at<T: Copy>(v: &[T], i: usize) -> Option<T> {
-    v.get(if v.len() == 1 { 0 } else { i }).copied()
-}
-
-/// The components of a float scalar or vector const-expression, as the shader
-/// computes them from the printed literals.
-fn const_floats(e: &Expr, values: &[Option<Vec<f32>>]) -> Option<Vec<f32>> {
-    let n = match e.ty {
-        Type::Scalar(Scalar::Float) => 1,
-        Type::Vector(Scalar::Float, n) => usize::from(n),
-        _ => return None,
-    };
-    let arg = |x: &Expr| const_floats(x, values);
-    let v = match &e.kind {
-        ExprKind::Literal(ir::Literal::Float(f)) if f.is_nan() => vec![0.0],
-        ExprKind::Literal(ir::Literal::Float(f)) => vec![f.clamp(f32::MIN, f32::MAX)],
-        ExprKind::Splat(x) => vec![*arg(x)?.first()?; n],
-        ExprKind::Construct(parts) => parts.iter().map(arg).collect::<Option<Vec<_>>>()?.concat(),
-        ExprKind::Swizzle(x, picks) => {
-            let x = arg(x)?;
-            picks
-                .iter()
-                .map(|&i| x.get(usize::from(i)).copied())
-                .collect::<Option<_>>()?
-        }
-        ExprKind::Var(Root::Global(g)) => values.get(*g).cloned().flatten()?,
-        ExprKind::Unary(ir::UnaryOp::Neg, x) => arg(x)?.iter().map(|c| -c).collect(),
-        ExprKind::Binary(op, a, b) => {
-            let (a, b) = (arg(a)?, arg(b)?);
-            (0..n)
-                .map(|i| {
-                    let (a, b) = (at(&a, i)?, at(&b, i)?);
-                    Some(match op {
-                        ir::BinaryOp::Add => a + b,
-                        ir::BinaryOp::Sub => a - b,
-                        ir::BinaryOp::Mul => a * b,
-                        ir::BinaryOp::Div => a / b,
-                        ir::BinaryOp::Rem => a % b,
-                        _ => return None,
-                    })
-                })
-                .collect::<Option<_>>()?
-        }
-        ExprKind::Builtin(name, args) => {
-            let args = args.iter().map(arg).collect::<Option<Vec<_>>>()?;
-            math(name, &args, n)?
-        }
-        ExprKind::Select {
-            cond,
-            accept,
-            reject,
-        } => {
-            let (cond, accept, reject) = (const_bools(cond, values)?, arg(accept)?, arg(reject)?);
-            (0..n)
-                .map(|i| {
-                    if at(&cond, i)? {
-                        at(&accept, i)
-                    } else {
-                        at(&reject, i)
-                    }
-                })
-                .collect::<Option<_>>()?
-        }
-        _ => return None,
-    };
-    (v.len() == n).then_some(v)
-}
-
-/// The components of a constant condition such as the ones of the legacy
-/// products: float comparisons, joined by `|` and `&`.
-fn const_bools(e: &Expr, values: &[Option<Vec<f32>>]) -> Option<Vec<bool>> {
-    let ExprKind::Binary(op, a, b) = &e.kind else {
-        return None;
-    };
-    if let ir::BinaryOp::Or | ir::BinaryOp::And = op {
-        let (a, b) = (const_bools(a, values)?, const_bools(b, values)?);
-        return (0..a.len().max(b.len()))
-            .map(|i| {
-                let (a, b) = (at(&a, i)?, at(&b, i)?);
-                Some(if *op == ir::BinaryOp::Or {
-                    a | b
-                } else {
-                    a & b
-                })
-            })
-            .collect();
-    }
-    let (a, b) = (const_floats(a, values)?, const_floats(b, values)?);
-    (0..a.len().max(b.len()))
-        .map(|i| {
-            let (a, b) = (at(&a, i)?, at(&b, i)?);
-            Some(match op {
-                ir::BinaryOp::Eq => a == b,
-                ir::BinaryOp::Ne => a != b,
-                ir::BinaryOp::Lt => a < b,
-                ir::BinaryOp::Le => a <= b,
-                ir::BinaryOp::Gt => a > b,
-                ir::BinaryOp::Ge => a >= b,
-                _ => return None,
-            })
-        })
-        .collect()
-}
-
-/// A WGSL float built-in on `n` result components; NaN stands for an argument
-/// out of its domain.
-fn math(name: &str, args: &[Vec<f32>], n: usize) -> Option<Vec<f32>> {
-    let length = |v: &[f32]| v.iter().map(|c| c * c).sum::<f32>().sqrt();
-    match (name, args) {
-        ("length", [x]) => return Some(vec![length(x)]),
-        ("distance", [a, b]) if a.len() == b.len() => {
-            let d: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
-            return Some(vec![length(&d)]);
-        }
-        ("dot", [a, b]) if a.len() == b.len() => {
-            return Some(vec![a.iter().zip(b).map(|(a, b)| a * b).sum()]);
-        }
-        ("normalize", [x]) => {
-            let l = length(x);
-            return Some(x.iter().map(|c| c / l).collect());
-        }
-        _ => {}
-    }
-    (0..n)
-        .map(|i| {
-            let c = args
-                .iter()
-                .map(|a| at(a, i))
-                .collect::<Option<Vec<f32>>>()?;
-            scalar_math(name, &c)
-        })
-        .collect()
-}
-
-/// A component-wise WGSL float built-in on one component.
-fn scalar_math(name: &str, args: &[f32]) -> Option<f32> {
-    Some(match (name, args) {
-        ("abs", [x]) => x.abs(),
-        ("exp", [x]) => x.exp(),
-        ("exp2", [x]) => x.exp2(),
-        ("log", [x]) => x.ln(),
-        ("log2", [x]) => x.log2(),
-        ("sqrt", [x]) => x.sqrt(),
-        ("inverseSqrt", [x]) => x.sqrt().recip(),
-        ("pow", [x, y]) if *x < 0.0 || (*x == 0.0 && *y == 0.0) => f32::NAN,
-        ("pow", [x, y]) => x.powf(*y),
-        ("sin", [x]) => x.sin(),
-        ("cos", [x]) => x.cos(),
-        ("tan", [x]) => x.tan(),
-        ("asin", [x]) => x.asin(),
-        ("acos", [x]) => x.acos(),
-        ("atan", [x]) => x.atan(),
-        ("atan2", [y, x]) => y.atan2(*x),
-        ("sinh", [x]) => x.sinh(),
-        ("cosh", [x]) => x.cosh(),
-        ("tanh", [x]) => x.tanh(),
-        ("floor", [x]) => x.floor(),
-        ("ceil", [x]) => x.ceil(),
-        ("trunc", [x]) => x.trunc(),
-        ("fract", [x]) => x - x.floor(),
-        ("min", [a, b]) => a.min(*b),
-        ("max", [a, b]) => a.max(*b),
-        ("saturate", [x]) => x.clamp(0.0, 1.0),
-        ("degrees", [x]) => x.to_degrees(),
-        ("radians", [x]) => x.to_radians(),
-        ("mix", [a, b, t]) => a + (b - a) * t,
-        ("step", [edge, x]) => f32::from(u8::from(x >= edge)),
-        ("smoothstep", [low, high, x]) => {
-            let t = ((x - low) / (high - low)).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        }
-        _ => return None,
-    })
+/// Derivatives need a running fragment; other math is const in WGSL.
+fn const_expr_builtin(name: &str) -> bool {
+    !name.starts_with("dpd") && !name.starts_with("fwidth")
 }
 
 /// Removes the globals and functions that the entry point does not reach, and
@@ -1616,6 +1404,7 @@ pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Swizzle(x, _)
         | ExprKind::Unary(_, x)
         | ExprKind::Convert(x)
+        | ExprKind::Bitcast(x)
         | ExprKind::Splat(x) => visit_expr(x, f),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             visit_expr(a, f);
@@ -1662,6 +1451,7 @@ fn visit_expr_mut(e: &mut Expr, f: &dyn Fn(&mut Expr)) {
         | ExprKind::Swizzle(x, _)
         | ExprKind::Unary(_, x)
         | ExprKind::Convert(x)
+        | ExprKind::Bitcast(x)
         | ExprKind::Splat(x) => visit_expr_mut(x, f),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             visit_expr_mut(a, f);
@@ -1741,43 +1531,76 @@ fn visit_block(block: &[Stmt], f: &mut dyn FnMut(&Expr), root: &mut dyn FnMut(Ro
 }
 
 fn visit_block_mut(block: &mut [Stmt], f: &dyn Fn(&mut Expr), root: &dyn Fn(&mut Root)) {
+    walk_block_mut(block, &mut |e| visit_expr_mut(e, f), root);
+}
+
+/// Calls `f` on every expression in a block that is not part of another one.
+fn top_exprs_mut(block: &mut [Stmt], f: &mut dyn FnMut(&mut Expr)) {
+    walk_block_mut(block, f, &|_| {});
+}
+
+fn walk_block_mut(block: &mut [Stmt], f: &mut dyn FnMut(&mut Expr), root: &dyn Fn(&mut Root)) {
     for s in block {
         match s {
-            Stmt::Local { init, .. } => init.iter_mut().for_each(|e| visit_expr_mut(e, f)),
+            Stmt::Local { init, .. } => init.iter_mut().for_each(&mut *f),
             Stmt::Assign(place, value) => {
                 root(&mut place.root);
                 for a in &mut place.path {
                     if let ir::Access::Index(i) = a {
-                        visit_expr_mut(i, f);
+                        f(i);
                     }
                 }
-                visit_expr_mut(value, f);
+                f(value);
             }
-            Stmt::Eval(e) => visit_expr_mut(e, f),
+            Stmt::Eval(e) => f(e),
             Stmt::If(c, a, b) => {
-                visit_expr_mut(c, f);
-                visit_block_mut(a, f, root);
-                visit_block_mut(b, f, root);
+                f(c);
+                walk_block_mut(a, f, root);
+                walk_block_mut(b, f, root);
             }
             Stmt::Loop {
                 body,
                 continuing,
                 break_if,
             } => {
-                visit_block_mut(body, f, root);
-                visit_block_mut(continuing, f, root);
-                break_if.iter_mut().for_each(|e| visit_expr_mut(e, f));
+                walk_block_mut(body, f, root);
+                walk_block_mut(continuing, f, root);
+                break_if.iter_mut().for_each(&mut *f);
             }
             Stmt::Switch(v, cases) => {
-                visit_expr_mut(v, f);
-                cases
-                    .iter_mut()
-                    .for_each(|(_, b)| visit_block_mut(b, f, root));
+                f(v);
+                for (_, b) in cases {
+                    walk_block_mut(b, f, root);
+                }
             }
-            Stmt::Return(v) => v.iter_mut().for_each(|e| visit_expr_mut(e, f)),
-            Stmt::Block(b) => visit_block_mut(b, f, root),
+            Stmt::Return(v) => v.iter_mut().for_each(&mut *f),
+            Stmt::Block(b) => walk_block_mut(b, f, root),
             Stmt::Break | Stmt::Continue | Stmt::Discard => {}
         }
+    }
+}
+
+/// Calls `f` on every expression in the module.
+pub(crate) fn visit_module(module: &ir::Module, f: &mut dyn FnMut(&Expr)) {
+    for g in &module.globals {
+        for value in g.init.iter().chain(&g.entry_init) {
+            visit_expr(value, f);
+        }
+    }
+    for function in &module.functions {
+        visit_block(&function.body, f, &mut |_| {});
+    }
+}
+
+/// Calls `f` on every expression in the module.
+fn visit_module_mut(module: &mut ir::Module, f: &dyn Fn(&mut Expr)) {
+    for g in &mut module.globals {
+        for value in g.init.iter_mut().chain(&mut g.entry_init) {
+            visit_expr_mut(value, f);
+        }
+    }
+    for function in &mut module.functions {
+        visit_block_mut(&mut function.body, f, &|_| {});
     }
 }
 

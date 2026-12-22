@@ -1,0 +1,636 @@
+//! Evaluates const-expressions with the rules of HLSL. WGSL evaluates them when it
+//! creates the shader and rejects a result that is infinite, NaN or out of range,
+//! where HLSL has a value, so those are replaced by the value.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use super::{const_expr_builtin, top_exprs_mut};
+use crate::ir::{
+    BinaryOp, Expr, ExprKind, Global, Literal, Module, Root, Space, StructDef, UnaryOp,
+};
+use crate::types::{Scalar, Type};
+
+/// The scalar components of a constant, in HLSL order.
+#[derive(Debug, Clone)]
+pub(crate) struct Value {
+    all: Rc<[Literal]>,
+    range: Range<usize>,
+}
+
+impl Value {
+    fn new(components: Vec<Literal>) -> Value {
+        Value {
+            range: 0..components.len(),
+            all: components.into(),
+        }
+    }
+
+    /// Part `index` of a value that is made of parts of `len` components.
+    fn part(&self, index: usize, len: usize) -> Option<Value> {
+        let start = index
+            .checked_mul(len)?
+            .checked_add(self.range.start)
+            .filter(|s| s + len <= self.range.end)?;
+        Some(Value {
+            all: self.all.clone(),
+            range: start..start + len,
+        })
+    }
+
+    /// Component `i`; a scalar stands for all components.
+    fn at(&self, i: usize) -> Option<Literal> {
+        self.get(if self.len() == 1 { 0 } else { i }).copied()
+    }
+
+    fn floats(&self) -> Option<Vec<f32>> {
+        self.iter().map(|c| float(*c)).collect()
+    }
+}
+
+impl std::ops::Deref for Value {
+    type Target = [Literal];
+
+    fn deref(&self) -> &[Literal] {
+        &self.all[self.range.clone()]
+    }
+}
+
+/// What folding an expression found.
+#[derive(Default)]
+struct Folded {
+    value: Option<Value>,
+    /// The expression holds an infinity or NaN, so it is not a const-expression.
+    special: bool,
+}
+
+pub(crate) struct Folder<'a> {
+    structs: &'a [StructDef],
+    /// The globals whose constants are read on demand.
+    globals: &'a [Global],
+    constants: HashMap<usize, Folded>,
+}
+
+/// The value of `e`, when it is a constant.
+pub(crate) fn value(e: &Expr, module: &Module) -> Option<Value> {
+    let mut folder = Folder {
+        structs: &module.structs,
+        globals: &module.globals,
+        constants: HashMap::new(),
+    };
+    folder.fold(&mut e.clone()).value
+}
+
+/// Replaces the const-expressions that WGSL rejects. With `finite` an infinity
+/// becomes the largest number and NaN becomes 0. Otherwise they stay, and a
+/// constant that holds one becomes a private variable.
+pub(crate) fn fold_module(module: &mut Module, finite: bool) {
+    let mut folder = Folder {
+        structs: &module.structs,
+        globals: &[],
+        constants: HashMap::new(),
+    };
+    for (g, global) in module.globals.iter_mut().enumerate() {
+        if let Some(value) = &mut global.entry_init {
+            folder.fold(value);
+        }
+        if let Some(value) = &mut global.init {
+            let folded = folder.fold(value);
+            let special = folded.special;
+            if global.space == Space::Const {
+                folder.constants.insert(g, folded);
+            }
+            if special && !finite {
+                global.space = Space::Private;
+                global.entry_init = global.init.take();
+            }
+        }
+    }
+    for f in &mut module.functions {
+        top_exprs_mut(&mut f.body, &mut |e| {
+            folder.fold(e);
+        });
+    }
+    if finite {
+        super::visit_module_mut(module, &|e| {
+            if let ExprKind::Literal(Literal::Float(f)) = &mut e.kind {
+                *f = if f.is_nan() {
+                    0.0
+                } else {
+                    f.clamp(f32::MIN, f32::MAX)
+                };
+            }
+        });
+    }
+}
+
+impl Folder<'_> {
+    fn fold(&mut self, e: &mut Expr) -> Folded {
+        let mut special = false;
+        let mut valid = true;
+        let Some(value) = self.apply(e, &mut special, &mut valid) else {
+            return Folded {
+                value: None,
+                special,
+            };
+        };
+        let not_finite = |c: &Literal| matches!(c, Literal::Float(f) if !f.is_finite());
+        if (special || !valid || value.iter().any(not_finite))
+            && e.ty.is_numeric()
+            && !matches!(e.kind, ExprKind::Literal(_))
+        {
+            *e = literal(&value, &e.ty);
+            special = false;
+        }
+        special |= value.iter().any(not_finite);
+        Folded {
+            value: Some(value),
+            special,
+        }
+    }
+
+    /// Folds the parts of `e` and computes its value. `special` tells that a part
+    /// holds an infinity or NaN, and `valid` that WGSL can compute the value.
+    fn apply(&mut self, e: &mut Expr, special: &mut bool, valid: &mut bool) -> Option<Value> {
+        let mut part = |s: &mut Self, x: &mut Expr| {
+            let folded = s.fold(x);
+            *special |= folded.special;
+            folded.value
+        };
+        let count = |ty: &Type| count(ty, self.structs);
+        let n = count(&e.ty);
+        let components = match &mut e.kind {
+            ExprKind::Literal(l) => vec![*l],
+            ExprKind::Var(Root::Global(g)) => {
+                let folded = self.constant(*g)?;
+                *special |= folded.special;
+                return folded.value.clone();
+            }
+            ExprKind::Var(Root::Local(_)) => return None,
+            ExprKind::Field(x, i) => {
+                let Type::Struct(s) = x.ty else { return None };
+                let fields = &self.structs[s].fields;
+                let start = fields[..*i].iter().map(|f| count(&f.ty)).sum::<usize>();
+                let x = part(self, x)?;
+                let start = x.range.start + start;
+                return Some(Value {
+                    range: start..start + n,
+                    ..x
+                });
+            }
+            ExprKind::Index(x, i) => {
+                let x = part(self, x);
+                let i = part(self, i);
+                let i = match *i?.first()? {
+                    Literal::Int(i) => usize::try_from(i).ok()?,
+                    Literal::Uint(i) => i as usize,
+                    _ => return None,
+                };
+                return x?.part(i, n);
+            }
+            ExprKind::Swizzle(x, picks) => {
+                let x = part(self, x)?;
+                let picks = picks.iter().map(|&i| x.get(usize::from(i)).copied());
+                picks.collect::<Option<_>>()?
+            }
+            ExprKind::Splat(x) => vec![*part(self, x)?.first()?; n],
+            ExprKind::Construct(parts) => {
+                let parts: Vec<_> = parts.iter_mut().map(|x| part(self, x)).collect();
+                let mut all = Vec::with_capacity(n);
+                for x in parts {
+                    all.extend_from_slice(&x?);
+                }
+                all
+            }
+            ExprKind::Convert(x) => {
+                let to = e.ty.scalar()?;
+                let x = part(self, x)?;
+                x.iter().map(|c| convert(*c, to, valid)).collect()
+            }
+            ExprKind::Bitcast(x) => {
+                let to = e.ty.scalar()?;
+                part(self, x)?.iter().map(|c| bits(*c, to)).collect()
+            }
+            ExprKind::Unary(op, x) => {
+                let x = part(self, x)?;
+                let one = |c: &Literal| unary(*op, *c, valid);
+                x.iter().map(one).collect::<Option<_>>()?
+            }
+            ExprKind::Binary(op, a, b) => {
+                let (left, right) = (part(self, a), part(self, b));
+                if let (BinaryOp::Shl | BinaryOp::Shr, None, Some(by)) = (*op, &left, &right) {
+                    // HLSL shifts by the low 5 bits, and WGSL rejects a constant above.
+                    let low = |c: &Literal| match c {
+                        Literal::Uint(u) => Literal::Uint(u % 32),
+                        other => *other,
+                    };
+                    let masked: Vec<Literal> = by.iter().map(low).collect();
+                    if masked != by[..] {
+                        **b = literal(&masked, &b.ty);
+                    }
+                }
+                let (left, right) = (left?, right?);
+                if *op == BinaryOp::MatMul {
+                    let floats = mat_mul(&a.ty, &b.ty, &left.floats()?, &right.floats()?)?;
+                    floats.into_iter().map(Literal::Float).collect()
+                } else {
+                    let one = |i| binary(*op, left.at(i)?, right.at(i)?, valid);
+                    (0..n).map(one).collect::<Option<_>>()?
+                }
+            }
+            ExprKind::Select {
+                cond,
+                accept,
+                reject,
+            } => {
+                let cond = part(self, cond);
+                let (accept, reject) = (part(self, accept), part(self, reject));
+                let (cond, accept, reject) = (cond?, accept?, reject?);
+                let pick = |i| match cond.at(i)? {
+                    Literal::Bool(true) => accept.at(i),
+                    _ => reject.at(i),
+                };
+                (0..n).map(pick).collect::<Option<_>>()?
+            }
+            ExprKind::Builtin(name, args) => {
+                let args: Vec<_> = args.iter_mut().map(|x| part(self, x)).collect();
+                if !const_expr_builtin(name) {
+                    return None;
+                }
+                let args = args.into_iter().collect::<Option<Vec<_>>>()?;
+                builtin(name, &args, n, valid)?
+            }
+            ExprKind::Call(_, args) => {
+                for arg in args {
+                    if let crate::ir::Arg::Value(x) = arg {
+                        part(self, x);
+                    }
+                }
+                return None;
+            }
+            ExprKind::Sample { coords, kind, .. } => {
+                part(self, coords);
+                match kind {
+                    crate::ir::Sample::Plain => {}
+                    crate::ir::Sample::Level(x) | crate::ir::Sample::Bias(x) => {
+                        part(self, x);
+                    }
+                    crate::ir::Sample::Grad(a, b) => {
+                        part(self, a);
+                        part(self, b);
+                    }
+                }
+                return None;
+            }
+        };
+        Some(Value::new(components))
+    }
+
+    fn constant(&mut self, g: usize) -> Option<&Folded> {
+        if !self.constants.contains_key(&g) {
+            let global = self.globals.get(g)?;
+            if global.space != Space::Const {
+                return None;
+            }
+            let folded = self.fold(&mut global.init.clone()?);
+            self.constants.insert(g, folded);
+        }
+        self.constants.get(&g)
+    }
+}
+
+/// The number of scalar components of a type.
+pub(crate) fn count(ty: &Type, structs: &[StructDef]) -> usize {
+    match ty {
+        Type::Void | Type::Sampler(_) => 0,
+        Type::Scalar(_) => 1,
+        Type::Vector(_, n) => usize::from(*n),
+        Type::Matrix { rows, cols, .. } => usize::from(rows * cols),
+        Type::Array(element, n) => count(element, structs) * *n as usize,
+        Type::Struct(s) => {
+            let fields = structs[*s].fields.iter();
+            fields.map(|f| count(&f.ty, structs)).sum()
+        }
+    }
+}
+
+/// The literal value of a scalar, a vector or a matrix.
+fn literal(components: &[Literal], ty: &Type) -> Expr {
+    let one = |l: Literal| Expr {
+        kind: ExprKind::Literal(l),
+        ty: Type::Scalar(ty.scalar().expect("a numeric type")),
+    };
+    let same = |c: &Literal| match (c, components[0]) {
+        (Literal::Float(a), Literal::Float(b)) => a.to_bits() == b.to_bits(),
+        (a, b) => *a == b,
+    };
+    match ty {
+        Type::Vector(..) if components.iter().all(same) => Expr {
+            kind: ExprKind::Splat(Box::new(one(components[0]))),
+            ty: ty.clone(),
+        },
+        _ => super::expr::from_scalars(components.iter().map(|c| one(*c)).collect(), ty),
+    }
+}
+
+fn float(c: Literal) -> Option<f32> {
+    match c {
+        Literal::Float(f) => Some(f),
+        _ => None,
+    }
+}
+
+/// The conversion of a component, where a float saturates to the integer range.
+fn convert(c: Literal, to: Scalar, valid: &mut bool) -> Literal {
+    let number = match c {
+        Literal::Float(f) => f64::from(f),
+        Literal::Int(i) => f64::from(i),
+        Literal::Uint(u) => f64::from(u),
+        Literal::Bool(b) => f64::from(u8::from(b)),
+    };
+    let whole = number.trunc();
+    match (c, to) {
+        (_, Scalar::Bool) => Literal::Bool(number != 0.0),
+        (_, Scalar::Float) => Literal::Float(number as f32),
+        (Literal::Uint(u), Scalar::Int) => Literal::Int(u as i32),
+        (Literal::Int(i), Scalar::Uint) => Literal::Uint(i as u32),
+        (_, Scalar::Int) => {
+            *valid &= whole >= f64::from(i32::MIN) && whole <= f64::from(i32::MAX);
+            Literal::Int(number as i32)
+        }
+        (_, Scalar::Uint) => {
+            *valid &= whole >= 0.0 && whole <= f64::from(u32::MAX);
+            Literal::Uint(number as u32)
+        }
+    }
+}
+
+/// The bits of a component as another type.
+fn bits(c: Literal, to: Scalar) -> Literal {
+    let bits = match c {
+        Literal::Float(f) => f.to_bits(),
+        Literal::Int(i) => i as u32,
+        Literal::Uint(u) => u,
+        Literal::Bool(b) => u32::from(b),
+    };
+    match to {
+        Scalar::Float => Literal::Float(f32::from_bits(bits)),
+        Scalar::Int => Literal::Int(bits as i32),
+        Scalar::Uint | Scalar::Bool => Literal::Uint(bits),
+    }
+}
+
+fn unary(op: UnaryOp, c: Literal, valid: &mut bool) -> Option<Literal> {
+    Some(match (op, c) {
+        (UnaryOp::Neg, Literal::Float(f)) => Literal::Float(-f),
+        (UnaryOp::Neg, Literal::Int(i)) => {
+            *valid &= i != i32::MIN;
+            Literal::Int(i.wrapping_neg())
+        }
+        (UnaryOp::Not, Literal::Bool(b)) => Literal::Bool(!b),
+        (UnaryOp::BitNot, Literal::Int(i)) => Literal::Int(!i),
+        (UnaryOp::BitNot, Literal::Uint(u)) => Literal::Uint(!u),
+        _ => return None,
+    })
+}
+
+fn binary(op: BinaryOp, a: Literal, b: Literal, valid: &mut bool) -> Option<Literal> {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let order = match (a, b) {
+        (Literal::Float(a), Literal::Float(b)) => a.partial_cmp(&b),
+        (Literal::Int(a), Literal::Int(b)) => Some(a.cmp(&b)),
+        (Literal::Uint(a), Literal::Uint(b)) => Some(a.cmp(&b)),
+        (Literal::Bool(a), Literal::Bool(b)) => Some(a.cmp(&b)),
+        _ => None,
+    };
+    let compared = match op {
+        BinaryOp::Eq => Some(order == Some(Equal)),
+        BinaryOp::Ne => Some(order != Some(Equal)),
+        BinaryOp::Lt => Some(order == Some(Less)),
+        BinaryOp::Le => Some(matches!(order, Some(Less | Equal))),
+        BinaryOp::Gt => Some(order == Some(Greater)),
+        BinaryOp::Ge => Some(matches!(order, Some(Greater | Equal))),
+        _ => None,
+    };
+    if let Some(b) = compared {
+        return Some(Literal::Bool(b));
+    }
+    Some(match (a, b) {
+        (Literal::Float(a), Literal::Float(b)) => Literal::Float(match op {
+            BinaryOp::Add => a + b,
+            BinaryOp::Sub => a - b,
+            BinaryOp::Mul => a * b,
+            BinaryOp::Div => a / b,
+            BinaryOp::Rem => a % b,
+            _ => return None,
+        }),
+        (Literal::Int(a), Literal::Int(b)) => {
+            let (value, overflow) = match op {
+                BinaryOp::Add => a.overflowing_add(b),
+                BinaryOp::Sub => a.overflowing_sub(b),
+                BinaryOp::Mul => a.overflowing_mul(b),
+                BinaryOp::Div if b != 0 => a.overflowing_div(b),
+                BinaryOp::Rem if b != 0 => a.overflowing_rem(b),
+                BinaryOp::And => (a & b, false),
+                BinaryOp::Or => (a | b, false),
+                BinaryOp::Xor => (a ^ b, false),
+                _ => return None,
+            };
+            *valid &= !overflow;
+            Literal::Int(value)
+        }
+        (Literal::Uint(a), Literal::Uint(b)) => {
+            let (value, overflow) = match op {
+                BinaryOp::Add => a.overflowing_add(b),
+                BinaryOp::Sub => a.overflowing_sub(b),
+                BinaryOp::Mul => a.overflowing_mul(b),
+                BinaryOp::Div if b != 0 => (a / b, false),
+                BinaryOp::Rem if b != 0 => (a % b, false),
+                BinaryOp::And => (a & b, false),
+                BinaryOp::Or => (a | b, false),
+                BinaryOp::Xor => (a ^ b, false),
+                BinaryOp::Shl => {
+                    let value = a.wrapping_shl(b);
+                    (value, b > 31 || value >> b != a)
+                }
+                BinaryOp::Shr => (a.wrapping_shr(b), b > 31),
+                _ => return None,
+            };
+            *valid &= !overflow;
+            Literal::Uint(value)
+        }
+        (Literal::Int(a), Literal::Uint(b)) => {
+            let (value, overflow) = match op {
+                BinaryOp::Shl => {
+                    let value = a.wrapping_shl(b);
+                    (value, b > 31 || value >> b != a)
+                }
+                BinaryOp::Shr => (a.wrapping_shr(b), b > 31),
+                _ => return None,
+            };
+            *valid &= !overflow;
+            Literal::Int(value)
+        }
+        (Literal::Bool(a), Literal::Bool(b)) => Literal::Bool(match op {
+            BinaryOp::And => a & b,
+            BinaryOp::Or => a | b,
+            _ => return None,
+        }),
+        _ => return None,
+    })
+}
+
+/// The WGSL product `a * b`, where each HLSL row of a matrix is a column.
+fn mat_mul(a_ty: &Type, b_ty: &Type, a: &[f32], b: &[f32]) -> Option<Vec<f32>> {
+    let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+    let cols = |ty: &Type| match ty {
+        Type::Matrix { cols, .. } => Some(usize::from(*cols)),
+        _ => None,
+    };
+    Some(match (cols(a_ty), cols(b_ty)) {
+        (None, Some(len)) => b.chunks(len).map(|column| dot(a, column)).collect(),
+        (Some(len), b_cols) => {
+            let columns = b.chunks(b_cols.unwrap_or(b.len()));
+            let column = |c: &[f32]| {
+                let row = |r: usize| a.chunks(len).zip(c).map(|(m, x)| m[r] * x).sum::<f32>();
+                (0..len).map(row).collect::<Vec<_>>()
+            };
+            columns.flat_map(column).collect()
+        }
+        _ => return None,
+    })
+}
+
+/// A WGSL built-in function with a result of `n` components.
+fn builtin(name: &str, args: &[Value], n: usize, valid: &mut bool) -> Option<Vec<Literal>> {
+    let bools = |v: &Value| -> Option<Vec<bool>> {
+        v.iter()
+            .map(|c| match c {
+                Literal::Bool(b) => Some(*b),
+                _ => None,
+            })
+            .collect()
+    };
+    match (name, args) {
+        ("all", [x]) => return Some(vec![Literal::Bool(bools(x)?.iter().all(|b| *b))]),
+        ("any", [x]) => return Some(vec![Literal::Bool(bools(x)?.iter().any(|b| *b))]),
+        _ => {}
+    }
+    let lanes = |f: &mut dyn FnMut(&[Literal]) -> Option<Literal>| {
+        (0..n)
+            .map(|i| f(&args.iter().map(|a| a.at(i)).collect::<Option<Vec<_>>>()?))
+            .collect::<Option<Vec<_>>>()
+    };
+    if !matches!(args.first()?.first()?, Literal::Float(_)) {
+        if name == "dot" {
+            let products = (0..args[0].len())
+                .map(|i| binary(BinaryOp::Mul, args[0].at(i)?, args[1].at(i)?, valid))
+                .collect::<Option<Vec<_>>>()?;
+            let mut sum = products[0];
+            for p in &products[1..] {
+                sum = binary(BinaryOp::Add, sum, *p, valid)?;
+            }
+            return Some(vec![sum]);
+        }
+        return lanes(&mut |c| int_math(name, c));
+    }
+    let floats: Vec<Vec<f32>> = args.iter().map(Value::floats).collect::<Option<_>>()?;
+    if let Some(v) = vector_math(name, &floats) {
+        return Some(v.into_iter().map(Literal::Float).collect());
+    }
+    lanes(&mut |c| {
+        let c: Vec<f32> = c.iter().map(|c| float(*c)).collect::<Option<_>>()?;
+        scalar_math(name, &c).map(Literal::Float)
+    })
+}
+
+/// A component-wise built-in on integers.
+fn int_math(name: &str, args: &[Literal]) -> Option<Literal> {
+    Some(match (name, args) {
+        ("abs", [Literal::Int(x)]) => Literal::Int(x.wrapping_abs()),
+        ("sign", [Literal::Int(x)]) => Literal::Int(x.signum()),
+        ("min", [Literal::Int(a), Literal::Int(b)]) => Literal::Int(*a.min(b)),
+        ("max", [Literal::Int(a), Literal::Int(b)]) => Literal::Int(*a.max(b)),
+        ("abs", [x @ Literal::Uint(_)]) => *x,
+        ("min", [Literal::Uint(a), Literal::Uint(b)]) => Literal::Uint(*a.min(b)),
+        ("max", [Literal::Uint(a), Literal::Uint(b)]) => Literal::Uint(*a.max(b)),
+        _ => return None,
+    })
+}
+
+/// A built-in that works on whole float vectors.
+fn vector_math(name: &str, args: &[Vec<f32>]) -> Option<Vec<f32>> {
+    let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+    let length = |v: &[f32]| dot(v, v).sqrt();
+    Some(match (name, args) {
+        ("length", [x]) => vec![length(x)],
+        ("distance", [a, b]) => {
+            let d: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
+            vec![length(&d)]
+        }
+        ("dot", [a, b]) => vec![dot(a, b)],
+        ("normalize", [x]) => {
+            let l = length(x);
+            x.iter().map(|c| c / l).collect()
+        }
+        ("cross", [a, b]) => [(1, 2), (2, 0), (0, 1)]
+            .map(|(i, j)| a[i] * b[j] - a[j] * b[i])
+            .to_vec(),
+        ("reflect", [i, n]) => {
+            let k = 2.0 * dot(n, i);
+            i.iter().zip(n).map(|(i, n)| i - k * n).collect()
+        }
+        _ => return None,
+    })
+}
+
+/// `x` between 0 and 1. NaN gives 0, as in HLSL.
+fn saturate(x: f32) -> f32 {
+    if x > 0.0 { x.min(1.0) } else { 0.0 }
+}
+
+/// A component-wise built-in on one float; NaN stands for an argument out of its
+/// domain.
+fn scalar_math(name: &str, args: &[f32]) -> Option<f32> {
+    Some(match (name, args) {
+        ("abs", [x]) => x.abs(),
+        ("sign", [x]) if *x == 0.0 => 0.0,
+        ("sign", [x]) => x.signum(),
+        ("exp", [x]) => x.exp(),
+        ("exp2", [x]) => x.exp2(),
+        ("log", [x]) => x.ln(),
+        ("log2", [x]) => x.log2(),
+        ("sqrt", [x]) => x.sqrt(),
+        ("inverseSqrt", [x]) => x.sqrt().recip(),
+        ("pow", [x, y]) if *x < 0.0 || (*x == 0.0 && *y == 0.0) => f32::NAN,
+        ("pow", [x, y]) => x.powf(*y),
+        ("sin", [x]) => x.sin(),
+        ("cos", [x]) => x.cos(),
+        ("tan", [x]) => x.tan(),
+        ("asin", [x]) => x.asin(),
+        ("acos", [x]) => x.acos(),
+        ("atan", [x]) => x.atan(),
+        ("atan2", [y, x]) => y.atan2(*x),
+        ("sinh", [x]) => x.sinh(),
+        ("cosh", [x]) => x.cosh(),
+        ("tanh", [x]) => x.tanh(),
+        ("floor", [x]) => x.floor(),
+        ("ceil", [x]) => x.ceil(),
+        ("round", [x]) => x.round_ties_even(),
+        ("trunc", [x]) => x.trunc(),
+        ("fract", [x]) => x - x.floor(),
+        ("min", [a, b]) => a.min(*b),
+        ("max", [a, b]) => a.max(*b),
+        ("saturate", [x]) => saturate(*x),
+        ("degrees", [x]) => x.to_degrees(),
+        ("radians", [x]) => x.to_radians(),
+        ("mix", [a, b, t]) => a + (b - a) * t,
+        ("step", [edge, x]) => f32::from(u8::from(x >= edge)),
+        ("smoothstep", [low, high, x]) => {
+            let t = saturate((x - low) / (high - low));
+            t * t * (3.0 - 2.0 * t)
+        }
+        _ => return None,
+    })
+}

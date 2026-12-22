@@ -7,7 +7,7 @@ use wgslift_syntax::Span;
 
 use super::expr::from_scalars;
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
-use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt, UnaryOp};
+use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt};
 use crate::types::{SamplerDim, Scalar, Type};
 
 /// Lowers a call of `name` with `args`, or answers that it is not an intrinsic.
@@ -110,8 +110,6 @@ enum Elem {
     Float,
     /// Int, uint or float; bool becomes int.
     Number,
-    /// Int or float; bool and uint become int.
-    Signed,
 }
 
 /// The shape of an argument or a result.
@@ -170,8 +168,6 @@ fn componentwise(name: &str, arity: usize) -> Option<(&'static str, Elem, bool)>
         ("atan", 1) => ("atan", Float, false),
         ("floor", 1) => ("floor", Float, false),
         ("ceil", 1) => ("ceil", Float, false),
-        // WGSL rounds halfway cases to even, as the HLSL page says. fxc for
-        // ps_2_0 and ps_3_0 has no round instruction and may round .5 up.
         ("round", 1) => ("round", Float, false),
         ("trunc", 1) => ("trunc", Float, false),
         ("degrees", 1) => ("degrees", Float, false),
@@ -199,12 +195,47 @@ fn lower_componentwise(
     let (shape, scalar) = common(cx, name, &args, elem, span)?;
     let values = fit(cx, args, shape, scalar);
     let abs = abs_input && cx.dialect().abs_domain_math;
-    Some(apply(cx, shape, scalar, values, &mut |_, mut parts, ty| {
-        if abs {
-            abs_first(&mut parts);
-        }
-        call(wgsl, parts, ty.clone())
-    }))
+    let half_up = wgsl == "round" && cx.dialect().legacy_intrinsics;
+    Some(apply(
+        cx,
+        shape,
+        scalar,
+        values,
+        &mut |cx, mut parts, ty| {
+            if abs {
+                abs_first(&mut parts);
+            }
+            if half_up {
+                let half = splat(Expr::float(0.5), ty);
+                let x = binary(BinaryOp::Add, parts.remove(0), half, ty.clone());
+                return call("floor", vec![x], ty.clone());
+            }
+            if wgsl == "smoothstep" && same_edges(cx, &parts) {
+                return step_between(cx, parts, ty);
+            }
+            call(wgsl, parts, ty.clone())
+        },
+    ))
+}
+
+/// Two constant edges that are the same in a component, which WGSL rejects.
+fn same_edges(cx: &dyn Lowerer, args: &[Expr]) -> bool {
+    let (low, high) = (cx.constant(&args[0]), cx.constant(&args[1]));
+    low.zip(high)
+        .is_some_and(|(low, high)| low.iter().zip(&high).any(|(a, b)| a == b))
+}
+
+/// `smoothstep` written out, as fxc compiles it.
+fn step_between(cx: &mut dyn Lowerer, args: Vec<Expr>, ty: &Type) -> Expr {
+    let [low, high, x]: [Expr; 3] = args.try_into().expect("three arguments");
+    let of = |op, a, b| binary(op, a, b, ty.clone());
+    let from_low = of(BinaryOp::Sub, x, low.clone());
+    let ratio = of(BinaryOp::Div, from_low, of(BinaryOp::Sub, high, low));
+    let t = cx.temp(call("saturate", vec![ratio], ty.clone()));
+    let number = |f| splat(Expr::float(f), ty);
+    let twice = of(BinaryOp::Mul, number(2.0), t.clone());
+    let factor = of(BinaryOp::Sub, number(3.0), twice);
+    of(BinaryOp::Mul, of(BinaryOp::Mul, t.clone(), t), factor)
 }
 
 /// The common shape and component type of `args`, as HLSL converts them: scalars
@@ -244,9 +275,8 @@ fn common(
     };
     let widest = args.iter().filter_map(|a| a.value.ty.scalar()).max();
     let scalar = match (elem, widest) {
-        (Elem::Float, _) | (_, None) | (Elem::Signed, Some(Scalar::Float)) => Scalar::Float,
+        (Elem::Float, _) | (_, None) => Scalar::Float,
         (Elem::Number, Some(s)) => s.max(Scalar::Int),
-        (Elem::Signed, Some(_)) => Scalar::Int,
     };
     Some((shape, scalar))
 }
@@ -294,10 +324,8 @@ fn apply(
             .collect();
         columns.push(f(cx, parts, &column_ty));
     }
-    Expr {
-        kind: ExprKind::Construct(columns),
-        ty: Type::Matrix { scalar, rows, cols },
-    }
+    let scalar = columns[0].ty.scalar().unwrap_or(scalar);
+    Expr::construct(columns, Type::Matrix { scalar, rows, cols })
 }
 
 /// Checks that the arguments are scalars or vectors, then coerces them to their
@@ -452,20 +480,51 @@ fn cross(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
     call("cross", values, float3)
 }
 
-/// `pow`. A literal whole exponent from 1 to 4 becomes products, which keep the
-/// sign of the base as fxc does. Otherwise the base takes `abs()` under
-/// `abs_domain_math`, like the D3D9 `pow` instruction.
+/// `pow`. A small whole constant exponent becomes products, which keep the sign of
+/// the base as fxc does. Otherwise the base takes `abs()` under `abs_domain_math`,
+/// like the D3D9 `pow` instruction.
 fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let power = small_power(&args[1].value);
+    let power = small_power(cx, &args[1].value);
     let (shape, scalar) = common(cx, "pow", &args, Elem::Float, span)?;
     let mut values = fit(cx, args, shape, scalar);
     if let Some(n) = power {
         values.pop();
         return Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
-            let base = share(cx, p.pop().unwrap());
-            (1..n).fold(base.clone(), |acc, _| {
-                binary(BinaryOp::Mul, acc, base.clone(), ty.clone())
-            })
+            let one = || splat(Expr::float(1.0), ty);
+            if n == 0 {
+                return one();
+            }
+            let times =
+                |a: &Expr, b: &Expr| binary(BinaryOp::Mul, a.clone(), b.clone(), ty.clone());
+            let x = share(cx, p.pop().unwrap());
+            let mut square = |x: &Expr| share(cx, times(x, x));
+            let result = match n.unsigned_abs() {
+                1 => x,
+                2 => times(&x, &x),
+                3 => times(&times(&x, &x), &x),
+                4 => {
+                    let x2 = square(&x);
+                    times(&x2, &x2)
+                }
+                5 => {
+                    let x2 = square(&x);
+                    times(&times(&x2, &x2), &x)
+                }
+                6 => {
+                    let x2 = square(&x);
+                    times(&times(&x2, &x2), &x2)
+                }
+                _ => {
+                    let x2 = square(&x);
+                    let x4 = square(&x2);
+                    times(&x4, &x4)
+                }
+            };
+            if n < 0 {
+                quotient(cx, one(), result)
+            } else {
+                result
+            }
         }));
     }
     let abs = cx.dialect().abs_domain_math;
@@ -477,15 +536,17 @@ fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     }))
 }
 
-/// The exponent when it is a literal whole number from 1 to 4.
-fn small_power(e: &Expr) -> Option<u32> {
-    let n = match e.kind {
-        ExprKind::Literal(Literal::Int(n)) => i64::from(n),
-        ExprKind::Literal(Literal::Uint(n)) => i64::from(n),
-        ExprKind::Literal(Literal::Float(f)) if f.fract() == 0.0 && f.abs() <= 4.0 => f as i64,
-        _ => return None,
+/// A constant exponent that fxc turns into products, the same for all components.
+fn small_power(cx: &dyn Lowerer, e: &Expr) -> Option<i32> {
+    let value = cx.constant(e)?;
+    let n = match value[0] {
+        Literal::Int(n) => n as f32,
+        Literal::Uint(n) => n as f32,
+        Literal::Float(f) => f,
+        Literal::Bool(_) => return None,
     };
-    (1..=4).contains(&n).then_some(n as u32)
+    let whole = n.fract() == 0.0 && value.iter().all(|c| *c == value[0]);
+    (whole && (-4.0..=8.0).contains(&n) && n != 7.0).then_some(n as i32)
 }
 
 /// `fmod` is the WGSL `%` on floats: `x - y * trunc(x / y)`, with the sign of x.
@@ -519,17 +580,24 @@ fn log10(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Ex
 
 /// HLSL `sign` returns int components for every input; WGSL keeps the input type.
 fn sign(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let (size, scalar, values) = vectors(cx, "sign", args, Elem::Signed, true, span)?;
-    let ty = Type::vector(scalar, size);
-    let result = call("sign", values, ty.clone());
-    Some(if scalar == Scalar::Int {
-        result
-    } else {
+    let (shape, scalar) = common(cx, "sign", &args, Elem::Number, span)?;
+    let values = fit(cx, args, shape, scalar);
+    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
+        let result = match scalar {
+            Scalar::Uint => {
+                p.push(splat(uint(1), ty));
+                call("min", p, ty.clone())
+            }
+            _ => call("sign", p, ty.clone()),
+        };
+        if scalar == Scalar::Int {
+            return result;
+        }
         Expr {
             kind: ExprKind::Convert(Box::new(result)),
             ty: ty.with_scalar(Scalar::Int),
         }
-    })
+    }))
 }
 
 fn matrix_function(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>) -> Option<Expr> {
@@ -652,16 +720,23 @@ fn isnan_isinf(
     })
 }
 
-/// `lit(n_dot_l, n_dot_h, m)`: (1, diffuse, specular, 1) from the HLSL page.
+/// `lit(n_dot_l, n_dot_h, m)`: (1, diffuse, specular, 1) from the HLSL page. The
+/// Direct3D 9 one has no specular light for a dot product of 0.
 fn lit(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
-    let mut values: Vec<Expr> = args
+    let mut values = args
         .into_iter()
         .map(|a| cx.coerce(a.value, &Type::FLOAT, a.span))
-        .collect();
-    let m = values.pop().unwrap();
-    let n_dot_h = share(cx, values.pop().unwrap());
-    let n_dot_l = share(cx, values.pop().unwrap());
-    let below = |e: &Expr| binary(BinaryOp::Lt, e.clone(), Expr::float(0.0), Type::BOOL);
+        .collect::<Vec<_>>()
+        .into_iter();
+    let n_dot_l = share(cx, values.next().unwrap());
+    let n_dot_h = share(cx, values.next().unwrap());
+    let m = values.next().unwrap();
+    let op = if cx.dialect().legacy_intrinsics {
+        BinaryOp::Le
+    } else {
+        BinaryOp::Lt
+    };
+    let below = |e: &Expr| binary(op, e.clone(), Expr::float(0.0), Type::BOOL);
     let diffuse = select(below(&n_dot_l), Expr::float(0.0), n_dot_l.clone());
     let either = binary(BinaryOp::Or, below(&n_dot_l), below(&n_dot_h), Type::BOOL);
     let specular = select(
@@ -1003,6 +1078,21 @@ pub(super) fn splat(value: Expr, ty: &Type) -> Expr {
     }
 }
 
+fn uint(value: u32) -> Expr {
+    Expr {
+        kind: ExprKind::Literal(Literal::Uint(value)),
+        ty: Type::Scalar(Scalar::Uint),
+    }
+}
+
+/// The bits of `value` with another component type.
+fn bitcast(value: Expr, scalar: Scalar) -> Expr {
+    Expr {
+        ty: value.ty.with_scalar(scalar),
+        kind: ExprKind::Bitcast(Box::new(value)),
+    }
+}
+
 fn zero(scalar: Scalar) -> Expr {
     let literal = match scalar {
         Scalar::Bool => Literal::Bool(false),
@@ -1054,7 +1144,12 @@ fn arithmetic(
     args: Vec<IntrinsicArg>,
     span: Span,
 ) -> Option<Expr> {
-    let (shape, scalar) = common(cx, name, &args, Elem::Float, span)?;
+    let elem = if name == "mad" {
+        Elem::Number
+    } else {
+        Elem::Float
+    };
+    let (shape, scalar) = common(cx, name, &args, elem, span)?;
     let values = fit(cx, args, shape, scalar);
     let name = name.to_string();
     Some(apply(
@@ -1079,8 +1174,9 @@ fn arithmetic(
     ))
 }
 
-/// `frexp(x, out e)`: the mantissa in [0.5, 1) with the sign of `x`, and in `e`
-/// the exponent, both 0 for a zero `x`.
+/// `frexp(x, out e)`. For a zero `x` both parts are 0. Otherwise the mantissa is
+/// `x` without its sign, scaled to [0.5, 1) by its exponent bits. The Direct3D 9
+/// code of fxc keeps the sign, and scales to (0.5, 1].
 fn frexp(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
     let mut args = args.into_iter();
     let (x, e) = (args.next().unwrap(), args.next().unwrap());
@@ -1088,45 +1184,54 @@ fn frexp(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Ex
     let x = float_input(cx, "frexp", x, span)?;
     let x = literal_or_temp(cx, x);
     let ty = x.ty.clone();
-    let zero = splat(zero(Scalar::Float), &ty);
-    let one = splat(Expr::float(1.0), &ty);
+    let none = splat(zero(Scalar::Float), &ty);
     let bools = ty.with_scalar(Scalar::Bool);
-    let is_zero = binary(BinaryOp::Eq, x.clone(), zero.clone(), bools);
-    let log = call(
-        "log2",
-        vec![call("abs", vec![x.clone()], ty.clone())],
-        ty.clone(),
-    );
-    let exponent = binary(
-        BinaryOp::Add,
-        call("floor", vec![log], ty.clone()),
-        one,
-        ty.clone(),
-    );
-    let exponent = cx.temp(select(is_zero, zero, exponent));
-    let stored = cx.coerce(exponent.clone(), &e.value.ty, e.span);
-    cx.emit(Stmt::Assign(place, stored), e.span);
-    let negated = Expr {
-        kind: ExprKind::Unary(UnaryOp::Neg, Box::new(exponent)),
-        ty: ty.clone(),
+    let is_zero = binary(BinaryOp::Eq, x.clone(), none.clone(), bools);
+    let (mantissa, exponent) = if cx.dialect().legacy_intrinsics {
+        let size = call("abs", vec![x.clone()], ty.clone());
+        let log = call("log2", vec![size], ty.clone());
+        let exponent = select(is_zero, none, call("ceil", vec![log], ty.clone()));
+        let exponent = cx.temp(exponent);
+        let scale = call("exp2", vec![exponent.clone()], ty.clone());
+        (binary(BinaryOp::Div, x, scale, ty.clone()), exponent)
+    } else {
+        let uints = ty.with_scalar(Scalar::Uint);
+        let bits = cx.temp(bitcast(x, Scalar::Uint));
+        let mask = |mask, op, by| {
+            let masked = binary(
+                BinaryOp::And,
+                bits.clone(),
+                splat(uint(mask), &uints),
+                uints.clone(),
+            );
+            binary(op, masked, splat(uint(by), &uints), uints.clone())
+        };
+        let exponent = Expr {
+            kind: ExprKind::Convert(Box::new(mask(0x7f80_0000, BinaryOp::Shr, 23))),
+            ty: ty.clone(),
+        };
+        let bias = splat(Expr::float(126.0), &ty);
+        let exponent = binary(BinaryOp::Sub, exponent, bias, ty.clone());
+        let exponent = cx.temp(select(is_zero.clone(), none.clone(), exponent));
+        let mantissa = bitcast(mask(0x007f_ffff, BinaryOp::Or, 0x3f00_0000), Scalar::Float);
+        (select(is_zero, none, mantissa), exponent)
     };
-    Some(binary(
-        BinaryOp::Mul,
-        x,
-        call("exp2", vec![negated], ty.clone()),
-        ty,
-    ))
+    let mantissa = cx.temp(mantissa);
+    let stored = cx.coerce(exponent, &e.value.ty, e.span);
+    cx.emit(Stmt::Assign(place, stored), e.span);
+    Some(mantissa)
 }
 
 /// `dst(a, b)`: the distance vector `(1, a.y * b.y, a.z, b.w)`.
 fn dst(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
     let float4 = Type::Vector(Scalar::Float, 4);
-    let mut values: Vec<Expr> = args
+    let mut values = args
         .into_iter()
         .map(|a| cx.coerce(a.value, &float4, a.span))
-        .collect();
-    let b = share(cx, values.pop().unwrap());
-    let a = share(cx, values.pop().unwrap());
+        .collect::<Vec<_>>()
+        .into_iter();
+    let a = share(cx, values.next().unwrap());
+    let b = share(cx, values.next().unwrap());
     let at = |v: &Expr, i: u8| swizzle(v.clone(), vec![i], Type::FLOAT);
     let y = product(cx, at(&a, 1), at(&b, 1));
     Expr {
@@ -1197,14 +1302,18 @@ mod tests {
         }
 
         fn modern() -> Mock {
-            let mut cx = Mock::legacy();
-            cx.dialect.abs_domain_math = false;
-            cx.dialect.legacy_multiply = false;
-            cx
+            Mock {
+                dialect: Dialect::modern(),
+                ..Mock::legacy()
+            }
         }
     }
 
     impl Lowerer for Mock {
+        fn constant(&self, value: &Expr) -> Option<Vec<Literal>> {
+            crate::sema::fold::value(value, &Default::default()).map(|v| v.to_vec())
+        }
+
         fn dialect(&self) -> &Dialect {
             &self.dialect
         }
@@ -1597,7 +1706,7 @@ mod tests {
     }
 
     #[test]
-    fn pow_with_a_whole_literal_exponent_from_one_to_four_multiplies() {
+    fn pow_with_a_small_whole_constant_exponent_multiplies() {
         for mut cx in [Mock::legacy(), Mock::modern()] {
             let x = local(0, float(3));
             let cube = times(times(x.clone(), x.clone()), x.clone());
@@ -1611,10 +1720,12 @@ mod tests {
         }
         let mut cx = Mock::modern();
         let x = local(0, Type::FLOAT);
-        for exponent in [Expr::int(5), Expr::int(0), Expr::float(2.5)] {
+        for exponent in [Expr::int(7), Expr::int(-5), Expr::float(2.5)] {
             let result = done(&mut cx, "pow", vec![x.clone(), exponent]);
             assert!(matches!(result.kind, ExprKind::Builtin("pow", _)));
         }
+        let one = done(&mut cx, "pow", vec![x, Expr::int(0)]);
+        assert_eq!(one, Expr::float(1.0));
     }
 
     #[test]
@@ -1638,7 +1749,8 @@ mod tests {
         let expected = call("sign", vec![i.clone()], Type::INT);
         assert_eq!(done(&mut cx, "sign", vec![i]), expected);
         let u = local(2, Type::Scalar(Scalar::Uint));
-        let expected = call("sign", vec![convert(u.clone(), Type::INT)], Type::INT);
+        let one = call("min", vec![u.clone(), uint(1)], u.ty.clone());
+        let expected = convert(one, Type::INT);
         assert_eq!(done(&mut cx, "sign", vec![u]), expected);
     }
 
@@ -1779,7 +1891,7 @@ mod tests {
             local(1, Type::FLOAT),
             local(2, Type::FLOAT),
         );
-        let below = |e: &Expr| binary(BinaryOp::Lt, e.clone(), Expr::float(0.0), Type::BOOL);
+        let below = |e: &Expr| binary(BinaryOp::Le, e.clone(), Expr::float(0.0), Type::BOOL);
         let diffuse = select(below(&l), Expr::float(0.0), l.clone());
         let either = binary(BinaryOp::Or, below(&l), below(&h), Type::BOOL);
         let power = call("pow", vec![h.clone(), m.clone()], Type::FLOAT);

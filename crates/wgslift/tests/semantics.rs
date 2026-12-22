@@ -7,10 +7,10 @@ use interp::{Machine, S, scalars};
 use wgslift::{Dialect, Options, translate};
 
 /// The four components that `float4 main()` with this body returns.
-fn run(body: &str) -> Vec<f32> {
-    let source = format!("float4 main() : SV_Target {{ {body} }}");
+fn run(globals: &str, body: &str, dialect: Dialect) -> Vec<f32> {
+    let source = format!("{globals}\nfloat4 main() : SV_Target {{ {body} }}");
     let options = Options {
-        dialect: Dialect::modern(),
+        dialect,
         ..Options::default()
     };
     let wgsl = translate("test.hlsl", &source, options)
@@ -33,9 +33,23 @@ fn run(body: &str) -> Vec<f32> {
     scalars(&result).into_iter().map(float).collect()
 }
 
-fn check(cases: &[(&str, [f32; 4])]) {
+type Case<'a> = (&'a str, [f32; 4]);
+
+/// Checks cases that give the same result in every dialect.
+fn check(cases: &[Case]) {
+    check_with("", cases);
+}
+
+fn check_with(globals: &str, cases: &[Case]) {
+    for dialect in [Dialect::d3d9_legacy(), Dialect::d3d11(), Dialect::modern()] {
+        check_in(dialect, globals, cases);
+    }
+}
+
+fn check_in(dialect: Dialect, globals: &str, cases: &[Case]) {
     for (body, expected) in cases {
-        assert_eq!(run(body), expected, "{body}");
+        let result = run(globals, body, dialect.clone());
+        assert_eq!(result, expected, "{body}\n{dialect:?}");
     }
 }
 
@@ -149,6 +163,279 @@ fn a_matrix_converts_to_smaller_and_equal_sizes() {
         (
             "float2x2 m=float2x2(float2(1,2),3,4); float2x2 k=float2x2(float3(5,6,7),8); return float4(m[0]+k[0],m[1]+k[1]);",
             [6., 8., 10., 12.],
+        ),
+    ]);
+}
+
+#[test]
+fn a_value_is_read_before_a_later_call_changes_it() {
+    let globals =
+        "static float g=1; float f(){ g=5; return 2; } float h(inout float2 v){ v=10; return 3; }";
+    check_with(
+        globals,
+        &[
+            ("float r=g*f(); return float4(r,g,0,1);", [2., 5., 0., 1.]),
+            (
+                "float2 v=1; float r=v.x+h(v)*v.y; return float4(r,v,1);",
+                [31., 10., 10., 1.],
+            ),
+            (
+                "float2 v=float2(1,2); float2 w=v*h(v); return float4(w,v);",
+                [3., 6., 10., 10.],
+            ),
+            (
+                "float r=dot(float2(g,1),float2(f(),g)); return float4(r,g,0,1);",
+                [7., 5., 0., 1.],
+            ),
+        ],
+    );
+    let globals = "static float g = 0; float f(float x) { g = g * 10 + x; return x; }";
+    check_with(
+        globals,
+        &[
+            ("float4 v = lit(f(1), f(2), f(3)); return g;", [123.; 4]),
+            (
+                "float v = f(1) + f(2) * f(3); return float4(v, g, 0, 0);",
+                [7., 123., 0., 0.],
+            ),
+        ],
+    );
+}
+
+const LOG: &str = "static float g=0; float f(float x){ g=g*10+x; return x; } bool t(out float o){ o=7; g+=1; return true; }";
+
+#[test]
+fn hlsl_before_2021_evaluates_all_operands() {
+    for dialect in [Dialect::d3d9_legacy(), Dialect::d3d11()] {
+        check_in(
+            dialect,
+            LOG,
+            &[
+                (
+                    "bool b = false && t(g); return float4(b,g,0,0);",
+                    [0., 7., 0., 0.],
+                ),
+                (
+                    "float y=1; bool b = true || t(y); return float4(b,y,g,0);",
+                    [1., 7., 1., 0.],
+                ),
+                (
+                    "float y=1; bool b = f(1)>0 && (f(0)>0 || t(y)); return float4(b,y,g,0);",
+                    [1., 7., 11., 0.],
+                ),
+                (
+                    "float r = f(1)>0 ? f(2) : f(3); return float4(r,g,0,0);",
+                    [2., 123., 0., 0.],
+                ),
+                (
+                    "float y=1; float r=0; if (g > 0 && t(y)) r=1; else r=2; return float4(r,y,g,0);",
+                    [2., 7., 1., 0.],
+                ),
+                (
+                    "int i=0; float a[3]={5,6,7}; float r = i < 0 ? a[i++] : a[i]; return float4(r,i,0,0);",
+                    [6., 1., 0., 0.],
+                ),
+                (
+                    "float2x2 m = g>0 ? float2x2(f(1),f(2),f(3),f(4)) : float2x2(5,6,7,8); return float4(m[0],m[1].x,g);",
+                    [5., 6., 7., 1234.],
+                ),
+                (
+                    "int i=0; bool b = i++ > 0 && i++ > 0; return float4(b,i,0,0);",
+                    [0., 2., 0., 0.],
+                ),
+            ],
+        );
+    }
+}
+
+#[test]
+fn hlsl_2021_evaluates_only_the_operands_it_needs() {
+    check_in(
+        Dialect::modern(),
+        LOG,
+        &[
+            ("bool b = false && t(g); return float4(b,g,0,0);", [0.; 4]),
+            (
+                "float y=1; bool b = true || t(y); return float4(b,y,g,0);",
+                [1., 1., 0., 0.],
+            ),
+            (
+                "float y=1; bool b = f(1)>0 && (f(0)>0 || t(y)); return float4(b,y,g,0);",
+                [1., 7., 11., 0.],
+            ),
+            (
+                "float r = f(1)>0 ? f(2) : f(3); return float4(r,g,0,0);",
+                [2., 12., 0., 0.],
+            ),
+            (
+                "float y=1; float r=0; if (g > 0 && t(y)) r=1; else r=2; return float4(r,y,g,0);",
+                [2., 1., 0., 0.],
+            ),
+            (
+                "int i=0; float a[3]={5,6,7}; float r = i < 0 ? a[i++] : a[i]; return float4(r,i,0,0);",
+                [5., 0., 0., 0.],
+            ),
+            (
+                "float2x2 m = g>0 ? float2x2(f(1),f(2),f(3),f(4)) : float2x2(5,6,7,8); return float4(m[0],m[1].x,g);",
+                [5., 6., 7., 0.],
+            ),
+            (
+                "int i=0; bool b = i++ > 0 && i++ > 0; return float4(b,i,0,0);",
+                [0., 1., 0., 0.],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_cast_keeps_the_components_of_a_struct_or_an_array() {
+    check_with(
+        "struct A { float2 p; int q; }; struct B { float x[3]; };",
+        &[
+            ("A a=(A)2.5; return float4(a.p,a.q,1);", [2.5, 2.5, 2., 1.]),
+            (
+                "B b; b.x[0]=1; b.x[1]=2; b.x[2]=3.7; A a=(A)b; return float4(a.p,a.q,1);",
+                [1., 2., 3., 1.],
+            ),
+            (
+                "A a={1,2,3}; float3 v=(float3)a; return float4(v,1);",
+                [1., 2., 3., 1.],
+            ),
+            (
+                "A a=(A)true; A b=(A)0; return float4(a.p,a.q,b.q);",
+                [1., 1., 1., 0.],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn integer_operators_work_on_constants_out_of_range() {
+    check(&[
+        (
+            "int a=6,b=3; return float4(a&b,a|b,a^b,~a);",
+            [2., 7., 5., -7.],
+        ),
+        (
+            "int a=6; a&=3; a|=8; a<<=2; a>>=1; a^=1; return float4(a,-7/2,-7%4,7>>1);",
+            [21., -3., -3., 3.],
+        ),
+        (
+            "return float4(1<<33, 2147483647+1 < 0, 0xFFu<<28 == 0xF0000000u, 1 << 31 < 0);",
+            [2., 1., 1., 1.],
+        ),
+        (
+            "uint u=0xF0000000; return float4(sign(u),abs(-3),(-u) == 0x10000000u,-1u == 0xFFFFFFFFu);",
+            [1., 3., 1., 1.],
+        ),
+        (
+            "int a=5; int n=34; return float4(a<<34, a>>33, a<<n, -2147483648 == a - 5 - 2147483647 - 1);",
+            [20., 2., 20., 1.],
+        ),
+        (
+            "return float4(mad(7,1,1)/3,mad(5,1,0)/2,sign(-2.5),sign(0));",
+            [2., 2., -1., 0.],
+        ),
+        (
+            "return float4((int)3e9 > 0,(uint)-5.0,(int)-3e9 < 0,(int)-1.9);",
+            [1., 0., 1., -1.],
+        ),
+    ]);
+}
+
+#[test]
+fn powers_with_small_constant_exponents_keep_the_sign_of_the_base() {
+    check_with(
+        "static const float P = 3;",
+        &[
+            (
+                "float a=-2; return float4(pow(a,5),pow(a,6),pow(a,-3),pow(a,-1));",
+                [-32., 64., -0.125, -0.5],
+            ),
+            (
+                "float a=0; return float4(pow(a,0),pow(0.0,0.0),pow(2,8),pow(-1,4));",
+                [1., 1., 256., 1.],
+            ),
+            (
+                "float a=-2; return float4(pow(a,P),pow(float3(a,1,3),P));",
+                [-8., -8., 1., 27.],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn literal_floats_have_double_precision() {
+    check(&[(
+        "float x=1e40*1e-10; float y=16777217-16777216.0; return float4(x>9e29,y,0.1+0.2,1);",
+        [1., 1., 0.3, 1.],
+    )]);
+}
+
+#[test]
+fn rounding_and_exponents_follow_the_dialect() {
+    let body = "float a=2.5; float e; float m=frexp(-0.3,e); float e2; float m2=frexp(8,e2);";
+    let split = format!("{body} return float4(m,e,m2,e2);");
+    let round = format!("{body} return float4(round(a),round(-a),round(1.5),round(-0.4) + 1);");
+    let light =
+        "float z=0; return float4(lit(z,0.5,2).z, lit(1,z,1).z, lit(1,0.5,2).z, lit(-1,0.5,2).z);";
+    check_in(
+        Dialect::d3d9_legacy(),
+        "",
+        &[
+            (&split, [-0.6, -1., 1., 3.]),
+            (&round, [3., -2., 2., 1.]),
+            (light, [0., 0., 0.25, 0.]),
+        ],
+    );
+    for dialect in [Dialect::d3d11(), Dialect::modern()] {
+        check_in(
+            dialect,
+            "",
+            &[
+                (&split, [0.6, -1., 0.5, 4.]),
+                (&round, [2., -2., 2., 1.]),
+                (light, [0.25, 0., 0.25, 0.]),
+            ],
+        );
+    }
+}
+
+#[test]
+fn infinity_and_nan_are_values() {
+    let globals = "static const int N = 0; static const float X = 1.0 / N; static const float T[2] = { X, 3 };";
+    for dialect in [Dialect::d3d11(), Dialect::modern()] {
+        check_in(
+            dialect,
+            globals,
+            &[
+                (
+                    "float x=1.0/0.0; return float4(x>1e38,isinf(x),1/x,min(x,5));",
+                    [1., 1., 0., 5.],
+                ),
+                (
+                    "float x=sqrt(-1.0); return float4(x==x,isnan(x),X>1e38,-X<-1e38);",
+                    [0., 1., 1., 1.],
+                ),
+                (
+                    "int i=1; return float4(T[0]>1e38,T[i],T[1],exp(89.0)*0==0);",
+                    [1., 3., 3., 0.],
+                ),
+            ],
+        );
+    }
+}
+
+#[test]
+fn comparisons_are_arguments_and_steps_can_have_equal_edges() {
+    check(&[
+        (
+            "float a=1,b=2,c=3; bool2 r=bool2(a<b,c>b); return float4(r,all(bool2(a<b,c>=b)),any(bool2(b<a,c>9)));",
+            [1., 1., 1., 0.],
+        ),
+        (
+            "float x=0.7; return float4(smoothstep(0.5,0.5,x),smoothstep(0.5,0.5,0.2),smoothstep(0,1,0.5),1);",
+            [1., 0., 0.5, 1.],
         ),
     ]);
 }
