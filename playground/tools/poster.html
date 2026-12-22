@@ -6,7 +6,6 @@ import init, { translate as run } from "./pkg/wgslift_playground.js";
 import { Camera } from "./web/js/gpu/camera.js";
 import { createProgram, openDevice } from "./web/js/gpu/index.js";
 
-const translate = async (settings, source) => JSON.parse(run(JSON.stringify(settings), source));
 const format = "rgba8unorm";
 let gpu;
 
@@ -20,7 +19,7 @@ async function encode(size, pixels, type, quality) {
 }
 
 // Draws an example into a texture and gives { images: [base64], log }.
-globalThis.poster = async (id, { size, time, values, camera, mouse, type, quality, settle, clip }) => {
+globalThis.poster = async (id, { size, time, values, camera, mouse, type, quality, settle, clip, loops }) => {
   if (!gpu) {
     await init();
     gpu = await openDevice();
@@ -33,6 +32,8 @@ globalThis.poster = async (id, { size, time, values, camera, mouse, type, qualit
   example.text = Object.fromEntries(await Promise.all(example.files.map(async (file) =>
     [file, (await (await fetch(base + file)).text()).replaceAll("\r\n", "\n")])));
   if (camera) example.camera = { ...example.camera, start: camera, drift: null };
+  const translate = async (settings, source) =>
+    JSON.parse(run(JSON.stringify(loops ? settings : { ...settings, loop_limit: null }), source));
   const { program, problems, passes } = await createProgram(gpu, example, { translate, format });
   const log = passes.filter((p) => p.result.naga).map((p) => `${p.entry}: naga: ${p.result.naga}`);
   if (!program) return { log: [...problems.map((p) => JSON.stringify(p)), ...log] };
