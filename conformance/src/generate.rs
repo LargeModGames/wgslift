@@ -115,32 +115,7 @@ struct Generator {
 
 /// The program of a seed, without anything that HLSL leaves open.
 pub fn generate(seed: u64, target: Target, approximate: bool) -> Program {
-    let mut generator = Generator {
-        rng: Rng::new(seed),
-        program: Program {
-            target,
-            structs: Vec::new(),
-            vars: Vec::new(),
-            functions: Vec::new(),
-            tolerance: Tolerance::ulp(0),
-        },
-        approximate,
-        last: 0,
-        budget: BUDGET,
-        scope: Vec::new(),
-        counts: Vec::new(),
-        nesting: 0,
-        deepest: 0,
-        nestings: Vec::new(),
-        result: None,
-        function: 0,
-        owner: None,
-        in_main: false,
-        in_loop: false,
-        can_continue: false,
-        can_return: true,
-        pure: false,
-    };
+    let mut generator = Generator::new(seed, target, approximate);
     generator.globals();
     for _ in 0..generator.below(4) {
         generator.function();
@@ -164,6 +139,35 @@ pub fn tolerance(target: Target, output: &check::Output) -> Tolerance {
 }
 
 impl Generator {
+    fn new(seed: u64, target: Target, approximate: bool) -> Generator {
+        Generator {
+            rng: Rng::new(seed),
+            program: Program {
+                target,
+                structs: Vec::new(),
+                vars: Vec::new(),
+                functions: Vec::new(),
+                tolerance: Tolerance::ulp(0),
+            },
+            approximate,
+            last: 0,
+            budget: BUDGET,
+            scope: Vec::new(),
+            counts: Vec::new(),
+            nesting: 0,
+            deepest: 0,
+            nestings: Vec::new(),
+            result: None,
+            function: 0,
+            owner: None,
+            in_main: false,
+            in_loop: false,
+            can_continue: false,
+            can_return: true,
+            pure: false,
+        }
+    }
+
     fn below(&mut self, n: usize) -> usize {
         ((u64::from(self.rng.word()) * n as u64) >> 32) as usize
     }
@@ -1737,10 +1741,39 @@ mod tests {
         assert!(loops > 40, "only {loops} loops");
     }
 
-    /// A cut in this program put back what an earlier cut replaced.
+    /// `return float4(p.x > 4.0 ? k : p.x, 0, 0, 0);` where `k` is not a number. The first
+    /// pixels ask for a `floor`, and the last ones do not accept its argument.
     #[test]
-    fn a_repair_ends() {
-        generate(106_544, Target::Hlsl2018, false);
+    fn a_cut_does_not_put_back_what_another_one_replaced() {
+        let mut g = Generator::new(0, Target::Hlsl2021, false);
+        let (float, vector) = (Type::FLOAT, Type::vector(Base::Float, 4));
+        let k = g.var(float.clone(), Kind::Uniform(vec![f64::NAN]));
+        let p = g.var(vector.clone(), Kind::Coordinate);
+        let mut input = || {
+            let p = g.name(p);
+            g.make(&float, Op::Swizzle(vec![0]), vec![p])
+        };
+        let (x, y) = (input(), input());
+        let four = Expr::literal(&float, vec![4.0]);
+        let right = g.make(&Type::BOOL, Op::Binary(Binary::Greater), vec![x, four]);
+        let k = g.name(k);
+        let select = g.make(&float, Op::Select, vec![right, k, y]);
+        let zeros = Expr::literal(&Type::vector(Base::Float, 3), vec![0.0; 3]);
+        let value = g.make(&vector, Op::Construct, vec![select, zeros]);
+        g.program.functions.push(Function {
+            name: 0,
+            owner: None,
+            params: Vec::new(),
+            result: Some(vector),
+            body: vec![Stmt::Return(Some(value))],
+        });
+        let mut rules = Vec::new();
+        while let Err(violation) = check::check(&g.program, false) {
+            rules.push(violation.rule);
+            assert!(rules.len() < 10, "the repair does not end: {rules:?}");
+            g.cut(violation);
+        }
+        assert_eq!(rules, [Rule::Rounded, Rule::Special]);
     }
 
     #[test]
