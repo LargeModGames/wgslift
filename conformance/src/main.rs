@@ -1,20 +1,24 @@
-//! The `conformance` command: runs case files, or shows one case in detail.
+//! The `conformance` command: runs case files, shows one case in detail, or looks for
+//! failures with random programs.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use conformance::case::Case;
+use conformance::case::{Case, Reference};
 use conformance::compare::{Difference, Tensor};
 use conformance::directive::{self, parse_references};
 use conformance::engine::{Engine, Options};
+use conformance::fuzz::{Fault, Fuzz, group};
 use conformance::pool::{Pool, run_worker};
 use conformance::report::{Backend, Class, Pair, Report, Target};
+use conformance::tree::Target as Language;
 
 const USAGE: &str = "\
 usage: conformance run <file or folder>... [options]
        conformance show <file> [options]
+       conformance fuzz [options]
 
 options:
   --reference <list>  d3d9, d3d11, d3d12 in place of the references in the case
@@ -22,40 +26,69 @@ options:
   --filter <text>     only cases with this text in the name
   --json <file>       write every report as JSON
   --jobs <n>          worker processes; the default is 4
-  --timeout <s>       seconds for one case; the default is 30
+  --timeout <s>       seconds for one case; the default is 30, or 5 for `fuzz`
   --images <folder>   write PNG images and error heatmaps of the pixel cases
   --warp              the software adapter of Windows in place of the GPU; the
                       default backend is dx12 then
   --verbose           print the matches too
 
+options of fuzz:
+  --seed <n>          the first seed; the default is 0
+  --count <n>         the programs to run; the default is 1000
+  --dialect <name>    modern, d3d9 or compute; the default is modern
+  --approximate       also functions that a GPU approximates, with tolerances
+  --reduce            make every failure small, and group them by shape
+  --out <folder>      write a case file for each group
+
 exit code: 1 after a Mismatch or WgslInvalid, 3 after an ExecutionError or a
-Timeout, 2 for wrong arguments, else 0. Unsupported is not a success: see the table.";
+Timeout, 2 for wrong arguments, else 0. Unsupported is not a success: see the table.
+A failure of a reference only does not count in `fuzz`.";
+
+#[derive(PartialEq)]
+enum Command {
+    Run,
+    Show,
+    Fuzz,
+}
 
 struct Args {
-    show: bool,
+    command: Command,
     paths: Vec<PathBuf>,
     options: Options,
     filter: String,
     json: Option<PathBuf>,
     jobs: usize,
-    timeout: Duration,
+    timeout: Option<Duration>,
     verbose: bool,
+    seed: u64,
+    count: u64,
+    dialect: String,
+    approximate: bool,
+    reduce: bool,
+    out: Option<PathBuf>,
 }
 
 fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
-        show: match it.next().as_deref() {
-            Some("run") => false,
-            Some("show") => true,
-            _ => return Err("the first argument is `run` or `show`".to_string()),
+        command: match it.next().as_deref() {
+            Some("run") => Command::Run,
+            Some("show") => Command::Show,
+            Some("fuzz") => Command::Fuzz,
+            _ => return Err("the first argument is `run`, `show` or `fuzz`".to_string()),
         },
         paths: Vec::new(),
         options: Options::default(),
         filter: String::new(),
         json: None,
         jobs: 4,
-        timeout: Duration::from_secs(30),
+        timeout: None,
         verbose: false,
+        seed: 0,
+        count: 1000,
+        dialect: "modern".to_string(),
+        approximate: false,
+        reduce: false,
+        out: None,
     };
     let mut backends = None;
     while let Some(arg) = it.next() {
@@ -82,15 +115,23 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--filter" => args.filter = value()?,
             "--json" => args.json = Some(value()?.into()),
             "--jobs" => args.jobs = number(value()?)?.max(1) as usize,
-            "--timeout" => args.timeout = Duration::from_secs(number(value()?)?.max(1).into()),
+            "--timeout" => {
+                args.timeout = Some(Duration::from_secs(number(value()?)?.max(1).into()));
+            }
             "--images" => args.options.images = Some(value()?.into()),
             "--warp" => args.options.warp = true,
             "--verbose" => args.verbose = true,
+            "--seed" => args.seed = number(value()?)?.into(),
+            "--count" => args.count = number(value()?)?.into(),
+            "--dialect" => args.dialect = value()?,
+            "--approximate" => args.approximate = true,
+            "--reduce" => args.reduce = true,
+            "--out" => args.out = Some(value()?.into()),
             _ if arg.starts_with('-') => return Err(format!("unknown argument `{arg}`")),
             _ => args.paths.push(arg.into()),
         }
     }
-    if args.paths.is_empty() {
+    if args.paths.is_empty() && args.command != Command::Fuzz {
         return Err("no case".to_string());
     }
     if let Some(backends) = backends {
@@ -214,7 +255,7 @@ fn run(args: &Args) -> Result<ExitCode, String> {
     }
     let pool = Pool {
         jobs: args.jobs.min(cases.len().max(1)),
-        timeout: args.timeout,
+        timeout: args.timeout.unwrap_or(Duration::from_secs(30)),
         options: args.options.clone(),
     };
     pool.run(cases.into_iter(), |report| {
@@ -242,14 +283,77 @@ fn run(args: &Args) -> Result<ExitCode, String> {
         let text = serde_json::to_string_pretty(&reports).expect("a report is JSON");
         std::fs::write(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
     }
+    Ok(exit_code(&reports.iter().collect::<Vec<_>>()))
+}
+
+fn exit_code(reports: &[&Report]) -> ExitCode {
     let any = |classes: &[Class]| reports.iter().any(|r| r.has(classes));
-    Ok(if any(&[Class::Mismatch, Class::WgslInvalid]) {
+    if any(&[Class::Mismatch, Class::WgslInvalid]) {
         ExitCode::from(1)
     } else if any(&[Class::ExecutionError, Class::Timeout]) {
         ExitCode::from(3)
     } else {
         ExitCode::SUCCESS
-    })
+    }
+}
+
+fn fuzz(args: &Args) -> Result<ExitCode, String> {
+    let all = [Reference::D3d9, Reference::D3d11, Reference::D3d12];
+    let references = args.options.references.clone().unwrap_or(all.to_vec());
+    let targets = match args.dialect.as_str() {
+        "d3d9" => vec![Language::D3d9],
+        "compute" => vec![Language::Compute],
+        // FXC does not know HLSL 2021.
+        "modern" if !references.contains(&Reference::D3d12) => vec![Language::Hlsl2018],
+        "modern" => vec![Language::Hlsl2018, Language::Hlsl2021],
+        other => return Err(format!("unknown dialect `{other}`")),
+    };
+    let fuzz = Fuzz {
+        targets,
+        references,
+        approximate: args.approximate,
+        reduce: args.reduce,
+        pool: Pool {
+            jobs: args.jobs,
+            timeout: args.timeout.unwrap_or(Duration::from_secs(5)),
+            options: Options {
+                references: None,
+                ..args.options.clone()
+            },
+        },
+    };
+    let start = Instant::now();
+    let mut findings = Vec::new();
+    let mut matches = 0;
+    fuzz.run(args.seed..args.seed + args.count, |report, found| {
+        matches += usize::from(found.is_empty());
+        if args.verbose || !found.is_empty() {
+            print_report(&report, args.verbose);
+        }
+        findings.extend(found);
+    });
+    let groups = group(&fuzz, &findings);
+    println!("\n{:>6}  {:9}  {:24}  failure", "count", "fault", "seeds");
+    for (i, g) in groups.iter().enumerate() {
+        let seeds: Vec<String> = g.seeds.iter().take(3).map(u64::to_string).collect();
+        let (seeds, fault) = (seeds.join(" "), format!("{:?}", g.kind.fault));
+        let (count, text) = (g.seeds.len(), &g.kind.text);
+        println!("{count:>6}  {fault:9}  {seeds:24}  {text} {}", g.shape);
+        if let Some(folder) = &args.out {
+            let file = folder.join(format!("{i:03}-{}.hlsl", g.case.name));
+            std::fs::create_dir_all(folder)
+                .and_then(|()| std::fs::write(&file, directive::write(&g.case)))
+                .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+        }
+    }
+    let seconds = start.elapsed().as_secs_f64();
+    println!(
+        "{} programs in {seconds:.1} s ({:.1} programs/s), {matches} match everywhere",
+        args.count,
+        args.count as f64 / seconds
+    );
+    let ours = findings.iter().filter(|f| f.kind.fault != Fault::Reference);
+    Ok(exit_code(&ours.map(|f| &f.report).collect::<Vec<_>>()))
 }
 
 fn print_tensor(tensor: &Tensor) {
@@ -305,7 +409,11 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = if args.show { show(&args) } else { run(&args) };
+    let result = match args.command {
+        Command::Run => run(&args),
+        Command::Show => show(&args),
+        Command::Fuzz => fuzz(&args),
+    };
     result.unwrap_or_else(|message| {
         eprintln!("conformance: {message}");
         ExitCode::from(2)
