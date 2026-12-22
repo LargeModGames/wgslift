@@ -372,7 +372,7 @@ impl Lower {
                         let Stmt::Assign(_, value) = stmt else {
                             unreachable!("an assignment");
                         };
-                        let cell = self.pin(cell, block);
+                        let cell = self.pin(cell, std::slice::from_ref(&value), block);
                         self.write(&cell, value, block);
                         continue;
                     }

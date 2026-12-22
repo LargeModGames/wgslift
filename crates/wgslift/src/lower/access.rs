@@ -905,10 +905,12 @@ impl Lower {
         }
     }
 
-    /// `cell` with every index that is not cheap kept in a local.
-    pub fn pin(&mut self, mut cell: Cell, out: &mut Vec<Stmt>) -> Cell {
+    /// `cell` with every index that is not cheap kept in a local. A call in the `values`
+    /// that run next can change any other index too.
+    pub fn pin(&mut self, mut cell: Cell, values: &[Expr], out: &mut Vec<Stmt>) -> Cell {
+        let calls = values.iter().any(has_call);
         cell.indexes(&mut |i| {
-            if !is_cheap(i) || has_call(i) {
+            if calls || !is_cheap(i) || has_call(i) {
                 *i = self.keep(i.clone(), out);
             }
         });
@@ -916,7 +918,7 @@ impl Lower {
     }
 
     /// `value` in a new local, unless it is one already.
-    fn keep(&mut self, value: Expr, out: &mut Vec<Stmt>) -> Expr {
+    pub(super) fn keep(&mut self, value: Expr, out: &mut Vec<Stmt>) -> Expr {
         if matches!(
             value.kind,
             ExprKind::Var(Root::Local(_)) | ExprKind::Literal(_)

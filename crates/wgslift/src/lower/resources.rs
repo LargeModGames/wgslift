@@ -15,7 +15,7 @@ use crate::ir::{
     Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, Local, Module, Place, Root, Space, Stmt,
 };
 use crate::reflection::{BindingKind, SampleType, StorageAccess, TextureDimension, TextureFormat};
-use crate::sema::{visit_module, zero};
+use crate::sema::{has_call, visit_module, zero};
 use crate::types::{
     BufferKind, Resource, Scalar, Texture, TextureKind, TextureShape, Type, round_up,
 };
@@ -509,7 +509,11 @@ impl Lower {
             }
             _ => {
                 let cell = self.cell(&mut part).expect("a part of shared memory");
-                let cell = self.pin(cell, out);
+                let cell = self.pin(cell, &args, out);
+                // The operation may not run, but its values do.
+                for arg in args.iter_mut().filter(|a| has_call(a)) {
+                    *arg = self.keep(arg.clone(), out);
+                }
                 let target = cell.target();
                 let inside = self.inside(&target);
                 (target, inside)

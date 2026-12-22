@@ -652,6 +652,31 @@ fn a_storage_texture_gets_its_format_and_access() {
 }
 
 #[test]
+fn a_call_in_a_stored_value_does_not_move_the_target() {
+    let globals = "RWStructuredBuffer<uint> b; static uint n = 0; uint next() { return n++; }";
+    let store = compute(globals, "b[n] = next() + 100;").wgsl;
+    let index = store.find("= n;").expect("the index in a local");
+    assert!(index < store.rfind("next()").unwrap(), "{store}");
+    let atomic = compute(globals, "InterlockedAdd(b[n], next());").wgsl;
+    let index = atomic.find("= n;").expect("the index in a local");
+    let call = atomic.rfind("next()").unwrap();
+    assert!(
+        index < call && call < atomic.find("atomicAdd").unwrap(),
+        "{atomic}"
+    );
+}
+
+#[test]
+fn a_resource_goes_through_nested_calls() {
+    let source =
+        "Texture2D t; SamplerState s; float4 at(Texture2D q, float2 u) { return q.Sample(s, u); }
+        float4 twice(Texture2D q, float2 u) { return at(q, at(q, u).xy); }
+        float4 main(float2 u : TEXCOORD0) : SV_Target { return twice(t, u); }";
+    let (output, _) = valid(source, options(Stage::Fragment));
+    assert!(output.wgsl.contains("at(at(u).xy)"), "{}", output.wgsl);
+}
+
+#[test]
 fn a_compute_shader_has_its_size_and_built_in_values() {
     let source = "RWBuffer<uint> o;
         [numthreads(8, 4, 2)] void main(uint2 a : SV_DispatchThreadID, int3 b : SV_GroupID, uint c : SV_GroupIndex, uint3 d : SV_GroupThreadID)

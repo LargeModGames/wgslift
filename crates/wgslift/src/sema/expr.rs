@@ -1036,6 +1036,14 @@ impl Analyzer<'_> {
     pub fn settle<'e>(&mut self, values: impl DoubleEndedIterator<Item = (&'e mut Expr, usize)>) {
         let mut end = self.pending_len();
         let mut later = Effects::default();
+        // A resource cannot change, but its indexes can.
+        let values = values.flat_map(|(value, mark)| {
+            let parts = match is_resource(element(&value.ty)) {
+                true => path_indexes(value),
+                false => vec![value],
+            };
+            parts.into_iter().map(move |part| (part, mark))
+        });
         for (value, mark) in values.rev() {
             if mark < end {
                 let pre = &self.func.as_ref().expect("has statements").pre[mark..end];
