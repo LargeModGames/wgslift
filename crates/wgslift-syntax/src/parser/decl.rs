@@ -171,6 +171,8 @@ impl Parser<'_> {
     }
 
     /// The names of a declaration, after its type.
+    // Not inlined: its large frame would count for each level of nested structs.
+    #[inline(never)]
     fn declared(
         &mut self,
         mut decl: VarDecl,
