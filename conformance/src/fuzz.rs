@@ -1,6 +1,7 @@
 //! Runs generated programs and sorts the failures.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
 
 use crate::case::{Case, Reference};
 use crate::check::{Num, Output, check};
@@ -10,6 +11,10 @@ use crate::print;
 use crate::reduce::reduce;
 use crate::report::{Class, Pair, Report, Target as Side};
 use crate::tree::{Op, Program, SIDE, Shape, Stmt, Target, Type, visit};
+
+/// The time for one reduction. A program that kills its worker needs a new one for each
+/// attempt.
+const REDUCTION: Duration = Duration::from_secs(20);
 
 pub struct Fuzz {
     /// Program n is for target n, over and over.
@@ -305,7 +310,11 @@ impl Fuzz {
             let mut findings = Vec::new();
             let mut found = (program.clone(), report.clone());
             if self.reduce {
+                let start = Instant::now();
                 reduce(program, self.approximate, &mut |program| {
+                    if start.elapsed() > REDUCTION {
+                        return false;
+                    }
                     let (report, new) = self.test(run, program, seed);
                     let same = new.as_ref() == Some(&kind);
                     if same {
@@ -339,8 +348,6 @@ impl Fuzz {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::case::{Dialect, Scalar, Tolerance};
     use crate::compare::Tensor;
