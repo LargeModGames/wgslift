@@ -122,6 +122,7 @@ impl Layout {
                     .iter()
                     .map(|f| {
                         let layout = Layout::of(&f.ty, f.column_major, rule, structs);
+                        placer.precision(f.minimum);
                         (placer.place(&layout), layout)
                     })
                     .collect();
@@ -285,6 +286,8 @@ pub(crate) struct Placer {
     pub end: u32,
     /// The largest alignment of a member.
     pub align: u32,
+    /// The last member has a minimum-precision type.
+    minimum: bool,
 }
 
 impl Placer {
@@ -293,7 +296,16 @@ impl Placer {
             rule,
             end: 0,
             align: 4,
+            minimum: false,
         }
+    }
+
+    /// Minimum-precision values do not share a register with other ones.
+    pub fn precision(&mut self, minimum: bool) {
+        if self.rule == Rule::Registers && minimum != self.minimum {
+            self.end = round_up(self.end, 16);
+        }
+        self.minimum = minimum;
     }
 
     /// The offset of the next member.

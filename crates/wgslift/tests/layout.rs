@@ -10,7 +10,8 @@ const STRUCTS: &str = "struct S1{float a;}; struct S2{float2 a;float b;}; struct
     struct N{S1 s;float b;}; struct NN{float2 p;S5 s;float q;}; struct M{float3x3 m;float b;};
     struct A1{float a;float2 b;}; struct A2{float3 a;float2 b;}; struct A3{float a;};
     struct A4{row_major float1x2 m;}; struct A5{row_major float1x2 m;float b;}; struct A6{float2 a;};
-    struct A7{A3 t[2];float b;}; struct A8{float3 a[2];float b;};";
+    struct A7{A3 t[2];float b;}; struct A8{float3 a[2];float b;};
+    struct P1{min16float a;}; struct P2{min16float a;float b;}; struct P3{P2 s;min16float c;};";
 
 /// Members of a constant buffer that ends in `float zz;` (at c9 after a `packoffset`), and what FXC reports: the
 /// offset and size of each variable, and the offset of each field of a struct.
@@ -103,6 +104,11 @@ const ROWS: &[(&str, &str)] = &[
     ("row_major int2x3 m;int b;", "m@0:28 b@28:4 zz@32:4"),
     ("min16float a[2];min16float b;", "a[2]@0:20 b@20:4 zz@32:4"),
     ("min16float a;min16int b;", "a@0:4 b@4:4 zz@16:4"),
+    ("min16float a[2];", "a[2]@0:20 zz@32:4"),
+    ("P1 s;", "a@0 zz@16:4"),
+    ("P1 s;min16float b;", "a@0 b@4:4 zz@16:4"),
+    ("P2 s;", "a@0 b@16 zz@20:4"),
+    ("P3 s[2];min16float b;", "a@0 b@16 c@32 b@84:4 zz@96:4"),
     (
         "float a;min16float b;float c;",
         "a@0:4 b@16:4 c@32:4 zz@36:4",
@@ -239,6 +245,34 @@ fn members(out: &wgslift::Output, name: &str) -> String {
     let mut text = Vec::new();
     members.iter().for_each(|m| describe(m, 0, true, &mut text));
     text.join(" ")
+}
+
+#[test]
+fn dxc_looks_for_minimum_precision_only_outside_of_arrays_and_structs() {
+    for (globals, expected) in [
+        ("min16float a[2];float b;", "a[2]@0:20 b@20:4 zz@24:4"),
+        ("min16float a;float b[2];", "a@0:4 b[2]@16:20 zz@48:4"),
+        (
+            "float a;min16float b[2];min16float c;",
+            "a@0:4 b[2]@16:20 c@48:4 zz@64:4",
+        ),
+        ("P2 s;min16float c;", "a@0 b@4 c@16:4 zz@32:4"),
+        (
+            "min16float a;S1 s;min16float c;",
+            "a@0:4 a@16 c@32:4 zz@48:4",
+        ),
+        (
+            "min16float a;S1 s[2];min16float c;",
+            "a@0:4 a@16 c@36:4 zz@48:4",
+        ),
+    ] {
+        let source = format!(
+            "{STRUCTS} cbuffer B {{ {globals} float zz; }}
+             float4 main() : SV_Target {{ return zz; }}"
+        );
+        let out = translate("layout.hlsl", &source, Options::default());
+        assert_eq!(members(&out.expect(globals), "B"), expected, "{globals}");
+    }
 }
 
 #[test]

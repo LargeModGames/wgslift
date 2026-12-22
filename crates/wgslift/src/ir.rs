@@ -48,8 +48,9 @@ pub struct BlockMember {
     pub offset: Option<u32>,
     /// The components of its initial value, in HLSL order.
     pub default: Option<Vec<Literal>>,
-    /// It has a minimum-precision type.
-    pub minimum: bool,
+    /// Its last value has a minimum-precision type. `None` for one that the rule for
+    /// these types skips.
+    pub minimum: Option<bool>,
 }
 
 /// A constant buffer.
@@ -105,6 +106,9 @@ pub struct Field {
     pub interpolation: Option<&'static str>,
     /// A matrix, or array of them, that buffers hold column by column.
     pub column_major: bool,
+    /// Its last value has a minimum-precision type, where a struct in a constant buffer
+    /// starts a register for that.
+    pub minimum: bool,
     /// The WGSL `@align` attribute.
     pub align: Option<u32>,
     /// The WGSL `@size` attribute.
@@ -120,6 +124,7 @@ impl Field {
             semantic: None,
             interpolation: None,
             column_major: false,
+            minimum: false,
             align: None,
             size: None,
         }

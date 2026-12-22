@@ -39,7 +39,7 @@ fn print_with(module: &Module, uniformity: Uniformity) -> (String, Reflection) {
                 global,
                 offset: None,
                 default: None,
-                minimum: false,
+                minimum: None,
             })
             .collect(),
         register: None,

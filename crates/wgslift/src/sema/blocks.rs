@@ -103,8 +103,22 @@ impl Analyzer<'_> {
                 global: index,
                 offset: None,
                 default: None,
-                minimum: false,
+                minimum: None,
             });
+        }
+    }
+
+    /// The last value in a constant buffer of a `ty` has a minimum-precision type. DXC
+    /// does not look into a struct.
+    pub fn ends_minimum(&self, ty: &Type) -> bool {
+        match element(ty) {
+            Type::Struct(s) => {
+                let last = self.module.structs[*s].fields.last();
+                last.is_some_and(|f| f.minimum)
+            }
+            ty => ty
+                .scalar()
+                .is_some_and(|s| s.precision() == Precision::Minimum),
         }
     }
 

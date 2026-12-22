@@ -928,6 +928,7 @@ impl Analyzer<'_> {
                     semantic: semantic.map(str::to_string),
                     interpolation: interpolation(&decl.modifiers, semantic),
                     column_major: self.column_major(&decl.modifiers, base.column_major, &ty),
+                    minimum: self.dialect.fxc && self.ends_minimum(&ty),
                     ..ir::Field::new(d.name.name.clone(), ty)
                 });
             }
@@ -1657,12 +1658,15 @@ impl Analyzer<'_> {
             }
             let block = block.unwrap_or_else(|| self.globals_block());
             let offset = self.member_offset(block, &d.bindings, register, &ty);
+            let minimum = match &ty {
+                Type::Array(..) if !self.dialect.fxc => None,
+                ty => Some(self.ends_minimum(ty)),
+            };
             self.module.blocks[block].members.push(BlockMember {
                 global: index,
                 offset,
                 default,
-                minimum: precision == Precision::Minimum
-                    && !matches!(element(&ty), Type::Struct(_)),
+                minimum,
             });
             if is_written && self.dialect.writable_globals {
                 // Direct3D 9 lets a shader write a uniform: it writes its own copy.
@@ -1865,7 +1869,7 @@ impl Analyzer<'_> {
                 global: index,
                 offset,
                 default: None,
-                minimum: false,
+                minimum: None,
             });
         }
         Some(index)

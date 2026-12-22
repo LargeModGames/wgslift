@@ -186,12 +186,10 @@ impl Lower {
                 placer.place_at(*offset, layout);
             }
         }
-        let mut minimum = false;
         for (m, (_, offset, layout)) in block.members.iter().zip(&mut placed) {
-            if rule == Rule::Registers && m.minimum != minimum {
-                placer.end = round_up(placer.end, 16);
+            if let Some(minimum) = m.minimum {
+                placer.precision(minimum);
             }
-            minimum = m.minimum;
             if m.offset.is_none() {
                 *offset = placer.place(layout);
             }
