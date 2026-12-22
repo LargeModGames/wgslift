@@ -124,25 +124,37 @@ impl Drop for Worker {
 
 impl Pool {
     /// Runs every case and calls `report` in the order in which they finish.
-    pub fn run(&self, cases: impl Iterator<Item = Case> + Send, mut report: impl FnMut(Report)) {
-        let cases = Mutex::new(cases);
-        let (send, reports) = channel();
+    pub fn run(&self, cases: impl Iterator<Item = Case> + Send, report: impl FnMut(Report)) {
+        self.each(cases, |run, case| run(&case), report);
+    }
+
+    /// Calls `job` for every item with a function that runs a case, and `done` with the
+    /// results in the order in which they finish.
+    pub fn each<T: Send, R: Send>(
+        &self,
+        items: impl Iterator<Item = T> + Send,
+        job: impl Fn(&mut dyn FnMut(&Case) -> Report, T) -> R + Sync,
+        mut done: impl FnMut(R),
+    ) {
+        let items = Mutex::new(items);
+        let (send, results) = channel();
         std::thread::scope(|scope| {
             for _ in 0..self.jobs.max(1) {
-                let (cases, send) = (&cases, send.clone());
+                let (items, job, send) = (&items, &job, send.clone());
                 scope.spawn(move || {
                     let mut worker = None;
                     loop {
-                        let case = cases.lock().map(|mut c| c.next()).unwrap_or_default();
-                        let Some(case) = case else { break };
-                        if send.send(self.run_one(&mut worker, &case)).is_err() {
+                        let item = items.lock().map(|mut c| c.next()).unwrap_or_default();
+                        let Some(item) = item else { break };
+                        let result = job(&mut |case| self.run_one(&mut worker, case), item);
+                        if send.send(result).is_err() {
                             break;
                         }
                     }
                 });
             }
             drop(send);
-            reports.iter().for_each(&mut report);
+            results.iter().for_each(&mut done);
         });
     }
 
