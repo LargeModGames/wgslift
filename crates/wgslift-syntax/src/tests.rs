@@ -5,6 +5,7 @@ use crate::{Options, Parsed, parse};
 
 mod decl;
 mod effect;
+mod limits;
 mod stmt;
 
 fn ok(text: &str) -> TranslationUnit {
@@ -53,6 +54,13 @@ fn sexpr(e: &Expr) -> String {
         ExprKind::Ident(name) => name.clone(),
         ExprKind::Unary(op, x) => format!("({op:?} {})", sexpr(x)),
         ExprKind::Binary(op, a, b) => format!("({op:?} {} {})", sexpr(a), sexpr(b)),
+        ExprKind::Chain(first, rest) => {
+            let rest: Vec<String> = rest
+                .iter()
+                .map(|(op, x)| format!("{op:?} {}", sexpr(x)))
+                .collect();
+            format!("[{} {}]", sexpr(first), rest.join(" "))
+        }
         ExprKind::Assign(op, a, b) => format!("(= {op:?} {} {})", sexpr(a), sexpr(b)),
         ExprKind::Ternary(c, a, b) => format!("(? {} {} {})", sexpr(c), sexpr(a), sexpr(b)),
         ExprKind::Comma(items) => format!("(, {})", list(items)),
@@ -383,89 +391,6 @@ fn stray_tokens_are_errors() {
 }
 
 #[test]
-fn deep_nesting_is_an_error_not_a_crash() {
-    let depth = 20_000;
-    let text = format!(
-        "void f() {{ x = {}1{}; }}",
-        "(".repeat(depth),
-        ")".repeat(depth)
-    );
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!("void f() {}{}", "{".repeat(depth), "}".repeat(depth));
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!("void f() {{ x = {}1; }}", "-".repeat(depth));
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!("void f() {{ x = {}1; }}", "a ? b : ".repeat(depth));
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!(
-        "vector<{}float{}> v;",
-        "vector<".repeat(depth),
-        ">".repeat(depth)
-    );
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    // Chains parse in loops, but their trees are deep: the tree limit stops them.
-    for chain in ["a = ", "a + ", "a * b + "] {
-        let text = format!("void f() {{ x = {}1; }}", chain.repeat(depth));
-        assert!(
-            errors(&text)
-                .iter()
-                .any(|e| e.contains("more than 256 levels")),
-            "{chain}"
-        );
-    }
-    let text = format!("void f() {{ x = a{}; }}", ".x".repeat(depth));
-    assert!(
-        errors(&text)
-            .iter()
-            .any(|e| e.contains("more than 256 levels"))
-    );
-    let text = format!("void f() {{ x = a{}; }}", "[0]".repeat(depth));
-    assert!(
-        errors(&text)
-            .iter()
-            .any(|e| e.contains("more than 256 levels"))
-    );
-    // Deep chains inside parentheses add up.
-    let inner = format!("a{}", " + a".repeat(150));
-    let text = format!(
-        "void f() {{ x = ({inner}) + ({inner}){}; }}",
-        " + a".repeat(150)
-    );
-    assert!(
-        errors(&text)
-            .iter()
-            .any(|e| e.contains("more than 256 levels"))
-    );
-}
-
-#[test]
-fn long_chains_below_the_tree_limit_parse() {
-    ok(&format!("void f() {{ x = a{}; }}", " + a".repeat(200)));
-    ok(&format!("void f() {{ x = a{}; }}", ".x".repeat(200)));
-    assert!(expr(&format!("{}1", "a = ".repeat(100))).starts_with("(= None a (= None a"));
-}
-
-#[test]
-fn nesting_below_the_limit_parses() {
-    let depth = 40;
-    ok(&format!(
-        "void f() {{ x = {}1{}; }}",
-        "(".repeat(depth),
-        ")".repeat(depth)
-    ));
-    ok(&format!(
-        "void f() {{ x = {}1{}; }}",
-        "a[".repeat(depth),
-        "]".repeat(depth)
-    ));
-    ok(&format!(
-        "void f() {}{}",
-        "{".repeat(depth),
-        "}".repeat(depth)
-    ));
-}
-
-#[test]
 fn spans_cover_the_source_of_each_node() {
     let parsed = parse("t.hlsl", "void f() { x = a + b; }", Options::default());
     let Item::Function(f) = &parsed.unit.items[0] else {
@@ -496,39 +421,6 @@ fn builtin_type_names() {
     for t in ["float5", "float4x", "float0", "floaty", "Light"] {
         assert!(!is_builtin_type(t), "{t}");
     }
-}
-
-#[test]
-fn the_deepest_accepted_nesting_fits_a_small_stack() {
-    let n = crate::parser::MAX_DEPTH - 2;
-    let inputs = [
-        format!("void f() {{ x = {}1{}; }}", "(".repeat(n), ")".repeat(n)),
-        format!("void f() {{ x = {}1{}; }}", "a[".repeat(n), "]".repeat(n)),
-        format!("void f() {{ x = {}1{}; }}", "f(".repeat(n), ")".repeat(n)),
-        format!(
-            "void f() {{ x = {}1{}; }}",
-            "float4(".repeat(n),
-            ")".repeat(n)
-        ),
-        format!("void f() {{ x = {}1; }}", "a ? b : ".repeat(n)),
-        format!("void f() {{ x = {}1; }}", "-".repeat(n)),
-        format!("void f() {}{}", "{".repeat(n), "}".repeat(n)),
-        format!("void f() {{ {}x = 1; }}", "if (a) ".repeat(n)),
-        format!("float a = {}1{};", "{".repeat(n), "}".repeat(n)),
-        format!("{}float x;{}", "namespace a { ".repeat(n), "}".repeat(n)),
-        format!("{}float x;{}", "struct a { ".repeat(n), "};".repeat(n)),
-    ];
-    std::thread::Builder::new()
-        .stack_size(768 * 1024)
-        .spawn(move || {
-            for text in inputs {
-                let parsed = parse("t.hlsl", &text, Options::default());
-                assert!(!parsed.has_errors(), "{text:.40}");
-            }
-        })
-        .unwrap()
-        .join()
-        .unwrap();
 }
 
 #[test]

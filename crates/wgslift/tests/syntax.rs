@@ -35,3 +35,119 @@ fn structs_without_a_name_and_global_names() {
         assert!(out.contains(part), "{part}\n{out}");
     }
 }
+
+/// A shader with `body` before the end of its entry point.
+fn shader(body: &str) -> String {
+    format!(
+        "float g(float a) {{ return a + 1; }}\n\
+         float h(float a, inout float b) {{ b += a; return a; }}\n\
+         struct S {{ float a; S f() {{ return this; }} }};\n\
+         sampler tex;\n\
+         float4 main(float4 t : TEXCOORD0) : COLOR0 {{\n\
+           float x = t.x; float v[4] = {{ 1, 2, 3, 4 }}; S s; s.a = x;\n\
+           {body}\n\
+           return x;\n\
+         }}"
+    )
+}
+
+/// Translates on a thread with the stack that a new thread has by default.
+fn translate_on_thread(texts: Vec<String>) -> Vec<String> {
+    let run = move || {
+        let both = || [Dialect::d3d9_legacy(), Dialect::modern()];
+        let runs = texts
+            .iter()
+            .flat_map(|t| both().map(|dialect| (t, dialect)));
+        runs.map(|(text, dialect)| {
+            let options = Options {
+                dialect,
+                ..Options::default()
+            };
+            match translate("t.hlsl", text, options) {
+                Ok(output) => output.wgsl,
+                Err(e) => panic!("{text:.600}\n{:?}", e.diagnostics[0]),
+            }
+        })
+        .collect()
+    };
+    let thread = std::thread::Builder::new().stack_size(2 << 20);
+    thread.spawn(run).unwrap().join().unwrap()
+}
+
+#[test]
+fn the_deepest_nesting_fits_the_stack_of_a_thread() {
+    let around = |before: &str, after: &str, n: usize| {
+        shader(&format!("x = {}x{};", before.repeat(n), after.repeat(n)))
+    };
+    let blocks = |before: &str, after: &str, n: usize| {
+        shader(&format!("{}x = 1;{}", before.repeat(n), after.repeat(n)))
+    };
+    translate_on_thread(vec![
+        around("(", ")", 120),
+        around("x + (", ")", 120),
+        around("x < (", ")", 120),
+        around("x > 1 && (", ")", 120),
+        around("- ", "", 120),
+        around("(float)", "", 120),
+        around("sin(", ")", 120),
+        around("g(", ")", 120),
+        around("h(", ", t.y)", 120),
+        around("float2(1, ", ").x", 60),
+        around("tex2D(tex, ", ").xy", 60).replace("x = tex", "t.xy = tex"),
+        around("v[", "]", 120),
+        around("v[++x + ", "]", 60),
+        around("x > 1 ? 2 : ", "", 120),
+        around("x > 1 ? ", " : 2", 120),
+        around("x > 1 ? (x += ", ") : 2", 60),
+        around("x = ", "", 120),
+        shader(&format!("x = s{}.a;", ".f()".repeat(120))),
+        shader(&format!("x = t{}.x;", ".xyzw".repeat(120))),
+        blocks("{", "}", 120),
+        blocks("if (x > 1) ", "", 120),
+        blocks("for (; x < 1; x++) ", "", 120),
+        blocks("switch (int(x)) { case 0: ", " break; }", 120),
+    ]);
+}
+
+#[test]
+fn long_flat_code_translates() {
+    let long = " + t.y".repeat(20_000);
+    let tests = "if (t.y > x) x += 1; else ".repeat(5000);
+    translate_on_thread(vec![
+        shader(&format!("x = x{long};")),
+        shader(&format!("{tests} x = 7;")),
+    ]);
+    let arms = |then: &str, n: usize| -> String {
+        let arm = |i| format!("if (t.y > {i}) {then} else ");
+        (0..n).map(arm).collect::<String>() + "x = 7;"
+    };
+    let texts = translate_on_thread(vec![
+        shader(&format!("x = x{};", " + t.y * 2 - x".repeat(200))),
+        shader(&format!("x = x{};", " && t.y > 2 || x++ > 1".repeat(200))),
+        shader(&format!("x = (x{});", ", x += 1".repeat(200))),
+        shader(&arms("x += 1;", 100)),
+        shader(&arms("return x;", 100)),
+        shader(&arms("{ if (x++ > 3) return 1; }", 100)),
+    ]);
+    for text in texts {
+        naga::front::wgsl::parse_str(&text).expect("WGSL");
+    }
+}
+
+#[test]
+fn a_long_row_of_tests_is_split() {
+    let arms = |then: &str| -> String {
+        (0..40)
+            .map(|i| format!("if (t.y > {i}) {then} else "))
+            .collect()
+    };
+    let out = wgsl(&shader(&(arms("x = 1;") + "x = 7;")));
+    let squeezed = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(squeezed.contains("else { v_1 = true; }"), "{out}");
+    assert!(
+        squeezed.contains("if v_1 { v_1 = false; if t.y > 32.0f"),
+        "{out}"
+    );
+    let out = wgsl(&shader(&(arms("return 1;") + "x = 7;")));
+    assert!(!out.contains("bool"), "{out}");
+}

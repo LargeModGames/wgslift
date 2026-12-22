@@ -1196,7 +1196,7 @@ fn the_lowest_switch_label_prints_as_valid_wgsl() {
 }
 #[test]
 fn a_deep_module_scope_initializer_is_split_into_consts() {
-    let terms = vec!["1.0f"; 255].join("+");
+    let terms = format!("{}1.0f{}", "1.0f+(".repeat(100), ")".repeat(100));
     let (text, _) = translate_valid(&format!(
         "static const float k = {terms};\nfloat4 main() : COLOR0 {{ return k; }}"
     ));

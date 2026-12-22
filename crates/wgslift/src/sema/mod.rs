@@ -1015,6 +1015,15 @@ impl Analyzer<'_> {
                     self.scan_stmt(o, out);
                 }
             }
+            K::IfChain { arms, otherwise } => {
+                for (cond, then) in arms {
+                    self.scan_expr(cond, out);
+                    self.scan_stmt(then, out);
+                }
+                if let Some(o) = otherwise {
+                    self.scan_stmt(o, out);
+                }
+            }
             K::For {
                 init,
                 cond,
@@ -1098,6 +1107,10 @@ impl Analyzer<'_> {
             K::Binary(_, a, b) | K::Index(a, b) => {
                 self.scan_expr(a, out);
                 self.scan_expr(b, out);
+            }
+            K::Chain(first, rest) => {
+                self.scan_expr(first, out);
+                rest.iter().for_each(|(_, x)| self.scan_expr(x, out));
             }
             K::Ternary(c, a, b) => {
                 for x in [c, a, b] {

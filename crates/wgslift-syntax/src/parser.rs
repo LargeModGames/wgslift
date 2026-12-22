@@ -14,11 +14,17 @@ use crate::span::Span;
 mod decl;
 mod effect;
 
-/// The deepest nesting of expressions and statements the parser accepts.
-pub const MAX_DEPTH: usize = 64;
-/// The deepest expression tree the parser builds. Any recursive walk over a
-/// tree, `Drop` included, then stays within a small stack.
-pub const MAX_TREE_DEPTH: usize = 256;
+/// The deepest nesting that the parser accepts, counted over the statements, the
+/// brackets and the operators around a token. A recursive walk over the tree, `Drop`
+/// included, then stays within a small stack.
+pub const MAX_DEPTH: usize = 128;
+
+/// The longest row of binary operators or `else if` tests that nests. Longer ones are
+/// lists.
+const MAX_ROW: usize = 16;
+
+/// Parsing stops after this many errors.
+const MAX_ERRORS: usize = 100;
 
 const SCALARS: [&str; 21] = [
     "bool",
@@ -185,6 +191,32 @@ fn declare_in(set: &mut HashSet<String>, path: &[String], name: &str) {
     set.insert(qualified);
 }
 
+/// The place of an `if`, its condition and its statement.
+type Arm = (Span, Expr, Stmt);
+
+/// `first op a op b ...`, where each operator takes all before it as its left operand.
+struct Row {
+    first: Expr,
+    /// Each operator with its right operand and the depth of that.
+    rest: Vec<(BinaryOp, Expr, usize)>,
+    /// The depth of `first`.
+    depth: usize,
+}
+
+impl Row {
+    fn new(first: Expr, depth: usize) -> Row {
+        Row {
+            first,
+            rest: Vec::new(),
+            depth,
+        }
+    }
+
+    fn push(&mut self, op: BinaryOp, right: Expr, depth: usize) {
+        self.rest.push((op, right, depth));
+    }
+}
+
 /// An error was reported; the caller recovers.
 struct Stop;
 
@@ -201,6 +233,7 @@ pub fn parse_tokens(
 ) -> TranslationUnit {
     // The depth of the braces of an `asm` block, which has a syntax of its own.
     let mut asm: Option<usize> = None;
+    let mut strays = 0;
     tokens.retain(|t| {
         asm = match asm {
             _ if t.is_word("asm") => Some(0),
@@ -210,7 +243,8 @@ pub fn parse_tokens(
             Some(_) if t.is(Punct::RBrace) => None,
             asm => asm,
         };
-        if t.kind == TokenKind::Other && asm.is_none() {
+        if t.kind == TokenKind::Other && asm.is_none() && strays < MAX_ERRORS {
+            strays += 1;
             let message = if t.text.starts_with('"') {
                 "this string has no closing quote".to_string()
             } else {
@@ -234,6 +268,7 @@ pub fn parse_tokens(
         in_struct: false,
         angles: 0,
         diagnostics,
+        errors: 0,
         depth: 0,
         tree_depth: 0,
         eof,
@@ -274,6 +309,8 @@ struct Parser<'a> {
     /// How many `<...>` lists are open since the last bracket: `>` closes them.
     angles: usize,
     diagnostics: &'a mut Vec<Diagnostic>,
+    errors: usize,
+    /// How many levels deep the parser is.
     depth: usize,
     /// The depth of the expression tree that was built last.
     tree_depth: usize,
@@ -349,9 +386,32 @@ impl Parser<'_> {
         start.to(self.prev())
     }
 
+    /// Reports an error. After too many, the parser jumps to the end of the input.
     fn error(&mut self, span: Span, message: impl Into<String>) -> Stop {
-        self.diagnostics.push(Diagnostic::error(span, message));
+        if self.errors < MAX_ERRORS {
+            self.diagnostics.push(Diagnostic::error(span, message));
+            self.errors += 1;
+            if self.errors == MAX_ERRORS {
+                self.give_up(span, "there are too many errors");
+            }
+        }
         Stop
+    }
+
+    /// Reports the last error, and jumps to the end of the input.
+    fn give_up(&mut self, span: Span, message: impl Into<String>) -> Stop {
+        self.diagnostics.push(Diagnostic::error(span, message));
+        self.errors = MAX_ERRORS;
+        self.pos = self.tokens.len();
+        Stop
+    }
+
+    fn too_deep(&mut self, span: Span) -> Stop {
+        if self.errors == MAX_ERRORS {
+            return Stop;
+        }
+        let message = format!("the code is nested more than {MAX_DEPTH} levels deep");
+        self.give_up(span, message)
     }
 
     fn expected(&mut self, what: &str) -> Stop {
@@ -375,10 +435,7 @@ impl Parser<'_> {
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
         if self.depth >= MAX_DEPTH {
             let here = self.here();
-            return Err(self.error(
-                here,
-                format!("the code is nested more than {MAX_DEPTH} levels deep"),
-            ));
+            return Err(self.too_deep(here));
         }
         self.depth += 1;
         let result = f(self);
@@ -1037,21 +1094,53 @@ impl Parser<'_> {
         }
     }
 
+    /// `if (a) x else if (b) y ... else z`: a loop collects the tests.
     fn if_stmt(&mut self) -> PResult<StmtKind> {
+        let start = self.here();
         self.pos += 1;
         let (declaration, cond) = self.condition()?;
-        let then = Box::new(self.stmt()?);
-        let otherwise = if self.eat_word("else") {
-            Some(Box::new(self.stmt()?))
+        let mut arms = vec![(start, cond, self.stmt()?)];
+        let outer = self.depth;
+        let parsed = self.else_arms(&mut arms);
+        self.depth = outer;
+        let otherwise = parsed?;
+        let kind = if arms.len() > MAX_ROW {
+            StmtKind::IfChain {
+                arms: arms
+                    .into_iter()
+                    .map(|(_, cond, then)| (cond, then))
+                    .collect(),
+                otherwise,
+            }
         } else {
-            None
-        };
-        let kind = StmtKind::If {
-            cond,
-            then,
-            otherwise,
+            nested_if(arms, otherwise)
         };
         Ok(after(declaration, kind))
+    }
+
+    /// The tests after the first one. Returns the statement after the last `else`.
+    fn else_arms(&mut self, arms: &mut Vec<Arm>) -> PResult<Option<Box<Stmt>>> {
+        while self.eat_word("else") {
+            if !self.at_plain_if() {
+                return Ok(Some(Box::new(self.stmt()?)));
+            }
+            let start = self.here();
+            self.pos += 1;
+            // Up to `MAX_ROW` tests, each one is inside the `else` of the one before.
+            self.depth += usize::from(arms.len() < MAX_ROW);
+            let (_, cond) = self.condition()?;
+            arms.push((start, cond, self.stmt()?));
+        }
+        Ok(None)
+    }
+
+    /// `if (` comes next, without a declaration in the condition.
+    fn at_plain_if(&mut self) -> bool {
+        let start = self.pos;
+        let is_if = self.eat_word("if") && self.eat(Punct::LParen);
+        let declares = is_if && self.at_declaration();
+        self.pos = start;
+        is_if && !declares
     }
 
     fn while_stmt(&mut self) -> PResult<StmtKind> {
@@ -1280,11 +1369,8 @@ impl Parser<'_> {
 
     /// Builds a node one level above its deepest child, of depth `child_depth`.
     fn node(&mut self, kind: ExprKind, span: Span, child_depth: usize) -> PResult<Expr> {
-        if child_depth >= MAX_TREE_DEPTH {
-            return Err(self.error(
-                span,
-                format!("the expression is nested more than {MAX_TREE_DEPTH} levels deep"),
-            ));
+        if self.depth + child_depth >= MAX_DEPTH {
+            return Err(self.too_deep(span));
         }
         self.tree_depth = child_depth + 1;
         Ok(Expr { kind, span })
@@ -1309,8 +1395,15 @@ impl Parser<'_> {
     /// Assignment is right-associative. A loop collects the chain, so that
     /// `a = b = c = ...` uses no stack per link.
     fn assign(&mut self) -> PResult<Expr> {
+        let value = self.ternary()?;
+        if self.peek().and_then(|t| assign_op(t.kind)).is_none() {
+            return Ok(value);
+        }
+        self.assign_to(value)
+    }
+
+    fn assign_to(&mut self, mut value: Expr) -> PResult<Expr> {
         let mut targets = Vec::new();
-        let mut value = self.ternary()?;
         while let Some(op) = self.peek().and_then(|t| assign_op(t.kind)) {
             self.pos += 1;
             targets.push((value, op, self.tree_depth));
@@ -1326,52 +1419,112 @@ impl Parser<'_> {
     }
 
     fn ternary(&mut self) -> PResult<Expr> {
-        let cond = self.binary(0)?;
-        if !self.eat(Punct::Question) {
-            return Ok(cond);
+        let value = self.binary()?;
+        if self.at(Punct::Question) {
+            self.conditional(value)
+        } else {
+            Ok(value)
         }
-        let cond_depth = self.tree_depth;
-        self.nested(|p| {
-            let then = p.expr()?;
-            let then_depth = p.tree_depth;
-            p.expect(Punct::Colon)?;
-            let otherwise = p.assign()?;
-            let deepest = cond_depth.max(then_depth).max(p.tree_depth);
-            let span = cond.span.to(otherwise.span);
-            let kind = ExprKind::Ternary(Box::new(cond), Box::new(then), Box::new(otherwise));
-            p.node(kind, span, deepest)
-        })
     }
 
-    fn binary(&mut self, min: u8) -> PResult<Expr> {
-        let mut lhs = self.unary()?;
-        loop {
-            let lhs_depth = self.tree_depth;
-            let Some(TokenKind::Punct(punct)) = self.peek().map(|t| t.kind) else {
-                return Ok(lhs);
-            };
-            let closes = match punct {
-                Punct::Gt => self.angles > 0,
-                // In one open list, `>>` is a shift.
-                Punct::Shr => self.angles > 1,
-                _ => false,
-            };
-            let Some((level, op)) = binary_op(punct).filter(|_| !closes) else {
-                return Ok(lhs);
-            };
-            if level < min {
-                return Ok(lhs);
+    /// `cond ? a : b ? c : d`: a loop collects the conditions.
+    fn conditional(&mut self, mut value: Expr) -> PResult<Expr> {
+        let mut links = Vec::new();
+        while self.eat(Punct::Question) {
+            let cond_depth = self.tree_depth;
+            let then = self.nested(Self::expr)?;
+            links.push((value, then, cond_depth.max(self.tree_depth)));
+            self.expect(Punct::Colon)?;
+            value = self.binary()?;
+        }
+        if self.peek().and_then(|t| assign_op(t.kind)).is_some() {
+            value = self.assign_to(value)?;
+        }
+        while let Some((cond, then, depth)) = links.pop() {
+            let span = cond.span.to(value.span);
+            let deepest = depth.max(self.tree_depth);
+            let kind = ExprKind::Ternary(Box::new(cond), Box::new(then), Box::new(value));
+            value = self.node(kind, span, deepest)?;
+        }
+        Ok(value)
+    }
+
+    fn binary(&mut self) -> PResult<Expr> {
+        let first = self.unary()?;
+        if self.binary_operator().is_none() {
+            return Ok(first);
+        }
+        self.operators(first)
+    }
+
+    /// The binary operator that comes next, with its level.
+    fn binary_operator(&self) -> Option<(u8, BinaryOp)> {
+        let TokenKind::Punct(punct) = self.peek()?.kind else {
+            return None;
+        };
+        let closes = match punct {
+            Punct::Gt => self.angles > 0,
+            // In one open list, `>>` is a shift.
+            Punct::Shr => self.angles > 1,
+            _ => false,
+        };
+        binary_op(punct).filter(|_| !closes)
+    }
+
+    /// The operators after `first`. The rows that wait for their right operand are on a
+    /// stack of their own, so that the levels of the operators use no recursion.
+    fn operators(&mut self, first: Expr) -> PResult<Expr> {
+        let mut waiting: Vec<(Row, u8, BinaryOp)> = Vec::new();
+        let mut row = Row::new(first, self.tree_depth);
+        while let Some((level, op)) = self.binary_operator() {
+            while let Some((mut left, _, op)) = waiting.pop_if(|(_, l, _)| *l >= level) {
+                left.push(op, self.row(row)?, self.tree_depth);
+                row = left;
             }
             self.pos += 1;
-            let rhs = self.binary(level + 1)?;
-            let deepest = lhs_depth.max(self.tree_depth);
-            let span = lhs.span.to(rhs.span);
-            lhs = self.node(
-                ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
+            waiting.push((row, level, op));
+            row = Row::new(self.unary()?, self.tree_depth);
+        }
+        while let Some((mut left, _, op)) = waiting.pop() {
+            left.push(op, self.row(row)?, self.tree_depth);
+            row = left;
+        }
+        self.row(row)
+    }
+
+    /// The expression of a row of operators.
+    fn row(&mut self, row: Row) -> PResult<Expr> {
+        let Row {
+            first,
+            rest,
+            mut depth,
+        } = row;
+        if rest.len() > MAX_ROW {
+            let deepest = rest.iter().map(|r| r.2).fold(depth, usize::max);
+            // The code for a long row keeps up to 64 operators in one expression, which is
+            // cheaper than as many levels of the tree.
+            let levels = rest.len().min(64) / 8;
+            let last = rest.last().map_or(first.span, |r| r.1.span);
+            let span = first.span.to(last);
+            let rest = rest.into_iter().map(|(op, e, _)| (op, e)).collect();
+            return self.node(
+                ExprKind::Chain(Box::new(first), rest),
                 span,
-                deepest,
+                deepest + levels,
+            );
+        }
+        let mut left = first;
+        self.tree_depth = depth;
+        for (op, right, right_depth) in rest {
+            depth = self.tree_depth.max(right_depth);
+            let span = left.span.to(right.span);
+            left = self.node(
+                ExprKind::Binary(op, Box::new(left), Box::new(right)),
+                span,
+                depth,
             )?;
         }
+        Ok(left)
     }
 
     // The functions on the recursive path stay small and send the bulky work to
@@ -1517,7 +1670,9 @@ impl Parser<'_> {
                 )?;
             } else if self.at(Punct::LParen) {
                 let args = self.call_args()?;
-                let deepest = depth.max(self.tree_depth);
+                // The name of a method and its call are one level.
+                let method = matches!(expr.kind, ExprKind::Member(..));
+                let deepest = (depth - usize::from(method)).max(self.tree_depth);
                 let span = self.since(expr.span);
                 expr = self.node(ExprKind::Call(Box::new(expr), args), span, deepest)?;
             } else if let Some(op) = self.peek().and_then(|t| postfix_op(t.kind)) {
@@ -1665,6 +1820,28 @@ impl Parser<'_> {
         } else {
             Ok(name)
         }
+    }
+}
+
+/// Each test in the `else` of the one before.
+fn nested_if(arms: Vec<Arm>, mut otherwise: Option<Box<Stmt>>) -> StmtKind {
+    let mut arms = arms.into_iter().rev().peekable();
+    loop {
+        let (start, cond, then) = arms.next().expect("one test at least");
+        let span = start.to(otherwise.as_ref().map_or(then.span, |o| o.span));
+        let kind = StmtKind::If {
+            cond,
+            then: Box::new(then),
+            otherwise,
+        };
+        if arms.peek().is_none() {
+            return kind;
+        }
+        otherwise = Some(Box::new(Stmt {
+            attributes: Vec::new(),
+            kind,
+            span,
+        }));
     }
 }
 
@@ -1821,31 +1998,4 @@ fn binary_op(punct: Punct) -> Option<(u8, BinaryOp)> {
         Punct::Percent => (9, BinaryOp::Rem),
         _ => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{Options, parse};
-
-    #[test]
-    fn template_arguments_count_toward_the_tree_depth() {
-        let mut construct = "0".to_string();
-        let mut cast = "0".to_string();
-        for _ in 0..4 {
-            construct = format!("vector<float, 0+{construct}{}>(0)", "+0".repeat(90));
-            cast = format!("(vector<float, 0+{cast}{}>)0", "+0".repeat(90));
-        }
-        for e in [construct, cast] {
-            let text = format!("static float4 v = {e};");
-            let parsed = parse("t.hlsl", &text, Options::default());
-            assert!(
-                parsed
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.message.contains("the expression is nested more than")),
-                "{:?}",
-                parsed.diagnostics
-            );
-        }
-    }
 }

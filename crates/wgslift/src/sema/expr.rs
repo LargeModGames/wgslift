@@ -251,7 +251,11 @@ struct Branch {
     effects: bool,
 }
 
+/// The most operators of a long row in one IR expression.
+const CHAIN_PART: usize = 64;
+
 /// A number without a type suffix.
+#[derive(Clone, Copy)]
 pub(super) enum Number {
     Int(i64),
     Float(f64),
@@ -261,10 +265,6 @@ pub(super) enum Number {
 /// in double precision.
 pub(super) fn literal_number(e: &ast::Expr) -> Option<Number> {
     use Number::{Float, Int};
-    let float = |n: &Number| match n {
-        Int(i) => *i as f64,
-        Float(f) => *f,
-    };
     Some(match &e.kind {
         K::Literal(ast::Literal::Float(text)) => Float(text.parse().ok()?),
         K::Literal(ast::Literal::Int(text)) if text == "0" || !text.starts_with('0') => {
@@ -275,17 +275,33 @@ pub(super) fn literal_number(e: &ast::Expr) -> Option<Number> {
             Int(i) => Int(i.checked_neg()?),
             Float(f) => Float(-f),
         },
-        K::Binary(op, a, b) => match (op, literal_number(b)?, literal_number(a)?) {
-            (AstBinary::Add, Int(b), Int(a)) => Int(a.checked_add(b)?),
-            (AstBinary::Sub, Int(b), Int(a)) => Int(a.checked_sub(b)?),
-            (AstBinary::Mul, Int(b), Int(a)) => Int(a.checked_mul(b)?),
-            (AstBinary::Div, Int(b), Int(a)) => Int(a.checked_div(b)?),
-            (AstBinary::Add, b, a) => Float(float(&a) + float(&b)),
-            (AstBinary::Sub, b, a) => Float(float(&a) - float(&b)),
-            (AstBinary::Mul, b, a) => Float(float(&a) * float(&b)),
-            (AstBinary::Div, b, a) => Float(float(&a) / float(&b)),
-            _ => return None,
-        },
+        K::Binary(op, a, b) => {
+            let b = literal_number(b)?;
+            fold_numbers(*op, literal_number(a)?, b)?
+        }
+        K::Chain(first, rest) => {
+            let fold = |a, (op, b): &_| fold_numbers(*op, a, literal_number(b)?);
+            rest.iter().try_fold(literal_number(first)?, fold)?
+        }
+        _ => return None,
+    })
+}
+
+fn fold_numbers(op: AstBinary, a: Number, b: Number) -> Option<Number> {
+    use Number::{Float, Int};
+    let float = |n: &Number| match n {
+        Int(i) => *i as f64,
+        Float(f) => *f,
+    };
+    Some(match (op, b, a) {
+        (AstBinary::Add, Int(b), Int(a)) => Int(a.checked_add(b)?),
+        (AstBinary::Sub, Int(b), Int(a)) => Int(a.checked_sub(b)?),
+        (AstBinary::Mul, Int(b), Int(a)) => Int(a.checked_mul(b)?),
+        (AstBinary::Div, Int(b), Int(a)) => Int(a.checked_div(b)?),
+        (AstBinary::Add, b, a) => Float(float(&a) + float(&b)),
+        (AstBinary::Sub, b, a) => Float(float(&a) - float(&b)),
+        (AstBinary::Mul, b, a) => Float(float(&a) * float(&b)),
+        (AstBinary::Div, b, a) => Float(float(&a) / float(&b)),
         _ => return None,
     })
 }
@@ -975,15 +991,12 @@ impl Analyzer<'_> {
             K::Literal(lit) => self.literal(lit, e.span),
             K::Ident(name) => self.ident(name, e.span),
             K::Unary(op, x) => self.unary(*op, x, e.span, true),
-            K::Binary(op @ (AstBinary::And | AstBinary::Or), a, b)
-                if self.dialect.short_circuit && self.in_function() =>
-            {
-                self.short_circuit(*op, a, b, e.span)
-            }
+            K::Binary(op, a, b) if self.is_short_circuit(*op) => self.logic(*op, a, b, e.span),
             K::Binary(op, a, b) => {
                 let [a, b] = self.pair(a, b)?;
                 self.binary(*op, a, b, e.span)
             }
+            K::Chain(first, rest) => self.chain(first, rest),
             K::Assign(op, target, value) => self.assign(*op, target, value, e.span, true),
             K::Ternary(c, a, b) => self.ternary(c, a, b, e.span),
             K::Comma(list) => {
@@ -995,16 +1008,13 @@ impl Analyzer<'_> {
             }
             K::Call(callee, args) => self.call(callee, args, e.span),
             K::Construct(t, args) => {
-                let ty = self.resolve_type(t)?;
                 let args = self.operands(&args.iter().collect::<Vec<_>>())?;
+                let ty = self.resolve_type(t)?;
                 self.construct(ty, args, e.span)
             }
             K::Cast(t, dims, x) => {
-                let base = self.resolve_type(t)?;
-                let dims: Vec<_> = dims.iter().cloned().map(Some).collect();
-                let ty = self.array_type(base, &dims, t.span)?;
                 let v = self.expr(x)?;
-                Ok(self.convert(v, &ty, e.span, true))
+                self.cast(t, dims, v, e.span)
             }
             K::Member(x, name) => {
                 let base = self.expr(x)?;
@@ -1014,19 +1024,69 @@ impl Analyzer<'_> {
                 if let Some(texel) = self.texel_read(x, i, e.span)? {
                     return Ok(texel);
                 }
-                let mut index = self.index_value(i)?;
+                let index = self.index_value(i)?;
                 let mark = self.pending_len();
                 let base = self.expr(x)?;
-                self.settle(std::iter::once((&mut index, mark)));
-                self.index(base, index, e.span)
+                self.index(base, index, mark, e.span)
             }
             _ => Err(self.error(e.span, "this expression is not supported")),
         }
     }
 
+    fn cast(&mut self, t: &ast::TypeRef, dims: &[ast::Expr], v: Expr, span: Span) -> R<Expr> {
+        let base = self.resolve_type(t)?;
+        let dims: Vec<_> = dims.iter().cloned().map(Some).collect();
+        let ty = self.array_type(base, &dims, t.span)?;
+        Ok(self.convert(v, &ty, span, true))
+    }
+
+    fn logic(&mut self, op: AstBinary, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
+        let a = self.expr(a)?;
+        let b = self.branch(b)?;
+        self.short_circuit(op, a, b, span)
+    }
+
     fn pair(&mut self, a: &ast::Expr, b: &ast::Expr) -> R<[Expr; 2]> {
         let values = self.operands(&[a, b])?;
         Ok(values.try_into().expect("two operands"))
+    }
+
+    /// A long row of operators, each with all before it as its left operand.
+    fn chain(&mut self, first: &ast::Expr, rest: &[(AstBinary, ast::Expr)]) -> R<Expr> {
+        // The literals at the start fold in double precision, as they do in a short row.
+        let mut folded = 0;
+        let mut number = literal_number(first);
+        while let (Some(a), Some((op, b))) = (number, rest.get(folded)) {
+            match literal_number(b).and_then(|b| fold_numbers(*op, a, b)) {
+                Some(n) => number = Some(n),
+                None => break,
+            }
+            folded += 1;
+        }
+        let mut value = match number {
+            Some(Number::Float(f)) if folded > 0 => Expr::float(f as f32),
+            _ => {
+                folded = 0;
+                self.expr(first)?
+            }
+        };
+        for (i, (op, e)) in rest[folded..].iter().enumerate() {
+            if self.is_short_circuit(*op) {
+                let b = self.branch(e)?;
+                value = self.short_circuit(*op, value, b, e.span)?;
+            } else {
+                let mark = self.pending_len();
+                let mut b = self.expr(e)?;
+                let end = self.pending_len();
+                self.settle([(&mut value, mark), (&mut b, end)].into_iter());
+                value = self.binary(*op, value, b, e.span)?;
+            }
+            // A walk over the value uses the stack for each operator in it.
+            if (i + 1) % CHAIN_PART == 0 {
+                value = self.snapshot(value);
+            }
+        }
+        Ok(value)
     }
 
     /// Evaluates an expression for its effects only, as an expression statement.
@@ -1486,16 +1546,14 @@ impl Analyzer<'_> {
         std::mem::replace(&mut self.state().pre, outer)
     }
 
+    fn is_short_circuit(&self, op: AstBinary) -> bool {
+        matches!(op, AstBinary::And | AstBinary::Or)
+            && self.dialect.short_circuit
+            && self.in_function()
+    }
+
     /// `a && b` or `a || b`, where `b` runs only when `a` does not decide.
-    fn short_circuit(
-        &mut self,
-        op: AstBinary,
-        a: &ast::Expr,
-        b: &ast::Expr,
-        span: Span,
-    ) -> R<Expr> {
-        let a = self.expr(a)?;
-        let mut b = self.branch(b)?;
+    fn short_circuit(&mut self, op: AstBinary, a: Expr, mut b: Branch, span: Span) -> R<Expr> {
         if !b.effects || a.ty.size() != Some(1) || b.value.ty.size() != Some(1) {
             let mut a = a;
             let mark = self.pending_len();
@@ -1550,24 +1608,39 @@ impl Analyzer<'_> {
     }
 
     fn ternary(&mut self, c: &ast::Expr, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {
-        let [cond, a, b] = if self.dialect.short_circuit && self.in_function() {
-            let mut cond = self.expr(c)?;
+        if self.dialect.short_circuit && self.in_function() {
+            let cond = self.expr(c)?;
             let mark = self.pending_len();
-            let (mut a, mut b) = (self.branch(a)?, self.branch(b)?);
-            if (a.effects || b.effects) && cond.ty.size() == Some(1) {
-                let ty = self.common_type(&a.value.ty, &b.value.ty, span)?;
-                return Ok(self.either(cond, a, b, ty, span));
-            }
-            self.state().pre.append(&mut a.pre);
-            let after_a = self.pending_len();
-            self.state().pre.append(&mut b.pre);
-            let values = [(&mut cond, mark), (&mut a.value, after_a)];
-            self.settle(values.into_iter());
-            [cond, a.value, b.value]
-        } else {
-            let values = self.operands(&[c, a, b])?;
-            values.try_into().expect("three operands")
-        };
+            let (a, b) = (self.branch(a)?, self.branch(b)?);
+            return self.select_branch(cond, mark, a, b, span);
+        }
+        let values = self.operands(&[c, a, b])?;
+        self.select(values.try_into().expect("three operands"), span)
+    }
+
+    /// `cond ? a : b`, where only one value is computed when they have effects. `mark` is
+    /// the number of pending statements after the condition.
+    fn select_branch(
+        &mut self,
+        mut cond: Expr,
+        mark: usize,
+        mut a: Branch,
+        mut b: Branch,
+        span: Span,
+    ) -> R<Expr> {
+        if (a.effects || b.effects) && cond.ty.size() == Some(1) {
+            let ty = self.common_type(&a.value.ty, &b.value.ty, span)?;
+            return Ok(self.either(cond, a, b, ty, span));
+        }
+        self.state().pre.append(&mut a.pre);
+        let after_a = self.pending_len();
+        self.state().pre.append(&mut b.pre);
+        let values = [(&mut cond, mark), (&mut a.value, after_a)];
+        self.settle(values.into_iter());
+        self.select([cond, a.value, b.value], span)
+    }
+
+    fn select(&mut self, [cond, a, b]: [Expr; 3], span: Span) -> R<Expr> {
         let ty = self.common_type(&a.ty, &b.ty, span)?;
         // A matrix condition selects per component, as a vector condition does.
         if let Some(cond_shape @ Shape::Matrix(..)) = shape(&cond.ty) {
@@ -1753,20 +1826,26 @@ impl Analyzer<'_> {
 
     fn index_value(&mut self, i: &ast::Expr) -> R<Expr> {
         let v = self.expr(i)?;
+        self.as_index(v, i.span)
+    }
+
+    fn as_index(&mut self, v: Expr, span: Span) -> R<Expr> {
         if v.ty.size() != Some(1) {
             return Err(self.error(
-                i.span,
+                span,
                 format!("an index must be a number, found {}", type_name(&v.ty)),
             ));
         }
         let v = match v.ty {
             Type::Scalar(Scalar::Int | Scalar::Uint) => v,
-            _ => self.convert(v, &Type::INT, i.span, true),
+            _ => self.convert(v, &Type::INT, span, true),
         };
         Ok(v)
     }
 
-    fn index(&mut self, base: Expr, index: Expr, span: Span) -> R<Expr> {
+    /// `base[index]`, where `mark` is the number of pending statements after the index.
+    fn index(&mut self, base: Expr, mut index: Expr, mark: usize, span: Span) -> R<Expr> {
+        self.settle(std::iter::once((&mut index, mark)));
         if base.ty.element().is_none() {
             let message = format!("cannot index {}", type_name(&base.ty));
             return Err(self.error(span, message));
@@ -2117,35 +2196,8 @@ impl Analyzer<'_> {
         let mut write_back = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let (value, place) = if outs.contains(&i) {
-                if !self.in_function() {
-                    return Err(self.error(a.span, "this is not allowed in the value of a global"));
-                }
-                let t = self.place(a)?;
-                if t.swizzle.is_some() {
-                    // The intrinsic writes a whole place; a swizzle takes the value after.
-                    let ty = t.value_type();
-                    let tmp = self.new_local("", ty.clone());
-                    self.state().locals[tmp].written = true;
-                    self.emit_stmt(
-                        Stmt::Local {
-                            id: tmp,
-                            init: None,
-                        },
-                        a.span,
-                    );
-                    write_back.push((t, tmp, a.span));
-                    let place = Place {
-                        root: Root::Local(tmp),
-                        path: Vec::new(),
-                    };
-                    let value = Expr {
-                        kind: ExprKind::Var(place.root),
-                        ty,
-                    };
-                    (value, Some(place))
-                } else {
-                    (self.read(&t), Some(t.place))
-                }
+                let (value, place) = self.out_argument(a, &mut write_back)?;
+                (value, Some(place))
             } else {
                 (self.expr(a)?, None)
             };
@@ -2184,6 +2236,43 @@ impl Analyzer<'_> {
                 let message = format!("unknown function `{name}` with {count} arguments");
                 Err(self.error(span, message))
             }
+        }
+    }
+
+    /// An argument that an intrinsic writes: its value and its place.
+    fn out_argument(
+        &mut self,
+        a: &ast::Expr,
+        write_back: &mut Vec<(Target, usize, Span)>,
+    ) -> R<(Expr, Place)> {
+        if !self.in_function() {
+            return Err(self.error(a.span, "this is not allowed in the value of a global"));
+        }
+        let t = self.place(a)?;
+        if t.swizzle.is_some() {
+            // The intrinsic writes a whole place; a swizzle takes the value after.
+            let ty = t.value_type();
+            let tmp = self.new_local("", ty.clone());
+            self.state().locals[tmp].written = true;
+            self.emit_stmt(
+                Stmt::Local {
+                    id: tmp,
+                    init: None,
+                },
+                a.span,
+            );
+            write_back.push((t, tmp, a.span));
+            let place = Place {
+                root: Root::Local(tmp),
+                path: Vec::new(),
+            };
+            let value = Expr {
+                kind: ExprKind::Var(place.root),
+                ty,
+            };
+            Ok((value, place))
+        } else {
+            Ok((self.read(&t), t.place))
         }
     }
 
@@ -2381,6 +2470,176 @@ impl Analyzer<'_> {
         result.map(|t| (t, added))
     }
 
+    /// The overload whose parameters fit the lowered arguments best, or `None` to call
+    /// the `intrinsic` with this name.
+    fn choose(
+        &mut self,
+        name: &str,
+        many: &[usize],
+        args: &[ast::Expr],
+        lowered: &[Option<(CallArg, usize)>],
+        intrinsic: bool,
+        span: Span,
+    ) -> R<Option<usize>> {
+        // An `out` value converts from the parameter to the argument, which
+        // must be a place.
+        let cost = |p: &super::SigParam, a: &CallArg, literal: bool| {
+            let t = a.ty();
+            let base = self.base_cost(&t, &p.ty);
+            let into = conversion_cost(&t, &p.ty, literal).or(base);
+            let back = conversion_cost(&p.ty, &t, false).or(base);
+            let same_size = components(&t) == components(&p.ty);
+            match p.dir {
+                ParamDir::In => into,
+                _ if !matches!(a, CallArg::Place(_)) || !same_size => None,
+                ParamDir::Out => back,
+                ParamDir::InOut => into.zip(back).map(|(x, y)| plus(x, y)),
+            }
+        };
+        let literals: Vec<bool> = args
+            .iter()
+            .map(|a| matches!(literal_number(a), Some(Number::Int(_))))
+            .collect();
+        let costs: Vec<Option<Cost>> = many
+            .iter()
+            .map(|&f| {
+                let params = self.signatures[f].params.iter();
+                let args = lowered.iter().flatten().zip(&literals);
+                params
+                    .zip(args)
+                    .map(|(p, ((a, _), literal))| cost(p, a, *literal))
+                    .try_fold(Cost::default(), |sum, c| Some(plus(sum, c?)))
+            })
+            .collect();
+        let least = costs.iter().flatten().min();
+        let best: Vec<usize> = (0..many.len())
+            .filter(|&i| costs[i].is_some() && costs[i].as_ref() == least)
+            .collect();
+        let numeric = |a: &(CallArg, usize)| a.0.ty().scalar().is_some();
+        if intrinsic
+            && self.dialect.short_circuit
+            && !best.is_empty()
+            && lowered.iter().flatten().all(numeric)
+        {
+            let message = format!(
+                "`{name}` is also an intrinsic, which dxc calls when it takes these arguments"
+            );
+            self.warning(span, message);
+        }
+        match best.as_slice() {
+            [i] => Ok(Some(many[*i])),
+            [] if intrinsic => Ok(None),
+            [] if costs.iter().all(Option::is_none) => {
+                let message = format!("no `{name}` takes arguments of these types");
+                Err(self.error(span, message))
+            }
+            _ => Err(self.error(span, format!("the call to `{name}` is ambiguous"))),
+        }
+    }
+
+    /// The value of a parameter without an argument.
+    fn default_argument(&mut self, p: &super::SigParam, scope: &str, span: Span) -> R<Arg> {
+        if p.dir != ParamDir::In {
+            return Err(self.error(span, "an `out` parameter needs an argument"));
+        }
+        self.default_values += 1;
+        if self.default_values > MAX_DEFAULT_VALUES {
+            return Err(self.error(span, "too many default values of parameters"));
+        }
+        let default = p.default.clone().expect("checked by fits()");
+        // Names in the value are the ones of the declaration, not the caller's locals.
+        let names = self.func.as_mut().map(|s| {
+            let scopes = std::mem::replace(&mut s.scopes, vec![Default::default()]);
+            (scopes, std::mem::take(&mut s.local_names))
+        });
+        let outer = std::mem::replace(&mut self.scope, scope.to_string());
+        let this_struct = self.this_struct.take();
+        let v = self.expr(&default);
+        self.this_struct = this_struct;
+        self.scope = outer;
+        if let Some((scopes, names)) = names {
+            self.state().scopes = scopes;
+            self.state().local_names = names;
+        }
+        let v = v?;
+        Ok(Arg::Value(self.convert(v, &p.ty, span, false)))
+    }
+
+    /// The call of the function `index`, and the copies to its `out` arguments. `marks`
+    /// are the numbers of pending statements after each argument.
+    fn finish_call(
+        &mut self,
+        index: usize,
+        mut call_args: Vec<Arg>,
+        marks: Vec<usize>,
+        write_back: Vec<(Target, usize, Span)>,
+        span: Span,
+    ) -> R<Expr> {
+        let ret = self.signatures[index].ret.clone();
+        let values = call_args.iter_mut().zip(marks);
+        self.settle(values.filter_map(|(arg, mark)| match arg {
+            Arg::Value(v) => Some((v, mark)),
+            Arg::Ref(_) => None,
+        }));
+        let call = Expr {
+            kind: ExprKind::Call(index, call_args),
+            ty: ret.clone(),
+        };
+        if self.keep_calls && call.ty != Type::Void {
+            return Ok(self.snapshot(call));
+        }
+        if write_back.is_empty() {
+            return Ok(call);
+        }
+        let result = if ret == Type::Void {
+            self.emit_stmt(Stmt::Eval(call), span);
+            void()
+        } else {
+            let id = self.new_local("", ret.clone());
+            self.emit_stmt(
+                Stmt::Local {
+                    id,
+                    init: Some(call),
+                },
+                span,
+            );
+            Expr {
+                kind: ExprKind::Var(Root::Local(id)),
+                ty: ret.clone(),
+            }
+        };
+        for (target, tmp, arg_span) in write_back {
+            let ty = self.state().locals[tmp].ty.clone();
+            let v = Expr {
+                kind: ExprKind::Var(Root::Local(tmp)),
+                ty: ty.clone(),
+            };
+            if let Some(base) = self.base_struct(&target.value_type(), &ty) {
+                // The base part of a derived struct: its first fields.
+                let fields = self.module.structs[base].fields.clone();
+                for (i, f) in fields.into_iter().enumerate() {
+                    let mut place = target.place.clone();
+                    place.path.push(Access::Field(i));
+                    let part = Expr {
+                        kind: ExprKind::Field(Box::new(v.clone()), i),
+                        ty: f.ty,
+                    };
+                    self.emit_stmt(Stmt::Assign(place, part), arg_span);
+                }
+                continue;
+            }
+            let to = target.value_type();
+            if components(&ty) < components(&to) {
+                let (from, to) = (type_name(&ty), type_name(&to));
+                let message = format!("an `out` value of type {from} cannot fill {to}");
+                return Err(self.error(arg_span, message));
+            }
+            let v = self.convert(v, &to, arg_span, false);
+            self.store(&target, v, arg_span);
+        }
+        Ok(result)
+    }
+
     /// A call of a user function. `receiver` is the first argument, already lowered.
     fn user_call(
         &mut self,
@@ -2421,54 +2680,9 @@ impl Analyzer<'_> {
                     let arg = self.overload_arg(a, writes)?;
                     lowered.push(Some((arg, self.pending_len())));
                 }
-                // An `out` value converts from the parameter to the argument, which
-                // must be a place.
-                let cost = |p: &super::SigParam, a: &CallArg, literal: bool| {
-                    let t = a.ty();
-                    let base = self.base_cost(&t, &p.ty);
-                    let into = conversion_cost(&t, &p.ty, literal).or(base);
-                    let back = conversion_cost(&p.ty, &t, false).or(base);
-                    let same_size = components(&t) == components(&p.ty);
-                    match p.dir {
-                        ParamDir::In => into,
-                        _ if !matches!(a, CallArg::Place(_)) || !same_size => None,
-                        ParamDir::Out => back,
-                        ParamDir::InOut => into.zip(back).map(|(x, y)| plus(x, y)),
-                    }
-                };
-                let literals: Vec<bool> = args
-                    .iter()
-                    .map(|a| matches!(literal_number(a), Some(Number::Int(_))))
-                    .collect();
-                let costs: Vec<Option<Cost>> = many
-                    .iter()
-                    .map(|&f| {
-                        let params = self.signatures[f].params.iter();
-                        let args = lowered.iter().flatten().zip(&literals);
-                        params
-                            .zip(args)
-                            .map(|(p, ((a, _), literal))| cost(p, a, *literal))
-                            .try_fold(Cost::default(), |sum, c| Some(plus(sum, c?)))
-                    })
-                    .collect();
-                let least = costs.iter().flatten().min();
-                let best: Vec<usize> = (0..many.len())
-                    .filter(|&i| costs[i].is_some() && costs[i].as_ref() == least)
-                    .collect();
-                let numeric = |a: &(CallArg, usize)| a.0.ty().scalar().is_some();
-                if intrinsic
-                    && self.dialect.short_circuit
-                    && !best.is_empty()
-                    && lowered.iter().flatten().all(numeric)
-                {
-                    let message = format!(
-                        "`{name}` is also an intrinsic, which dxc calls when it takes these arguments"
-                    );
-                    self.warning(span, message);
-                }
-                match best.as_slice() {
-                    [i] => many[*i],
-                    [] if intrinsic => {
+                match self.choose(name, many, args, &lowered, intrinsic, span)? {
+                    Some(index) => index,
+                    None => {
                         let (mut values, mut marks) = (Vec::new(), Vec::new());
                         for ((arg, mark), a) in lowered.into_iter().flatten().zip(args) {
                             values.push(IntrinsicArg {
@@ -2483,12 +2697,6 @@ impl Analyzer<'_> {
                         }
                         return self.intrinsic(name, values, marks, span);
                     }
-                    [] if costs.iter().all(Option::is_none) => {
-                        return Err(
-                            self.error(span, format!("no `{name}` takes arguments of these types"))
-                        );
-                    }
-                    _ => return Err(self.error(span, format!("the call to `{name}` is ambiguous"))),
                 }
             }
         };
@@ -2502,30 +2710,7 @@ impl Analyzer<'_> {
         let mut shift = 0;
         for (i, p) in sig.params.iter().enumerate() {
             let Some(a) = args.get(i) else {
-                if p.dir != ParamDir::In {
-                    return Err(self.error(span, "an `out` parameter needs an argument"));
-                }
-                self.default_values += 1;
-                if self.default_values > MAX_DEFAULT_VALUES {
-                    return Err(self.error(span, "too many default values of parameters"));
-                }
-                let default = p.default.clone().expect("checked by fits()");
-                // Names in the value are the ones of the declaration, not the caller's locals.
-                let names = self.func.as_mut().map(|s| {
-                    let scopes = std::mem::replace(&mut s.scopes, vec![Default::default()]);
-                    (scopes, std::mem::take(&mut s.local_names))
-                });
-                let outer = std::mem::replace(&mut self.scope, sig.scope.clone());
-                let this_struct = self.this_struct.take();
-                let v = self.expr(&default);
-                self.this_struct = this_struct;
-                self.scope = outer;
-                if let Some((scopes, names)) = names {
-                    self.state().scopes = scopes;
-                    self.state().local_names = names;
-                }
-                let v = v?;
-                call_args.push(Arg::Value(self.convert(v, &p.ty, span, false)));
+                call_args.push(self.default_argument(p, &sig.scope, span)?);
                 marks.push(self.pending_len());
                 continue;
             };
@@ -2566,68 +2751,7 @@ impl Analyzer<'_> {
             call_args.push(call_arg);
             marks.push(at + added);
         }
-        let values = call_args.iter_mut().zip(marks);
-        self.settle(values.filter_map(|(arg, mark)| match arg {
-            Arg::Value(v) => Some((v, mark)),
-            Arg::Ref(_) => None,
-        }));
-        let call = Expr {
-            kind: ExprKind::Call(index, call_args),
-            ty: sig.ret.clone(),
-        };
-        if self.keep_calls && call.ty != Type::Void {
-            return Ok(self.snapshot(call));
-        }
-        if write_back.is_empty() {
-            return Ok(call);
-        }
-        let result = if sig.ret == Type::Void {
-            self.emit_stmt(Stmt::Eval(call), span);
-            void()
-        } else {
-            let id = self.new_local("", sig.ret.clone());
-            self.emit_stmt(
-                Stmt::Local {
-                    id,
-                    init: Some(call),
-                },
-                span,
-            );
-            Expr {
-                kind: ExprKind::Var(Root::Local(id)),
-                ty: sig.ret.clone(),
-            }
-        };
-        for (target, tmp, arg_span) in write_back {
-            let ty = self.state().locals[tmp].ty.clone();
-            let v = Expr {
-                kind: ExprKind::Var(Root::Local(tmp)),
-                ty: ty.clone(),
-            };
-            if let Some(base) = self.base_struct(&target.value_type(), &ty) {
-                // The base part of a derived struct: its first fields.
-                let fields = self.module.structs[base].fields.clone();
-                for (i, f) in fields.into_iter().enumerate() {
-                    let mut place = target.place.clone();
-                    place.path.push(Access::Field(i));
-                    let part = Expr {
-                        kind: ExprKind::Field(Box::new(v.clone()), i),
-                        ty: f.ty,
-                    };
-                    self.emit_stmt(Stmt::Assign(place, part), arg_span);
-                }
-                continue;
-            }
-            let to = target.value_type();
-            if components(&ty) < components(&to) {
-                let (from, to) = (type_name(&ty), type_name(&to));
-                let message = format!("an `out` value of type {from} cannot fill {to}");
-                return Err(self.error(arg_span, message));
-            }
-            let v = self.convert(v, &to, arg_span, false);
-            self.store(&target, v, arg_span);
-        }
-        Ok(result)
+        self.finish_call(index, call_args, marks, write_back, span)
     }
 
     fn has_body(&self, index: usize) -> bool {

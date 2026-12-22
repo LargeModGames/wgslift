@@ -469,6 +469,14 @@ pub enum StmtKind {
         /// The statement after `else`.
         otherwise: Option<Box<Stmt>>,
     },
+    /// More than 16 tests in a row, `if (a) x else if (b) y ... else z`. A list does not
+    /// nest, so its length has no limit.
+    IfChain {
+        /// Each condition with its statement.
+        arms: Vec<(Expr, Stmt)>,
+        /// The statement after the last `else`.
+        otherwise: Option<Box<Stmt>>,
+    },
     /// `for (init; cond; step) body`
     For {
         /// The first part: a declaration or an expression.
@@ -608,6 +616,10 @@ pub enum ExprKind {
     Unary(UnaryOp, Box<Expr>),
     /// A binary operator.
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
+    /// More than 16 binary operators in a row, `((a + b) - c) * d ...`: the first operand,
+    /// then each operator with its right operand. A list does not nest, so its length has
+    /// no limit.
+    Chain(Box<Expr>, Vec<(BinaryOp, Expr)>),
     /// `target = value`, or a compound form such as `+=` with its operator.
     Assign(Option<BinaryOp>, Box<Expr>, Box<Expr>),
     /// `cond ? a : b`

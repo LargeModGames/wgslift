@@ -13,6 +13,9 @@ use crate::types::Type;
 /// The most statements that all `case`s together copy from the ones they fall into.
 const MAX_COPIED_STMTS: usize = 65536;
 
+/// The most tests of a row in one nested `if`.
+const CHAIN_PART: usize = 32;
+
 impl Analyzer<'_> {
     /// Lowers statements in a new scope.
     pub fn block_stmts(&mut self, stmts: &[ast::Stmt]) -> Block {
@@ -79,6 +82,7 @@ impl Analyzer<'_> {
                     .unwrap_or_default();
                 out.push(Stmt::If(c, then, otherwise));
             }
+            K::IfChain { arms, otherwise } => self.if_chain(arms, otherwise.as_deref(), out)?,
             K::For {
                 init,
                 cond,
@@ -189,6 +193,68 @@ impl Analyzer<'_> {
                 }
             }
             _ => return Err(self.error(s.span, "this statement is not supported")),
+        }
+        Ok(())
+    }
+
+    /// A long row of tests. WGSL compilers limit how deep `else` blocks nest, so each
+    /// part of the row is a statement of its own: it runs when no test before it passed.
+    fn if_chain(
+        &mut self,
+        arms: &[(ast::Expr, ast::Stmt)],
+        otherwise: Option<&ast::Stmt>,
+        out: &mut Block,
+    ) -> R<()> {
+        // The local that is true when a part that can go on found no true test.
+        let mut open: Option<usize> = None;
+        let set = |id: usize, value: bool| {
+            let place = ir::Place {
+                root: Root::Local(id),
+                path: Vec::new(),
+            };
+            let literal = ExprKind::Literal(ir::Literal::Bool(value));
+            let value = Expr {
+                kind: literal,
+                ty: Type::BOOL,
+            };
+            Stmt::Assign(place, value)
+        };
+        let mut parts = arms.chunks(CHAIN_PART).peekable();
+        while let Some(part) = parts.next() {
+            let guard = open;
+            let mut tests = Vec::new();
+            for (cond, then) in part {
+                let cond = self.condition(cond)?;
+                tests.push((self.take_pre(), cond, self.sub_block(then)));
+            }
+            let mut block = match otherwise {
+                _ if parts.peek().is_some() => {
+                    if open.is_none() && tests.iter().any(|(_, _, b)| b.iter().all(completes)) {
+                        let id = self.new_local("", Type::BOOL);
+                        self.state().locals[id].written = true;
+                        out.push(Stmt::Local { id, init: None });
+                        open = Some(id);
+                    }
+                    open.iter().map(|&id| set(id, true)).collect()
+                }
+                Some(o) => self.sub_block(o),
+                None => Vec::new(),
+            };
+            for (mut pre, cond, then) in tests.into_iter().rev() {
+                pre.push(Stmt::If(cond, then, block));
+                block = pre;
+            }
+            match guard {
+                Some(id) => {
+                    block.insert(0, set(id, false));
+                    out.push(Stmt::If(
+                        Expr::var(Root::Local(id), Type::BOOL),
+                        block,
+                        Vec::new(),
+                    ));
+                }
+                None => out.append(&mut block),
+            }
         }
         Ok(())
     }
@@ -378,6 +444,9 @@ impl Analyzer<'_> {
             E::Literal(_) => None,
             E::Unary(_, x) | E::Cast(_, _, x) | E::Member(x, _) => self.local_in_expr(x),
             E::Binary(_, a, b) | E::Assign(_, a, b) | E::Index(a, b) => find(&[a, b]),
+            E::Chain(first, rest) => std::iter::once(&**first)
+                .chain(rest.iter().map(|(_, x)| x))
+                .find_map(|x| self.local_in_expr(x)),
             E::Ternary(c, a, b) => find(&[c, a, b]),
             E::Comma(list) | E::Construct(_, list) => {
                 list.iter().find_map(|x| self.local_in_expr(x))

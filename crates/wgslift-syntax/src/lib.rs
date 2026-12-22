@@ -101,9 +101,20 @@ pub fn parse_into(
         includes,
         &mut diagnostics,
     );
+    limit(&mut diagnostics);
     let eof = Span::new(main, text.len(), text.len());
     let unit = parser::parse_tokens(tokens, options.fxc, eof, &mut diagnostics);
     (unit, diagnostics)
+}
+
+/// Keeps the first 100 errors and the first 100 warnings.
+fn limit(diagnostics: &mut Vec<Diagnostic>) {
+    let mut counts = [0; 2];
+    diagnostics.retain(|d| {
+        let count = &mut counts[usize::from(d.severity == Severity::Error)];
+        *count += 1;
+        *count <= 100
+    });
 }
 
 #[cfg(test)]

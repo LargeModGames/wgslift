@@ -168,7 +168,13 @@ impl Folder<'_> {
     fn fold(&mut self, e: &mut Expr) -> Folded {
         let mut special = false;
         let mut valid = true;
-        let Some(value) = self.apply(e, &mut special, &mut valid) else {
+        let mut parts = Vec::new();
+        super::children_mut(e, &mut |x| {
+            let folded = self.fold(x);
+            special |= folded.special;
+            parts.push(folded.value);
+        });
+        let Some(value) = self.apply(e, parts, &mut special, &mut valid) else {
             return Folded {
                 value: None,
                 special,
@@ -189,14 +195,17 @@ impl Folder<'_> {
         }
     }
 
-    /// Folds the parts of `e` and computes its value. `special` tells that a part
-    /// holds an infinity or NaN, and `valid` that WGSL can compute the value.
-    fn apply(&mut self, e: &mut Expr, special: &mut bool, valid: &mut bool) -> Option<Value> {
-        let mut part = |s: &mut Self, x: &mut Expr| {
-            let folded = s.fold(x);
-            *special |= folded.special;
-            folded.value
-        };
+    /// Computes the value of `e` from the values of its parts. `special` tells that a
+    /// part holds an infinity or NaN, and `valid` that WGSL can compute the value.
+    fn apply(
+        &mut self,
+        e: &mut Expr,
+        parts: Vec<Option<Value>>,
+        special: &mut bool,
+        valid: &mut bool,
+    ) -> Option<Value> {
+        let mut parts = parts.into_iter();
+        let mut part = || parts.next().flatten();
         let count = |ty: &Type| count(ty, self.structs);
         let n = count(&e.ty);
         let components = match &mut e.kind {
@@ -211,59 +220,57 @@ impl Folder<'_> {
                 let Type::Struct(s) = x.ty else { return None };
                 let fields = &self.structs[s].fields;
                 let start = fields[..*i].iter().map(|f| count(&f.ty)).sum::<usize>();
-                let x = part(self, x)?;
+                let x = part()?;
                 let start = x.range.start + start;
                 return Some(Value {
                     range: start..start + n,
                     ..x
                 });
             }
-            ExprKind::Index(x, i) => {
-                let x = part(self, x);
-                let i = part(self, i);
-                let i = match *i?.first()? {
+            ExprKind::Index(..) => {
+                let x = part();
+                let i = match *part()?.first()? {
                     Literal::Int(i) => usize::try_from(i).ok()?,
                     Literal::Uint(i) => i as usize,
                     _ => return None,
                 };
                 return x?.part(i, n);
             }
-            ExprKind::Swizzle(x, picks) => {
-                let x = part(self, x)?;
+            ExprKind::Swizzle(_, picks) => {
+                let x = part()?;
                 let picks = picks.iter().map(|&i| x.get(usize::from(i)).copied());
                 picks.collect::<Option<_>>()?
             }
-            ExprKind::Splat(x) => vec![*part(self, x)?.first()?; n],
+            ExprKind::Splat(_) => vec![*part()?.first()?; n],
             // The zero value, such as `u32()`.
-            ExprKind::Construct(parts) if parts.is_empty() => {
+            ExprKind::Construct(list) if list.is_empty() => {
                 vec![convert(Literal::Int(0), e.ty.scalar()?, valid); n]
             }
-            ExprKind::Construct(parts) => {
-                let parts: Vec<_> = parts.iter_mut().map(|x| part(self, x)).collect();
+            ExprKind::Construct(_) => {
                 let mut all = Vec::with_capacity(n);
                 for x in parts {
                     all.extend_from_slice(&x?);
                 }
                 all
             }
-            ExprKind::Constant(x, _) => return part(self, x),
-            ExprKind::Convert(x) => {
+            ExprKind::Constant(..) => return part(),
+            ExprKind::Convert(_) => {
                 let to = e.ty.scalar()?;
-                let x = part(self, x)?;
+                let x = part()?;
                 x.iter().map(|c| convert(*c, to, valid)).collect()
             }
-            ExprKind::Bitcast(x) => {
+            ExprKind::Bitcast(_) => {
                 let to = e.ty.scalar()?;
                 *valid &= !self.in_global;
-                part(self, x)?.iter().map(|c| bits(*c, to)).collect()
+                part()?.iter().map(|c| bits(*c, to)).collect()
             }
-            ExprKind::Unary(op, x) => {
-                let x = part(self, x)?;
+            ExprKind::Unary(op, _) => {
+                let x = part()?;
                 let one = |c: &Literal| unary(*op, *c, valid);
                 x.iter().map(one).collect::<Option<_>>()?
             }
             ExprKind::Binary(op, a, b) => {
-                let (left, right) = (part(self, a), part(self, b));
+                let (left, right) = (part(), part());
                 if let (BinaryOp::Shl | BinaryOp::Shr, None, Some(by)) = (*op, &left, &right) {
                     // HLSL shifts by the low 5 bits, and WGSL rejects a constant above.
                     let low = |c: &Literal| match c {
@@ -284,26 +291,19 @@ impl Folder<'_> {
                     (0..n).map(one).collect::<Option<_>>()?
                 }
             }
-            ExprKind::Select {
-                cond,
-                accept,
-                reject,
-            } => {
-                let cond = part(self, cond);
-                let (accept, reject) = (part(self, accept), part(self, reject));
-                let (cond, accept, reject) = (cond?, accept?, reject?);
+            ExprKind::Select { .. } => {
+                let (cond, accept, reject) = (part()?, part()?, part()?);
                 let pick = |i| match cond.at(i)? {
                     Literal::Bool(true) => accept.at(i),
                     _ => reject.at(i),
                 };
                 (0..n).map(pick).collect::<Option<_>>()?
             }
-            ExprKind::Builtin(name, args) => {
-                let args: Vec<_> = args.iter_mut().map(|x| part(self, x)).collect();
+            ExprKind::Builtin(name, _) => {
                 if !const_expr_builtin(name) {
                     return None;
                 }
-                let args = args.into_iter().collect::<Option<Vec<_>>>()?;
+                let args = parts.collect::<Option<Vec<_>>>()?;
                 *valid &= !(self.in_global && NOT_IN_GLOBALS.contains(name));
                 if let ("transpose", Type::Matrix { rows, cols, .. }) = (*name, &e.ty) {
                     let (rows, cols) = (usize::from(*rows), usize::from(*cols));
@@ -312,37 +312,7 @@ impl Folder<'_> {
                 }
                 builtin(name, &args, n, valid)?
             }
-            ExprKind::Address(x) => {
-                part(self, x);
-                return None;
-            }
-            ExprKind::Call(_, args) => {
-                for arg in args {
-                    if let crate::ir::Arg::Value(x) = arg {
-                        part(self, x);
-                    }
-                }
-                return None;
-            }
-            ExprKind::Sample {
-                sampler,
-                coords,
-                kind,
-            } => {
-                part(self, sampler);
-                part(self, coords);
-                match kind {
-                    crate::ir::Sample::Plain => {}
-                    crate::ir::Sample::Level(x) | crate::ir::Sample::Bias(x) => {
-                        part(self, x);
-                    }
-                    crate::ir::Sample::Grad(a, b) => {
-                        part(self, a);
-                        part(self, b);
-                    }
-                }
-                return None;
-            }
+            ExprKind::Address(_) | ExprKind::Call(..) | ExprKind::Sample { .. } => return None,
         };
         Some(Value::new(components))
     }
