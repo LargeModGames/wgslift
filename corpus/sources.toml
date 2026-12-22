@@ -5,9 +5,13 @@ commit = "07e3eaa10e7dd026ec9d95fe326db2d5c4227e1b"
 licence = "MIT"
 licence_file = "LICENSE"
 domain = "d3d9"
-folders = ["C++/Direct3D", "Media/SharedFx"]
-files = ["C++/Direct3D/**/*.fx", "C++/Direct3D/**/*.vsh", "C++/Direct3D/**/*.psh", "Media/**/*.fx"]
+folders = ["C++/Direct3D"]
+files = ["C++/Direct3D/**/*.fx", "C++/Direct3D/**/*.vsh", "C++/Direct3D/**/*.psh"]
 model = "3_0"
+
+[[source.rule]]
+files = ["C++/Direct3D/*/PRT.fx"]
+defines = ["NUM_CLUSTERS=4", "NUM_PCA=24"]
 
 [[source]]
 name = "directx-sdk"
@@ -19,6 +23,23 @@ domain = "rendering samples"
 folders = ["C++/Direct3D10", "C++/Direct3D11", "C++/Misc"]
 files = ["C++/**/*.fx", "C++/**/*.hlsl"]
 model = "5_0"
+exclude = ["**/ProceduralHelpers.fx"]
+
+[[source.rule]]
+files = ["**/ProceduralMaterials.fx"]
+defines = ["NUM_SLIDERS=4"]
+
+[[source.rule]]
+files = ["**/DeferredParticles.fx"]
+defines = ["MAX_INSTANCES=200", "MAX_FLASH_LIGHTS=8", "MAX_GLOWLIGHTS=8"]
+
+[[source.rule]]
+files = ["**/SubDtoBezier.fx", "**/SubD10.fx"]
+defines = ["MAX_POINTS=20", "PATCH_STRIDE=16"]
+
+[[source.rule]]
+files = ["**/TessellatorCS40_*CS.hlsl"]
+defines = ["g_partitioning=1"]
 
 [[source]]
 name = "directx-graphics-samples"
@@ -30,6 +51,17 @@ domain = "rendering samples"
 folders = ["Samples", "TechniqueDemos"]
 files = ["**/*.hlsl"]
 model = "6_5"
+# These need a header of a preview SDK.
+exclude = ["Samples/Desktop/D3D12LinearAlgebra/**"]
+[[source.rule]]
+files = ["**/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/**"]
+include_dirs = [
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/RTAO/Shaders",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/SampleCore/Shaders",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/SampleCore/Shaders/util",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/RTAO/Shaders/Ray sorting",
+]
 
 [[source]]
 name = "miniengine"
@@ -85,6 +117,9 @@ domain = "rendering samples"
 folders = ["Kits", "PCSamples", "UWPSamples", "XDKSamples"]
 files = ["**/*.hlsl", "**/*.fx"]
 model = "5_1"
+[[source.rule]]
+files = ["**/SimpleBezier*/Assets/*.hlsl"]
+defines = ['BEZIER_HS_PARTITION="integer"']
 
 [[source]]
 name = "windows-universal-samples"
@@ -107,6 +142,7 @@ domain = "post-processing"
 folders = ["samples/PixelShaders", "src/renderer/atlas"]
 files = ["**/*.hlsl"]
 model = "5_0"
+exclude = ["**/Broken.hlsl", "**/Error.hlsl"]
 
 [[source]]
 name = "saschawillems-vulkan"
@@ -140,6 +176,13 @@ domain = "tutorials"
 folders = ["Samples", "Tutorials"]
 files = ["**/*.vsh", "**/*.psh", "**/*.csh", "**/*.hlsl", "**/*.fx"]
 model = "5_0"
+exclude = ["**/*_glsl.*"]
+include_dirs = ["Samples/Atmosphere/assets/shaders"]
+defines = ["NUM_OIT_LAYERS=4", "NUM_TEXTURES=4", "NUM_SAMPLERS=2", "THREAD_GROUP_SIZE=8", "GROUP_SIZE_WITH_BORDER=18", "GROUP_SIZE=16", "RADIUS=4", "DIST_SCALE=1.0"]
+
+[[source.rule]]
+files = ["Tutorials/Tutorial22_HybridRendering/assets/RayTracing.csh"]
+model = "6_5"
 
 [[source]]
 name = "diligent-fx"
@@ -151,6 +194,27 @@ domain = "post-processing"
 folders = ["Shaders", "Hydrogent"]
 files = ["**/*.vsh", "**/*.psh", "**/*.csh", "**/*.fx"]
 model = "5_0"
+include_dirs = [
+    "Shaders/Common/private",
+    "Shaders/Common/public",
+    "Shaders/PBR/private",
+    "Shaders/PBR/private/OIT",
+    "Shaders/PBR/public",
+    "Shaders/PostProcess/Bloom/public",
+    "Shaders/PostProcess/DepthOfField/public",
+    "Shaders/PostProcess/EpipolarLightScattering/private",
+    "Shaders/PostProcess/EpipolarLightScattering/public",
+    "Shaders/PostProcess/ScreenSpaceAmbientOcclusion/private",
+    "Shaders/PostProcess/ScreenSpaceAmbientOcclusion/public",
+    "Shaders/PostProcess/ScreenSpaceReflection/private",
+    "Shaders/PostProcess/ScreenSpaceReflection/public",
+    "Shaders/PostProcess/TemporalAntiAliasing/public",
+    "Shaders/PostProcess/ToneMapping/public",
+    "Shaders/Radient/private",
+    "Shaders/Radient/public",
+    "Hydrogent/shaders",
+]
+defines = ["THREAD_GROUP_SIZE=8", "NUM_OIT_LAYERS=4", "TILE_SIZE=8", "BLOCK_SIZE=8"]
 
 [[source]]
 name = "wicked-engine"
@@ -197,6 +261,8 @@ domain = "engine"
 folders = ["include/donut/shaders", "shaders", "tests"]
 files = ["shaders/**/*.hlsl"]
 model = "6_5"
+include_dirs = ["include"]
+defines = ["QUAD_Z=0", "HISTOGRAM_BINS=256", "TYPE=float4"]
 
 [[source]]
 name = "sdl-gpu-examples"
@@ -242,6 +308,41 @@ domain = "post-processing"
 folders = ["sdk/include/FidelityFX/gpu", "sdk/src/backends/dx12/shaders", "framework", "samples"]
 files = ["**/*.hlsl"]
 model = "6_6"
+include_dirs = [
+    "sdk/include/FidelityFX/gpu",
+    "sdk/include",
+    "framework/cauldron/framework/inc/shaders",
+    "framework/rendermodules/gpuparticle",
+    "framework/rendermodules/gpuparticle/shaders",
+]
+# One of the permutations that the project compiles.
+defines = [
+    "FFX_GPU=1",
+    "FFX_HLSL=1",
+    "FFX_HLSL_SM=66",
+    "FAR_DEPTH=0.0",
+    "NEAR_DEPTH=1.0",
+    "NUM_THREAD_X=8",
+    "NUM_THREAD_Y=8",
+    "FFX_FSR2_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2",
+    "FFX_FSR2_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1",
+    "FFX_FSR3UPSCALER_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2",
+    "FFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1",
+    "FFX_BLUR_OPTION_KERNEL_DIMENSION=9",
+    "FFX_BLUR_OPTION_KERNEL_PERMUTATION=0",
+    "FFX_VARIABLESHADING_TILESIZE=8",
+]
+
+[[source.rule]]
+files = ["sdk/src/backends/dx12/shaders/**"]
+
+[[source.rule]]
+files = ["sdk/src/backends/dx12/shaders/**"]
+defines = ["FFX_HALF=1"]
+dxc_args = ["-enable-16bit-types"]
+[[source.rule]]
+files = ["samples/hybridshadows/**"]
+dxc_args = ["-enable-16bit-types"]
 
 [[source]]
 name = "gpu-particles11"
@@ -254,6 +355,7 @@ holdout = true
 folders = ["amd_sdk/src/Shaders", "gpuparticles11/src"]
 files = ["**/*.hlsl"]
 model = "5_0"
+defines = ["SORT_SIZE=512", "NUM_COARSE_TILES=64", "NUM_COARSE_CULLING_TILES_X=8", "NUM_COARSE_CULLING_TILES_Y=8"]
 
 [[source]]
 name = "forward-plus11"
@@ -290,6 +392,7 @@ holdout = true
 folders = ["amd_sdk/src/Shaders", "amd_lib/src/Shaders", "separablefilter11/src"]
 files = ["**/*.hlsl"]
 model = "5_0"
+defines = ["KERNEL_RADIUS=8", "STEP_SIZE=2", "LDS_PRECISION=32"]
 
 [[source]]
 name = "radeon-rays"
@@ -312,7 +415,8 @@ licence_file = "license.txt"
 domain = "simulation"
 folders = ["src/Shaders"]
 files = ["src/Shaders/*.hlsl"]
-model = "5_0"
+model = "6_0"
+defines = ["AMD_TRESSFX_MAX_NUM_BONES=512", "AMD_TRESSFX_MAX_HAIR_GROUP_RENDER=16", "TRESSFX_COLLISION_CAPSULES=0", "TRESSFX_DQ=0"]
 
 [[source]]
 name = "urho3d"
@@ -323,7 +427,54 @@ licence_file = "LICENSE"
 domain = "d3d9"
 folders = ["bin/CoreData/Shaders/HLSL"]
 files = ["bin/CoreData/Shaders/HLSL/*.hlsl"]
+# Only included by others.
+exclude = ["**/BRDF.hlsl", "**/Constants.hlsl", "**/Fog.hlsl", "**/IBL.hlsl", "**/Lighting.hlsl", "**/PostProcess.hlsl", "**/Samplers.hlsl", "**/ScreenPos.hlsl", "**/Transform.hlsl", "**/Uniforms.hlsl", "**/PBR.hlsl"]
 model = "3_0"
+defines = ["MAXBONES=64"]
+[[source.rule]]
+files = ["**"]
+entries = ["VS"]
+stage = "vertex"
+# The engine removes the function of the other stage.
+remove = "void PS("
+defines = ["COMPILEVS"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["PS"]
+stage = "pixel"
+remove = "void VS("
+defines = ["COMPILEPS"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["VS"]
+stage = "vertex"
+remove = "void PS("
+defines = ["COMPILEVS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "DIRLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["PS"]
+stage = "pixel"
+remove = "void VS("
+defines = ["COMPILEPS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "DIRLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["VS"]
+stage = "vertex"
+remove = "void PS("
+model = "5_0"
+defines = ["D3D11", "COMPILEVS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "SPOTLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["PS"]
+stage = "pixel"
+remove = "void VS("
+model = "5_0"
+defines = ["D3D11", "COMPILEPS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "SPOTLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
 
 [[source]]
 name = "kajiya"
@@ -332,9 +483,11 @@ commit = "9fdec0f074f9f822d395f9cfd041b58749e32303"
 licence = "MIT OR Apache-2.0"
 licence_file = "LICENSE-MIT"
 domain = "engine"
+holdout = true
 folders = ["assets/shaders"]
 files = ["assets/shaders/**/*.hlsl"]
 model = "6_6"
+exclude = ["assets/shaders/inc/**", "assets/shaders/old/**"]
 
 [[source]]
 name = "smaa"
@@ -346,6 +499,7 @@ domain = "post-processing"
 folders = ["."]
 files = ["Demo/**/*.fx"]
 model = "4_1"
+include_dirs = ["."]
 
 [[source]]
 name = "separable-sss"
@@ -357,6 +511,7 @@ domain = "post-processing"
 folders = ["."]
 files = ["Demo/Shaders/*.fx"]
 model = "4_1"
+include_dirs = ["."]
 
 [[source]]
 name = "gpu-bc6h"
@@ -393,6 +548,7 @@ holdout = true
 folders = ["Source/Rendering"]
 files = ["Source/Rendering/Shaders/**/*.hlsl"]
 model = "6_6"
+defines = ["VA_COMPILED_AS_SHADER_CODE=1", "VA_DIRECTX=12", "VA_DXC=1", "CMAA2_UAV_STORE_TYPED=1", "CMAA2_UAV_STORE_CONVERT_TO_SRGB=0", "CMAA2_UAV_STORE_TYPED_UNORM_FLOAT=1"]
 
 [[source]]
 name = "assao"
@@ -405,6 +561,15 @@ holdout = true
 folders = ["Modules/Rendering/Media/Shaders", "Modules/Rendering/Effects", "Projects/ASSAO"]
 files = ["Modules/Rendering/Media/Shaders/*.hlsl", "Projects/ASSAO/ASSAO/*.hlsl"]
 model = "5_0"
+defines = [
+    "VA_COMPILED_AS_SHADER_CODE=1",
+    "SSAO_MAX_TAPS=32",
+    "SSAO_MAX_REF_TAPS=512",
+    "SSAO_ADAPTIVE_TAP_BASE_COUNT=5",
+    "SSAO_ADAPTIVE_TAP_FLEXIBLE_COUNT=27",
+    "SSAO_DEPTH_MIP_LEVELS=4",
+    "SSAO_ENABLE_NORMAL_WORLD_TO_VIEW_CONVERSION=1",
+]
 
 [[source]]
 name = "cmaa2"
@@ -417,6 +582,8 @@ holdout = true
 folders = ["Modules/Rendering", "Projects/CMAA2"]
 files = ["Modules/Rendering/Shaders/**/*.hlsl", "Projects/CMAA2/**/*.hlsl"]
 model = "5_0"
+include_dirs = ["Modules/Rendering/Shaders"]
+defines = ["VA_COMPILED_AS_SHADER_CODE=1", "VA_DIRECTX=11", "CMAA2_UAV_STORE_TYPED=1", "CMAA2_UAV_STORE_CONVERT_TO_SRGB=0", "CMAA2_UAV_STORE_TYPED_UNORM_FLOAT=1"]
 
 [[source]]
 name = "outdoor-light-scattering"
@@ -440,6 +607,8 @@ holdout = true
 folders = ["BakingLab", "SampleFramework11"]
 files = ["BakingLab/*.hlsl", "SampleFramework11/v1.02/Shaders/*.hlsl"]
 model = "5_0"
+include_dirs = ["SampleFramework11/v1.02/Shaders"]
+defines = ["TGSize_=8"]
 
 [[source]]
 name = "mjp-shadows"
@@ -452,6 +621,7 @@ holdout = true
 folders = ["Shadows"]
 files = ["Shadows/**/*.hlsl"]
 model = "5_0"
+defines = ["TGSize_=8"]
 
 [[source]]
 name = "msaa-filter"
@@ -464,6 +634,8 @@ holdout = true
 folders = ["MSAAFilter", "SampleFramework11"]
 files = ["MSAAFilter/*.hlsl", "SampleFramework11/v1.01/Shaders/*.hlsl"]
 model = "5_0"
+include_dirs = ["SampleFramework11/v1.01/Shaders"]
+defines = ["TGSize_=8"]
 
 [[source]]
 name = "deferred-texturing"
@@ -476,6 +648,8 @@ holdout = true
 folders = ["BindlessDeferred", "SampleFramework12"]
 files = ["BindlessDeferred/*.hlsl", "SampleFramework12/v1.01/Shaders/*.hlsl"]
 model = "5_1"
+include_dirs = ["SampleFramework12/v1.01/Shaders"]
+defines = ["TGSize_=8", "MSAASamples_=4", "zTileStart=0", "zTileEnd=15"]
 
 [[source]]
 name = "d3d12-research"
@@ -488,6 +662,9 @@ holdout = true
 folders = ["Resources/Shaders"]
 files = ["Resources/Shaders/**/*.hlsl"]
 model = "6_7"
+include_dirs = ["Resources/Shaders", "Resources/Shaders/Interop"]
+dxc_args = ["-enable-16bit-types"]
+defines = ["MAX_NUM_INSTANCES=65536", "GEOMETRY_SUBD_LEVEL=0", "NUM_HISTOGRAM_BINS=256", "NUM_CULL_INSTANCES_THREADS=64", "NUM_CULL_MESHLETS_THREADS=64", "MAX_NUM_MESHLETS=1048576"]
 
 [[source]]
 name = "adria"
@@ -500,6 +677,8 @@ holdout = true
 folders = ["Assets/Shaders"]
 files = ["Assets/Shaders/**/*.hlsl"]
 model = "6_8"
+include_dirs = ["Assets/Shaders"]
+dxc_args = ["-enable-16bit-types"]
 
 [[source]]
 name = "physx-flow"
@@ -511,6 +690,14 @@ domain = "simulation"
 folders = ["flow/include", "flow/source"]
 files = ["flow/source/**/*.hlsl"]
 model = "6_5"
+include_dirs = [
+    "flow/include/nvflow/shaders",
+    "flow/include/nvflowext/shaders",
+    "flow/include/nvflowext",
+    "flow/source/nvflow/shaders",
+]
+# These need the PNanoVDB header, which is not in the repository.
+exclude = ["**/SparseNanoVdb*.hlsl", "**/EmitterNanoVdb*.hlsl"]
 
 [[source]]
 name = "adaptive-sharpen"
@@ -535,18 +722,6 @@ files = ["NIS/*.hlsl", "samples/**/*.hlsl"]
 model = "5_0"
 
 [[source]]
-name = "nri-samples"
-url = "https://github.com/NVIDIA-RTX/NRISamples"
-commit = "386e9face13865fa1373fa08694a2d6398dcede3"
-licence = "MIT"
-licence_file = "LICENSE.txt"
-domain = "tutorials"
-holdout = true
-folders = ["."]
-files = ["**/*.hlsl"]
-model = "6_6"
-
-[[source]]
 name = "capsaicin"
 url = "https://github.com/GPUOpen-LibrariesAndSDKs/Capsaicin"
 commit = "914b91596cd119eda85fbc1d3c7ee6ac391b1452"
@@ -557,6 +732,20 @@ holdout = true
 folders = ["src/core"]
 files = ["src/core/**/*.comp", "src/core/**/*.frag", "src/core/**/*.vert"]
 model = "6_6"
+include_dirs = ["src/core/src"]
+dxc_args = ["-enable-16bit-types"]
+
+[[source]]
+name = "learning-directx12"
+url = "https://github.com/jpvanoosten/LearningDirectX12"
+commit = "5afe529c52c7d35cedac426a5df356da94165fe1"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "tutorials"
+holdout = true
+folders = ["."]
+files = ["**/*.hlsl"]
+model = "5_1"
 
 [[source]]
 name = "milkdrop"
