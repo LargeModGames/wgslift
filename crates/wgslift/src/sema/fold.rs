@@ -234,6 +234,10 @@ impl Folder<'_> {
                 picks.collect::<Option<_>>()?
             }
             ExprKind::Splat(x) => vec![*part(self, x)?.first()?; n],
+            // The zero value, such as `u32()`.
+            ExprKind::Construct(parts) if parts.is_empty() => {
+                vec![convert(Literal::Int(0), e.ty.scalar()?, valid); n]
+            }
             ExprKind::Construct(parts) => {
                 let parts: Vec<_> = parts.iter_mut().map(|x| part(self, x)).collect();
                 let mut all = Vec::with_capacity(n);

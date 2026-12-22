@@ -414,6 +414,10 @@ fn a_global_can_hold_the_result_of_an_intrinsic() {
             [2., 64., -64., 0.],
         ),
         (
+            "float4(asfloat(-0x40800000u), unpack_u8u16(-2147483648).w, unpack_u8u16(-3u).xy)",
+            [-1., 128., 253., 255.],
+        ),
+        (
             "float4(f32tof16(1.5), f16tof32(0x4200), f16tof32(0xc100), f32tof16(70000))",
             [15872., 3., -2.5, 31743.],
         ),
