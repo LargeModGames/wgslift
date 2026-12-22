@@ -309,7 +309,7 @@ fn errors_name_the_problem() {
 
 #[test]
 fn a_written_uniform_gets_a_private_copy_filled_at_entry() {
-    let m = ok("uniform float4 q;\nfloat main() : COLOR { q.x = 2; return q.x; }");
+    let m = ok("uniform float4 q;\nfloat main() : COLOR { q.x += 2; return q.x; }");
     let uniform = m
         .globals
         .iter()

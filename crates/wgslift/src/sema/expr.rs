@@ -143,10 +143,14 @@ impl Effects {
         self.unknown |= other.unknown;
     }
 
-    fn of_value(value: &Expr, module: &Module, functions: &[Effects]) -> Effects {
+    pub fn of_value(value: &Expr, module: &Module, functions: &[Effects]) -> Effects {
         let mut effects = Effects::default();
         visit_expr(value, &mut |e| effects.add_node(e, module, functions));
         effects
+    }
+
+    pub fn reads_global(&self, global: usize) -> bool {
+        self.unknown || self.reads.contains(&Root::Global(global))
     }
 
     /// Adds what the expression `e` does itself, without its operands.

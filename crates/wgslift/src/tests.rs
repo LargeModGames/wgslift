@@ -202,10 +202,36 @@ fn a_write_after_the_block_of_a_local_still_writes_the_global() {
         Options::default(),
     );
     assert!(
-        output.reflection.uniform_buffer.is_none(),
+        output.wgsl.contains("private> scale: f32;"),
         "{}",
         output.wgsl
     );
+}
+
+#[test]
+fn a_written_global_starts_with_the_value_of_the_host_when_it_is_read_first() {
+    let has_uniform = |body: &str| {
+        let source = format!(
+            "float4 q; void set() {{ q = 1; }} float add() {{ q.y += 1; return q.x; }}
+            float4 main(float2 uv : TEXCOORD0) : COLOR0 {{ {body} return q; }}"
+        );
+        let output = translate_ok(&source, Options::default());
+        output.reflection.uniform_buffer.is_some()
+    };
+    assert!(has_uniform("q.x += uv.x;"));
+    assert!(has_uniform("q.x = uv.x;"));
+    assert!(has_uniform("q = add();"));
+    assert!(has_uniform("if (uv.x > 0.5) q = 1;"));
+    assert!(has_uniform(
+        "for (int i = 0; i < 3; i++) { if (i > uv.x) break; q = 1; }"
+    ));
+    assert!(!has_uniform("float a = uv.x; q = a; q.x += add();"));
+    assert!(!has_uniform(
+        "if (uv.x > 0.5) { q.xy = uv; q.w = q.x; q.z = 1; } else set(), q = 1;"
+    ));
+    assert!(!has_uniform(
+        "do { q.xz = uv; if (q.x > 1) break; } while (uv.y > 1); q.yw = q.zx;"
+    ));
 }
 
 #[test]

@@ -9,6 +9,7 @@ mod expr;
 mod fold;
 mod intrinsics;
 mod lowerer;
+mod overwrite;
 mod scope;
 mod stmt;
 #[cfg(test)]
@@ -221,6 +222,7 @@ pub(crate) fn analyze(
         return None;
     }
     a.module.entry = entry;
+    a.drop_overwritten_values();
     fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
     drop_write_only(&mut a.module);
     let mut module = prune(a.module);
@@ -1040,8 +1042,7 @@ impl Analyzer<'_> {
                 Space::Uniform
             } else if is_const {
                 Space::Const
-            } else if is_static || d.init.is_some() || (self.dialect.writable_globals && is_written)
-            {
+            } else if is_static || d.init.is_some() {
                 Space::Private
             } else {
                 Space::Uniform
@@ -1121,6 +1122,33 @@ impl Analyzer<'_> {
             let index = self.module.globals.len();
             self.module.globals.push(global);
             self.globals.insert(name, index);
+        }
+    }
+
+    /// A private variable that the entry point overwrites before it reads it does not
+    /// need the value of its uniform.
+    fn drop_overwritten_values(&mut self) {
+        let module = &self.module;
+        let needs_value = |g: usize| {
+            let at_start = module
+                .globals
+                .iter()
+                .flat_map(|other| &other.entry_init)
+                .any(|e| expr::Effects::of_value(e, module, &self.effects).reads_global(g));
+            let entry = &module.functions[module.entry].body;
+            at_start || overwrite::reads_first(entry, g, module, &self.effects)
+        };
+        let unneeded: Vec<usize> = (0..module.globals.len())
+            .filter(|&g| {
+                let copies_uniform = module.globals[g].entry_init.as_ref().is_some_and(|e| {
+                    matches!(e.kind, ExprKind::Var(Root::Global(u))
+                        if module.globals[u].space == Space::Uniform)
+                });
+                copies_uniform && !needs_value(g)
+            })
+            .collect();
+        for g in unneeded {
+            self.module.globals[g].entry_init = None;
         }
     }
 
