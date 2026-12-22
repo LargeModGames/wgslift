@@ -1097,6 +1097,7 @@ impl Parser<'_> {
         let declarator = Declarator {
             name,
             array: Vec::new(),
+            bits: None,
             bindings: Bindings::default(),
             annotations: None,
             init: Some(init),

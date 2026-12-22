@@ -151,7 +151,11 @@ impl Parser<'_> {
         self.add_layout(&mut decl.modifiers, &decl.ty);
         let before = decl.attributes.len();
         loop {
-            let name = self.declared_name()?;
+            let name = if self.at_bits() {
+                self.unnamed("field", self.here())
+            } else {
+                self.declared_name()?
+            };
             if self.at(Punct::LParen) {
                 if defines_type && !unnamed {
                     let message = "a type cannot be defined as the result of a function";
@@ -370,12 +374,7 @@ impl Parser<'_> {
         self.pos += 1;
         let attributes = self.attributes()?;
         let name = if self.at(Punct::LBrace) || self.at(Punct::Colon) {
-            // No name in the source can have these characters.
-            self.unnamed += 1;
-            Ident {
-                name: format!("<unnamed struct {}>", self.unnamed),
-                span: start,
-            }
+            self.unnamed("struct", start)
         } else {
             let name = self.ident()?;
             declare_in(&mut self.types, &self.path, &name.name);
@@ -732,7 +731,10 @@ impl Parser<'_> {
             self.annotations()?;
         }
         if !self.at(Punct::Semi) && !self.at(Punct::Comma) {
-            function.body = Some(self.block()?);
+            let in_struct = std::mem::replace(&mut self.in_struct, false);
+            let body = self.block();
+            self.in_struct = in_struct;
+            function.body = Some(body?);
         }
         Ok(())
     }
@@ -828,7 +830,19 @@ impl Parser<'_> {
     fn declarator(&mut self, name: Ident, attributes: &mut Vec<Attribute>) -> PResult<Declarator> {
         let array = self.array_dims()?;
         attributes.append(&mut self.attributes()?);
-        let bindings = self.bindings()?;
+        let bits = if self.at_bits() {
+            if self.fxc {
+                return Err(self.error(name.span, "a bit field needs HLSL 2021"));
+            }
+            self.pos += 1;
+            Some(self.ternary()?)
+        } else {
+            None
+        };
+        let bindings = match bits {
+            Some(_) => Bindings::default(),
+            None => self.bindings()?,
+        };
         let annotations = if self.at(Punct::Lt) {
             Some(self.annotations()?)
         } else {
@@ -845,10 +859,26 @@ impl Parser<'_> {
             span: self.since(name.span),
             name,
             array,
+            bits,
             bindings,
             annotations,
             init,
         })
+    }
+
+    /// The width of a bit field comes next. A name after the `:` is a semantic.
+    fn at_bits(&self) -> bool {
+        let width = |t: &Token| t.kind == TokenKind::Int || t.is(Punct::LParen);
+        self.in_struct && self.at(Punct::Colon) && self.peek_at(1).is_some_and(width)
+    }
+
+    /// A name that no program can write.
+    fn unnamed(&mut self, what: &str, span: Span) -> Ident {
+        self.unnamed += 1;
+        Ident {
+            name: format!("<unnamed {what} {}>", self.unnamed),
+            span,
+        }
     }
 
     /// The `[n]` and `[]` after a name. A `[[` starts an attribute.

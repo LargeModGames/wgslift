@@ -219,6 +219,9 @@ pub struct Declarator {
     pub name: Ident,
     /// One entry for each `[...]`; `None` for `[]`.
     pub array: Vec<Option<Expr>>,
+    /// The width of a bit field, `uint flags : 4`. One without a name is padding and
+    /// has a name such as `<unnamed field 1>`.
+    pub bits: Option<Expr>,
     /// Semantic, register and packoffset.
     pub bindings: Bindings,
     /// The span of an annotation block `<...>`, which is kept as text.

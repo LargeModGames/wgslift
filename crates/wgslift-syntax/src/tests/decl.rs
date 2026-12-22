@@ -520,3 +520,42 @@ fn reserved_words_are_not_names() {
         ));
     }
 }
+
+#[test]
+fn bit_fields() {
+    let struct_of = |text: &str| match ok(text).items.remove(0) {
+        Item::Struct(s) => s,
+        other => panic!("{other:?}"),
+    };
+    let s = struct_of("struct S { uint a : 4, b : (3 + 1); uint : 8; uint c : TEXCOORD0; };");
+    let fields: Vec<(&str, Option<String>)> = s
+        .fields
+        .iter()
+        .flat_map(|f| &f.declarators)
+        .map(|d| (d.name.name.as_str(), d.bits.as_ref().map(sexpr)))
+        .collect();
+    let some = |s: &str| Some(s.to_string());
+    assert_eq!(
+        fields,
+        [
+            ("a", some("4")),
+            ("b", some("(Add 3 1)")),
+            ("<unnamed field 1>", some("8")),
+            ("c", None),
+        ]
+    );
+    for text in [
+        "uint a : 4;",
+        "cbuffer C { uint a : 4; };",
+        "struct S { void f() { uint a : 4; } };",
+        "struct S { uint a : 4 : TEXCOORD0; };",
+    ] {
+        assert!(errors(text)[0].contains("expected"), "{text}");
+    }
+    let fxc = Options {
+        fxc: true,
+        ..Options::default()
+    };
+    let parsed = parse("t.hlsl", "struct S { uint a : 4; };", fxc);
+    assert_eq!(parsed.diagnostics[0].message, "a bit field needs HLSL 2021");
+}

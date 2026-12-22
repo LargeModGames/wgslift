@@ -769,6 +769,10 @@ impl Analyzer<'_> {
                 let Ok(ty) = self.array_type(base.ty.clone(), &d.array, d.span) else {
                     continue;
                 };
+                if d.bits.is_some() {
+                    self.error(d.span, "bit fields are not supported");
+                    continue;
+                }
                 if is_resource(element(&ty)) {
                     self.error(d.span, "resources in structs are not supported yet");
                     continue;
