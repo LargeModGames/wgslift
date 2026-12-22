@@ -7,6 +7,8 @@ pub mod data;
 pub mod directive;
 pub mod gpu;
 pub mod layout;
+#[cfg(windows)]
+pub mod reference;
 pub mod report;
 pub mod translate;
 
