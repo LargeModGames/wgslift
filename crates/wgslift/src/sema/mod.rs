@@ -189,11 +189,13 @@ pub(crate) fn analyze(
     for (index, flat) in &declared {
         if let Some(index) = *index {
             if let Item::Function(f) = &flat.item
-                && a.stage == Stage::Compute
                 && a.entry == Some(index)
             {
                 a.enter(flat);
-                a.workgroup_size(f);
+                a.check_attributes(f);
+                if a.stage == Stage::Compute {
+                    a.workgroup_size(f);
+                }
             }
             a.define(index, flat);
         }
@@ -1880,12 +1882,42 @@ impl Analyzer<'_> {
         }
     }
 
+    /// Reports the attributes of the entry point that have no effect or name another stage.
+    fn check_attributes(&mut self, f: &ast::Function) {
+        let stage = self.stage;
+        for a in &f.attributes {
+            match a.name.name.to_ascii_lowercase().as_str() {
+                "shader" => {
+                    let named = a.args.first().and_then(crate::entry::named_stage);
+                    if named != Some(stage) {
+                        let stage = stage.hlsl_name();
+                        let message = format!("this function is not a {stage} shader");
+                        self.error(a.span, message);
+                    }
+                }
+                "numthreads" if stage != Stage::Compute => {
+                    let stage = stage.hlsl_name();
+                    let message = format!(
+                        "`numthreads` has no effect: this is translated as a {stage} shader"
+                    );
+                    self.warning(a.span, message);
+                }
+                "wavesize" => {
+                    let message = "`WaveSize` has no effect: WebGPU chooses the number of lanes";
+                    self.warning(a.span, message);
+                }
+                "earlydepthstencil" => {
+                    let message = "`earlydepthstencil` has no effect: in WebGPU the depth test \
+                                   works as if it runs after the shader";
+                    self.warning(a.span, message);
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// The `[numthreads(x, y, z)]` of the compute shader `f`.
     fn workgroup_size(&mut self, f: &ast::Function) {
-        if let Some(a) = f.attributes.iter().find(|a| a.name.name == "WaveSize") {
-            let message = "`WaveSize` has no effect: WebGPU chooses the number of lanes";
-            self.warning(a.span, message);
-        }
         let numthreads = |a: &&ast::Attribute| a.name.name.eq_ignore_ascii_case("numthreads");
         let Some(attribute) = f.attributes.iter().find(numthreads) else {
             self.error(

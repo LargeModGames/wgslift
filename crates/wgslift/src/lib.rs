@@ -37,6 +37,16 @@ pub enum Stage {
     Compute,
 }
 
+impl Stage {
+    fn hlsl_name(self) -> &'static str {
+        match self {
+            Stage::Fragment => "pixel",
+            Stage::Vertex => "vertex",
+            Stage::Compute => "compute",
+        }
+    }
+}
+
 /// What to do about WGSL's rule that derivatives and implicit-level sampling run
 /// in uniform control flow. Old pixel shaders break the rule often.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

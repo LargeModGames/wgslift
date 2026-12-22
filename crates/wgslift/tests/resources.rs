@@ -709,7 +709,7 @@ fn a_wrong_compute_shader_is_an_error() {
         (format!("[numthreads(1024, 2, 1)] void main{body}"), "a product up to 1024"),
         (
             "[numthreads(1, 1, 1)] void main(float2 uv : TEXCOORD0) { }".to_string(),
-            "does not exist in a compute shader",
+            "is not an input of a compute shader",
         ),
         (
             "RWTexture2D<uint> t; [numthreads(1, 1, 1)] void main() { InterlockedAdd(t[uint2(0, 0)], 1); }".to_string(),

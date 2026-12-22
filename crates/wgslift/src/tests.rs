@@ -364,7 +364,7 @@ fn an_entry_value_without_a_semantic_is_an_error() {
         ),
         (
             "float4 main(float2 uv : TEXCOORD0, float i : SV_ClipDistance) : SV_Target0 { return i; }",
-            "`i` with the semantic SV_ClipDistance has no equivalent in WebGPU",
+            "`i` with the semantic SV_ClipDistance is not an input of a pixel shader",
         ),
     ] {
         let error = translate("test.hlsl", source, d3d9())

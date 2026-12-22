@@ -10,6 +10,24 @@ use crate::types::{BufferKind, Resource, Scalar, Type};
 /// The problem of a semantic that HLSL allows here.
 const NO_EQUIVALENT: &str = "has no equivalent in WebGPU";
 
+/// The system values that WebGPU has in some stage.
+const SYSTEM_VALUES: [&str; 14] = [
+    "SV_CLIPDISTANCE",
+    "SV_COVERAGE",
+    "SV_DEPTH",
+    "SV_DISPATCHTHREADID",
+    "SV_GROUPID",
+    "SV_GROUPINDEX",
+    "SV_GROUPTHREADID",
+    "SV_INSTANCEID",
+    "SV_ISFRONTFACE",
+    "SV_POSITION",
+    "SV_PRIMITIVEID",
+    "SV_SAMPLEINDEX",
+    "SV_TARGET",
+    "SV_VERTEXID",
+];
+
 /// What carries a value into or out of the entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -342,13 +360,18 @@ impl Mapper<'_> {
                 _ => Err("is too much: there are 8 clip distances".to_string()),
             };
         }
-        let text = format!("{base}{}", semantic.index);
+        let direction = if output { "output" } else { "input" };
+        let stage = self.stage.hlsl_name();
+        let no_value = || match SYSTEM_VALUES.contains(&base.as_str()) {
+            true => format!("is not an {direction} of a {stage} shader"),
+            false => NO_EQUIVALENT.to_string(),
+        };
         let given = self.locations.iter().find(|(name, _)| {
             let name = Semantic::new(name);
             name.base.eq_ignore_ascii_case(&base) && name.index == semantic.index
         });
         if self.stage == Stage::Compute {
-            return Err("does not exist in a compute shader".to_string());
+            return Err(format!("is not an {direction} of a compute shader"));
         }
         if self.stage == Stage::Fragment && output {
             return match base.as_str() {
@@ -356,10 +379,9 @@ impl Mapper<'_> {
                     Ok(Slot::Location(Some(semantic.index as u32)))
                 }
                 "COLOR" | "SV_TARGET" => Err("does not exist; the last one is 7".to_string()),
-                "SV_STENCILREF" => Err(NO_EQUIVALENT.to_string()),
-                _ if base.starts_with("SV_") => Err("is not supported".to_string()),
+                _ if base.starts_with("SV_") => Err(no_value()),
                 _ if self.legacy => Ok(Slot::Location(None)),
-                _ => Err(format!("is not an output of a pixel shader: {text}")),
+                _ => Err("is not an output of a pixel shader".to_string()),
             };
         }
         if let Some((_, location)) = given {
@@ -378,7 +400,7 @@ impl Mapper<'_> {
             "TEXCOORD" => Ok(Slot::Location(u32::try_from(semantic.index).ok())),
             "COLOR" => Ok(Slot::Location(u32::try_from(semantic.index + 8).ok())),
             "SV_INSTANCEID" | "SV_VERTEXID" => Ok(Slot::Location(None)),
-            _ if base.starts_with("SV_") => Err(NO_EQUIVALENT.to_string()),
+            _ if base.starts_with("SV_") => Err(no_value()),
             _ => Ok(Slot::Location(None)),
         }
     }
