@@ -173,23 +173,16 @@ fn unqualified(name: &str) -> &str {
 }
 
 /// `outer::inner`, with the span of both.
-fn join(outer: Ident, inner: Ident) -> Ident {
-    Ident {
-        name: format!("{}::{}", outer.name, inner.name),
-        span: outer.span.to(inner.span),
-    }
+fn join(mut outer: Ident, inner: Ident) -> Ident {
+    outer.name.push_str("::");
+    outer.name.push_str(&inner.name);
+    outer.span = outer.span.to(inner.span);
+    outer
 }
 
-/// Adds `name` to `set`, also with the names of the namespaces and structs in
-/// `path` before it: for `S` in `N`, `S` and `N::S`.
-fn declare_in(set: &mut HashSet<String>, path: &[String], name: &str) {
-    let mut qualified = name.to_string();
-    for outer in path.iter().rev() {
-        let longer = format!("{outer}::{qualified}");
-        set.insert(std::mem::replace(&mut qualified, longer));
-    }
-    set.insert(qualified);
-}
+/// Declared names, each with the ids of the namespaces and structs right around its
+/// declarations.
+type Names = HashMap<String, HashSet<usize>>;
 
 /// The place of an `if`, its condition and its statement.
 type Arm = (Span, Expr, Stmt);
@@ -258,9 +251,10 @@ pub fn parse_tokens(
         tokens,
         pos: 0,
         fxc,
-        types: HashSet::new(),
-        templates: HashSet::new(),
-        matrix_types: HashSet::new(),
+        types: Names::new(),
+        templates: Names::new(),
+        matrix_types: Names::new(),
+        outer_ids: HashMap::new(),
         path: Vec::new(),
         vars: Vec::new(),
         var_count: HashMap::new(),
@@ -290,14 +284,16 @@ struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
     fxc: bool,
-    /// Struct, typedef and enum names declared so far, as `declare_in` adds them.
-    types: HashSet<String>,
+    /// Struct, typedef and enum names declared so far.
+    types: Names,
     /// The names of the function and struct templates declared so far.
-    templates: HashSet<String>,
+    templates: Names,
     /// The typedefs of a matrix without a layout.
-    matrix_types: HashSet<String>,
+    matrix_types: Names,
+    /// The ids of the names of namespaces and structs.
+    outer_ids: HashMap<String, usize>,
     /// The namespaces and structs the parser is in, outermost first.
-    path: Vec<String>,
+    path: Vec<usize>,
     /// The variables in scope, innermost last.
     vars: Vec<String>,
     /// How many variables in scope have each name.
@@ -512,12 +508,46 @@ impl Parser<'_> {
     }
 
     fn is_type_name(&self, name: &str) -> bool {
-        is_builtin_type(name) || self.types.contains(name.trim_start_matches("::"))
+        is_builtin_type(name) || self.is_declared(&self.types, name)
+    }
+
+    /// `name` was declared. A qualified name is known by its last two parts.
+    fn is_declared(&self, names: &Names, name: &str) -> bool {
+        let name = name.trim_start_matches("::");
+        let Some((outer, last)) = name.rsplit_once("::") else {
+            return names.contains_key(name);
+        };
+        let id = self.outer_ids.get(unqualified(outer));
+        id.is_some_and(|id| names.get(last).is_some_and(|outers| outers.contains(id)))
+    }
+
+    /// The id of the name of a namespace or struct.
+    fn outer_id(&mut self, name: &str) -> usize {
+        let next = self.outer_ids.len();
+        *self.outer_ids.entry(name.to_string()).or_insert(next)
+    }
+
+    /// Declares a name in the current namespace or struct.
+    fn declare_in(&mut self, names: fn(&mut Self) -> &mut Names, name: &str) {
+        let (outer, last) = match name.rsplit_once("::") {
+            Some((outer, last)) => (Some(self.outer_id(unqualified(outer))), last),
+            None => (self.path.last().copied(), name),
+        };
+        let outers = names(self).entry(last.to_string()).or_default();
+        outers.extend(outer);
+    }
+
+    fn declare_type(&mut self, name: &str) {
+        self.declare_in(|p| &mut p.types, name);
+    }
+
+    fn declare_template(&mut self, name: &str) {
+        self.declare_in(|p| &mut p.templates, name);
     }
 
     /// `name` is a type or a function that takes arguments in `<>`.
     fn is_template(&self, name: &str) -> bool {
-        is_template_type(name) || self.templates.contains(name.trim_start_matches("::"))
+        is_template_type(name) || self.is_declared(&self.templates, name)
     }
 
     /// The name at `p` with its `::` parts, for example `N::M::x` or `::x`, and the
@@ -624,7 +654,7 @@ impl Parser<'_> {
         let name = self.type_name()?;
         if kind.is_some_and(|k| k != "typename") && !self.is_type_name(&name.name) {
             // `struct S;` declares a struct that is defined later.
-            declare_in(&mut self.types, &self.path, &name.name);
+            self.declare_type(&name.name);
         }
         let mut args = Vec::new();
         let mut span = self.since(start);

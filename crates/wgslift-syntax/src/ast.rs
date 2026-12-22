@@ -58,7 +58,8 @@ pub struct Namespace {
 /// A type as written, for example `float4`, `vector<float, 3>` or `MyStruct`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeRef {
-    /// The type's name. A qualified name keeps its `::`, for example `N::T`.
+    /// The type's name. A qualified name keeps its `::`, for example `N::T`, or `::T`
+    /// for a type outside of all namespaces.
     pub name: Ident,
     /// Arguments in `<>`, for example `float` and `3` in `vector<float, 3>`.
     pub args: Vec<TypeArg>,
@@ -74,7 +75,8 @@ pub enum TypeArg {
     Type(TypeRef),
     /// A constant argument.
     Expr(Expr),
-    /// A type with `unorm` or `snorm`, for example in `RWTexture2D<unorm float4>`.
+    /// A type with modifiers, for example in `RWTexture2D<unorm float4>` or
+    /// `Load<row_major float2x2>`.
     Modified(Vec<Modifier>, TypeRef),
 }
 
@@ -266,7 +268,8 @@ pub enum Initializer {
     /// `= { a, b, ... }`
     List(Vec<Initializer>, Span),
     /// `= sampler_state { Name = value; ... }`, or the D3D10 form
-    /// `SamplerState s { Name = value; ... };`
+    /// `SamplerState s { Name = value; ... };`, also for `BlendState` and the other
+    /// state objects.
     SamplerState(Vec<StateAssignment>, Span),
 }
 
@@ -277,7 +280,9 @@ pub struct StateAssignment {
     pub name: Ident,
     /// The index in `BlendEnable[1] = TRUE;`.
     pub index: Option<Expr>,
-    /// The value. A texture reference `<tex>` or `(tex)` is an identifier expression.
+    /// The value. A texture reference `<tex>` or `(tex)` is an identifier expression,
+    /// `{0, 0}` is a `Comma`, `compile vs_3_0 f()` is the call `compile(vs_3_0, f())`
+    /// and `asm { ... }` is the identifier `asm` with the span of the block.
     pub value: Expr,
     /// The whole line.
     pub span: Span,
@@ -348,7 +353,8 @@ pub struct StructDef {
     pub template: Vec<TemplateParam>,
     /// Attributes after `struct`, for example `[raypayload]`.
     pub attributes: Vec<Attribute>,
-    /// The struct's name.
+    /// The struct's name. A struct without one has a name such as `<unnamed struct 1>`,
+    /// and its variables have a type with this name.
     pub name: Ident,
     /// The base struct and the interfaces after `:`.
     pub bases: Vec<TypeRef>,
@@ -610,7 +616,7 @@ pub enum BinaryOp {
 pub enum ExprKind {
     /// A literal.
     Literal(Literal),
-    /// A name. A qualified name keeps its `::`, for example `N::f` or `E::A`.
+    /// A name. A qualified name keeps its `::`, for example `N::f`, `E::A` or `::x`.
     Ident(String),
     /// A prefix or postfix operator.
     Unary(UnaryOp, Box<Expr>),
