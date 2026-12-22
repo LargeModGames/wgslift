@@ -675,9 +675,13 @@ const shaderOf = (example) => ({
 });
 const currentShader = () => ({ ...settings(), source: $("source").value });
 
-async function link() {
+function currentExample() {
   const shader = JSON.stringify(currentShader());
-  const example = examples.find((e) => JSON.stringify(shaderOf(e)) === shader);
+  return examples.find((e) => JSON.stringify(shaderOf(e)) === shader);
+}
+
+async function link() {
+  const example = currentExample();
   $("example").value = example?.name ?? "";
   return example ? `#example=${example.name}` : `#shader=${await pack(currentShader())}`;
 }
@@ -714,8 +718,24 @@ async function openLink() {
   $("example").value = example.name;
   if (kind !== "shader") return openShader(shaderOf(example));
   const shader = await unpack(text).catch(() => null);
-  openShader(shader ?? shaderOf(example));
-  if (!shader) check("translation", "error", "The link is not complete, so this is an example.");
+  if (typeof shader?.source === "string") return openShader(shader);
+  openShader(shaderOf(example));
+  check("translation", "error", "The link is not complete, so this is an example.");
+}
+
+// The last shader of the user that an example replaced.
+let own = null;
+
+function openExample(name) {
+  const example = examples.find((e) => e.name === name);
+  const next = example ? shaderOf(example) : own;
+  if (!currentExample()) {
+    own = currentShader();
+    $("example").options[0].disabled = false;
+    // The Back button of the browser gives it, too.
+    history.pushState(null, "");
+  }
+  openShader(next);
 }
 
 // ---- Start ----
@@ -731,9 +751,8 @@ $("source").addEventListener("input", () => {
 });
 $("settings").addEventListener("submit", (e) => e.preventDefault());
 $("settings").addEventListener("input", (e) => {
-  if (e.target.id !== "example") return updateSoon();
-  const example = examples.find((x) => x.name === e.target.value);
-  if (example) openShader(shaderOf(example));
+  if (e.target.id === "example") openExample(e.target.value);
+  else updateSoon();
 });
 $("play").addEventListener("click", () => setPlaying(!playing));
 $("again").addEventListener("click", update);
