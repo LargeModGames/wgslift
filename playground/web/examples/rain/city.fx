@@ -1,7 +1,7 @@
 // A street at night, far out of focus: each lamp becomes a disc of the same size.
 #include "common.fxh"
 
-float discSize = 0.05;
+float discSize;
 
 // The sum of the discs of one side of the street. The lamps stand in rows that meet at
 // the end of the street.
@@ -30,20 +30,20 @@ float4 City(float2 uv : TEXCOORD0) : COLOR0
     float2 p = uv * float2(Aspect, 1);
     static const float2 End = float2(1.12, 0.5);
     const half3 sodium = half3(1.0, 0.46, 0.13), red = half3(1.0, 0.07, 0.04);
-    const half3 white = half3(0.95, 0.88, 0.72), teal = half3(0.05, 0.62, 0.60), blue = half3(0.10, 0.20, 0.75);
+    const half3 white = half3(1.0, 0.80, 0.52), teal = half3(0.05, 0.62, 0.60), blue = half3(0.10, 0.20, 0.75);
 
     // The haze over the street, and the dark houses on both sides.
-    half3 color = half3(0.010, 0.016, 0.034) + half3(0.085, 0.045, 0.030) * exp(-3.2 * length((p - End) * float2(0.75, 1.5)));
+    half3 color = half3(0.003, 0.006, 0.015) + half3(0.060, 0.028, 0.016) * exp(-3.2 * length((p - End) * float2(0.75, 1.5)));
 
     // Street lamps, windows and signs.
-    color += lamps(p, End, float2(-1.35, -0.62), sodium * 1.5, 3, 0);
-    color += lamps(p, End, float2(0.85, -0.66), sodium * 1.3, 21, 0);
-    color += lamps(p, End, float2(-1.50, -0.24), white * 0.35, 40, 0);
-    color += lamps(p, End, float2(0.95, -0.22), teal * 0.9, 63, 0);
-    color += lamps(p, End, float2(-1.10, -0.40), blue * 0.6, 88, 0);
+    color += lamps(p, End, float2(-1.35, -0.62), sodium * 2.4, 3, 0);
+    color += lamps(p, End, float2(0.85, -0.66), sodium * 2.0, 21, 0);
+    color += lamps(p, End, float2(-1.50, -0.24), white * 0.45, 40, 0);
+    color += lamps(p, End, float2(0.95, -0.22), teal * 1.1, 63, 0);
+    color += lamps(p, End, float2(-1.10, -0.40), blue * 0.9, 88, 0);
     // Cars that go and cars that come, and the wet road below them.
-    half3 cars = lamps(p, End, float2(-0.25, 0.30), red * 1.7, 104, -0.022)
-               + lamps(p, End, float2(-0.95, 0.27), white * 1.6, 127, 0.03);
+    half3 cars = lamps(p, End, float2(-0.25, 0.30), red * 2.4, 104, -0.022)
+               + lamps(p, End, float2(-0.95, 0.27), white * 1.9, 127, 0.03);
     float2 mirrored = float2(p.x, 2 * 0.83 - p.y);
     half3 road = lamps(mirrored, End, float2(-0.25, 0.30), red * 0.6, 104, -0.022)
                + lamps(mirrored, End, float2(-0.95, 0.27), white * 0.45, 127, 0.03);

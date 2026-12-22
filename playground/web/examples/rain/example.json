@@ -35,10 +35,10 @@
     { "file": "glass.fx", "pixel": "main", "to": "screen", "bind": { "city": "street", "water": "surface" } }
   ],
   "parameters": {
-    "drops": { "label": "Drops", "min": 0, "max": 2 },
-    "mist": { "label": "Mist", "min": 0, "max": 1 },
-    "bend": { "label": "Bending", "min": 0, "max": 2 },
-    "discSize": { "label": "Size of the lamps", "min": 0.01, "max": 0.1 },
-    "exposure": { "label": "Exposure", "min": 0.2, "max": 4, "curve": "log" }
+    "drops": { "label": "Drops", "value": 1, "min": 0, "max": 2 },
+    "mist": { "label": "Mist", "value": 1, "min": 0, "max": 1 },
+    "bend": { "label": "Bending", "value": 1, "min": 0, "max": 2 },
+    "discSize": { "label": "Size of the lamps", "value": 0.05, "min": 0.01, "max": 0.1 },
+    "exposure": { "label": "Exposure", "value": 1, "min": 0.2, "max": 4, "curve": "log" }
   }
 }

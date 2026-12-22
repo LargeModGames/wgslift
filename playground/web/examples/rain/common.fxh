@@ -22,5 +22,5 @@ float3 runningDrop(int i)
     float fall = at - sin(6.2831853 * stops * at) / (6.2831853 * stops);
     float2 place = float2(Aspect * hash(i * 1.7 + run * 5.3), -0.08 + 1.2 * fall);
     place.x += 0.012 * sin(place.y * 17 + i) + 0.006 * sin(place.y * 41 + i * 2);
-    return float3(place, lerp(0.011, 0.023, hash(i + run * 1.9)));
+    return float3(place, lerp(0.014, 0.030, hash(i + run * 1.9)));
 }
