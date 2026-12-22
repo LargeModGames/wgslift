@@ -130,10 +130,12 @@ function showMessages(list, messages, select) {
       return element("li", {}, element("pre", { textContent: m.rendered }));
     }
     const place = m.line ? ` ${m.line}:${m.column}` : "";
-    const button = element("button", { type: "button", onclick: () => select(m) },
-      element("b", { className: m.severity, textContent: m.severity + place }),
+    const row = isPlaced(m)
+      ? element("button", { type: "button", onclick: () => select(m) })
+      : element("div", { className: "plain" });
+    row.append(element("b", { className: m.severity, textContent: m.severity + place }),
       element("span", { textContent: m.message }));
-    return element("li", {}, button);
+    return element("li", {}, row);
   }));
 }
 
@@ -520,6 +522,7 @@ function startBrowser(result, options) {
       ? translate({ ...options, target: "webgpu", loop_limit: limit }).wgsl : wgsl;
     const onLost = (message) => {
       generation++;
+      if ($("check-browser").dataset.state === "busy") check("browser", "none", "not checked");
       noPreview("error", message, { again: true });
     };
     const { messages, error, refused, milliseconds, program: compiled } = await compile({
@@ -527,20 +530,24 @@ function startBrowser(result, options) {
     });
     if (!isCurrent()) return compiled?.destroy();
     const errors = messages.filter((m) => m.severity === "error");
+    // naga and wgpu can need another text than a browser.
     const shown = wgsl === output;
-    showMessages($("wgsl-messages"),
-      [...outputMessages, ...messages, ...(error ? [{ rendered: error }] : [])],
-      shown ? selectOutput : () => {});
+    showMessages($("wgsl-messages"), [
+      ...outputMessages,
+      ...(shown ? messages : messages.map(({ severity, message }) => ({ severity, message }))),
+      ...(error ? [{ rendered: error }] : []),
+    ], selectOutput);
     if (shown) showCode($("output"), output, messages.filter((m) => m.severity !== "info"));
+    const text = shown ? "the WGSL" : "the WGSL for browsers";
     if (errors.length) {
-      check("browser", "error", `rejects the WGSL: ${count(errors.length, "error")}`);
+      check("browser", "error", `rejects ${text}: ${count(errors.length, "error")}`);
       return noPreview("none", "not run");
     }
     if (error) {
       check("browser", "error", "rejects the pipeline");
       return noPreview("none", "not run");
     }
-    check("browser", "ok", `compiled it in ${milliseconds.toFixed(0)} ms`);
+    check("browser", "ok", `compiled ${shown ? "it" : text} in ${milliseconds.toFixed(0)} ms`);
     if (refused) {
       return noPreview("error",
         `not run: this browser rejects the text with the loop limit of the preview: ${refused}`);

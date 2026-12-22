@@ -271,8 +271,8 @@ async function createModule(device, code) {
   return {
     module,
     messages: messages.map((m) => ({
-      severity: m.type, line: m.lineNum, column: m.linePos, start: m.offset, length: m.length,
-      message: m.message,
+      severity: m.type, line: m.lineNum, column: m.linePos,
+      start: m.lineNum ? m.offset : null, length: m.length, message: m.message,
     })),
   };
 }
