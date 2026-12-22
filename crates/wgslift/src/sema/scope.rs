@@ -45,10 +45,19 @@ pub(crate) struct Flat {
 }
 
 /// An entry of the work list of `flatten`.
-enum Work {
-    Item(Item),
-    /// A struct whose nested items are done.
-    Struct(ast::StructDef),
+struct Work {
+    item: Item,
+    /// The items nested in a struct are done.
+    nested_done: bool,
+}
+
+impl Work {
+    fn new(item: Item) -> Work {
+        Work {
+            item,
+            nested_done: false,
+        }
+    }
 }
 
 /// The items, the items of the namespaces in them and the types nested in
@@ -57,7 +66,7 @@ enum Work {
 pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
     let mut out = Vec::new();
     // A stack of its own: namespaces and structs nest as deep as the parser lets them.
-    let items: Vec<Work> = items.into_iter().map(Work::Item).collect();
+    let items: Vec<Work> = items.into_iter().map(Work::new).collect();
     let mut stack = vec![(String::new(), items.into_iter())];
     while let Some((scope, rest)) = stack.last_mut() {
         let Some(work) = rest.next() else {
@@ -65,20 +74,17 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             continue;
         };
         let scope = scope.clone();
-        let item = match work {
-            Work::Struct(s) => {
+        let item = match work.item {
+            Item::Struct(s) if work.nested_done => {
                 struct_members(s, &mut out);
                 continue;
             }
-            Work::Item(item) => item,
-        };
-        let item = match item {
             Item::Namespace(ns) => {
                 let inner = match &ns.name {
                     Some(n) => qualify(&scope, &n.name),
                     None => scope,
                 };
-                let items: Vec<Work> = ns.items.into_iter().map(Work::Item).collect();
+                let items: Vec<Work> = ns.items.into_iter().map(Work::new).collect();
                 stack.push((inner, items.into_iter()));
                 continue;
             }
@@ -105,8 +111,12 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             Item::Struct(mut s) => {
                 s.name.name = qualify(&scope, &s.name.name);
                 let path = s.name.name.clone();
-                let nested = std::mem::take(&mut s.nested).into_iter().map(Work::Item);
-                let items: Vec<Work> = nested.chain([Work::Struct(s)]).collect();
+                let nested = std::mem::take(&mut s.nested).into_iter().map(Work::new);
+                let this = Work {
+                    item: Item::Struct(s),
+                    nested_done: true,
+                };
+                let items: Vec<Work> = nested.chain([this]).collect();
                 stack.push((path, items.into_iter()));
                 continue;
             }

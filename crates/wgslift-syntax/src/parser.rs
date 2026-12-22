@@ -692,16 +692,16 @@ impl Parser<'_> {
         let attributes = self.attributes()?;
         let name = self.ident()?;
         self.declare_type(&name.name);
-        let base = if self.eat(Punct::Colon) {
-            Some(self.type_ref()?)
-        } else {
-            None
-        };
+        let mut bases = Vec::new();
+        if self.eat(Punct::Colon) {
+            bases.push(self.type_ref()?);
+        }
         self.expect(Punct::LBrace)?;
         let mut def = StructDef {
+            template: Vec::new(),
             attributes,
             name,
-            base,
+            bases,
             fields: Vec::new(),
             methods: Vec::new(),
             nested: Vec::new(),
@@ -993,6 +993,7 @@ impl Parser<'_> {
             Some(self.block()?)
         };
         Ok(Function {
+            template: Vec::new(),
             attributes,
             modifiers,
             return_type,
@@ -1293,6 +1294,7 @@ impl Parser<'_> {
         Ok(StateAssignment {
             span: self.since(name.span),
             name,
+            index: None,
             value,
         })
     }
@@ -1684,7 +1686,11 @@ impl Parser<'_> {
         let operand = self.unary()?;
         let span = start.to(operand.span);
         let depth = ty_depth.max(self.tree_depth);
-        self.node(ExprKind::Cast(Box::new(ty), Box::new(operand)), span, depth)
+        self.node(
+            ExprKind::Cast(Box::new(ty), Vec::new(), Box::new(operand)),
+            span,
+            depth,
+        )
     }
 
     fn paren(&mut self) -> PResult<Expr> {

@@ -870,8 +870,10 @@ impl Analyzer<'_> {
                 let args = self.operands(&args.iter().collect::<Vec<_>>())?;
                 self.construct(ty, args, e.span)
             }
-            K::Cast(t, x) => {
-                let ty = self.resolve_type(t)?;
+            K::Cast(t, dims, x) => {
+                let base = self.resolve_type(t)?;
+                let dims: Vec<_> = dims.iter().cloned().map(Some).collect();
+                let ty = self.array_type(base, &dims, t.span)?;
                 let v = self.expr(x)?;
                 Ok(self.convert(v, &ty, e.span, true))
             }

@@ -379,7 +379,7 @@ impl Analyzer<'_> {
             E::Ident(name) => matches!(self.lookup_scoped(name), Some(Root::Local(_)))
                 .then(|| (name.clone(), e.span)),
             E::Literal(_) => None,
-            E::Unary(_, x) | E::Cast(_, x) | E::Member(x, _) => self.local_in_expr(x),
+            E::Unary(_, x) | E::Cast(_, _, x) | E::Member(x, _) => self.local_in_expr(x),
             E::Binary(_, a, b) | E::Assign(_, a, b) | E::Index(a, b) => find(&[a, b]),
             E::Ternary(c, a, b) => find(&[c, a, b]),
             E::Comma(list) | E::Construct(_, list) => {

@@ -142,6 +142,9 @@ pub(crate) fn analyze(
     for flat in &flats {
         a.enter(flat);
         match &flat.item {
+            Item::Struct(s) if !s.template.is_empty() => {
+                a.error(s.span, "struct templates are not supported yet");
+            }
             Item::Struct(s) => a.declare_struct(s),
             Item::Typedef(t) => a.declare_typedef(t),
             Item::Enum(e) => a.declare_enum(e, &flat.scope),
@@ -152,6 +155,10 @@ pub(crate) fn analyze(
     for flat in &flats {
         if let Item::Function(f) = &flat.item {
             a.enter(flat);
+            if !f.template.is_empty() {
+                a.error(f.span, "function templates are not supported yet");
+                continue;
+            }
             let index = a.declare_function(f);
             if let (Some(i), Some(_)) = (index, &flat.method_of) {
                 a.signatures[i].method = true;
@@ -560,7 +567,10 @@ impl Analyzer<'_> {
     fn declare_struct(&mut self, s: &ast::StructDef) {
         let mut fields = Vec::new();
         let mut base_index = None;
-        if let Some(base) = &s.base {
+        if let Some(extra) = s.bases.get(1) {
+            self.error(extra.span, "a struct can derive only from one struct");
+        }
+        if let Some(base) = s.bases.first() {
             match self.resolve_type(base) {
                 Ok(Type::Struct(b))
                     if std::iter::successors(Some(b), |s| self.base_of.get(s).copied()).count()
@@ -924,7 +934,7 @@ impl Analyzer<'_> {
                 self.scan_expr(callee, out);
                 args.iter().for_each(|a| self.scan_expr(a, out));
             }
-            K::Unary(_, x) | K::Cast(_, x) | K::Member(x, _) => self.scan_expr(x, out),
+            K::Unary(_, x) | K::Cast(_, _, x) | K::Member(x, _) => self.scan_expr(x, out),
             K::Binary(_, a, b) | K::Index(a, b) => {
                 self.scan_expr(a, out);
                 self.scan_expr(b, out);

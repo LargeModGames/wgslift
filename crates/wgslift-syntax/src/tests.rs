@@ -54,7 +54,8 @@ fn sexpr(e: &Expr) -> String {
         ExprKind::Comma(items) => format!("(, {})", list(items)),
         ExprKind::Call(f, args) => format!("(call {} {})", sexpr(f), list(args)),
         ExprKind::Construct(ty, args) => format!("(new {} {})", ty.name.name, list(args)),
-        ExprKind::Cast(ty, x) => format!("(cast {} {})", ty.name.name, sexpr(x)),
+        ExprKind::Specialize(x, args) => format!("(<{}> {})", args.len(), sexpr(x)),
+        ExprKind::Cast(ty, _, x) => format!("(cast {} {})", ty.name.name, sexpr(x)),
         ExprKind::Member(x, name) => format!("(. {} {})", sexpr(x), name.name),
         ExprKind::Index(x, i) => format!("([] {} {})", sexpr(x), sexpr(i)),
     }
@@ -991,7 +992,7 @@ fn struct_bases_methods_and_nested_types() {
     let Item::Struct(d) = &unit.items[1] else {
         panic!()
     };
-    assert_eq!(d.base.as_ref().unwrap().name.name, "B");
+    assert_eq!(d.bases[0].name.name, "B");
     assert_eq!(d.fields.len(), 2);
     assert_eq!(d.fields[1].modifiers, [Modifier::Static]);
     let methods: Vec<&str> = d.methods.iter().map(|m| m.name.name.as_str()).collect();

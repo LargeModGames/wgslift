@@ -36,6 +36,11 @@ pub enum Item {
     Enum(EnumDef),
     /// `namespace Name { items }`.
     Namespace(Namespace),
+    /// `interface Name { methods };`
+    Interface(InterfaceDef),
+    /// A `technique` block of an effect file. It chooses entry points and render
+    /// states for a host, so only its place is kept.
+    Technique(Span),
 }
 
 /// `namespace Name { items }`. The items can refer to each other without the
@@ -224,6 +229,31 @@ pub struct Declarator {
     pub span: Span,
 }
 
+/// One parameter in `template<...>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TemplateParam {
+    /// The name. HLSL lets a declaration leave it out.
+    pub name: Option<Ident>,
+    /// The type of a constant parameter, for example `uint` in `template<uint N>`;
+    /// `None` for `typename T`.
+    pub ty: Option<TypeRef>,
+    /// The argument after `=`.
+    pub default: Option<TypeArg>,
+    /// The whole parameter.
+    pub span: Span,
+}
+
+/// `interface Name { methods };`
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceDef {
+    /// The interface's name.
+    pub name: Ident,
+    /// The methods, without bodies.
+    pub methods: Vec<Function>,
+    /// The whole definition.
+    pub span: Span,
+}
+
 /// The value of a declaration.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -242,6 +272,8 @@ pub enum Initializer {
 pub struct StateAssignment {
     /// The state, for example `MinFilter`.
     pub name: Ident,
+    /// The index in `BlendEnable[1] = TRUE;`.
+    pub index: Option<Expr>,
     /// The value. A texture reference `<tex>` or `(tex)` is an identifier expression.
     pub value: Expr,
     /// The whole line.
@@ -264,13 +296,16 @@ pub struct Attribute {
 /// A function.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
+    /// The parameters of `template<...>` before the function.
+    pub template: Vec<TemplateParam>,
     /// Attributes before the function.
     pub attributes: Vec<Attribute>,
     /// Keywords before the return type.
     pub modifiers: Vec<Modifier>,
     /// The return type.
     pub return_type: TypeRef,
-    /// The function's name.
+    /// The function's name: `f`, `operator+`, or `S::f` for a method that is defined
+    /// outside of its struct.
     pub name: Ident,
     /// The parameters.
     pub params: Vec<Param>,
@@ -303,15 +338,17 @@ pub struct Param {
     pub span: Span,
 }
 
-/// `struct Name : Base { members };`
+/// `struct Name : Base { members };` or `class Name : Base, Interface { members };`
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDef {
+    /// The parameters of `template<...>` before the struct.
+    pub template: Vec<TemplateParam>,
     /// Attributes after `struct`, for example `[raypayload]`.
     pub attributes: Vec<Attribute>,
     /// The struct's name.
     pub name: Ident,
-    /// The base struct after `:`.
-    pub base: Option<TypeRef>,
+    /// The base struct and the interfaces after `:`.
+    pub bases: Vec<TypeRef>,
     /// The fields, as declarations.
     pub fields: Vec<VarDecl>,
     /// The member functions, with their bodies.
@@ -576,10 +613,13 @@ pub enum ExprKind {
     Comma(Vec<Expr>),
     /// A call of a function or method: `f(x)` or `tex.Sample(s, uv)`.
     Call(Box<Expr>, Vec<Expr>),
+    /// A name with template arguments, before the `(` of a call: `f<int>` or
+    /// `buffer.Load<float4>`.
+    Specialize(Box<Expr>, Vec<TypeArg>),
     /// A constructor: `float4(a, b)`.
     Construct(Box<TypeRef>, Vec<Expr>),
-    /// `(type)value`
-    Cast(Box<TypeRef>, Box<Expr>),
+    /// `(type)value`, or `(type[2])value` with the array sizes.
+    Cast(Box<TypeRef>, Vec<Expr>, Box<Expr>),
     /// `value.name`, which includes swizzles.
     Member(Box<Expr>, Ident),
     /// `value[index]`
