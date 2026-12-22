@@ -25,14 +25,31 @@ float2 surface(float2 place)
     return lerp(top, bottom, part.y);
 }
 
+// The small cups of the polyps: the distance to the nearest point of an uneven grid.
+float polyps(float2 place)
+{
+    float2 at = place * 58, cell = floor(at);
+    float nearest = 1;
+    [unroll] for (int i = 0; i < 9; i++)
+    {
+        float2 near = cell + float2(i % 3, i / 3) - 1;
+        float2 way = frac(sin(float2(dot(near, float2(127.1, 311.7)), dot(near, float2(269.5, 183.3)))) * 43758.5453);
+        nearest = min(nearest, distance(at, near + 0.2 + 0.6 * way));
+    }
+    return smoothstep(0.15, 0.62, nearest);
+}
+
 float heightAt(float2 place) { return height * relief.SampleLevel(linearRepeat, toUv(place), 0).x; }
 
-float3 normalAt(float2 place)
+float3 normalAt(float2 place, float rough)
 {
-    static const float Step = 0.004;
+    static const float Step = 0.004, Fine = 0.0012;
     float dx = surface(place + float2(Step, 0)).x - surface(place - float2(Step, 0)).x;
     float dz = surface(place + float2(0, Step)).x - surface(place - float2(0, Step)).x;
-    return normalize(float3(-dx * height, 2 * Step, -dz * height));
+    float2 slope = float2(dx, dz) * height / (2 * Step);
+    float here = polyps(place);
+    slope += 0.0016 * rough * (float2(polyps(place + float2(Fine, 0)), polyps(place + float2(0, Fine))) - here) / Fine;
+    return normalize(float3(-slope.x, 1, -slope.y));
 }
 
 // Where the ray meets the relief: long steps to find the wall, then halves.
@@ -93,7 +110,7 @@ struct Material
 
 float3 sky(float3 direction)
 {
-    return lerp(float3(0.10, 0.13, 0.14), float3(0.30, 0.42, 0.50), saturate(direction.y));
+    return lerp(float3(0.020, 0.045, 0.045), float3(0.20, 0.34, 0.42), saturate(direction.y));
 }
 
 float4 main(float4 position : SV_Position) : SV_Target
@@ -109,25 +126,26 @@ float4 main(float4 position : SV_Position) : SV_Target
     {
         float3 p = meet(eye, ray, shuffle);
         float2 body = surface(p.xz);
-        float3 normal = normalAt(p.xz);
-        float age = body.y;
+        float2 mean = relief.SampleLevel(linearRepeat, toUv(p.xz), 3.5);
+        float age = mean.y / max(mean.x, 0.01);
         float coral = smoothstep(0.05, 0.4, body.x);
+        float3 normal = normalAt(p.xz, coral);
 
         // Gaps see less of the sky: compare the height with the mean around it.
         float2 uv = toUv(p.xz);
         float deep = 0;
         [unroll] for (int mip = 2; mip <= 5; mip++)
             deep += max(0, relief.SampleLevel(linearRepeat, uv, mip).x - body.x);
-        float open = exp(-1.5 * deep);
+        float open = exp(-2.2 * deep);
 
         static const float3 Bone = float3(0.80, 0.70, 0.54);
-        static const float3 Rust = float3(0.50, 0.105, 0.035);
+        static const float3 Rust = float3(0.44, 0.085, 0.030);
         static const float3 Deep = float3(0.010, 0.042, 0.036);
         Material material;
-        material.color = lerp(Bone, Rust, smoothstep(0.10, 0.75, age));
+        material.color = lerp(Bone, Rust, smoothstep(0.08, 0.68, age));
         material.color = lerp(material.color, Bone, 0.55 * smoothstep(0.86, 1, body.x) * (1 - 0.6 * age));
         material.color = lerp(Deep, material.color, coral);
-        material.roughness = lerp(0.24, 0.36, coral);
+        material.roughness = lerp(0.24, 0.31, coral);
 
         float2 way;
         sincos(radians(sun), way.y, way.x);
@@ -138,7 +156,8 @@ float4 main(float4 position : SV_Position) : SV_Target
         // Some light goes through the thin edges and comes out red.
         float facing = dot(normal, toSun);
         float3 soft = saturate((facing + float3(0.35, 0.12, 0.05) * coral) / (1 + float3(0.35, 0.12, 0.05)));
-        color = material.color * (SunColor * soft * lerp(0.12 * coral, 1, light) + sky(normal) * open);
+        color = material.color * (SunColor * soft * lerp(0.12 * coral, 1, light) + sky(normal) * open
+            + SunColor * 0.10 * open * (1 - normal.y) * material.color);  // light from the other branches
         color += SunColor * light * material.shine(normal, -ray, toSun);
         float3 mirrored = reflect(ray, normal);
         color += sky(mirrored) * open * (0.03 + 0.6 * pow(1 - saturate(dot(normal, -ray)), 5));

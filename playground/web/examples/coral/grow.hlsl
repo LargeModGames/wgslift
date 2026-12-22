@@ -2,7 +2,7 @@
 // the model of Gray and Scott. These few lines make all the branches.
 #include "common.hlsli"
 
-Texture2D<float4>   before : register(t0);  // U, V and the age of the coral
+Texture2D<float4>   before : register(t0);  // U, V, the age of the coral, and how tired the ground is
 RWTexture2D<float4> after  : register(u0);
 
 float random(float2 p) { return frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453); }
@@ -33,23 +33,29 @@ void Step(uint3 id : SV_DispatchThreadID)
 
     // How much more there is around this cell than in it. The grid repeats at its edges.
     float4 here = before[id.xy];
-    float2 around = -here.xy;
+    float4 around = -here;
     [unroll] for (int y = -1; y <= 1; y++)
         [unroll] for (int x = -1; x <= 1; x++)
             if (x != 0 || y != 0)
-                around += (x == 0 || y == 0 ? 0.2 : 0.05) * before[(id.xy + size + uint2(x, y)) % size].xy;
+                around += (x == 0 || y == 0 ? 0.2 : 0.05) * before[(id.xy + size + uint2(x, y)) % size];
 
-    float u = here.x, v = here.y, age = here.z;
+    float u = here.x, v = here.y, age = here.z, tired = here.w;
     float2 place = toFloor((id.xy + 0.5) / size);
 
-    // The water differs from place to place, and so does the coral. Old coral dies in the
-    // end, and new coral grows there.
+    // The water differs from place to place, and so does the coral.
     float current = sin(place.x * 1.7 + 0.8) * sin(place.y * 2.3 - 0.4 + place.x);
-    float decay = kill + 0.0012 * current + 0.004 * smoothstep(0.93, 1, age);
+    float decay = kill + 0.0012 * current + 0.02 * smoothstep(0.1, 0.3, tired);
     float eaten = u * v * v;
     u += 1.0 * around.x - eaten + feed * (1 - u);
     v += 0.5 * around.y + eaten - (feed + decay) * v;
-    age = v > 0.12 ? lerp(age, 1, 0.00022) : age * 0.996;
+
+    // Coral grows old and dies, and the ground around it rests for a while. So the colony
+    // never stands still.
+    static const float PerSecond = 1.0 / (16 * 60);
+    age = v > 0.12 ? age + PerSecond / life : age * 0.996;
+    tired += around.w - PerSecond / rest * tired;
+    if (age > 1)
+        tired = 1;
 
     // The pointer drops V where its ray meets the floor.
     float3 ray = through(mouse);
@@ -57,5 +63,11 @@ void Step(uint3 id : SV_DispatchThreadID)
     if (mouseDown && ray.y < 0)
         v = max(v, 0.45 * smoothstep(0.05, 0.02, distance(place, target)));
 
-    after[id.xy] = float4(saturate(u), saturate(v), age, 0);
+    // From time to time a drop falls somewhere.
+    float drop = floor(time / 2.5);
+    float2 fall = Floor * (float2(random(drop), random(drop + 0.37)) - 0.5);
+    if (drop > 2 && tired < 0.05)
+        v = max(v, 0.4 * smoothstep(0.04, 0.02, distance(place, fall)));
+
+    after[id.xy] = float4(saturate(u), saturate(v), age, tired);
 }

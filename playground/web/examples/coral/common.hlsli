@@ -21,6 +21,8 @@ cbuffer Look : register(b1)
     float height = 0.085;
     float sun = 24;             // degrees above the floor
     float focus = 1;
+    float life = 11;            // seconds that coral lives
+    float rest = 5;             // and seconds without it
 };
 
 static const float  Pi = 3.14159265;

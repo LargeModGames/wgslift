@@ -13,7 +13,7 @@
   "dialect": "modern",
   "cost": "low",
   "poster": "poster.webp",
-  "still": 16,
+  "still": 14,
   "files": ["grow.hlsl", "shade.hlsl", "relief.hlsl", "lens.hlsl", "common.hlsli"],
   "size": { "aspect": [16, 9] },
   "resources": {
@@ -43,6 +43,7 @@
     "Look.kill": { "label": "Decay", "min": 0.05, "max": 0.07, "step": 0.0001 },
     "Look.height": { "label": "Height", "min": 0.02, "max": 0.16 },
     "Look.sun": { "label": "Height of the sun", "min": 8, "max": 80, "unit": "°" },
+    "Look.life": { "label": "Life of the coral", "min": 3, "max": 60, "unit": "s", "curve": "log" },
     "Look.focus": { "label": "Blur of the lens", "min": 0, "max": 2 }
   },
   "camera": {
