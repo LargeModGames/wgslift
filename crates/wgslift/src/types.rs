@@ -234,7 +234,7 @@ pub enum Type {
 
 /// Where an HLSL scalar type name came from, when it is not exact in WGSL. A struct
 /// has the greatest one of its fields.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Precision {
     /// The type is exact.
     Exact,

@@ -39,6 +39,7 @@ pub(crate) fn qualify(scope: &str, name: &str) -> String {
 }
 
 /// One item outside every namespace, with its declared names qualified.
+#[derive(Clone)]
 pub(crate) struct Flat {
     pub item: Item,
     /// The scope that the item's names are looked up in.
@@ -151,6 +152,11 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
                 }
                 Item::Typedef(t)
             }
+            // The members of a template belong to its instances.
+            Item::Struct(mut s) if !s.template.is_empty() || s.specialization.is_some() => {
+                s.name.name = qualify(&scope, &s.name.name);
+                Item::Struct(s)
+            }
             Item::Struct(mut s) => {
                 s.name.name = qualify(&scope, &s.name.name);
                 let path = s.name.name.clone();
@@ -180,7 +186,7 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
 
 /// The scope and the last part of a name written with its scope: `S` and `f` in
 /// `float S::f() { ... }`. `name` is already qualified with `scope`.
-fn written_outside<'a>(scope: &str, name: &'a str) -> Option<(&'a str, &'a str)> {
+pub(crate) fn written_outside<'a>(scope: &str, name: &'a str) -> Option<(&'a str, &'a str)> {
     let start = if scope.is_empty() { 0 } else { scope.len() + 2 };
     name[start..].rsplit_once("::")
 }
@@ -273,6 +279,7 @@ pub(crate) fn mangle(module: &mut crate::ir::Module) {
 /// The value of an enumerator.
 pub(crate) fn enumerator(value: i64, scalar: Scalar) -> Expr {
     let literal = match scalar.base() {
+        Scalar::Bool => Literal::Bool(value != 0),
         Scalar::Uint => Literal::Uint(value as u32),
         _ => Literal::Int(value as i32),
     };
@@ -302,7 +309,7 @@ impl Analyzer<'_> {
         self.error(span, message)
     }
 
-    fn find_name(&self, name: &str, known: impl Fn(&str) -> bool) -> Option<String> {
+    pub fn find_name(&self, name: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         if let Some(global) = name.strip_prefix("::") {
             return known(global).then(|| global.to_string());
         }

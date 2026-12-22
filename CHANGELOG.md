@@ -45,6 +45,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: HLSL that wgslift cannot translate is an error only when the entry point
   needs it. Files with functions, types and variables for other stages or for features
   that WebGPU does not have translate now, and so do effect files with state objects.
+- `wgslift`: templates of HLSL 2021: functions, methods, structs and aliases, with
+  specializations, values as parameters, default arguments and the deduction of dxc.
 - `wgslift`: `NonUniformResourceIndex`.
 - `wgslift`: `return f();` in a `void` function when `f` is `void` too, as in DXC.
 - `wgslift`: a local can name an element of a resource array, `Texture2D t = maps[i];`.

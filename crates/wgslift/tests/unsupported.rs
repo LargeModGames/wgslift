@@ -19,7 +19,7 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 /// Declarations that the shader needs with the first body, and not with the second.
-const PARTS: [(&str, &str, &str); 17] = [
+const PARTS: [(&str, &str, &str); 10] = [
     ("struct S { uint a : 4; };", "S s = (S)0;", "bit fields"),
     ("struct S { Texture2D t; };", "S s;", "resources in structs"),
     (
@@ -53,49 +53,14 @@ const PARTS: [(&str, &str, &str); 17] = [
         "no equivalent",
     ),
     (
-        "template<typename T> T f(T a) { return a; }",
-        "x = f(1.0);",
-        "function templates",
-    ),
-    (
-        "template<typename T> T f(T a) { return a; } float f(float a) { return a; }",
-        "x = f(1.0);",
-        "function templates",
-    ),
-    (
-        "template<typename T> struct S { T a; };",
-        "S<float> s;",
-        "struct templates",
-    ),
-    (
         "void deep() { printf(\"a\"); } void f() { deep(); }",
         "f();",
         "strings",
     ),
     (
-        "struct S { float a; template<typename T> T f(T b) { return b; } };",
-        "S s = (S)0; x = s.f(1);",
-        "function templates",
-    ),
-    (
         "cbuffer B { float a; float16_t b; float c; };",
         "x = a;",
         "16-bit",
-    ),
-    (
-        "template<> float f<int>(int a) { return a; }",
-        "x = f<int>(1);",
-        "function templates",
-    ),
-    (
-        "template<> struct S<int> { int a; };",
-        "S<int> s;",
-        "struct templates",
-    ),
-    (
-        "template<int N> using V = vector<int, N>;",
-        "V<3> v;",
-        "alias templates",
     ),
 ];
 
@@ -165,8 +130,6 @@ fn the_uniforms_after_an_unsupported_one_have_no_offset() {
 fn an_unsupported_entry_point_is_an_error() {
     let found = errors("struct S { uint a : 4; }; float4 main(S s) : SV_Target { return 1; }");
     assert_eq!(found, ["bit fields are not supported yet"]);
-    let found = errors("template<typename T> float4 main() : SV_Target { return 1; }");
-    assert_eq!(found, ["function templates are not supported yet"]);
 }
 
 #[test]

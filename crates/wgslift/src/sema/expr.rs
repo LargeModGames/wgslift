@@ -119,6 +119,14 @@ pub(crate) struct Effects {
 }
 
 impl Effects {
+    /// The effects of a function whose body is not analyzed yet.
+    pub fn unknown() -> Effects {
+        Effects {
+            unknown: true,
+            ..Effects::default()
+        }
+    }
+
     /// The effects of `stmts` on globals, for the callers of the function.
     pub fn of_body(stmts: &[Stmt], module: &Module, functions: &[Effects]) -> Effects {
         let mut effects = Effects::default();
@@ -230,6 +238,34 @@ impl Effects {
             || !self.writes.is_disjoint(&later.reads)
             || (self.unknown && global(later))
             || (later.unknown && global(self))
+    }
+}
+
+/// The arguments of a method that is called on the object of the current one.
+fn with_this(args: &[ast::Expr], span: Span) -> Vec<ast::Expr> {
+    let this = ast::Expr {
+        kind: K::Ident("this".to_string()),
+        span,
+    };
+    std::iter::once(this).chain(args.iter().cloned()).collect()
+}
+
+/// The functions and the function templates that a call can mean.
+#[derive(Default)]
+struct Overloads<'e> {
+    functions: Vec<usize>,
+    templates: Vec<usize>,
+    /// The arguments that the call gives to a template.
+    targs: &'e [ast::TypeArg],
+}
+
+impl Overloads<'_> {
+    fn len(&self) -> usize {
+        self.functions.len() + self.templates.len()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -1194,6 +1230,10 @@ impl Analyzer<'_> {
             K::Cast(t, dims, x) => {
                 let v = self.expr(x)?;
                 self.cast(t, dims, v, e.span)
+            }
+            K::Member(x, name) if matches!(x.kind, K::Specialize(..)) => {
+                let name = self.static_member(x, name)?;
+                self.ident(&name, e.span)
             }
             K::Member(x, name) => {
                 let base = self.expr(x)?;
@@ -2303,6 +2343,15 @@ impl Analyzer<'_> {
         }
     }
 
+    /// The place that `S<float>::x` names.
+    fn static_place(&mut self, object: &ast::Expr, member: &ast::Ident) -> R<Target> {
+        let name = self.static_member(object, member)?;
+        self.place(&ast::Expr {
+            kind: K::Ident(name),
+            span: member.span,
+        })
+    }
+
     /// The assignment target that `e` names. Its writes count for the root.
     pub fn place(&mut self, e: &ast::Expr) -> R<Target> {
         let target = match &e.kind {
@@ -2365,6 +2414,9 @@ impl Analyzer<'_> {
                     self.supported_root(e)?;
                     return Err(self.unknown(e.span, name, format!("unknown name `{name}`")));
                 }
+            }
+            K::Member(x, name) if matches!(x.kind, K::Specialize(..)) => {
+                self.static_place(x, name)?
             }
             K::Member(x, name) => {
                 let mut t = self.place(x)?;
@@ -2546,48 +2598,66 @@ impl Analyzer<'_> {
     // Calls.
 
     fn call(&mut self, callee: &ast::Expr, args: &[ast::Expr], span: Span) -> R<Expr> {
-        let name = match &callee.kind {
+        let (function, targs) = match &callee.kind {
+            K::Specialize(function, targs) => (&**function, Some(targs.as_slice())),
+            _ => (callee, None),
+        };
+        let name = match &function.kind {
             K::Ident(name) => name,
-            K::Member(object, method) => return self.method_call(object, method, None, args, span),
-            K::Specialize(inner, targs) => {
-                if let K::Member(object, method) = &inner.kind {
-                    return self.method_call(object, method, Some(targs), args, span);
-                }
-                let message = "function templates are not supported yet";
-                return Err(self.unsupported(callee.span, message));
+            K::Member(object, method) if matches!(object.kind, K::Specialize(..)) => {
+                let name = self.static_member(object, method)?;
+                return self.named_call(&name, callee.span, targs, args, span);
+            }
+            K::Member(object, method) => {
+                return self.method_call(object, method, targs, args, span);
             }
             _ => return Err(self.error(callee.span, "this cannot be called")),
         };
+        self.named_call(name, callee.span, targs, args, span)
+    }
+
+    /// Calls what `name` means here. `at` is the place of the name.
+    fn named_call(
+        &mut self,
+        name: &str,
+        at: Span,
+        targs: Option<&[ast::TypeArg]>,
+        args: &[ast::Expr],
+        span: Span,
+    ) -> R<Expr> {
         let key = self.resolve_name(name, |n| {
             self.globals.contains_key(n)
                 || self.functions.contains_key(n)
                 || self.unsupported_names.contains_key(n)
+                || self.templates.contains(n)
+        });
+        // In an instance, the types of the arguments find later functions too.
+        let key = key.or_else(|| {
+            let later = |n: &str| self.functions.contains_key(n);
+            self.in_instance().then(|| self.find_name(name, later))?
         });
         if let Some(key) = &key {
             self.supported(key)?;
         }
         let global = key.as_ref().is_some_and(|k| self.globals.contains_key(k));
         if self.lookup_scoped(name).is_some() || self.this_field(name).is_some() || global {
-            return Err(self.error(
-                callee.span,
-                format!("`{name}` is a variable, not a function"),
-            ));
+            return Err(self.error(at, format!("`{name}` is a variable, not a function")));
         }
         let intrinsic = intrinsics::takes(name, args.len());
-        let overloads = key.and_then(|k| self.functions.get(&k)).map(|all| {
-            let all = all.iter().copied();
-            all.filter(|&f| self.sees(self.signatures[f].at))
-                .collect::<Vec<_>>()
-        });
-        if let Some(overloads) = overloads.filter(|overloads| {
-            let user = |&f: &usize| {
-                let sig = &self.signatures[f];
+        let overloads = key.map(|k| self.overloads(&k, targs)).unwrap_or_default();
+        let user = |a: &Self| {
+            let function = |&f: &usize| {
+                let sig = &a.signatures[f];
                 sig.method || sig.takes(args.len())
             };
-            !intrinsic || overloads.iter().any(user)
-        }) {
-            let is_static = |f: &usize| !self.signatures[*f].method;
-            let statics: Vec<usize> = overloads.iter().copied().filter(is_static).collect();
+            let template = |&t: &usize| {
+                let template = a.templates.get(t);
+                template.is_method() || template.takes(args.len())
+            };
+            overloads.functions.iter().any(function) || overloads.templates.iter().any(template)
+        };
+        if !overloads.is_empty() && (!intrinsic || user(self)) {
+            let statics = self.static_overloads(&overloads);
             if statics.len() == overloads.len() {
                 return self.user_call(name, &overloads, args, None, span);
             }
@@ -2596,23 +2666,19 @@ impl Analyzer<'_> {
                 if !statics.is_empty() {
                     return self.user_call(name, &statics, args, None, span);
                 }
-                return Err(self.error(
-                    callee.span,
-                    format!("`{name}` is a method; call it on an object"),
-                ));
+                return Err(self.error(at, format!("`{name}` is a method; call it on an object")));
             }
             if !self.method_fits(&overloads, args.len()) {
                 let message = format!("no method `{name}` takes {} arguments", args.len());
                 return Err(self.error(span, message));
             }
-            let this = ast::Expr {
-                kind: K::Ident("this".to_string()),
-                span: callee.span,
-            };
-            let with_object: Vec<ast::Expr> =
-                std::iter::once(this).chain(args.iter().cloned()).collect();
-            return self.user_call(name, &overloads, &with_object, None, span);
+            let args = with_this(args, at);
+            return self.user_call(name, &overloads, &args, None, span);
         }
+        self.intrinsic_call(name, args, span)
+    }
+
+    fn intrinsic_call(&mut self, name: &str, args: &[ast::Expr], span: Span) -> R<Expr> {
         if let Some(value) = self.memory_function(name, args, span)? {
             return Ok(value);
         }
@@ -2648,6 +2714,37 @@ impl Analyzer<'_> {
         Ok(result)
     }
 
+    /// What a call of the qualified name `key`, with the arguments `targs` of a template,
+    /// can mean here.
+    fn overloads<'e>(&self, key: &str, targs: Option<&'e [ast::TypeArg]>) -> Overloads<'e> {
+        let functions = self.functions.get(key).into_iter().flatten().copied();
+        let by_argument = |f: usize| {
+            let mut params = self.signatures[f].params.iter();
+            self.in_instance() && params.any(|p| matches!(p.ty, Type::Struct(_)))
+        };
+        let functions = functions.filter(|&f| self.sees(self.signatures[f].at) || by_argument(f));
+        let templates = self.templates.named(key).iter().copied();
+        let seen = |&t: &usize| self.sees(self.templates.get(t).flat.at);
+        Overloads {
+            functions: functions.filter(|_| targs.is_none()).collect(),
+            templates: templates.filter(seen).collect(),
+            targs: targs.unwrap_or_default(),
+        }
+    }
+
+    /// The ones that are not methods.
+    fn static_overloads<'e>(&self, all: &Overloads<'e>) -> Overloads<'e> {
+        let functions = all.functions.iter().copied();
+        let templates = all.templates.iter().copied();
+        Overloads {
+            functions: functions.filter(|&f| !self.signatures[f].method).collect(),
+            templates: templates
+                .filter(|&t| !self.templates.get(t).is_method())
+                .collect(),
+            targs: all.targs,
+        }
+    }
+
     /// Calls an intrinsic. `marks` tells where each argument ended.
     fn intrinsic(
         &mut self,
@@ -2679,6 +2776,26 @@ impl Analyzer<'_> {
                 Err(self.unknown(span, name, message))
             }
         }
+    }
+
+    /// Adds the functions that `templates` give for these arguments to `candidates`.
+    fn add_instances(
+        &mut self,
+        candidates: &mut Vec<usize>,
+        templates: &[usize],
+        targs: &[ast::TypeArg],
+        args: &[ast::Expr],
+        lowered: &[Option<(CallArg, usize)>],
+        span: Span,
+    ) -> R<()> {
+        let types = lowered.iter().flatten().zip(args);
+        let types: Vec<(Type, bool)> = types
+            .map(|((arg, _), a)| (arg.ty(), self.literal_type(a).is_some()))
+            .collect();
+        for &t in templates {
+            candidates.extend(self.function_instance(t, targs, &types, span)?);
+        }
+        Ok(())
     }
 
     /// An argument that an intrinsic writes: its value and its place.
@@ -2734,7 +2851,8 @@ impl Analyzer<'_> {
         let all = self.methods.get(&method.name).cloned();
         let all = all.unwrap_or_default();
         // Lowered once, as a place only when a method can write it.
-        let writes = all.iter().any(|&f| self.writes_param(f, 0));
+        let writes = all.iter().any(|&f| self.writes_param(f, 0))
+            || self.inout_methods.contains(&method.name);
         let receiver = if writes && self.writable_root(object) {
             CallArg::Place(self.place(object)?)
         } else {
@@ -2747,18 +2865,20 @@ impl Analyzer<'_> {
             Type::Struct(s) => Some(s),
             _ => None,
         };
-        let mut overloads = Vec::new();
+        let mut overloads = Overloads::default();
         while let Some(s) = class
             && overloads.is_empty()
         {
             let this = Type::Struct(s);
             let name = super::scope::qualify(&self.module.structs[s].name, &method.name);
             self.supported(&name)?;
-            overloads = all
-                .iter()
-                .copied()
-                .filter(|&f| self.signatures[f].params[0].ty == this)
-                .collect();
+            let mine = |&f: &usize| self.signatures[f].params[0].ty == this;
+            let mine = all.iter().copied().filter(mine);
+            overloads = Overloads {
+                functions: mine.filter(|_| template.is_none()).collect(),
+                templates: self.templates.named(&name).to_vec(),
+                targs: template.unwrap_or_default(),
+            };
             class = self.base_of.get(&s).copied();
         }
         if overloads.is_empty() {
@@ -2801,12 +2921,11 @@ impl Analyzer<'_> {
     }
 
     /// Some method in `overloads` takes `count` arguments after its object.
-    fn method_fits(&self, overloads: &[usize], count: usize) -> bool {
-        overloads.iter().any(|&f| {
-            let params = &self.signatures[f].params;
-            let required = params.iter().filter(|p| p.default.is_none()).count();
-            (required..=params.len()).contains(&(count + 1))
-        })
+    fn method_fits(&self, overloads: &Overloads<'_>, count: usize) -> bool {
+        let mut functions = overloads.functions.iter();
+        let mut templates = overloads.templates.iter();
+        functions.any(|&f| self.signatures[f].takes(count + 1))
+            || templates.any(|&t| self.templates.get(t).takes(count + 1))
     }
 
     /// A call argument: a place when the parameter writes it, otherwise a value.
@@ -3090,15 +3209,18 @@ impl Analyzer<'_> {
     fn user_call(
         &mut self,
         name: &str,
-        overloads: &[usize],
+        overloads: &Overloads<'_>,
         args: &[ast::Expr],
         receiver: Option<CallArg>,
         span: Span,
     ) -> R<Expr> {
-        let candidates: Vec<usize> = overloads
-            .iter()
-            .copied()
+        let functions = overloads.functions.iter().copied();
+        let mut candidates: Vec<usize> = functions
             .filter(|&f| self.signatures[f].takes(args.len()))
+            .collect();
+        let templates = overloads.templates.iter().copied();
+        let templates: Vec<usize> = templates
+            .filter(|&t| self.templates.get(t).takes(args.len()))
             .collect();
         // The function can have the name of an intrinsic that takes other types.
         let intrinsic = intrinsics::takes(name, args.len())
@@ -3111,22 +3233,25 @@ impl Analyzer<'_> {
             .into_iter()
             .collect();
         let index = match candidates.as_slice() {
-            [] => {
+            [] if templates.is_empty() => {
                 return Err(self.error(span, format!("no `{name}` takes {} arguments", args.len())));
             }
-            [one] if !intrinsic => *one,
-            many => {
+            [one] if !intrinsic && templates.is_empty() => *one,
+            _ => {
                 for (i, a) in args.iter().enumerate().skip(lowered.len()) {
-                    let writes = many.iter().any(|&f| {
-                        self.signatures[f]
-                            .params
-                            .get(i)
-                            .is_some_and(|p| p.dir != ParamDir::In)
-                    });
+                    let template = |&t: &usize| {
+                        let template = self.templates.get(t);
+                        let object = i == 0 && template.is_method();
+                        (object && self.inout_methods.contains(name)) || template.writes(i)
+                    };
+                    let writes = candidates.iter().any(|&f| self.writes_param(f, i))
+                        || templates.iter().any(template);
                     let arg = self.overload_arg(a, writes)?;
                     lowered.push(Some((arg, self.pending_len())));
                 }
-                match self.choose(name, many, args, &lowered, intrinsic, span)? {
+                let targs = overloads.targs;
+                self.add_instances(&mut candidates, &templates, targs, args, &lowered, span)?;
+                match self.choose(name, &candidates, args, &lowered, intrinsic, span)? {
                     Some(index) => index,
                     None => {
                         let (mut values, mut marks) = (Vec::new(), Vec::new());
@@ -3149,6 +3274,7 @@ impl Analyzer<'_> {
         if !self.has_body(index) {
             return Err(self.unsupported(span, format!("`{name}` is declared but has no body")));
         }
+        self.use_function(index);
         let sig = self.signatures[index].clone();
         let mut call_args = Vec::new();
         let mut marks = Vec::new();
