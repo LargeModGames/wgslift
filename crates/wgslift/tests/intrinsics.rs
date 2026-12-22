@@ -365,6 +365,48 @@ fn msad4_sums_the_differences_of_bytes() {
 }
 
 #[test]
+fn a_global_can_hold_the_result_of_an_intrinsic() {
+    // naga cannot evaluate these built-ins in the value of a global.
+    for (value, expected) in [
+        ("lerp(1, 3, float4(0,0.25,0.5,1))", [1., 1.5, 2., 3.]),
+        ("smoothstep(0, 4, float4(-1,1,2,5))", [0., 0.15625, 0.5, 1.]),
+        (
+            "float4(asfloat(0x40000000), asuint(2.0)>>24, asint(-2.0)>>24, 0)",
+            [2., 64., -64., 0.],
+        ),
+        (
+            "float4(f32tof16(1.5), f16tof32(0x4200), f16tof32(0xc100), f32tof16(70000))",
+            [15872., 3., -2.5, 31743.],
+        ),
+        (
+            "float4(transpose(float2x3(1,2,3,4,5,6))[2], determinant(float2x2(1,2,3,4)), determinant(float3x3(1,2,3,0,1,4,5,6,0)))",
+            [3., 6., -2., 1.],
+        ),
+        (
+            "float4(reflect(float2(1,-1), float2(0,1)), faceforward(float2(1,2), float2(1,0), float2(0,1)))",
+            [1., 1., -1., -2.],
+        ),
+        (
+            "float4(refract(float2(0,-1), float2(0,1), 0.5), refract(0.5,0.25,4.0), refract(0.5,-0.5,0.5))",
+            [0., -1., 0., 0.625],
+        ),
+        (
+            "float4(countbits(7u), firstbithigh(int(-17)), firstbitlow(48u), reversebits(1u)>>31)",
+            [3., 4., 4., 1.],
+        ),
+        (
+            "float4(msad4(0x10203040, uint2(0xffeeddcc,0x01020304), 0))",
+            [758., 582., 422., 278.],
+        ),
+    ] {
+        let source =
+            format!("static const float4 r = {value};\nfloat4 main() : SV_Target {{ return r; }}");
+        let translation = translate("test.hlsl", &source, Options::default()).expect(value);
+        assert_eq!(evaluate(&translation.wgsl), expected, "{value}");
+    }
+}
+
+#[test]
 fn a_wrong_call_names_the_intrinsic_and_the_reason() {
     check_errors(&[
         ("return sin(1, 2);", "`sin` takes 1 argument, found 2"),

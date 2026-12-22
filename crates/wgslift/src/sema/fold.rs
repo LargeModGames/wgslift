@@ -64,6 +64,26 @@ impl std::ops::Deref for Value {
     }
 }
 
+/// The built-ins that naga cannot evaluate in the value of a global. It cannot
+/// evaluate `bitcast` there either.
+const NOT_IN_GLOBALS: [&str; 15] = [
+    "determinant",
+    "extractBits",
+    "faceForward",
+    "mix",
+    "pack4xI8",
+    "pack4xI8Clamp",
+    "pack4xU8",
+    "pack4xU8Clamp",
+    "reflect",
+    "refract",
+    "smoothstep",
+    "transpose",
+    "unpack2x16float",
+    "unpack4xI8",
+    "unpack4xU8",
+];
+
 /// What folding an expression found.
 #[derive(Default)]
 struct Folded {
@@ -79,6 +99,8 @@ pub(crate) struct Folder<'a> {
     constants: HashMap<usize, Folded>,
     /// The `const` locals of the function.
     locals: Option<&'a Locals>,
+    /// The expression is the value of a global.
+    in_global: bool,
 }
 
 /// `const` locals, with their values when these are constant.
@@ -91,6 +113,7 @@ pub(crate) fn value(e: &Expr, module: &Module, locals: Option<&Locals>) -> Optio
         globals: &module.globals,
         constants: HashMap::new(),
         locals,
+        in_global: false,
     };
     folder.fold(&mut e.clone()).value
 }
@@ -104,6 +127,7 @@ pub(crate) fn fold_module(module: &mut Module, finite: bool) {
         globals: &[],
         constants: HashMap::new(),
         locals: None,
+        in_global: true,
     };
     for (g, global) in module.globals.iter_mut().enumerate() {
         if let Some(value) = &mut global.entry_init {
@@ -121,6 +145,7 @@ pub(crate) fn fold_module(module: &mut Module, finite: bool) {
             }
         }
     }
+    folder.in_global = false;
     for f in &mut module.functions {
         top_exprs_mut(&mut f.body, &mut |e| {
             folder.fold(e);
@@ -225,6 +250,7 @@ impl Folder<'_> {
             }
             ExprKind::Bitcast(x) => {
                 let to = e.ty.scalar()?;
+                *valid &= !self.in_global;
                 part(self, x)?.iter().map(|c| bits(*c, to)).collect()
             }
             ExprKind::Unary(op, x) => {
@@ -274,6 +300,12 @@ impl Folder<'_> {
                     return None;
                 }
                 let args = args.into_iter().collect::<Option<Vec<_>>>()?;
+                *valid &= !(self.in_global && NOT_IN_GLOBALS.contains(name));
+                if let ("transpose", Type::Matrix { rows, cols, .. }) = (*name, &e.ty) {
+                    let (rows, cols) = (usize::from(*rows), usize::from(*cols));
+                    let from = (0..n).map(|i| args[0][i % cols * rows + i / cols]);
+                    return Some(Value::new(from.collect()));
+                }
                 builtin(name, &args, n, valid)?
             }
             ExprKind::Address(x) => {
@@ -575,6 +607,9 @@ fn builtin(name: &str, args: &[Value], n: usize, valid: &mut bool) -> Option<Vec
             .map(|i| f(&args.iter().map(|a| a.at(i)).collect::<Option<Vec<_>>>()?))
             .collect::<Option<Vec<_>>>()
     };
+    if let Some(v) = bytes(name, args) {
+        return Some(v);
+    }
     if !matches!(args.first()?.first()?, Literal::Float(_)) {
         if name == "dot" {
             let products = (0..args[0].len())
@@ -598,9 +633,78 @@ fn builtin(name: &str, args: &[Value], n: usize, valid: &mut bool) -> Option<Vec
     })
 }
 
+/// A built-in on the bytes or the halves of a uint.
+fn bytes(name: &str, args: &[Value]) -> Option<Vec<Literal>> {
+    let parts = |x: &Value| match x[..] {
+        [Literal::Uint(x)] => Some(x.to_le_bytes()),
+        _ => None,
+    };
+    let pack = |x: &Value, byte: fn(i64) -> u8| {
+        let bytes = x.iter().map(|c| match c {
+            Literal::Int(i) => Some(byte(i64::from(*i))),
+            Literal::Uint(u) => Some(byte(i64::from(*u))),
+            _ => None,
+        });
+        let bytes: Vec<u8> = bytes.collect::<Option<_>>()?;
+        Some(vec![Literal::Uint(u32::from_le_bytes(
+            bytes.try_into().ok()?,
+        ))])
+    };
+    let signed = |b: u8| i32::from(b as i8);
+    Some(match (name, args) {
+        ("unpack2x16float", [x]) => {
+            let [a, b, c, d] = parts(x)?;
+            let halves = [u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])];
+            halves.map(|h| Literal::Float(half(h))).to_vec()
+        }
+        ("unpack4xU8", [x]) => parts(x)?.map(|b| Literal::Uint(b.into())).to_vec(),
+        ("unpack4xI8", [x]) => parts(x)?.map(|b| Literal::Int(signed(b))).to_vec(),
+        ("pack4xU8" | "pack4xI8", [x]) => pack(x, |i| i as u8)?,
+        ("pack4xU8Clamp", [x]) => pack(x, |i| i.min(255) as u8)?,
+        ("pack4xI8Clamp", [x]) => pack(x, |i| i.clamp(-128, 127) as u8)?,
+        ("dot4U8Packed", [a, b]) => {
+            let products = parts(a)?.into_iter().zip(parts(b)?);
+            let products = products.map(|(a, b)| u32::from(a) * u32::from(b));
+            vec![Literal::Uint(products.sum())]
+        }
+        ("dot4I8Packed", [a, b]) => {
+            let products = parts(a)?.into_iter().zip(parts(b)?);
+            let products = products.map(|(a, b)| signed(a) * signed(b));
+            vec![Literal::Int(products.sum())]
+        }
+        _ => return None,
+    })
+}
+
+/// The value of a 16-bit float.
+fn half(bits: u16) -> f32 {
+    let mantissa = f32::from(bits & 0x3ff);
+    let size = match i32::from(bits >> 10 & 31) {
+        0 => mantissa * 2f32.powi(-24),
+        31 if mantissa == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        e => (1024.0 + mantissa) * 2f32.powi(e - 25),
+    };
+    if bits >> 15 == 1 { -size } else { size }
+}
+
 /// A component-wise built-in on integers.
 fn int_math(name: &str, args: &[Literal]) -> Option<Literal> {
     Some(match (name, args) {
+        ("countOneBits", [Literal::Uint(x)]) => Literal::Uint(x.count_ones()),
+        ("reverseBits", [Literal::Uint(x)]) => Literal::Uint(x.reverse_bits()),
+        ("firstTrailingBit", [Literal::Uint(0)]) => Literal::Uint(u32::MAX),
+        ("firstTrailingBit", [Literal::Uint(x)]) => Literal::Uint(x.trailing_zeros()),
+        ("firstLeadingBit", [Literal::Uint(x)]) => {
+            Literal::Uint(31u32.wrapping_sub(x.leading_zeros()))
+        }
+        ("firstLeadingBit", [Literal::Int(x)]) => {
+            let other = if *x < 0 { !x } else { *x };
+            Literal::Int(31 - other.leading_zeros() as i32)
+        }
+        ("extractBits", [Literal::Int(x), Literal::Uint(0), Literal::Uint(16)]) => {
+            Literal::Int((*x as i16).into())
+        }
         ("abs", [Literal::Int(x)]) => Literal::Int(x.wrapping_abs()),
         ("sign", [Literal::Int(x)]) => Literal::Int(x.signum()),
         ("min", [Literal::Int(a), Literal::Int(b)]) => Literal::Int(*a.min(b)),
@@ -634,8 +738,37 @@ fn vector_math(name: &str, args: &[Vec<f32>]) -> Option<Vec<f32>> {
             let k = 2.0 * dot(n, i);
             i.iter().zip(n).map(|(i, n)| i - k * n).collect()
         }
+        ("refract", [i, n, eta]) => {
+            let (eta, d) = (eta[0], dot(n, i));
+            let k = 1.0 - eta * eta * (1.0 - d * d);
+            let one = |(i, n)| match k < 0.0 {
+                true => 0.0,
+                false => eta * i - (eta * d + k.sqrt()) * n,
+            };
+            i.iter().zip(n).map(one).collect()
+        }
+        ("faceForward", [n, i, ng]) => {
+            let sign = if dot(ng, i) < 0.0 { 1.0 } else { -1.0 };
+            n.iter().map(|n| n * sign).collect()
+        }
+        ("determinant", [m]) => vec![determinant(m)],
         _ => return None,
     })
+}
+
+/// The determinant of a square matrix, by its first row.
+fn determinant(m: &[f32]) -> f32 {
+    let size = m.len().isqrt();
+    if size == 1 {
+        return m[0];
+    }
+    let term = |c: usize| {
+        let minor = m.iter().enumerate().skip(size);
+        let minor = minor.filter(|(i, _)| i % size != c).map(|(_, x)| *x);
+        let sign = if c.is_multiple_of(2) { 1.0 } else { -1.0 };
+        sign * m[c] * determinant(&minor.collect::<Vec<_>>())
+    };
+    (0..size).map(term).sum()
 }
 
 /// `x` between 0 and 1. NaN gives 0, as in HLSL.
@@ -678,6 +811,7 @@ fn scalar_math(name: &str, args: &[f32]) -> Option<f32> {
         ("saturate", [x]) => saturate(*x),
         ("degrees", [x]) => x.to_degrees(),
         ("radians", [x]) => x.to_radians(),
+        ("fma", [a, b, c]) => a * b + c,
         ("mix", [a, b, t]) => a + (b - a) * t,
         ("step", [edge, x]) => f32::from(u8::from(x >= edge)),
         ("smoothstep", [low, high, x]) => {
