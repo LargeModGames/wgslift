@@ -5,7 +5,9 @@ pub mod case;
 pub mod compare;
 pub mod data;
 pub mod directive;
+pub mod engine;
 pub mod gpu;
+pub mod image;
 pub mod layout;
 #[cfg(windows)]
 pub mod reference;
