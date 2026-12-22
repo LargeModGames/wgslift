@@ -38,8 +38,8 @@ These hold for all dialects that have the feature.
 | --- | --- |
 | `+ - *` on integers, `& \| ^ ~`, `<<`, `>>` | the same operators; both wrap, and both use the lower 5 bits of a shift |
 | `+ - *` on floats, in `d3d11` and `modern` | the same operators |
-| `<`, `<=`, `>`, `>=`, `==` | the same operators, false for a NaN |
-| `a % b` on floats | `a % b`, with the sign of `a` |
+| `<`, `<=`, `>`, `>=`, `==`, in `d3d11` and `modern` | the same operators, false for a NaN |
+| `a % b` on floats, in `modern` | `a % b`, with the sign of `a` |
 | `a / b`, `a % b` on ints with `b != 0` | the same operators; both truncate |
 | `sin`, `cos`, `exp`, `exp2`, `floor`, `ceil`, `trunc`, `frac`, `min`, `max`, `step`, `saturate`, `cross`, `reflect` | the function with the same purpose |
 | `lerp`, `mad`, `rcp` | `mix(a, b, x)`, `a * b + c`, `1.0 / x` |
@@ -185,10 +185,18 @@ wgslift warns about each of these, except where the table says so.
 
 Small differences that are left:
 
+- In `d3d9`, comparisons with an infinity or a NaN. Direct3D 9 subtracts the two values, so
+  `inf == inf` is false there, and `<`, `>` and `!=` are true for a NaN.
+- In `d3d9`, 0 times infinity inside of `lerp`, `cross`, `refract` and `faceforward`. WGSL
+  has a function for each, and it gives NaN where Direct3D 9 has 0 for the product.
+- `a % b` on floats in `d3d9` and `d3d11`. FXC divides first and WGSL does not, so the last
+  bits differ: by 2e-6 at most for numbers up to 16. In `d3d9`, `a % 0` is NaN, and 0 in
+  Direct3D 9. `fmod` does not have these differences.
 - `smoothstep(y, 0, x)` with a `y` that is exactly 0 at run time, and `smoothstep` with
   minus infinity as both edges.
 - `isinf` is true in `ps_3_0` also above 2^126, where `rcp` gives 0. In wgslift it is true
-  for an infinity only.
+  for an infinity only. For the same reason, `a / b` with an infinite `a` and such a `b`,
+  and `frexp` of an infinity, are 0 in Direct3D 9 and NaN in wgslift.
 - In `modern`, `&&`, `||` and `?:` in the value of a global variable run all operands. It
   matters only when an operand has a side effect.
 - In `modern`, a function of the shader with the name and the parameters of an intrinsic
