@@ -1,0 +1,65 @@
+@font-face {
+  font-family: "Martian Mono"; src: url("../fonts/martian-mono.woff2") format("woff2");
+  font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap;
+}
+@font-face {
+  font-family: "Plex Condensed"; src: url("../fonts/plex-condensed-400.woff2") format("woff2");
+  font-weight: 400; font-display: swap;
+}
+@font-face {
+  font-family: "Plex Condensed"; src: url("../fonts/plex-condensed-600.woff2") format("woff2");
+  font-weight: 600; font-display: swap;
+}
+
+/* test.mjs computes the contrast of these colors. */
+:root {
+  color-scheme: dark;
+  --void: #0b0b0b;
+  --bench: #141414;
+  --raised: #1e1e1e;
+  --line: #2c2c2c;
+  --edge: #747474;
+  --thread: #707070;
+  --text: #e4e4e4;
+  --code: #d6d6d6;
+  --muted: #a3a3a3;
+  --number-line: #8a8a8a;
+  --lamp: #c2db7a;
+  --warn: #f0b26b;
+  --error: #ff8c78;
+  --comment: #8f9689;
+  --keyword: #d9a8c4;
+  --type: #8fc2d8;
+  --number: #e2b98a;
+  --lit: #1f2316;
+  --lit-new: #2b3218;
+  --wrong: #2a1714;
+  --select: #3a3f30;
+  --mono: "Martian Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Plex Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --void: #d9d9d9;
+  --bench: #fafafa;
+  --raised: #efefef;
+  --line: #cfcfcf;
+  --edge: #6a6a6a;
+  --thread: #6e6e6e;
+  --text: #161616;
+  --code: #1f1f1f;
+  --muted: #4c4c4c;
+  --number-line: #6b6b6b;
+  --lamp: #435800;
+  --warn: #7a4200;
+  --error: #a31f18;
+  --comment: #5a6155;
+  --keyword: #8a3468;
+  --type: #1f5f7a;
+  --number: #7e4a0c;
+  --lit: #edf2dc;
+  --lit-new: #dfe9bf;
+  --wrong: #fbe6e2;
+  --select: #cfd8b4;
+}
