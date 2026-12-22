@@ -42,6 +42,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   out most tests for zero times infinity in the Direct3D 9 dialect. MilkDrop shaders took
   14 % less time on an integrated AMD GPU and 2 % less on an RTX 4070 Ti SUPER.
 - `wgslift-cli`: `--input-limit`.
+- Playground: a preview that draws or runs the shader with the WebGPU of the browser,
+  tables of the reflection, examples, and links to a shader.
 - `wgslift`: Direct3D 9 samplers as function parameters, local variables and arrays.
 - `wgslift`: a struct or an array converts to another one with the same scalars, as in fxc.
 - `wgslift`: `Options::bounds_checks`, on by default: a read outside of a texture or a
