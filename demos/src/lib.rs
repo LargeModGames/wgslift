@@ -8,3 +8,4 @@ pub mod kernel;
 pub mod pass;
 pub mod scene;
 pub mod shaders;
+pub mod window;

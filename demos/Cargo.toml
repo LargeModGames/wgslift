@@ -9,6 +9,10 @@ publish = false
 [lib]
 name = "demos"
 
+[[bin]]
+name = "demos"
+path = "src/main.rs"
+
 [dependencies]
 bytemuck = "1"
 glam = { version = "0.34", features = ["bytemuck"] }
