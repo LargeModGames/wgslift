@@ -51,7 +51,7 @@ The exit code of `run` is 1 after a `Mismatch` or `WgslInvalid`, 3 after an
 | `Unsupported` | wgslift does not translate the shader; the text is its diagnostic |
 | `ReferenceRejects` | FXC or DXC does not compile the shader |
 | `WgslInvalid` | naga or wgpu does not accept the WGSL |
-| `ExecutionError` | an API call failed, the device was lost, or a worker died |
+| `ExecutionError` | an API call failed, naga, DXC or the driver failed after wgpu accepted the WGSL, the device was lost, or a worker died |
 | `Timeout` | the case took longer than `--timeout` |
 
 ## Read a mismatch
@@ -77,9 +77,11 @@ distance in ulp counts the floats between two values.
 ## Find new differences
 
 `fuzz` makes random programs, runs each one like a case, and prints a table of the
-failures. A seed always gives the same program. `--reduce` makes each failure small and
-puts failures with the same small program in one line; `--out` writes a case file for
-each line, ready for `cases/`. About 2500 programs take a minute with 4 jobs.
+failures. A seed gives the same program for every `--reference` and `--backend`, until
+the generator changes. A program that is left with one target does not run, and is not
+in the count. `--reduce` makes each failure small and puts failures with the same small
+program in one line; it stops after 20 seconds for each program. `--out` writes a case
+file for each line, ready for `cases/`. About 2500 programs take a minute with 4 jobs.
 
 | File | Part |
 | --- | --- |
@@ -90,15 +92,18 @@ each line, ready for `cases/`. About 2500 programs take a minute with 4 jobs.
 | `src/reduce.rs` | cuts a tree while it fails in the same way |
 | `src/fuzz.rs` | runs, sorts and groups the programs |
 
-The interpreter knows the right output, so the table can say who is at fault:
+The interpreter knows the right output, so the table can say who is at fault. But two
+references that agree with each other are always right: then the sides that differ from
+them are at fault, and the interpreter needs a rule or a fix.
 
 | Fault | Meaning |
 | --- | --- |
 | `Wgslift` | every wgpu backend is wrong, or wgslift or naga rejects the shader |
-| `Backend` | one wgpu backend is wrong: naga, DXC or the driver |
-| `Reference` | FXC or DXC gives a wrong value, or rejects or breaks its own code |
-| `Unknown` | a worker died or was too slow, so there is no value to look at |
+| `Backend` | one wgpu backend is wrong, or naga, DXC or the driver fails after wgpu accepted the WGSL |
+| `Reference` | only FXC or DXC is wrong: it gives a wrong value, or rejects or breaks its own code |
+| `Unknown` | a worker died or was too slow, so nobody knows which side it was |
 
+A line names each side with a wrong value, or the reason that naga or a compiler gives.
 The exit code is the one of `run`, but a `Reference` line does not count.
 
 **The rules.** `check::Rule` names everything that a program must not do, because HLSL
@@ -107,7 +112,8 @@ that break a rule, and the reducer keeps only programs that follow all of them. 
 `d3d11` and `d3d12` disagree on a new kind of program, fix the generator or add a rule.
 
 **A loop always ends.** A loop is one node of the tree with a constant count of 1 to 16
-and a counter that nothing in the body can write. At most two loops are nested, also
+and a counter that nothing in the body can write. A second condition stands behind `&&`
+in parentheses, so it can only end the loop earlier. At most two loops are nested, also
 through calls. Do not add a loop in another way: an endless loop resets the GPU.
 
 **Exact numbers.** Most programs use integers and short binary fractions, so the result
@@ -118,6 +124,17 @@ rules allow through the program, and the largest error of the output is the tole
 **`SKIP`** in `src/generate.rs` lists what wgslift does not translate yet or translates
 wrong. The generator leaves it out, because it hides other failures. Remove the line
 when wgslift has the fix.
+
+**Not generated yet:** compute features (group shared memory, atomics, barriers),
+texture objects, samplers with filters and other textures than `sampler2D`, `tex2D` with
+a level from derivatives, more than one render target and other shader inputs, `half`,
+`double`, `min16float` and 64-bit types, `typedef`, `namespace`, templates and other
+features of HLSL 2021, `const` locals, `static` variables in methods, initializer lists
+inside others, arrays of arrays in uniforms, `packoffset`, `register`, struct inheritance,
+array sizes and case labels from constant expressions, `for` loops with two counters,
+`frexp` and a write to an element of a swizzle where the references differ, and `refract`,
+`lit`, `dst`, `f16tof32`, `msad4` and the other intrinsics that `src/generate.rs` does not
+name. Write a case by hand for these.
 
 `--dialect compute` makes compute shaders. They compare the references only until
 wgslift has a compute stage.
