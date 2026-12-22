@@ -72,8 +72,8 @@ impl Settings {
 }
 
 /// Translates `source` with the JSON object `settings` and returns JSON: `wgsl` and
-/// `reflection` (null after an error), `diagnostics`, `milliseconds` and `naga`, the
-/// error of the naga validation, or null.
+/// `reflection` (null after an error), `diagnostics`, the counts of `errors` and
+/// `warnings`, `milliseconds` and `naga`, the error of the naga validation, or null.
 #[wasm_bindgen]
 pub fn translate(settings: &str, source: &str) -> Result<String, String> {
     let settings: Settings = serde_json::from_str(settings).map_err(|e| e.to_string())?;
@@ -81,35 +81,37 @@ pub fn translate(settings: &str, source: &str) -> Result<String, String> {
     let start = now();
     let result = run(settings.target);
     let milliseconds = now() - start;
-    let json = match result {
-        Ok(output) => {
-            // naga cannot read the `enable subgroups;` of the text for WebGPU.
-            let same = settings.target == Target::Naga
-                || !output.reflection.features.contains(&Feature::Subgroups);
-            let naga = match same {
-                true => validate(&output.wgsl),
-                false => validate(&run(Target::Naga).expect("the same source").wgsl),
-            };
-            json!({
-                "wgsl": output.wgsl,
-                "reflection": output.reflection,
-                "diagnostics": diagnostics(&output.diagnostics, &output.files),
-                "milliseconds": milliseconds,
-                "naga": naga.err(),
-            })
-        }
-        Err(failed) => json!({
-            "wgsl": null,
-            "reflection": null,
-            "diagnostics": diagnostics(&failed.diagnostics, &failed.files),
-            "milliseconds": milliseconds,
-            "naga": null,
-        }),
+    let (output, list, files) = match &result {
+        Ok(output) => (Some(output), &output.diagnostics, &output.files),
+        Err(failed) => (None, &failed.diagnostics, &failed.files),
     };
+    let naga = output.and_then(|output| {
+        // naga cannot read the `enable subgroups;` of the text for WebGPU.
+        let same = settings.target == Target::Naga
+            || !output.reflection.features.contains(&Feature::Subgroups);
+        match same {
+            true => validate(&output.wgsl).err(),
+            false => validate(&run(Target::Naga).expect("the same source").wgsl).err(),
+        }
+    });
+    let warnings = list
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .count();
+    let json = json!({
+        "wgsl": output.map(|o| &o.wgsl),
+        "reflection": output.map(|o| &o.reflection),
+        "diagnostics": diagnostics(list, files),
+        "errors": list.len() - warnings,
+        "warnings": warnings,
+        "milliseconds": milliseconds,
+        "naga": naga,
+    });
     Ok(json.to_string())
 }
 
-/// The first 100 of them. `start` and `length` count UTF-16 units, as JavaScript does.
+/// The first 100 of them, errors before warnings. `start` and `length` count UTF-16
+/// units, as JavaScript does.
 fn diagnostics(list: &[Diagnostic], files: &SourceFiles) -> Vec<Value> {
     let one = |d: &Diagnostic| {
         let file = files.get(d.span.file).filter(|f| f.name == FILE);
@@ -128,7 +130,14 @@ fn diagnostics(list: &[Diagnostic], files: &SourceFiles) -> Vec<Value> {
             "rendered": d.render(files).to_string(),
         })
     };
-    list.iter().take(100).map(one).collect()
+    let (warnings, errors): (Vec<_>, Vec<_>) =
+        list.iter().partition(|d| d.severity == Severity::Warning);
+    errors
+        .into_iter()
+        .chain(warnings)
+        .take(100)
+        .map(one)
+        .collect()
 }
 
 /// Checks the WGSL as `wgslift --validate` does.
@@ -284,6 +293,20 @@ mod tests {
         assert_eq!((&error["start"], &error["length"]), (&json!(49), &json!(4)));
         assert!(error["message"].as_str().unwrap().contains("nope"));
         assert!(error["rendered"].as_str().unwrap().contains("^^^^"));
+    }
+
+    #[test]
+    fn an_error_comes_before_100_warnings() {
+        let mut source: String = (0..110).map(|i| format!("float u{i} = {i};\n")).collect();
+        source += "float4 main() : SV_Target { return u1 + nope; }";
+        let result = run("pixel", "d3d11", json!({}), &source);
+        assert_eq!(
+            (&result["errors"], &result["warnings"]),
+            (&json!(1), &json!(110))
+        );
+        assert_eq!(result["diagnostics"].as_array().unwrap().len(), 100);
+        assert_eq!(result["diagnostics"][0]["severity"], "error");
+        assert_eq!(result["diagnostics"][1]["severity"], "warning");
     }
 
     #[test]
