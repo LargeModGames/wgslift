@@ -160,24 +160,23 @@ const FORMATS = `rgba8unorm rgba8snorm rgba8uint rgba8sint bgra8unorm rgba16floa
 
 const numberKind = (format) => /[us]int$/.exec(format)?.[0] ?? "float";
 
-// The type in nested arrays, and their lengths as in HLSL: the outer one first.
-function elementOf(ty) {
+// The layout in nested arrays, and their lengths as in HLSL: the outer one first.
+function elementOf(layout) {
   const lengths = [];
-  for (; ty.Array; ty = ty.Array.element.ty) lengths.push(ty.Array.len);
-  return [ty, lengths];
+  for (; layout.type === "array"; layout = layout.element) lengths.push(layout.len);
+  return [layout, lengths];
 }
 
-function typeName({ ty }) {
-  const [kind, type] = Object.entries(ty)[0];
-  const scalar = type.scalar?.toLowerCase();
-  if (kind === "Vector") return scalar + (type.components > 1 ? type.components : "");
-  if (kind === "Matrix") {
-    const order = type.column_major ? "column_major" : "row_major";
-    return `${order} ${scalar}${type.rows}x${type.columns}`;
+function typeName(layout) {
+  const { type, scalar } = layout;
+  if (type === "vector") return scalar + (layout.components > 1 ? layout.components : "");
+  if (type === "matrix") {
+    const order = layout.columnMajor ? "column_major" : "row_major";
+    return `${order} ${scalar}${layout.rows}x${layout.columns}`;
   }
-  if (kind === "Struct") return type.name;
-  const [inner, lengths] = elementOf(ty);
-  return typeName({ ty: inner }) + lengths.map((n) => `[${n}]`).join("");
+  if (type === "struct") return layout.name;
+  const [inner, lengths] = elementOf(layout);
+  return typeName(inner) + lengths.map((n) => `[${n}]`).join("");
 }
 
 const registerName = (r) =>
@@ -185,20 +184,20 @@ const registerName = (r) =>
 
 function kindText(binding) {
   const [kind, info] = kindOf(binding);
-  const dimension = info.dimension?.replace(/^D(\d)/, "$1D").replace(/Array$/, " array");
+  const dimension = info.dimension?.replace(/^(\d)d/, "$1D").replace("-", " ");
   switch (kind) {
-    case "UniformBuffer": return `uniform buffer, ${info.size} bytes`;
-    case "StorageBuffer":
+    case "uniform-buffer": return `uniform buffer, ${info.size} bytes`;
+    case "storage-buffer":
       return `storage buffer, ${info.writable ? "read and write" : "read"}, ${
         info.stride} byte elements`;
-    case "Counter": return "counter of the buffer";
-    case "Texture":
+    case "counter": return "counter of the buffer";
+    case "texture":
       return `texture ${dimension}${info.multisampled ? " multisampled" : ""}, ${
-        info.sample_type.replace("UnfilterableFloat", "unfilterable float").toLowerCase()}`;
-    case "StorageTexture":
+        info.sampleType.replace("-", " ")}`;
+    case "storage-texture":
       return `storage texture ${dimension}, ${
-        info.access.replace("ReadWrite", "read and write").toLowerCase()}`;
-    case "Sampler": return info.comparison ? "comparison sampler" : "sampler";
+        info.access.replace("-", " ")}`;
+    case "sampler": return info.comparison ? "comparison sampler" : "sampler";
   }
 }
 
@@ -239,22 +238,22 @@ function showReflection(reflection) {
       const path = prefix + m.name;
       members.push([path, owner, base + m.offset, m.layout.size, typeName(m.layout),
         registerName(m.register)]);
-      const [{ Struct: inner }, lengths] = elementOf(m.layout.ty);
-      if (!inner) continue;
+      const [inner, lengths] = elementOf(m.layout);
+      if (inner.type !== "struct") continue;
       add(owner, `${path}${"[0]".repeat(lengths.length)}.`, inner.members, base + m.offset);
     }
   };
   for (const binding of reflection.bindings) {
     const [, info] = kindOf(binding);
-    add(binding.name, "", info.members ?? info.element?.ty.Struct?.members ?? [], 0);
+    add(binding.name, "", info.members ?? info.element?.members ?? [], 0);
   }
   const io = (list) => list.map((i) => [i.name, i.semantic,
     i.location !== null ? `@location(${i.location})` : `@builtin(${i.builtin})`,
-    i.wgsl_type, i.interpolation]);
+    i.wgslType, i.interpolation]);
   const ioHeads = ["Name", "Semantic", "WGSL", "Type", "Interpolation"];
   const needs = [
-    ...(reflection.workgroup_size
-      ? [["workgroup size", reflection.workgroup_size.join(" x ")]] : []),
+    ...(reflection.workgroupSize
+      ? [["workgroup size", reflection.workgroupSize.join(" x ")]] : []),
     ...reflection.features.map((f) => [f, "feature"]),
     ...reflection.limits.map((l) => [l.name, `limit, at least ${l.value}`]),
   ];
@@ -308,10 +307,10 @@ function shortFloat(x) {
 }
 
 const showValue = (x, scalar) =>
-  String(scalar === "Float" ? shortFloat(x) : scalar === "Bool" ? !!x : x);
+  String(scalar === "float" ? shortFloat(x) : scalar === "bool" ? !!x : x);
 
 function numberInput(field, i, label) {
-  const float = field.scalar === "Float";
+  const float = field.scalar === "float";
   const value = (values.get(field.key) ?? field.initial)[i];
   const input = element("input", {
     type: "number", step: float ? "any" : 1, ariaLabel: label,
@@ -335,11 +334,11 @@ function fieldControl(field) {
   const { path, scalar, offsets } = field;
   if (field.live) return element("span", { className: "live", textContent: field.liveText });
   const now = values.get(field.key) ?? field.initial;
-  if (scalar === "Bool" && offsets.length === 1) {
+  if (scalar === "bool" && offsets.length === 1) {
     return element("input", { type: "checkbox", checked: !!now[0], ariaLabel: path,
       onchange: (e) => setValue(field, 0, +e.target.checked) });
   }
-  if (scalar === "Float" && offsets.length === 1) {
+  if (scalar === "float" && offsets.length === 1) {
     const number = numberInput(field, 0, path);
     const range = element("input", { type: "range", step: "any", ariaLabel: `${path}, slider` });
     const show = (value) => {

@@ -6,6 +6,7 @@ use std::fmt;
 /// The bindings and entry-point interface of a translated module.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Reflection {
     /// The WGSL name of the entry point. It differs from `Options::entry_point` when
@@ -76,6 +77,7 @@ pub struct RequiredLimit {
 /// One WGSL resource variable.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Binding {
     /// The HLSL name. `$Globals` is the buffer of the uniforms outside a `cbuffer`. A
@@ -118,6 +120,14 @@ impl fmt::Display for Register {
 /// The kinds of resource variables.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        tag = "type",
+        rename_all = "kebab-case",
+        rename_all_fields = "camelCase"
+    )
+)]
 #[non_exhaustive]
 pub enum BindingKind {
     /// A uniform buffer.
@@ -277,11 +287,14 @@ impl TextureFormat {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum StorageAccess {
     /// It only reads.
+    #[cfg_attr(feature = "serde", serde(rename = "read-only"))]
     Read,
     /// It only writes.
+    #[cfg_attr(feature = "serde", serde(rename = "write-only"))]
     Write,
     /// It reads and writes. WebGPU has this for the formats `r32float`, `r32sint` and
     /// `r32uint`, and for some others with the feature `texture-formats-tier2`.
+    #[cfg_attr(feature = "serde", serde(rename = "read-write"))]
     ReadWrite,
 }
 
@@ -302,22 +315,29 @@ impl StorageAccess {
 #[non_exhaustive]
 pub enum TextureDimension {
     /// `texture_1d`
+    #[cfg_attr(feature = "serde", serde(rename = "1d"))]
     D1,
     /// `texture_2d`
+    #[cfg_attr(feature = "serde", serde(rename = "2d"))]
     D2,
     /// `texture_2d_array`
+    #[cfg_attr(feature = "serde", serde(rename = "2d-array"))]
     D2Array,
     /// `texture_3d`
+    #[cfg_attr(feature = "serde", serde(rename = "3d"))]
     D3,
     /// `texture_cube`
+    #[cfg_attr(feature = "serde", serde(rename = "cube"))]
     Cube,
     /// `texture_cube_array`
+    #[cfg_attr(feature = "serde", serde(rename = "cube-array"))]
     CubeArray,
 }
 
 /// What a texture gives when the shader reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
 #[non_exhaustive]
 pub enum SampleType {
     /// Floats, through a sampler that can filter them.
@@ -335,6 +355,7 @@ pub enum SampleType {
 /// One HLSL variable in a buffer, or one field of a struct.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct Member {
     /// The HLSL name.
@@ -358,12 +379,21 @@ pub struct Layout {
     /// The bytes that it takes. The next value can start after them.
     pub size: u32,
     /// Its shape.
+    #[cfg_attr(feature = "serde", serde(flatten))]
     pub ty: LayoutType,
 }
 
 /// The shape of a value in memory.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        tag = "type",
+        rename_all = "kebab-case",
+        rename_all_fields = "camelCase"
+    )
+)]
 #[non_exhaustive]
 pub enum LayoutType {
     /// Up to 4 components next to each other.
@@ -407,6 +437,7 @@ pub enum LayoutType {
 /// A component type. Every component takes 4 bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
 pub enum ScalarType {
     /// A `u32` that is 0 for false and not 0 for true.
     Bool,
@@ -421,6 +452,7 @@ pub enum ScalarType {
 /// One input or output of the entry point.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 #[non_exhaustive]
 pub struct IoBinding {
     /// The HLSL name of the parameter or field.

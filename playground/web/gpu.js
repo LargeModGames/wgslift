@@ -1,18 +1,14 @@
 // Compiles a translated module with the WebGPU of this browser, and runs it with
 // resources that are made from its reflection alone.
 
-const DIMENSION = {
-  D1: "1d", D2: "2d", D2Array: "2d-array", D3: "3d", Cube: "cube", CubeArray: "cube-array",
-};
 const SIZE = {
-  D1: [256, 1, 1], D2: [512, 288, 1], D2Array: [256, 144, 4], D3: [32, 32, 32],
-  Cube: [64, 64, 6], CubeArray: [64, 64, 12],
+  "1d": [256, 1, 1], "2d": [512, 288, 1], "2d-array": [256, 144, 4], "3d": [32, 32, 32],
+  "cube": [64, 64, 6], "cube-array": [64, 64, 12],
 };
-const SAMPLE = {
-  Float: ["float", "rgba8unorm"], UnfilterableFloat: ["unfilterable-float", "rgba8unorm"],
-  Sint: ["sint", "rgba8sint"], Uint: ["uint", "rgba8uint"], Depth: ["depth", "depth16unorm"],
+const FORMAT = {
+  "float": "rgba8unorm", "unfilterable-float": "rgba8unorm", "sint": "rgba8sint",
+  "uint": "rgba8uint", "depth": "depth16unorm",
 };
-const ACCESS = { Read: "read-only", Write: "write-only", ReadWrite: "read-write" };
 
 // The canvas grows to the next size while a frame is fast.
 const FRAMES = [[64, 36], [128, 72], [256, 144], [512, 288]];
@@ -20,47 +16,45 @@ const FAST = 100;
 const SLOW = 1000;
 const MAX_THREADS = 1 << 20;
 
-export const nameOf = ({ name, array_index: index }) => (index === null ? name : `${name}[${index}]`);
+export const nameOf = ({ name, arrayIndex: index }) => (index === null ? name : `${name}[${index}]`);
 
-export const kindOf = ({ kind }) =>
-  typeof kind === "string" ? [kind, {}] : Object.entries(kind)[0];
+export const kindOf = ({ kind }) => [kind.type, kind];
 
 // ---- Buffers ----
 
 // The vectors and matrices of a layout, each with the offsets of its components.
 export function* leaves(layout, offset, path) {
-  const [kind, type] = Object.entries(layout.ty)[0];
-  if (kind === "Struct") {
-    for (const m of type.members) {
+  const { type, rows = 1, stride } = layout;
+  if (type === "struct") {
+    for (const m of layout.members) {
       yield* leaves(m.layout, offset + m.offset, path ? `${path}.${m.name}` : m.name);
     }
-  } else if (kind === "Array") {
-    for (let i = 0; i < type.len; i++) {
-      yield* leaves(type.element, offset + i * type.stride, `${path}[${i}]`);
+  } else if (type === "array") {
+    for (let i = 0; i < layout.len; i++) {
+      yield* leaves(layout.element, offset + i * stride, `${path}[${i}]`);
     }
   } else {
-    const columns = type.columns ?? type.components;
-    const rows = type.rows ?? 1;
+    const columns = layout.columns ?? layout.components;
     const offsets = Array.from({ length: rows * columns }, (_, i) => {
       const [row, column] = [Math.floor(i / columns), i % columns];
-      if (!type.rows) return offset + 4 * column;
-      return offset + (type.column_major
-        ? column * type.stride + 4 * row
-        : row * type.stride + 4 * column);
+      if (type === "vector") return offset + 4 * column;
+      return offset + (layout.columnMajor
+        ? column * stride + 4 * row
+        : row * stride + 4 * column);
     });
-    yield { path, scalar: type.scalar, rows, columns, matrix: kind === "Matrix", offsets };
+    yield { path, scalar: layout.scalar, rows, columns, matrix: type === "matrix", offsets };
   }
 }
 
 export function read(view, { scalar, offsets }) {
   return offsets.map((at) =>
-    scalar === "Float" ? view.getFloat32(at, true)
-      : scalar === "Int" ? view.getInt32(at, true) : view.getUint32(at, true));
+    scalar === "float" ? view.getFloat32(at, true)
+      : scalar === "int" ? view.getInt32(at, true) : view.getUint32(at, true));
 }
 
 function write(view, { scalar, offsets }, values) {
   offsets.forEach((at, i) => {
-    if (scalar === "Float") view.setFloat32(at, values[i], true);
+    if (scalar === "float") view.setFloat32(at, values[i], true);
     else view.setInt32(at, values[i], true);
   });
 }
@@ -87,7 +81,7 @@ function uniformField(buffer, member, leaf) {
     .replace(/^[giuf](?=time|resolution|mouse|frame)/, "");
   const [, liveText, live, moves] =
     (!leaf.matrix && LIVE.find(([names]) => names.test(name))) || [];
-  const float = leaf.scalar === "Float";
+  const float = leaf.scalar === "float";
   const initial = member.default
     ? read(new DataView(Uint8Array.from(member.default).buffer),
       { ...leaf, offsets: leaf.offsets.map((at) => at - member.offset) })
@@ -109,7 +103,7 @@ function numbers(size, stride, element) {
       write(view, leaf, leaf.matrix ? identity(leaf) : leaf.offsets.map(() => {
         state = (state * 16807) % 2147483647;
         const value = state % 100;
-        return leaf.scalar === "Float" ? value / 100 : leaf.scalar === "Bool" ? value % 2 : value;
+        return leaf.scalar === "float" ? value / 100 : leaf.scalar === "bool" ? value % 2 : value;
       }));
     }
   }
@@ -160,7 +154,7 @@ const PICTURES = {
 };
 
 const pictureOf = (name, sample) =>
-  sample === "Depth" ? "depth" : /normal|bump/i.test(name) ? "normals"
+  sample === "depth" ? "depth" : /normal|bump/i.test(name) ? "normals"
     : /noise|random|dither/i.test(name) ? "noise" : /ramp|lut|gradient|palette/i.test(name) ? "ramp"
       : "landscape";
 
@@ -285,22 +279,22 @@ function layoutEntry(binding, visibility) {
   const [kind, info] = kindOf(binding);
   const entry = { binding: binding.binding, visibility };
   switch (kind) {
-    case "UniformBuffer":
+    case "uniform-buffer":
       return { ...entry, buffer: { type: "uniform", minBindingSize: info.size } };
-    case "StorageBuffer":
+    case "storage-buffer":
       return { ...entry, buffer: { type: info.writable ? "storage" : "read-only-storage" } };
-    case "Counter":
+    case "counter":
       return { ...entry, buffer: { type: "storage" } };
-    case "Sampler":
+    case "sampler":
       return { ...entry, sampler: { type: info.comparison ? "comparison" : "filtering" } };
-    case "Texture":
+    case "texture":
       return { ...entry, texture: {
-        sampleType: SAMPLE[info.sample_type][0], viewDimension: DIMENSION[info.dimension],
+        sampleType: info.sampleType, viewDimension: info.dimension,
         multisampled: info.multisampled,
       } };
-    case "StorageTexture":
+    case "storage-texture":
       return { ...entry, storageTexture: {
-        access: ACCESS[info.access], format: info.format, viewDimension: DIMENSION[info.dimension],
+        access: info.access, format: info.format, viewDimension: info.dimension,
       } };
   }
 }
@@ -314,9 +308,9 @@ const vectorOf = (type) => {
 // A vertex stage for a pixel shader: one triangle over the whole target.
 function fullScreen(inputs) {
   const fields = inputs.filter((i) => i.location !== null);
-  const value = ({ semantic, wgsl_type }) => {
-    const [n, scalar] = vectorOf(wgsl_type);
-    if (scalar !== "f32") return `${wgsl_type}()`;
+  const value = ({ semantic, wgslType }) => {
+    const [n, scalar] = vectorOf(wgslType);
+    if (scalar !== "f32") return `${wgslType}()`;
     const all = /^COLOR/i.test(semantic) ? "vec4f(1)"
       : /^NORMAL/i.test(semantic) ? "vec4f(clip, 1, 0)"
         : /^TANGENT/i.test(semantic) ? "vec4f(1, 0, 0, 1)"
@@ -327,7 +321,7 @@ function fullScreen(inputs) {
   const attribute = (i) => (i.interpolation ? `@interpolate(${i.interpolation}) ` : "");
   return `struct V {
   @builtin(position) position: vec4f,
-${fields.map((i) => `  @location(${i.location}) ${attribute(i)}v${i.location}: ${i.wgsl_type},\n`).join("")}}
+${fields.map((i) => `  @location(${i.location}) ${attribute(i)}v${i.location}: ${i.wgslType},\n`).join("")}}
 @vertex fn main(@builtin(vertex_index) i: u32) -> V {
   let uv = vec2f(f32((i << 1) & 2), f32(i & 2));
   let clip = uv * vec2f(2, -2) + vec2f(-1, 1);
@@ -338,7 +332,7 @@ ${fields.map((i) => `  v.v${i.location} = ${value(i)};\n`).join("")}  return v;
 }
 
 function targetFormat(output) {
-  const scalar = vectorOf(output.wgsl_type)[1];
+  const scalar = vectorOf(output.wgslType)[1];
   return { f32: "rgba8unorm", u32: "rgba8uint", i32: "rgba8sint" }[scalar];
 }
 
@@ -350,7 +344,7 @@ function targetLimits(outputs) {
 }
 
 function createPipeline(device, module, layout, reflection, stage) {
-  const entryPoint = reflection.entry_point;
+  const entryPoint = reflection.entryPoint;
   if (stage === "compute") {
     return device.createComputePipelineAsync({ layout, compute: { module, entryPoint } });
   }
@@ -361,7 +355,7 @@ function createPipeline(device, module, layout, reflection, stage) {
   if (stage === "vertex") {
     let arrayStride = 0;
     const attributes = reflection.inputs.filter((i) => i.location !== null).map((input) => {
-      const [n, scalar] = vectorOf(input.wgsl_type);
+      const [n, scalar] = vectorOf(input.wgslType);
       const type = { f32: "float32", u32: "uint32", i32: "sint32" }[scalar];
       const offset = arrayStride;
       arrayStride += 4 * n;
@@ -426,7 +420,7 @@ export async function compile({ wgsl, runWgsl, reflection, stage, onLost }) {
 
 // Draws a texture to a canvas of the same size.
 function show(device, encoder, { texture, dimension, scalar, channels }, context) {
-  const view = dimension === "D3" || dimension === "D1" ? dimension.slice(1) + "d" : "2d";
+  const view = dimension === "3d" || dimension === "1d" ? dimension : "2d";
   const at = { "1d": "u32(p.x)", "2d": "vec2u(p.xy)", "3d": "vec3u(vec2u(p.xy), 0)" }[view];
   const code = `@group(0) @binding(0) var image: texture_${view}<${scalar}>;
 @vertex fn vertex(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -472,15 +466,15 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
   const images = [];
   const given = [];
 
-  const makeTexture = ({ name }, { dimension, sample_type, multisampled, format, access }) => {
+  const makeTexture = ({ name }, { dimension, sampleType, multisampled, format, access }) => {
     const size = SIZE[dimension];
     const storage = format !== undefined;
-    const color = sample_type !== "Depth";
+    const color = sampleType !== "depth";
     const texture = own(device.createTexture({
       size,
-      dimension: { D1: "1d", D3: "3d" }[dimension] ?? "2d",
-      format: format ?? SAMPLE[sample_type][1],
-      mipLevelCount: sample_type === "Float" && dimension !== "D1" && dimension !== "D3"
+      dimension: dimension === "1d" || dimension === "3d" ? dimension : "2d",
+      format: format ?? FORMAT[sampleType],
+      mipLevelCount: sampleType === "float" && dimension !== "1d" && dimension !== "3d"
         ? levels(size) : 1,
       sampleCount: multisampled ? 4 : 1,
       usage: GPUTextureUsage.TEXTURE_BINDING | (multisampled
@@ -488,7 +482,7 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
         : GPUTextureUsage.COPY_DST | (storage ? GPUTextureUsage.STORAGE_BINDING : 0)),
     }));
     if (multisampled) {
-      const scale = sample_type === "Sint" || sample_type === "Uint" ? 100 : 1;
+      const scale = sampleType === "sint" || sampleType === "uint" ? 100 : 1;
       const encoder = device.createCommandEncoder();
       const attachment = { view: texture.createView(), storeOp: "store" };
       encoder.beginRenderPass(color
@@ -501,15 +495,15 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
       device.queue.submit([encoder.finish()]);
       return [texture, "one color, 4 samples"];
     }
-    if (access === "Write") return [texture, "empty"];
-    return [texture, upload(device, texture, pictureOf(name, sample_type), size)];
+    if (access === "write-only") return [texture, "empty"];
+    return [texture, upload(device, texture, pictureOf(name, sampleType), size)];
   };
 
   const makeResource = (binding) => {
     const [kind, info] = kindOf(binding);
     const name = nameOf(binding);
     switch (kind) {
-      case "UniformBuffer": {
+      case "uniform-buffer": {
         const buffer = own(device.createBuffer({
           size: info.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         }));
@@ -521,10 +515,10 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
         }
         return { buffer };
       }
-      case "Counter":
-      case "StorageBuffer": {
-        const counter = kind === "Counter";
-        const element = counter ? { size: 4, ty: { Vector: { scalar: "Uint", components: 1 } } }
+      case "counter":
+      case "storage-buffer": {
+        const counter = kind === "counter";
+        const element = counter ? { size: 4, type: "vector", scalar: "uint", components: 1 }
           : info.element;
         const stride = counter ? 4 : info.stride;
         const count = counter ? 1 : elements(stride);
@@ -551,7 +545,7 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
         }
         return { buffer };
       }
-      case "Sampler":
+      case "sampler":
         given.push({
           name, text: info.comparison ? "sampler: less or equal, linear" : "sampler: linear, repeat",
         });
@@ -564,14 +558,14 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
         const [texture, picture] = makeTexture(binding, info);
         const size = SIZE[info.dimension].filter((n) => n > 1).join(" x ");
         given.push({ name, text: `texture: ${picture}, ${size}` });
-        if (kind === "StorageTexture") {
+        if (kind === "storage-texture") {
           images.push({
             name, texture, dimension: info.dimension, size: SIZE[info.dimension],
             scalar: info.format.endsWith("uint") ? "u32" : info.format.endsWith("sint") ? "i32" : "f32",
             channels: /^r\d/.test(info.format) ? 1 : 4,
           });
         }
-        return texture.createView({ dimension: DIMENSION[info.dimension] });
+        return texture.createView({ dimension: info.dimension });
       }
     }
   };
@@ -581,8 +575,8 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
   });
 
   const outputs = reflection.outputs.filter((o) => o.location !== null).map((o) => ({
-    name: o.semantic, location: o.location, format: targetFormat(o), dimension: "D2", channels: 4,
-    scalar: vectorOf(o.wgsl_type)[1],
+    name: o.semantic, location: o.location, format: targetFormat(o), dimension: "2d", channels: 4,
+    scalar: vectorOf(o.wgslType)[1],
   }));
   let depth = null;
   let level = -1;
@@ -598,7 +592,7 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
     depth = create("depth32float", 0);
   };
 
-  const threads = reflection.workgroup_size?.reduce((a, b) => a * b);
+  const threads = reflection.workgroupSize?.reduce((a, b) => a * b);
   const program = {
     fields,
     buffers,
@@ -607,7 +601,7 @@ function createProgram(device, pipeline, groupLayout, reflection, stage) {
     animated: fields.some((f) => f.moves),
     // The thread groups that fill the image, or that make at least 64 threads.
     groups: threads && (images.length
-      ? images[0].size.map((n, i) => Math.ceil(n / reflection.workgroup_size[i]))
+      ? images[0].size.map((n, i) => Math.ceil(n / reflection.workgroupSize[i]))
       : [Math.ceil(64 / threads), 1, 1]),
     setGroups(groups) {
       let left = Math.floor(MAX_THREADS / threads);
