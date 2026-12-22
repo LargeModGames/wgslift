@@ -44,7 +44,8 @@ impl Members {
         let (builtin, location) = match leaf.slot {
             Slot::Builtin(b) => (Some(b), None),
             Slot::Location(l) => (None, l),
-            Slot::Dropped => unreachable!("a value without a slot"),
+            Slot::ClipDistances(_) => (Some(Builtin::ClipDistances), None),
+            Slot::Dropped | Slot::Unused => unreachable!("a value without a slot"),
         };
         if let Some(b) = builtin
             && let Some(member) = self
@@ -188,6 +189,9 @@ impl Wrapper<'_, '_> {
     fn read(&mut self, leaf: &Leaf) -> String {
         let p = self.p;
         let ty = &leaf.ty;
+        if leaf.slot == Slot::Unused {
+            return format!("{}()", p.ty(ty));
+        }
         let Slot::Builtin(builtin) = leaf.slot else {
             let stored = p.ty(&carried(ty));
             let field = self.inputs.add(leaf, stored.clone());
@@ -277,6 +281,23 @@ impl Wrapper<'_, '_> {
         let ty = &leaf.ty;
         let (given, value) = match leaf.slot {
             Slot::Dropped => return,
+            Slot::Unused => unreachable!("an output"),
+            Slot::ClipDistances(first) => {
+                let size = ty.size().unwrap_or(1);
+                let count = first + size;
+                let field = self.outputs.add(leaf, String::new());
+                let member = self.outputs.members.iter_mut().find(|m| m.field == field);
+                member.expect("the added member").ty = format!("array<f32, {count}>");
+                for i in 0..size {
+                    let lane = match size {
+                        1 => value.to_string(),
+                        _ => format!("{value}.{}", ["x", "y", "z", "w"][usize::from(i)]),
+                    };
+                    let element = format!("{}.{field}[{}]", self.output_var, first + i);
+                    self.stores.push(format!("{element} = {lane};"));
+                }
+                return;
+            }
             Slot::Builtin(builtin) => {
                 let given = builtin.ty();
                 let value = match (&given, ty) {

@@ -19,7 +19,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: compute shaders (`Stage::Compute`): `[numthreads]`, `groupshared`, the
   barriers and the `Interlocked` functions.
 - `wgslift`: the wave and quad functions of shader model 6.0 (and `QuadAny`, `QuadAll`)
-  as subgroup functions, and `SV_PrimitiveID` in a pixel shader. `Options::target`
+  as subgroup functions, `SV_PrimitiveID` in a pixel shader and `SV_ClipDistance` in a
+  vertex shader. An input without an equivalent is an error only when code reads it.
+- `wgslift`: files that also have geometry and tessellation shaders. `Options::target`
   chooses between WGSL for the browsers and for naga, which rejects `enable subgroups;`.
 - `wgslift`: `Reflection::features` and `Reflection::limits`: what the WebGPU device needs
   besides the defaults.

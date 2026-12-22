@@ -34,6 +34,8 @@ pub struct Reflection {
 pub enum Feature {
     /// `primitive-index`, for `SV_PrimitiveID`.
     PrimitiveIndex,
+    /// `clip-distances`, for `SV_ClipDistance`.
+    ClipDistances,
     /// `subgroups`, for the wave and quad functions.
     Subgroups,
     /// `texture-formats-tier1`, for storage textures of more formats.
@@ -49,6 +51,7 @@ impl Feature {
     pub fn name(self) -> &'static str {
         match self {
             Feature::PrimitiveIndex => "primitive-index",
+            Feature::ClipDistances => "clip-distances",
             Feature::Subgroups => "subgroups",
             Feature::TextureFormatsTier1 => "texture-formats-tier1",
             Feature::TextureFormatsTier2 => "texture-formats-tier2",

@@ -213,6 +213,7 @@ fn validate(wgsl: &str) -> Result<(), String> {
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
     let features = Capabilities::SUBGROUP
         | Capabilities::PRIMITIVE_INDEX
+        | Capabilities::CLIP_DISTANCES
         | Capabilities::SHADER_FLOAT16_IN_FLOAT32
         | Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS;
     Validator::new(ValidationFlags::all(), Capabilities::default() | features)

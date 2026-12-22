@@ -1,7 +1,7 @@
 //! The WebGPU features and limits that a module needs.
 
 use crate::Stage;
-use crate::interface::Builtin;
+use crate::interface::{Builtin, Slot};
 use crate::ir::{Block, Expr, ExprKind, Module, Space};
 use crate::reflection::{
     Binding, BindingKind, Feature, IoBinding, RequiredLimit, StorageAccess, TextureFormat,
@@ -26,11 +26,14 @@ pub(crate) fn features(module: &Module, bindings: &[Binding]) -> Vec<Feature> {
     if module.globals.iter().any(subgroup) || module.functions.iter().any(|f| calls_wave(&f.body)) {
         add(Feature::Subgroups);
     }
-    for tree in module.interface.params.iter().flat_map(|(input, _)| input) {
-        tree.leaves(&mut |leaf| {
-            if leaf.slot == crate::interface::Slot::Builtin(Builtin::PrimitiveIndex) {
-                add(Feature::PrimitiveIndex);
-            }
+    let interface = &module.interface;
+    let params = interface.params.iter();
+    let trees = params.flat_map(|(input, output)| input.iter().chain(output));
+    for tree in trees.chain(&interface.ret) {
+        tree.leaves(&mut |leaf| match leaf.slot {
+            Slot::Builtin(Builtin::PrimitiveIndex) => add(Feature::PrimitiveIndex),
+            Slot::ClipDistances(_) => add(Feature::ClipDistances),
+            _ => {}
         });
     }
     for binding in bindings {

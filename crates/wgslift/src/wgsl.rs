@@ -132,6 +132,7 @@ impl<'m> Printer<'m> {
         for feature in options.features {
             let extension = match feature {
                 Feature::PrimitiveIndex => "primitive_index",
+                Feature::ClipDistances => "clip_distances",
                 Feature::Subgroups if options.target == Target::WebGpu => {
                     subgroups = true;
                     "subgroups"

@@ -159,3 +159,51 @@ fn the_reflection_names_features_and_limits() {
         ]
     );
 }
+
+#[test]
+fn clip_distances_go_into_one_array() {
+    let source = "struct V { float4 p : SV_Position; float2 a : SV_ClipDistance0; float b : SV_ClipDistance1; };
+        V main(float3 p : POSITION) { V v; v.p = float4(p, 1); v.a = p.xy; v.b = p.z; return v; }";
+    let output = run(source, Stage::Vertex, Target::WebGpu);
+    assert_eq!(output.reflection.features, [Feature::ClipDistances]);
+    assert!(output.wgsl.starts_with("enable clip_distances;\n"));
+    for text in [
+        "@builtin(clip_distances) a: array<f32, 3>",
+        "output.a[1] = result.a.y;",
+        "output.a[2] = result.b;",
+    ] {
+        assert!(output.wgsl.contains(text), "{}", output.wgsl);
+    }
+}
+
+#[test]
+fn an_input_that_nothing_reads_needs_no_equivalent() {
+    let shader = |value: &str| {
+        format!(
+            "struct V {{ float4 p : SV_Position; uint layer : SV_RenderTargetArrayIndex; }};
+            struct Outer {{ V v; float2 uv : TEXCOORD0; }};
+            RWStructuredBuffer<V> stored; RWByteAddressBuffer bytes;
+            float4 f(V v) {{ return v.p; }}
+            float4 main(Outer o, uint view : SV_ViewID) : SV_Target {{ {value} }}"
+        )
+    };
+    let options = || Options {
+        dialect: Dialect::modern(),
+        ..Options::default()
+    };
+    let wgsl = run(&shader("return f(o.v);"), Stage::Fragment, Target::Naga).wgsl;
+    assert!(!wgsl.contains("layer:") || wgsl.contains("u32()"), "{wgsl}");
+    for value in [
+        "return o.v.layer;",
+        "return view;",
+        "stored[0] = o.v; return 1;",
+        "bytes.Store(0, o); return 1;",
+        "V copy = o.v; return copy.layer;",
+    ] {
+        let failed = translate("test.hlsl", &shader(value), options()).unwrap_err();
+        assert!(
+            failed.to_string().contains("no equivalent"),
+            "{value}: {failed}"
+        );
+    }
+}

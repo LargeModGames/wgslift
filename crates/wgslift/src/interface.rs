@@ -1,8 +1,14 @@
 //! The interface of the entry point: what each HLSL semantic is in WGSL.
 
+use std::collections::HashSet;
+
 use crate::Stage;
-use crate::ir::{Module, ParamDir, StructDef};
-use crate::types::{Scalar, Type};
+use crate::ir::{Arg, Expr, ExprKind, Global, Module, ParamDir, Root, Space, StructDef};
+use crate::sema::visit_block;
+use crate::types::{BufferKind, Resource, Scalar, Type};
+
+/// The problem of a semantic that HLSL allows here.
+const NO_EQUIVALENT: &str = "has no equivalent in WebGPU";
 
 /// What carries a value into or out of the entry point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,6 +19,10 @@ pub(crate) enum Slot {
     Location(Option<u32>),
     /// Nothing: WebGPU has no such output, and the shader means the same without it.
     Dropped,
+    /// Nothing: no code reads this input.
+    Unused,
+    /// The elements of `@builtin(clip_distances)` from this one.
+    ClipDistances(u8),
 }
 
 /// The built-in values.
@@ -36,6 +46,7 @@ pub(crate) enum Builtin {
     LocalInvocationIndex,
     WorkgroupId,
     PrimitiveIndex,
+    ClipDistances,
     SubgroupSize,
     SubgroupInvocationId,
 }
@@ -56,6 +67,7 @@ impl Builtin {
             Builtin::LocalInvocationIndex => "local_invocation_index",
             Builtin::WorkgroupId => "workgroup_id",
             Builtin::PrimitiveIndex => "primitive_index",
+            Builtin::ClipDistances => "clip_distances",
             Builtin::SubgroupSize => "subgroup_size",
             Builtin::SubgroupInvocationId => "subgroup_invocation_id",
         }
@@ -66,7 +78,7 @@ impl Builtin {
         match self {
             Builtin::Position | Builtin::PixelIndex => Type::Vector(Scalar::Float, 4),
             Builtin::FrontFacing | Builtin::FaceSign => Type::BOOL,
-            Builtin::FragDepth => Type::FLOAT,
+            Builtin::FragDepth | Builtin::ClipDistances => Type::FLOAT,
             Builtin::GlobalInvocationId | Builtin::LocalInvocationId | Builtin::WorkgroupId => {
                 Type::Vector(Scalar::Uint, 3)
             }
@@ -113,6 +125,8 @@ pub(crate) struct Value<'a> {
     pub semantic: Option<&'a str>,
     pub column_major: bool,
     pub interpolation: Option<&'static str>,
+    /// Some code can read it.
+    pub is_read: bool,
 }
 
 /// A semantic without its index, and the index.
@@ -154,6 +168,10 @@ pub(crate) struct Mapper<'a> {
     pub has_position: bool,
     /// The locations that the host gives to semantics.
     pub locations: &'a [(String, u32)],
+    /// The fields, by struct, that some code can read.
+    reads: HashSet<(usize, usize)>,
+    /// The clip distances so far.
+    clip_distances: u8,
     /// Why a value cannot be translated.
     pub problems: Vec<String>,
     pub warnings: Vec<String>,
@@ -182,13 +200,14 @@ impl Mapper<'_> {
         if let Type::Struct(s) = v.ty {
             let fields = &self.structs[*s].fields;
             let mut outer = semantic;
-            let parts = fields.iter().map(|f| {
+            let parts = fields.iter().enumerate().map(|(i, f)| {
                 let field = Value {
                     name: &f.name,
                     ty: &f.ty,
                     semantic: f.semantic.as_deref(),
                     column_major: f.column_major,
                     interpolation: f.interpolation.or(v.interpolation),
+                    is_read: v.is_read && self.reads.contains(&(*s, i)),
                 };
                 // The semantic of the variable replaces the ones of its fields.
                 match &mut outer {
@@ -231,11 +250,19 @@ impl Mapper<'_> {
             true => format!("{}{}", semantic.base, semantic.index),
             false => semantic.base.clone(),
         };
-        let slot = self.slot(&semantic, v, output).unwrap_or_else(|problem| {
-            let message = format!("`{}` with the semantic {text} {problem}", v.name);
-            self.problems.push(message);
-            Slot::Dropped
-        });
+        let slot = match self.slot(&semantic, v, output) {
+            Ok(Slot::ClipDistances(first)) => {
+                self.clip_distances += v.ty.size().unwrap_or(1);
+                Slot::ClipDistances(first)
+            }
+            Ok(slot) => slot,
+            Err(problem) if problem == NO_EQUIVALENT && !output && !v.is_read => Slot::Unused,
+            Err(problem) => {
+                let message = format!("`{}` with the semantic {text} {problem}", v.name);
+                self.problems.push(message);
+                Slot::Dropped
+            }
+        };
         if slot == Slot::Dropped && self.problems.is_empty() {
             self.warnings.push(format!(
                 "`{}` is dropped: WebGPU draws every point 1 pixel wide",
@@ -314,6 +341,14 @@ impl Mapper<'_> {
             }
             return Ok(Slot::Builtin(builtin));
         }
+        if (self.stage, output, base.as_str()) == (Stage::Vertex, true, "SV_CLIPDISTANCE") {
+            expect(!number, "a float")?;
+            let first = self.clip_distances;
+            return match first + size.unwrap_or(1) {
+                0..=8 => Ok(Slot::ClipDistances(first)),
+                _ => Err("is too much: there are 8 clip distances".to_string()),
+            };
+        }
         let text = format!("{base}{}", semantic.index);
         let given = self.locations.iter().find(|(name, _)| {
             let name = Semantic::new(name);
@@ -328,7 +363,7 @@ impl Mapper<'_> {
                     Ok(Slot::Location(Some(semantic.index as u32)))
                 }
                 "COLOR" | "SV_TARGET" => Err("does not exist; the last one is 7".to_string()),
-                "SV_STENCILREF" => Err("has no equivalent in WebGPU".to_string()),
+                "SV_STENCILREF" => Err(NO_EQUIVALENT.to_string()),
                 _ if base.starts_with("SV_") => Err("is not supported".to_string()),
                 _ if self.legacy => Ok(Slot::Location(None)),
                 _ => Err(format!("is not an output of a pixel shader: {text}")),
@@ -341,7 +376,7 @@ impl Mapper<'_> {
             // Vertex attributes take the locations in order, whatever their names are.
             return match base.as_str() {
                 "SV_VIEWID" | "SV_STARTVERTEXLOCATION" | "SV_STARTINSTANCELOCATION" => {
-                    Err("has no equivalent in WebGPU".to_string())
+                    Err(NO_EQUIVALENT.to_string())
                 }
                 _ => Ok(Slot::Location(None)),
             };
@@ -350,8 +385,7 @@ impl Mapper<'_> {
             "TEXCOORD" => Ok(Slot::Location(u32::try_from(semantic.index).ok())),
             "COLOR" => Ok(Slot::Location(u32::try_from(semantic.index + 8).ok())),
             "SV_INSTANCEID" | "SV_VERTEXID" => Ok(Slot::Location(None)),
-            "SV_CLIPDISTANCE" => Err("is not supported yet".to_string()),
-            _ if base.starts_with("SV_") => Err("has no equivalent in WebGPU".to_string()),
+            _ if base.starts_with("SV_") => Err(NO_EQUIVALENT.to_string()),
             _ => Ok(Slot::Location(None)),
         }
     }
@@ -371,6 +405,8 @@ pub(crate) fn resolve(
         legacy,
         has_position: false,
         locations,
+        reads: read_fields(module),
+        clip_distances: 0,
         problems: Vec::new(),
         warnings: Vec::new(),
     };
@@ -380,7 +416,22 @@ pub(crate) fn resolve(
         semantic: f.ret_semantic.as_deref(),
         column_major: f.ret_column_major,
         interpolation: None,
+        is_read: true,
     };
+    let mut read_locals = HashSet::new();
+    let mut read = |e: &Expr| match &e.kind {
+        ExprKind::Var(Root::Local(id)) => {
+            read_locals.insert(*id);
+        }
+        ExprKind::Call(_, args) => {
+            read_locals.extend(args.iter().filter_map(|arg| match arg {
+                Arg::Ref(id) => Some(*id),
+                Arg::Value(_) => None,
+            }));
+        }
+        _ => {}
+    };
+    visit_block(&f.body, &mut read, &mut |_| {});
     let params = f.params.iter().map(|p| {
         let local = &f.locals[p.local];
         let value = Value {
@@ -389,6 +440,7 @@ pub(crate) fn resolve(
             semantic: p.semantic.as_deref(),
             column_major: p.column_major,
             interpolation: p.interpolation,
+            is_read: p.dir == ParamDir::InOut || read_locals.contains(&p.local),
         };
         (value, p.dir)
     });
@@ -425,6 +477,53 @@ pub(crate) fn resolve(
         mapper.problems.push(message);
     }
     (interface, mapper.problems, mapper.warnings)
+}
+
+/// The fields that some code can read, by struct. A struct that goes to memory of the
+/// host, to other threads or out of the entry point has all its fields read there.
+fn read_fields(module: &Module) -> HashSet<(usize, usize)> {
+    let mut reads = HashSet::new();
+    let mut whole = vec![module.functions[module.entry].ret.clone()];
+    let entry = &module.functions[module.entry];
+    let outputs = entry.params.iter().filter(|p| p.dir != ParamDir::In);
+    whole.extend(outputs.map(|p| entry.locals[p.local].ty.clone()));
+    let shared = |g: &&Global| matches!(g.space, Space::Resource | Space::Workgroup);
+    whole.extend(module.globals.iter().filter(shared).map(|g| g.ty.clone()));
+    let mut read = |e: &Expr| {
+        if let ExprKind::Field(x, i) = &e.kind
+            && let Type::Struct(s) = x.ty
+        {
+            reads.insert((s, *i));
+        }
+    };
+    for f in &module.functions {
+        visit_block(&f.body, &mut read, &mut |_| {});
+    }
+    while let Some(ty) = whole.pop() {
+        match ty {
+            Type::Struct(s) => {
+                for (i, field) in module.structs[s].fields.iter().enumerate() {
+                    reads.insert((s, i));
+                    whole.push(field.ty.clone());
+                }
+            }
+            // `Store` can write a struct of any type to a buffer of bytes.
+            Type::Resource(r)
+                if matches!(
+                    *r,
+                    Resource::Buffer {
+                        kind: BufferKind::Bytes,
+                        ..
+                    }
+                ) =>
+            {
+                whole.extend((0..module.structs.len()).map(Type::Struct));
+            }
+            Type::Array(..) | Type::Resource(_) => whole.extend(ty.element()),
+            _ => {}
+        }
+    }
+    reads
 }
 
 impl Tree {

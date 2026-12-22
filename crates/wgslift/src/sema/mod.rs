@@ -240,7 +240,6 @@ pub(crate) fn analyze(
     }
     let entry = a.entry?;
     a.module.entry = entry;
-    a.resolve_interface(settings.locations);
     a.report_stage_problems();
     if let Some(f) = find_recursion(&a.module, entry) {
         let f = &a.module.functions[f];
@@ -261,6 +260,7 @@ pub(crate) fn analyze(
     fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
     drop_write_only(&mut a.module);
     let mut module = prune(a.module);
+    resolve_interface(&mut module, settings, a.diagnostics)?;
     check_stage(&module, settings.stage, a.diagnostics)?;
     scope::mangle(&mut module);
     Some(module)
@@ -1406,22 +1406,6 @@ impl Analyzer<'_> {
         Some(index)
     }
 
-    /// Finds what carries each input and output of the entry point. Each one needs a
-    /// semantic that WGSL has a form for.
-    fn resolve_interface(&mut self, locations: &[(String, u32)]) {
-        let legacy = !self.dialect.constant_buffers;
-        let (interface, problems, warnings) =
-            crate::interface::resolve(&self.module, self.stage, legacy, locations);
-        self.module.interface = interface;
-        let span = self.module.functions[self.module.entry].span;
-        for problem in problems {
-            self.error(span, problem);
-        }
-        for warning in warnings {
-            self.warning(span, warning);
-        }
-    }
-
     /// Reports what the stage does not have in the functions that the entry point
     /// reaches.
     fn report_stage_problems(&mut self) {
@@ -1537,6 +1521,24 @@ impl Analyzer<'_> {
         let state = self.func.as_ref()?;
         state.scopes.iter().rev().find_map(|s| s.get(name).copied())
     }
+}
+
+/// Finds what carries each input and output of the entry point. Each one that code uses
+/// needs a semantic that WGSL has a form for.
+fn resolve_interface(
+    module: &mut ir::Module,
+    settings: &Settings<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<()> {
+    let legacy = !settings.dialect.constant_buffers;
+    let (interface, problems, warnings) =
+        crate::interface::resolve(module, settings.stage, legacy, settings.locations);
+    module.interface = interface;
+    let span = module.functions[module.entry].span;
+    let failed = !problems.is_empty();
+    diagnostics.extend(problems.into_iter().map(|p| Diagnostic::error(span, p)));
+    diagnostics.extend(warnings.into_iter().map(|w| Diagnostic::warning(span, w)));
+    (!failed).then_some(())
 }
 
 /// Reports the globals that WebGPU does not let this stage use.
