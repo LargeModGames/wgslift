@@ -12,7 +12,7 @@ use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Item, Modifier};
 
 use super::expr::type_name;
-use super::{Analyzer, Named};
+use super::{Analyzer, Named, Reported};
 use crate::ir::{Expr, ExprKind, Literal};
 use crate::types::{Scalar, Type};
 
@@ -47,20 +47,51 @@ pub(crate) struct Flat {
     pub method_of: Option<String>,
     /// It defines what `scope` declares, as `float S::f() { ... }` does.
     pub outside: bool,
+    /// Its place in the source order.
+    pub at: usize,
+    /// The place of the last declaration that it sees.
+    pub sees: usize,
+}
+
+impl Flat {
+    /// The qualified names that it declares.
+    pub fn names(&self) -> Vec<String> {
+        let variables = |v: &ast::VarDecl| -> Vec<String> {
+            v.declarators.iter().map(|d| d.name.name.clone()).collect()
+        };
+        match &self.item {
+            Item::Struct(s) => vec![s.name.name.clone()],
+            Item::Interface(i) => vec![i.name.name.clone()],
+            Item::Typedef(t) => t.names.iter().map(|(n, _)| n.name.clone()).collect(),
+            Item::Function(f) => vec![f.name.name.clone()],
+            Item::Variable(v) => variables(v),
+            Item::Buffer(b) => b.members.iter().flat_map(variables).collect(),
+            Item::Enum(e) => {
+                let name = e.name.as_ref().map(|n| qualify(&self.scope, &n.name));
+                let mut names = Vec::from_iter(name.clone());
+                for v in &e.enumerators {
+                    let scopes = name.iter().chain((!e.scoped).then_some(&self.scope));
+                    names.extend(scopes.map(|s| qualify(s, &v.name.name)));
+                }
+                names
+            }
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// An entry of the work list of `flatten`.
 struct Work {
     item: Item,
-    /// The items nested in a struct are done.
-    nested_done: bool,
+    /// The items nested in a struct are done; the first of them has this place.
+    nested_from: Option<usize>,
 }
 
 impl Work {
     fn new(item: Item) -> Work {
         Work {
             item,
-            nested_done: false,
+            nested_from: None,
         }
     }
 }
@@ -79,11 +110,21 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             continue;
         };
         let scope = scope.clone();
-        let item = match work.item {
-            Item::Struct(s) if work.nested_done => {
-                struct_members(s, &mut out);
+        let item = match (work.item, work.nested_from) {
+            (Item::Struct(s), Some(from)) => {
+                struct_members(s, from, &mut out);
+                // A method sees every member of the structs around it.
+                let last = out.len() - 1;
+                for flat in &mut out[from..] {
+                    if let Item::Function(_) = flat.item {
+                        flat.sees = last;
+                    }
+                }
                 continue;
             }
+            (item, _) => item,
+        };
+        let item = match item {
             Item::Namespace(ns) => {
                 let inner = qualify(&scope, &ns.name.name);
                 let items: Vec<Work> = ns.items.into_iter().map(Work::new).collect();
@@ -116,7 +157,7 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
                 let nested = std::mem::take(&mut s.nested).into_iter().map(Work::new);
                 let this = Work {
                     item: Item::Struct(s),
-                    nested_done: true,
+                    nested_from: Some(out.len()),
                 };
                 let items: Vec<Work> = nested.chain([this]).collect();
                 stack.push((path, items.into_iter()));
@@ -130,6 +171,8 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             scope,
             method_of: None,
             outside: false,
+            at: out.len(),
+            sees: out.len(),
         });
     }
     out
@@ -143,24 +186,29 @@ fn written_outside<'a>(scope: &str, name: &'a str) -> Option<(&'a str, &'a str)>
 }
 
 /// A struct with a qualified name, then its static fields as globals and its
-/// methods as functions.
-fn struct_members(mut s: ast::StructDef, out: &mut Vec<Flat>) {
+/// methods as functions. The types nested in it, from the place `from` on, see these.
+fn struct_members(mut s: ast::StructDef, from: usize, out: &mut Vec<Flat>) {
     let path = s.name.name.clone();
     let methods = std::mem::take(&mut s.methods);
     let (statics, fields) = std::mem::take(&mut s.fields)
         .into_iter()
         .partition(|v| v.modifiers.contains(&Modifier::Static));
     s.fields = fields;
-    let flat = |item, method_of| Flat {
+    let flat = |item, method_of, sees| Flat {
         item,
         scope: path.clone(),
         method_of,
         outside: false,
+        at: from,
+        sees,
     };
-    out.push(flat(Item::Struct(s), None));
+    out.push(Flat {
+        at: out.len(),
+        ..flat(Item::Struct(s), None, out.len())
+    });
     for mut v in statics {
         qualify_declarators(&mut v, &path);
-        out.push(flat(Item::Variable(v), None));
+        out.push(flat(Item::Variable(v), None, out.len()));
     }
     for mut f in methods {
         f.name.name = qualify(&path, &f.name.name);
@@ -168,7 +216,7 @@ fn struct_members(mut s: ast::StructDef, out: &mut Vec<Flat>) {
             f.params.insert(0, this_param(&path, f.name.span));
             path.clone()
         });
-        out.push(flat(Item::Function(f), method_of));
+        out.push(flat(Item::Function(f), method_of, out.len()));
     }
 }
 
@@ -236,9 +284,25 @@ pub(crate) fn enumerator(value: i64, scalar: Scalar) -> Expr {
 
 impl Analyzer<'_> {
     /// The declared name that `name`, written in the current scope, refers to:
-    /// the one in the innermost enclosing scope that `known` accepts. A struct's
-    /// scope includes the ones of its bases.
+    /// the one in the innermost enclosing scope that `known` accepts and that is
+    /// declared before the current place. A struct's scope includes the ones of its
+    /// bases.
     pub fn resolve_name(&self, name: &str, known: impl Fn(&str) -> bool) -> Option<String> {
+        self.find_name(name, |n| {
+            known(n) && self.declared_at.get(n).is_none_or(|&at| self.sees(at))
+        })
+    }
+
+    /// Reports that `name` is not declared, or only later in the source.
+    pub fn unknown(&mut self, span: Span, name: &str, mut message: String) -> Reported {
+        let later = |n: &str| self.declared_at.get(n).is_some_and(|&at| !self.sees(at));
+        if self.find_name(name, later).is_some() {
+            message += ", which is declared after this place";
+        }
+        self.error(span, message)
+    }
+
+    fn find_name(&self, name: &str, known: impl Fn(&str) -> bool) -> Option<String> {
         if let Some(global) = name.strip_prefix("::") {
             return known(global).then(|| global.to_string());
         }
@@ -260,6 +324,11 @@ impl Analyzer<'_> {
             prefix = prefix.rfind("::").map_or("", |i| &prefix[..i]);
         }
         known(name).then(|| name.to_string())
+    }
+
+    /// The current code can use what the declaration at the place `at` declares.
+    pub fn sees(&self, at: usize) -> bool {
+        at <= self.place
     }
 
     /// Moves the definitions outside a struct or namespace, `float S::f() { ... }` and
@@ -348,6 +417,7 @@ impl Analyzer<'_> {
                                     scope: path,
                                     method_of: None,
                                     outside: true,
+                                    ..flat
                                 });
                                 continue;
                             }

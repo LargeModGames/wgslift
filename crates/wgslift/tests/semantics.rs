@@ -635,6 +635,64 @@ fn a_long_row_gives_the_result_of_a_short_one() {
 }
 
 #[test]
+fn a_name_is_visible_after_its_declaration() {
+    check_with(
+        "static float y = 1;
+        static const int c = 1;
+        typedef float T;
+        float g() { return 1; }
+        float h(int a) { return 1; }
+        float g_of_h() { return h(1.0); }
+        float h(float a) { return 2; }
+        float low() { return saturate(3); }
+        float saturate(int x) { return 5; }
+        namespace N {
+            float g(float2 a) { return 3; }
+            float over() { return g(1); }
+            float g(int a) { return 4; }
+        }
+        namespace A {
+            struct S {
+                float global() { return y; }
+                float member() { return k; }
+                float later();
+                static const float k = 3;
+            };
+            float read() { return y; }
+            void write() { y += 4; }
+            float call() { return g(); }
+            float half_of() { T t = 1.5; return t; }
+            float standard(float a = c) { return a; }
+            static const int size = c;
+            static float y = 2;
+            static const int c = 2;
+            typedef int T;
+            float g() { return 2; }
+            float all() { return standard() + y + g(); }
+        }
+        float A::S::later() { return y; }",
+        &[
+            (
+                "return float4(A::read(), A::y, A::call(), A::g());",
+                [1., 2., 1., 2.],
+            ),
+            (
+                "A::write(); A::T t = 1.5; return float4(y, A::y, A::half_of(), t);",
+                [5., 2., 1.5, 1.],
+            ),
+            (
+                "A::S s; return float4(s.global(), s.member(), s.later(), A::all());",
+                [1., 3., 2., 5.],
+            ),
+            (
+                "float a[A::size] = {7}; return float4(a[0], g_of_h(), low(), N::over());",
+                [7., 1., 1., 3.],
+            ),
+        ],
+    );
+}
+
+#[test]
 fn a_definition_outside_belongs_to_the_scope_that_declares_it() {
     check_with(
         "float scale(float x) { return x * 100; }

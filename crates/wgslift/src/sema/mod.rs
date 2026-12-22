@@ -130,6 +130,8 @@ pub(crate) fn analyze(
         keep_calls: false,
         errors: false,
         scope: String::new(),
+        place: 0,
+        declared_at: HashMap::new(),
         global_names: HashSet::new(),
         base_of: HashMap::new(),
         struct_sizes: Vec::new(),
@@ -146,6 +148,9 @@ pub(crate) fn analyze(
     let flats = scope::flatten(units.into_iter().flat_map(|u| u.items).collect());
     let flats = a.place_definitions(flats);
     for flat in &flats {
+        for name in flat.names() {
+            a.declared_at.entry(name).or_insert(flat.at);
+        }
         let decls = match &flat.item {
             Item::Variable(v) => std::slice::from_ref(v),
             Item::Buffer(b) => b.members.as_slice(),
@@ -160,7 +165,8 @@ pub(crate) fn analyze(
             && !v.modifiers.contains(&Modifier::Uniform)
         {
             for d in v.declarators.iter().filter(|d| d.init.is_some()) {
-                let source = Box::new((v.ty.clone(), d.clone(), flat.scope.clone()));
+                let scope = (flat.scope.clone(), flat.sees);
+                let source = Box::new((v.ty.clone(), d.clone(), scope));
                 a.constants
                     .insert(d.name.name.clone(), Constant::Source(source));
             }
@@ -176,7 +182,7 @@ pub(crate) fn analyze(
             _ => continue,
         };
         a.unsupported(span, message);
-        a.finish(&flat.item);
+        a.finish(flat);
     }
     for flat in &flats {
         a.enter(flat);
@@ -190,7 +196,7 @@ pub(crate) fn analyze(
             Item::Enum(e) => a.declare_enum(e, &flat.scope),
             _ => {}
         }
-        a.finish(&flat.item);
+        a.finish(flat);
     }
     let mut declared: Vec<(Option<usize>, &scope::Flat)> = Vec::new();
     let mut places: HashMap<usize, usize> = HashMap::new();
@@ -207,9 +213,9 @@ pub(crate) fn analyze(
             }
             let index = match a.problem {
                 Some(_) => None,
-                None => a.declare_function(f, flat.outside),
+                None => a.declare_function(f, flat),
             };
-            a.finish(&flat.item);
+            a.finish(flat);
             if let (Some(i), Some(_)) = (index, &flat.method_of) {
                 a.signatures[i].method = true;
                 let overloads = a
@@ -246,7 +252,7 @@ pub(crate) fn analyze(
             }
             _ => continue,
         }
-        a.finish(&flat.item);
+        a.finish(flat);
     }
     a.problem = None;
     a.entry = a.find_entry(settings.entry_point);
@@ -347,8 +353,10 @@ pub(crate) struct Signature {
     pub params: Vec<SigParam>,
     pub ret: Type,
     pub has_body: bool,
-    /// The scope of the declaration, for the default values.
-    pub scope: String,
+    /// The scope of the declaration and the place that it sees, for the default values.
+    pub scope: (String, usize),
+    /// The place of the first declaration.
+    pub at: usize,
     /// A method: the first parameter is the object.
     pub method: bool,
 }
@@ -373,8 +381,8 @@ pub(crate) struct SigParam {
 
 /// A `const` global in a constant expression.
 pub(crate) enum Constant {
-    /// Its type, its declarator and the scope of its declaration.
-    Source(Box<(ast::TypeRef, ast::Declarator, String)>),
+    /// Its type, its declarator, and the scope and the place of its declaration.
+    Source(Box<(ast::TypeRef, ast::Declarator, (String, usize))>),
     /// Its folded value. `None` when it has none, and while it is computed.
     Value(Option<Expr>),
 }
@@ -485,6 +493,10 @@ pub(crate) struct Analyzer<'a> {
     /// The namespaces and struct around the code that is being analyzed, for
     /// example `N::M`.
     pub scope: String,
+    /// The place of the last declaration that this code sees.
+    pub place: usize,
+    /// The place of the first declaration of each qualified name.
+    pub declared_at: HashMap<String, usize>,
     /// The qualified names of all global variables.
     pub global_names: HashSet<String>,
     /// The base of each derived struct, by struct indexes.
@@ -544,26 +556,16 @@ impl Analyzer<'_> {
         }
     }
 
-    /// Ends the declaration of `item`: its names are unsupported when a part of it is.
-    fn finish(&mut self, item: &Item) {
+    /// Ends the declaration `flat`: its names are unsupported when a part of it is.
+    fn finish(&mut self, flat: &scope::Flat) {
         let Some(problem) = self.problem.take() else {
             return;
         };
-        let variables = |v: &ast::VarDecl| -> Vec<String> {
-            v.declarators.iter().map(|d| d.name.name.clone()).collect()
-        };
-        let names = match item {
-            Item::Struct(s) => vec![s.name.name.clone()],
-            Item::Interface(i) => vec![i.name.name.clone()],
-            Item::Typedef(t) => t.names.iter().map(|(n, _)| n.name.clone()).collect(),
-            Item::Function(f) => vec![f.name.name.clone()],
-            Item::Variable(v) => variables(v),
-            Item::Buffer(b) => b.members.iter().flat_map(variables).collect(),
-            _ => {
-                self.error(problem.0, problem.1);
-                return;
-            }
-        };
+        let names = flat.names();
+        if names.is_empty() {
+            self.error(problem.0, problem.1);
+            return;
+        }
         for name in names {
             let problem = problem.clone();
             self.unsupported_names.entry(name).or_insert(problem);
@@ -617,7 +619,7 @@ impl Analyzer<'_> {
             }
             None => match self.resource_type(t)? {
                 Some(ty) => Ok(ty.into()),
-                None => Err(self.error(t.span, format!("unknown type `{name}`"))),
+                None => Err(self.unknown(t.span, name, format!("unknown type `{name}`"))),
             },
         }
     }
@@ -780,7 +782,7 @@ impl Analyzer<'_> {
             }
         };
         // The value sees the names of its own scope, not the ones here.
-        let outer = std::mem::replace(&mut self.scope, scope);
+        let outer = self.set_scope(scope);
         let func = self.func.take();
         let this = self.this_struct.take();
         let open = std::mem::take(&mut self.open_enum);
@@ -792,7 +794,7 @@ impl Analyzer<'_> {
         self.open_enum = open;
         self.this_struct = this;
         self.func = func;
-        self.scope = outer;
+        self.set_scope(outer);
         if let Some((span, message)) = self.problem.clone() {
             let problem = (span, message.clone());
             self.unsupported_names.insert(key.to_string(), problem);
@@ -1010,8 +1012,7 @@ impl Analyzer<'_> {
         }
     }
 
-    /// `outside`: it is the definition of a function that its scope must declare.
-    fn declare_function(&mut self, f: &ast::Function, outside: bool) -> Option<usize> {
+    fn declare_function(&mut self, f: &ast::Function, flat: &scope::Flat) -> Option<usize> {
         let ret = self.resolve_type(&f.return_type).ok()?;
         let mut params = Vec::new();
         for p in &f.params {
@@ -1060,6 +1061,7 @@ impl Analyzer<'_> {
                 }
                 sig.params = params;
                 sig.has_body = true;
+                sig.scope.1 = flat.sees;
             }
             return Some(index);
         }
@@ -1076,7 +1078,7 @@ impl Analyzer<'_> {
             self.error(f.name.span, message);
             return None;
         }
-        if outside {
+        if flat.outside {
             let message = format!(
                 "`{}` does not declare `{}` with this return type and these parameters",
                 self.scope,
@@ -1091,16 +1093,24 @@ impl Analyzer<'_> {
             params,
             ret,
             has_body: f.body.is_some(),
-            scope: self.scope.clone(),
+            scope: (self.scope.clone(), flat.sees),
+            at: flat.at,
             method: false,
         });
         self.functions.entry(name).or_default().push(index);
         Some(index)
     }
 
+    /// Looks names up in another scope, from another place. Returns the current ones.
+    pub fn set_scope(&mut self, (scope, place): (String, usize)) -> (String, usize) {
+        let outer = std::mem::replace(&mut self.scope, scope);
+        (outer, std::mem::replace(&mut self.place, place))
+    }
+
     /// Sets the scope of `flat`, and the struct of its object for a method.
     fn enter(&mut self, flat: &scope::Flat) {
         self.scope.clone_from(&flat.scope);
+        self.place = flat.sees;
         let object = flat.method_of.as_ref().and_then(|s| self.types.get(s));
         self.this_struct = match object.map(|named| &named.ty) {
             Some(Type::Struct(s)) => Some(*s),

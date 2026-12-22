@@ -328,11 +328,10 @@ fn a_method_for_another_stage_matters_only_when_it_is_reached() {
 #[test]
 fn a_function_gets_a_copy_for_each_set_of_resources() {
     let output = pixel(
-        "Texture2D a; Texture2D b; Texture2D shadow;
+        "Texture2D a; Texture2D b; Texture2D shadow; SamplerState s_;
         float4 get(Texture2D t, SamplerState x, float2 uv) { return t.Sample(x, uv); }
         float4 twice(Texture2D t, float2 uv) { return get(t, s_, uv) + get(b, s_, uv); }
-        float lit(Texture2D t, SamplerComparisonState x, float2 uv) { return t.SampleCmp(x, uv, 0.5); }
-        SamplerState s_;",
+        float lit(Texture2D t, SamplerComparisonState x, float2 uv) { return t.SampleCmp(x, uv, 0.5); }",
         "twice(a, uv.xy) + twice(b, uv.xy) + get(a, s, uv.xy) + lit(shadow, c, uv.xy)",
     );
     let count = |text: &str| output.wgsl.matches(text).count();

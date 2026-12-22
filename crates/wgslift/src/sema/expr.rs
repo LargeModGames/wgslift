@@ -1451,7 +1451,7 @@ impl Analyzer<'_> {
         {
             return Err(self.error(span, format!("`{name}` is a function, not a value")));
         }
-        Err(self.error(span, format!("unknown name `{name}`")))
+        Err(self.unknown(span, name, format!("unknown name `{name}`")))
     }
 
     fn unary(&mut self, op: AstUnary, x: &ast::Expr, span: Span, want_value: bool) -> R<Expr> {
@@ -2363,7 +2363,7 @@ impl Analyzer<'_> {
                     ));
                 } else {
                     self.supported_root(e)?;
-                    return Err(self.error(e.span, format!("unknown name `{name}`")));
+                    return Err(self.unknown(e.span, name, format!("unknown name `{name}`")));
                 }
             }
             K::Member(x, name) => {
@@ -2574,7 +2574,11 @@ impl Analyzer<'_> {
             ));
         }
         let intrinsic = intrinsics::takes(name, args.len());
-        let overloads = key.and_then(|k| self.functions.get(&k).cloned());
+        let overloads = key.and_then(|k| self.functions.get(&k)).map(|all| {
+            let all = all.iter().copied();
+            all.filter(|&f| self.sees(self.signatures[f].at))
+                .collect::<Vec<_>>()
+        });
         if let Some(overloads) = overloads.filter(|overloads| {
             let user = |&f: &usize| {
                 let sig = &self.signatures[f];
@@ -2672,7 +2676,7 @@ impl Analyzer<'_> {
             Lowered::Failed => Err(Reported),
             Lowered::NotIntrinsic => {
                 let message = format!("unknown function `{name}` with {count} arguments");
-                Err(self.error(span, message))
+                Err(self.unknown(span, name, message))
             }
         }
     }
@@ -2975,7 +2979,12 @@ impl Analyzer<'_> {
     }
 
     /// The value of a parameter without an argument.
-    fn default_argument(&mut self, p: &super::SigParam, scope: &str, span: Span) -> R<Arg> {
+    fn default_argument(
+        &mut self,
+        p: &super::SigParam,
+        scope: &(String, usize),
+        span: Span,
+    ) -> R<Arg> {
         if p.dir != ParamDir::In {
             return Err(self.error(span, "an `out` parameter needs an argument"));
         }
@@ -2989,11 +2998,11 @@ impl Analyzer<'_> {
             let scopes = std::mem::replace(&mut s.scopes, vec![Default::default()]);
             (scopes, std::mem::take(&mut s.local_names))
         });
-        let outer = std::mem::replace(&mut self.scope, scope.to_string());
+        let outer = self.set_scope(scope.clone());
         let this_struct = self.this_struct.take();
         let v = self.expr(&default);
         self.this_struct = this_struct;
-        self.scope = outer;
+        self.set_scope(outer);
         if let Some((scopes, names)) = names {
             self.state().scopes = scopes;
             self.state().local_names = names;

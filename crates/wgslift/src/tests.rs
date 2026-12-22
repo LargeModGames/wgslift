@@ -1104,6 +1104,30 @@ fn a_method_that_writes_its_object_needs_a_writable_one() {
 }
 
 #[test]
+fn a_name_is_not_visible_before_its_declaration() {
+    for (later, message) in [
+        (
+            "return f(); } float f() { return 1; }",
+            "unknown function `f` with 0 arguments",
+        ),
+        ("return y; } static float y = 1;", "unknown name `y`"),
+        ("y = 1; return 1; } static float y;", "unknown name `y`"),
+        ("return E::A; } enum E { A };", "unknown name `E::A`"),
+        (
+            "S s; s.a = 1; return s.a; } struct S { float a; };",
+            "unknown type `S`",
+        ),
+    ] {
+        let source = format!("float g() {{ {later} float4 main() : COLOR0 {{ return g(); }}");
+        let error = translate("test.hlsl", &source, Options::default())
+            .expect_err("an error")
+            .to_string();
+        let message = format!("{message}, which is declared after this place");
+        assert!(error.contains(&message), "{error}");
+    }
+}
+
+#[test]
 fn a_definition_outside_must_match_its_declaration() {
     for (definition, message) in [
         (
