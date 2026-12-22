@@ -126,6 +126,7 @@ pub(crate) fn analyze(
         default_values: 0,
         open_enum: Vec::new(),
         functions: HashMap::new(),
+        function_of: HashMap::new(),
         signatures: Vec::new(),
         effects: Vec::new(),
         func: None,
@@ -408,6 +409,8 @@ pub(crate) struct Analyzer<'a> {
     pub open_enum: Vec<(String, i64)>,
     /// Function names, with the indexes of their overloads.
     pub functions: HashMap<String, Vec<usize>>,
+    /// The index of the function with each name and parameters.
+    function_of: HashMap<(String, Vec<(Type, ParamDir)>), usize>,
     /// The signatures, by function index.
     pub signatures: Vec<Signature>,
     /// The effects of the functions in `module.functions`.
@@ -1000,21 +1003,16 @@ impl Analyzer<'_> {
             });
         }
         let name = f.name.name.clone();
-        // A prototype and the definition with the same parameters are one function.
-        let same = self.functions.get(&name).and_then(|overloads| {
-            overloads.iter().copied().find(|&i| {
-                let s = &self.signatures[i];
-                (!s.has_body || f.body.is_none())
-                    && s.ret == ret
-                    && s.params.len() == params.len()
-                    && s.params
-                        .iter()
-                        .zip(&params)
-                        .all(|(a, b)| a.ty == b.ty && a.dir == b.dir)
-            })
-        });
-        if let Some(index) = same {
+        let key = params.iter().map(|p| (p.ty.clone(), p.dir)).collect();
+        let key = (name.clone(), key);
+        if let Some(&index) = self.function_of.get(&key) {
             let sig = &mut self.signatures[index];
+            // A prototype and the definition with the same parameters are one function.
+            if sig.ret != ret || sig.has_body && f.body.is_some() {
+                let message = format!("`{name}` is declared twice with the same parameters");
+                self.error(f.name.span, message);
+                return None;
+            }
             if f.body.is_some() {
                 for (new, old) in params.iter_mut().zip(&sig.params) {
                     new.default = new.default.take().or_else(|| old.default.clone());
@@ -1024,19 +1022,6 @@ impl Analyzer<'_> {
                 sig.scope.1 = flat.sees;
             }
             return Some(index);
-        }
-        let overloads = self.functions.get(&name).into_iter().flatten();
-        let types =
-            |params: &[SigParam]| -> Vec<Type> { params.iter().map(|p| p.ty.clone()).collect() };
-        let dirs =
-            |params: &[SigParam]| -> Vec<ParamDir> { params.iter().map(|p| p.dir).collect() };
-        if overloads
-            .map(|&i| &self.signatures[i])
-            .any(|s| types(&s.params) == types(&params) && dirs(&s.params) == dirs(&params))
-        {
-            let message = format!("`{name}` is declared twice with the same parameters");
-            self.error(f.name.span, message);
-            return None;
         }
         if flat.outside {
             let message = format!(
@@ -1060,6 +1045,7 @@ impl Analyzer<'_> {
         self.module.functions.push(placeholder(&signature, f.span));
         self.effects.push(expr::Effects::unknown());
         self.signatures.push(signature);
+        self.function_of.insert(key, index);
         self.functions.entry(name).or_default().push(index);
         Some(index)
     }

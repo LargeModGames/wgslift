@@ -182,6 +182,10 @@ fn long_flat_code_translates() {
         shader(&format!("x = {}x;", "t.y > x ? 1 : ".repeat(5000))),
         shader(&format!("x = {}x;", "t.y > x++ ? 1 : ".repeat(5000))),
         shader(&format!("x = {}x;", "s.a += s.a = ".repeat(2000))),
+        (0..20_000)
+            .map(|i| format!("struct S{i} {{ float a; }}; float f(S{i} s) {{ return s.a; }}\n"))
+            .collect::<String>()
+            + "float4 main() : SV_Target { S7 s; s.a = 1; return f(s); }",
     ]);
     let arms = |then: &str, n: usize| -> String {
         let arm = |i| format!("if (t.y > {i}) {then} else ");

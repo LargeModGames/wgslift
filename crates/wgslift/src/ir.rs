@@ -197,7 +197,7 @@ pub struct Element {
 }
 
 /// How a parameter passes its value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ParamDir {
     /// By value.
     In,
