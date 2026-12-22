@@ -2,3 +2,5 @@
 
 pub mod bridge;
 pub mod gpu;
+pub mod kernel;
+pub mod shaders;
