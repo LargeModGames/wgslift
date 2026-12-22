@@ -39,6 +39,8 @@ pub struct EnumType {
     pub unsigned: bool,
     /// An `enum class`, which converts only with a cast.
     pub scoped: bool,
+    /// A bit field of this type keeps the sign.
+    pub signed_bits: bool,
 }
 
 impl Scalar {

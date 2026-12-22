@@ -1780,3 +1780,140 @@ fn modern_warns_when_the_order_of_the_arguments_matters() {
         }
     }
 }
+
+#[test]
+fn bit_fields_share_a_word() {
+    check_both(&[
+        (
+            "struct S{uint a:4; uint b:4;}; void f(inout uint x){x=9;}",
+            "S s=(S)0; f(s.a); return float4(s.a,s.b,0,0);",
+            None,
+            Some([9., 0., 0., 0.]),
+        ),
+        (
+            "struct S{int a:4; uint b:4; bool c:1;};",
+            "S s={1,2,1}; s.a=9; s.b=17; return float4(s.a,s.b,s.c,sizeof(S));",
+            None,
+            Some([-7., 1., 1., 4.]),
+        ),
+        (
+            "struct S{int a:4; uint b:4; bool c:1;};",
+            "S s=(S)0; s.a=9; s.b=17; s.c=true; s.b+=20; s.a++; return float4(s.a,s.b,s.c,sizeof(S));",
+            None,
+            Some([-6., 5., 1., 4.]),
+        ),
+        (
+            "struct S{int a:4; uint b:4;}; struct T:S{uint c:4;};",
+            "T s=(T)0; s.c=3; return float4(s.a,s.b,s.c,sizeof(T));",
+            None,
+            Some([0., 0., 3., 8.]),
+        ),
+        (
+            "enum E{P,Q}; struct S{E a:1; uint b:3;};",
+            "S s=(S)0; s.a=Q; return float4(s.a,s.b,s.a==Q,0);",
+            None,
+            Some([1., 0., 1., 0.]),
+        ),
+        (
+            "enum E{P=-1,Q=3}; struct S{E a:2; uint b:3;};",
+            "S s=(S)0; s.a=P; return float4(s.a,s.b,s.a==P,(int)s.a);",
+            None,
+            Some([-1., 0., 1., -1.]),
+        ),
+        (
+            "struct S{int a:4; uint b:4; bool c:1; int g(){a=5; return a+b;}};",
+            "S s=(S)0; s.b=3; int r=s.g(); S t=s; S u[2]; u[1]=t; u[1].b++; return float4(r,t.a,u[1].b,(s.b=20));",
+            None,
+            Some([8., 5., 4., 4.]),
+        ),
+        (
+            "struct S{uint a:4,b:5; uint c;};",
+            "S s=(S)0; s.b=40; return float4(s.a,s.b,s.c,sizeof(S));",
+            None,
+            Some([0., 8., 0., 8.]),
+        ),
+        (
+            "struct S{uint a:2+2; uint b:4;};",
+            "S s=(S)0; s.a=20; return float4(s.a,s.b,sizeof(S),0);",
+            None,
+            Some([4., 0., 4., 0.]),
+        ),
+        (
+            "struct S{bool c:8; uint d:4;};",
+            "S s=(S)0; s.c=true; s.d=3; return float4(s.c,s.d,sizeof(S),0);",
+            None,
+            Some([1., 3., 4., 0.]),
+        ),
+        (
+            "struct S{bool c:1; bool d:1; uint e:31;};",
+            "S s=(S)0; s.c=true; return float4(s.c,s.d,sizeof(S),0);",
+            None,
+            Some([1., 0., 8., 0.]),
+        ),
+        (
+            "struct S{uint a:4; uint b:4;};",
+            "S s={20,1}; uint r=(s.a+=13); return float4(r,s.a,s.b,0);",
+            None,
+            Some([1., 1., 1., 0.]),
+        ),
+        (
+            "struct S{uint a:4; uint b:4;};",
+            "S s=(S)0; uint r=s.a--; return float4(r,s.a,s.b,0);",
+            None,
+            Some([0., 15., 0., 0.]),
+        ),
+        (
+            "struct S{uint a:4;};",
+            "S s={1}; return s.a.x+s.a.xxxx;",
+            None,
+            Some([2., 2., 2., 2.]),
+        ),
+        (
+            "struct S{uint a:4;}; void f(out uint x){x=17;}",
+            "S s={1}; f(s.a); return s.a;",
+            None,
+            Some([1., 1., 1., 1.]),
+        ),
+        (
+            "struct S{int a:32; int b:1;};",
+            "S s={-5,1}; return float4(s.a,s.b,0,0);",
+            None,
+            Some([-5., -1., 0., 0.]),
+        ),
+        (
+            "static const uint N=3; struct S{uint a:N; uint b:4;};",
+            "S s={9,1}; return float4(s.a,s.b,0,0);",
+            None,
+            Some([9., 1., 0., 0.]),
+        ),
+        (
+            "struct S{uint a:4; uint b:4;};",
+            "S s={1,2}; uint k=s.b<<s.a; return k;",
+            None,
+            Some([4., 4., 4., 4.]),
+        ),
+    ]);
+    let errors = [
+        ("uint a : 33;", "a bit field cannot have 33 bits"),
+        ("uint a : 0;", "a bit field cannot have 0 bits"),
+        ("float a : 4;", "a bit field needs an integer type"),
+        ("uint a[2] : 4;", "a bit field needs an integer type"),
+        ("uint a : 4; uint a : 4;", "the field `a` is declared twice"),
+    ];
+    for (fields, message) in errors {
+        let globals = format!("struct S {{ {fields} }};");
+        assert_eq!(error(&globals, "return 1;", Dialect::modern()), message);
+    }
+    let globals = "struct S { uint a : 4; uint b : 4; }; struct T { S s; float f; };";
+    for body in [
+        "S s = (S)3;",
+        "T t = { 1, 2, 3 };",
+        "S s = { uint2(1, 2) };",
+    ] {
+        let found = error(globals, &format!("{body} return 1;"), Dialect::modern());
+        assert!(
+            found.contains("conversions of a struct with bit fields"),
+            "{found}"
+        );
+    }
+}

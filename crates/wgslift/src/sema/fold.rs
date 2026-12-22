@@ -79,10 +79,11 @@ impl std::ops::Deref for Value {
 
 /// The built-ins that naga cannot evaluate in the value of a global. It cannot
 /// evaluate `bitcast` there either.
-const NOT_IN_GLOBALS: [&str; 15] = [
+const NOT_IN_GLOBALS: [&str; 16] = [
     "determinant",
     "extractBits",
     "faceForward",
+    "insertBits",
     "mix",
     "pack4xI8",
     "pack4xI8Clamp",
@@ -864,8 +865,27 @@ fn int_math(name: &str, args: &[Literal]) -> Option<Literal> {
             let other = if *x < 0 { !x } else { *x };
             Literal::Int(31 - other.leading_zeros() as i32)
         }
-        ("extractBits", [Literal::Int(x), Literal::Uint(0), Literal::Uint(16)]) => {
-            Literal::Int((*x as i16).into())
+        ("extractBits", [x, Literal::Uint(offset), Literal::Uint(width)])
+            if (1..=32).contains(width) && *offset <= 32 - width =>
+        {
+            let left = 32 - width - offset;
+            match x {
+                Literal::Int(x) => Literal::Int(x << left >> (32 - width)),
+                Literal::Uint(x) => Literal::Uint(x << left >> (32 - width)),
+                _ => return None,
+            }
+        }
+        (
+            "insertBits",
+            [
+                Literal::Uint(old),
+                Literal::Uint(new),
+                Literal::Uint(offset),
+                Literal::Uint(width),
+            ],
+        ) if (1..=32).contains(width) && *offset <= 32 - width => {
+            let mask = u32::MAX >> (32 - width) << offset;
+            Literal::Uint((old & !mask) | ((new << offset) & mask))
         }
         ("abs", [Literal::Int(x)]) => Literal::Int(x.wrapping_abs()),
         ("sign", [Literal::Int(x)]) => Literal::Int(x.signum()),

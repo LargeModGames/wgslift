@@ -1059,6 +1059,10 @@ impl Analyzer<'_> {
                 return Err(self.count_error(0, span));
             };
             let target = self.place(destination)?;
+            if target.bits.is_some() {
+                let message = "an atomic operation cannot use a bit field";
+                return Err(self.error(destination.span, message));
+            }
             let shared = match target.place.root {
                 Root::Local(_) => false,
                 Root::Global(g) => match self.module.globals[g].space {

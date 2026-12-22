@@ -575,6 +575,7 @@ impl Analyzer<'_> {
             id: self.enums,
             unsigned,
             scoped: e.scoped,
+            signed_bits: !unsigned && (base.is_some() || e.scoped || !all_in(&uint)),
         });
         let ty = Type::Scalar(scalar);
         let enum_name = e.name.as_ref().map(|n| qualify(outer, &n.name));

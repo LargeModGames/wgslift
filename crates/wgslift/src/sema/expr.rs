@@ -9,10 +9,12 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ops::Range;
+use std::rc::Rc;
 
 use wgslift_syntax::ast::{self, BinaryOp as AstBinary, ExprKind as K, UnaryOp as AstUnary};
 use wgslift_syntax::{Diagnostic, FileId, Span};
 
+use super::bitfields::BitField;
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use super::scope::enumerator;
 use super::{
@@ -38,6 +40,8 @@ pub(crate) struct Target {
     pub ty: Type,
     /// The components of a vector or matrix place that the target names.
     pub swizzle: Option<Vec<Component>>,
+    /// The bit field in a place of the type `uint`.
+    pub bits: Option<Rc<BitField>>,
 }
 
 /// One component of a vector, or of a row of a matrix.
@@ -90,6 +94,9 @@ pub(crate) fn from_scalars(parts: Vec<Expr>, to: &Type) -> Expr {
 impl Target {
     /// The type of the target, after the swizzle.
     pub fn value_type(&self) -> Type {
+        if let Some(bits) = &self.bits {
+            return bits.ty.clone();
+        }
         match (&self.swizzle, &self.ty) {
             (Some(s), ty) => Type::vector(ty.scalar().unwrap_or(Scalar::Float), s.len() as u8),
             (None, ty) => ty.clone(),
@@ -1083,7 +1090,7 @@ impl Analyzer<'_> {
         self.settle(target.indexes().map(|i| (i, mark)));
     }
 
-    fn scalar_convert(&mut self, v: Expr, to: Scalar) -> Expr {
+    pub fn scalar_convert(&mut self, v: Expr, to: Scalar) -> Expr {
         if v.ty.scalar().map(Scalar::base) == Some(to.base()) {
             return Expr {
                 ty: Type::Scalar(to),
@@ -1306,6 +1313,9 @@ impl Analyzer<'_> {
                     .collect()
             }
             Type::Struct(s) => {
+                if self.without_bit_fields(s, span).is_err() {
+                    return Vec::new();
+                }
                 let v = self.reuse(v);
                 let fields = self.module.structs[s].fields.clone();
                 (0..fields.len())
@@ -1698,6 +1708,7 @@ impl Analyzer<'_> {
                     place,
                     ty,
                     swizzle: None,
+                    bits: None,
                 }));
             }
             return Ok(Expr {
@@ -2554,17 +2565,19 @@ impl Analyzer<'_> {
     fn member(&mut self, base: Expr, name: &ast::Ident) -> R<Expr> {
         match base.ty.clone() {
             Type::Struct(s) => {
-                let fields = &self.module.structs[s].fields;
-                let Some(i) = fields.iter().position(|f| f.name == name.name) else {
+                let Some((i, ty, bits)) = self.field(s, &name.name) else {
                     return Err(self.error(
                         name.span,
                         format!("the struct has no field `{}`", name.name),
                     ));
                 };
-                let ty = fields[i].ty.clone();
-                Ok(Expr {
+                let field = Expr {
                     kind: ExprKind::Field(Box::new(base), i),
                     ty,
+                };
+                Ok(match bits {
+                    Some(bits) => self.extract(field, &bits),
+                    None => field,
                 })
             }
             Type::Scalar(s) | Type::Vector(s, _) => {
@@ -2676,8 +2689,7 @@ impl Analyzer<'_> {
 
     /// The field `name` of the object of the current method.
     pub fn this_field(&self, name: &str) -> Option<Target> {
-        let fields = &self.module.structs[self.this_struct?].fields;
-        let i = fields.iter().position(|f| f.name == name)?;
+        let (i, ty, bits) = self.field(self.this_struct?, name)?;
         let Some(Root::Local(this)) = self.lookup_scoped("this") else {
             return None;
         };
@@ -2686,8 +2698,9 @@ impl Analyzer<'_> {
                 root: Root::Local(this),
                 path: vec![Access::Field(i)],
             },
-            ty: fields[i].ty.clone(),
+            ty,
             swizzle: None,
+            bits,
         })
     }
 
@@ -2746,6 +2759,7 @@ impl Analyzer<'_> {
                         }),
                         ty: state.locals[id].ty.clone(),
                         swizzle: None,
+                        bits: None,
                     }
                 } else if let Some(field) = field {
                     if let Root::Local(this) = field.place.root {
@@ -2764,6 +2778,7 @@ impl Analyzer<'_> {
                         },
                         ty: global.ty.clone(),
                         swizzle: None,
+                        bits: None,
                     }
                 } else if self.local_enumerator(name).is_some()
                     || self
@@ -2796,14 +2811,14 @@ impl Analyzer<'_> {
                 }
                 match t.ty.clone() {
                     Type::Struct(s) => {
-                        let fields = &self.module.structs[s].fields;
-                        let Some(i) = fields.iter().position(|f| f.name == name.name) else {
+                        let Some((i, ty, bits)) = self.field(s, &name.name) else {
                             return Err(self.error(
                                 name.span,
                                 format!("the struct has no field `{}`", name.name),
                             ));
                         };
-                        t.ty = fields[i].ty.clone();
+                        t.ty = ty;
+                        t.bits = bits;
                         t.place.path.push(Access::Field(i));
                     }
                     Type::Vector(_, n) => {
@@ -2925,6 +2940,9 @@ impl Analyzer<'_> {
                 Access::Component(c) => value.swizzle(vec![*c]),
             };
         }
+        if let Some(bits) = &t.bits {
+            return self.extract(value, bits);
+        }
         match &t.swizzle {
             None => value,
             Some(sw) if sw.iter().all(|c| c.row.is_none()) => {
@@ -2939,6 +2957,16 @@ impl Analyzer<'_> {
 
     /// Stores a value of the target's type. A swizzle stores each component.
     pub fn store(&mut self, t: &Target, value: Expr, span: Span) {
+        if let Some(bits) = &t.bits {
+            let word = Target {
+                bits: None,
+                ..t.clone()
+            };
+            let old = self.read(&word);
+            let new = self.insert(old, value, bits);
+            self.emit_stmt(Stmt::Assign(word.place, new), span);
+            return;
+        }
         if let (Some(sw), Root::Global(g)) = (&t.swizzle, t.place.root)
             && matches!(
                 self.module.globals[g].ty.resource(),
@@ -3253,8 +3281,8 @@ impl Analyzer<'_> {
             return Err(self.error(a.span, "this is not allowed in the value of a global"));
         }
         let t = self.place(a)?;
-        if t.swizzle.is_some() {
-            // The intrinsic writes a whole place; a swizzle takes the value after.
+        if t.swizzle.is_some() || t.bits.is_some() {
+            // The intrinsic writes a whole place; a part of one takes the value after.
             let ty = t.value_type();
             let tmp = self.new_local("", ty.clone());
             self.state().locals[tmp].written = true;
@@ -3457,6 +3485,7 @@ impl Analyzer<'_> {
                     place: Place { root, path },
                     ty,
                     swizzle: None,
+                    bits: None,
                 }
             }
             ExprKind::Field(x, i) => {

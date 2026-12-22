@@ -5,6 +5,7 @@
 //! for the globals that the shader writes, globals, function bodies, and last the
 //! removal of everything the entry point does not reach.
 
+mod bitfields;
 mod blocks;
 mod bounds;
 mod expr;
@@ -23,6 +24,7 @@ mod unroll;
 mod waves;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use wgslift_syntax::ast::{self, Item, Modifier, TranslationUnit, TypeArg};
 use wgslift_syntax::{Diagnostic, Severity, Span};
@@ -142,6 +144,7 @@ pub(crate) fn analyze(
         declared_at: HashMap::new(),
         global_names: HashSet::new(),
         base_of: HashMap::new(),
+        bit_fields: HashMap::new(),
         struct_sizes: Vec::new(),
         bases: HashMap::new(),
         copied_fields: 0,
@@ -449,6 +452,8 @@ pub(crate) struct Analyzer<'a> {
     pub global_names: HashSet<String>,
     /// The base of each derived struct, by struct indexes.
     pub base_of: HashMap<usize, usize>,
+    /// The bit fields of each struct that has some.
+    pub bit_fields: HashMap<usize, Vec<Rc<bitfields::BitField>>>,
     /// The [`Analyzer::size`] of each struct.
     struct_sizes: Vec<(u64, usize)>,
     /// The base of each global derived struct, by its qualified name, for name
@@ -849,6 +854,7 @@ impl Analyzer<'_> {
         let mut fields = Vec::new();
         let mut precision = Precision::Exact;
         let mut base_index = None;
+        let mut packing = bitfields::Packing::default();
         if let Some(extra) = s.bases.get(1) {
             self.error(extra.span, "a struct can derive only from one struct");
         }
@@ -878,6 +884,7 @@ impl Analyzer<'_> {
                     } else {
                         fields.clone_from(&self.module.structs[b].fields);
                         base_index = Some(b);
+                        packing.fields = self.bit_fields.get(&b).cloned().unwrap_or_default();
                         if !self.in_function() {
                             self.bases.insert(s.name.name.clone(), b);
                         }
@@ -902,10 +909,6 @@ impl Analyzer<'_> {
                 let Ok(ty) = self.array_type(base.ty.clone(), &d.array, d.span) else {
                     continue;
                 };
-                if d.bits.is_some() {
-                    self.unsupported(d.span, "bit fields are not supported yet");
-                    continue;
-                }
                 if is_resource(element(&ty)) {
                     self.unsupported(d.span, "resources in structs are not supported yet");
                     continue;
@@ -915,6 +918,11 @@ impl Analyzer<'_> {
                     self.error(d.name.span, message);
                     continue;
                 }
+                if d.bits.is_some() {
+                    let _ = self.pack(d, &base, &mut fields, &mut packing);
+                    continue;
+                }
+                packing.free = 0;
                 let semantic = d.bindings.semantic.as_ref().map(|s| s.name.as_str());
                 fields.push(ir::Field {
                     semantic: semantic.map(str::to_string),
@@ -942,6 +950,9 @@ impl Analyzer<'_> {
             size = (1, 1);
         } else if let Some(b) = base_index {
             self.base_of.insert(index, b);
+        }
+        if !packing.fields.is_empty() && !fields.is_empty() {
+            self.bit_fields.insert(index, packing.fields);
         }
         self.struct_sizes.push(size);
         self.module.structs.push(ir::StructDef {
@@ -1453,7 +1464,7 @@ impl Analyzer<'_> {
         }
         let field = self
             .this_struct
-            .is_some_and(|s| self.module.structs[s].fields.iter().any(|f| f.name == name));
+            .is_some_and(|s| self.field(s, name).is_some());
         if name == "this" || field {
             return Some("this".to_string());
         }

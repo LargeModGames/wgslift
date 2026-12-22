@@ -525,6 +525,12 @@ impl Analyzer<'_> {
             }
             ast::Initializer::List(items, list_span) => {
                 let scalars = self.list_scalars(items, span)?;
+                if let Type::Struct(s) = *ty
+                    && self.bit_fields.contains_key(&s)
+                    && scalars.len() == items.len()
+                {
+                    return self.build_packed(s, scalars, *list_span);
+                }
                 let total = scalars.len();
                 let mut it = scalars.into_iter();
                 let value = self.build(ty, &mut it, *list_span)?;
@@ -595,6 +601,7 @@ impl Analyzer<'_> {
                 .map(|_| self.build(element, it, span))
                 .collect::<R<Vec<_>>>()?,
             Type::Struct(s) => {
+                self.without_bit_fields(*s, span)?;
                 let fields: Vec<Type> = self.module.structs[*s]
                     .fields
                     .iter()
