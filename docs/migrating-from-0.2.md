@@ -155,12 +155,15 @@ struct. In 0.2 these were `stride` and `members` of the `UniformMember`.
 `Options` has new fields. A host that ends its `Options` with `..Default::default()` needs
 no change.
 
-`Dialect::modern()` is now HLSL 2021 as DXC reads it. Three things in it differ from 0.2:
+`Dialect::modern()` is now HLSL 2021 as DXC reads it. Four things in it differ from 0.2:
 
 - `&&`, `||` and `?:` skip the operands that they do not need.
 - Each `cbuffer` is a uniform buffer of its own, with the offsets of Direct3D 10. In 0.2
   all uniforms shared one buffer.
 - A buffer holds a matrix by columns, as FXC and DXC do. In 0.2 it held the rows.
+- A global variable with a value, such as `float a = 3;`, is a uniform that the host sets.
+  In 0.2 it kept the value. `static const float a = 3;` keeps it in both versions, and
+  `Member::default` in the reflection has the value of the source.
 
 For shader models 4 and 5 there is `Dialect::d3d11()`. To keep the rules of 0.2, switch
 these off:
@@ -209,7 +212,12 @@ Direct3D; [semantics.md](semantics.md) has the details.
 | A uniform that the shader reads and then writes | Direct3D 9 | starts at 0 | starts with the value of the host, so it is in the uniform buffer |
 | A pixel output with fewer than 4 components | all | an output of the same size | 4 components; the missing ones are 0, 0 and 1 |
 | `x != y` with a NaN | `modern` | can be false on Vulkan | true |
-| `1.0 / 0.0` | `modern` | the largest float | infinity |
+| `1.0 / 0.0`, `1e40` | `modern` | the largest float | infinity |
+| `1 << 31` as a float | `modern` | -2147483648 | 2147483648, because DXC computes plain numbers with 64 bits |
+| `pow(x, 5)` and other constant integer exponents, with a negative `x` | all | positive in Direct3D 9, a NaN in `modern` | the sign of the product |
+| The exponent of `frexp(1.0, e)` | Direct3D 9 | 1 | 0 |
+| The mantissa of `frexp` for a negative number | `modern` | negative | positive |
+| `smoothstep(1, 1, x)` | all | `smoothstep`, which divides by 0 | a step at 1 |
 | `SV_Position.w` in a pixel shader | all | `1 / w`, as in WebGPU | `w` |
 | `a / b`, `a % b` on uints with `b == 0` | `modern` | `a` and 0 | 0xffffffff |
 | A read outside of a texture with `tex.Load` or `[]` | | not supported | 0, see `Options::bounds_checks` |
