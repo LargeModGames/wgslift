@@ -3,24 +3,29 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use wgslift::reflection::TextureFormat;
 use wgslift::syntax::IncludeResolver;
 use wgslift::{Dialect, Options, Stage};
 
 const USAGE: &str = "\
-usage: wgslift <input.hlsl> [-o <out.wgsl>] [--entry <name>] [--stage pixel|vertex] [--dialect d3d9|modern]
-               [-D <name>[=<value>]]... [-I <dir>]... [--group <n>] [--loop-limit <n>]
-               [--validate] [--reflect <file.json>|-]";
+usage: wgslift <input.hlsl> [-o <out.wgsl>] [--entry <name>] [--stage pixel|vertex|compute]
+               [--dialect d3d9|d3d11|modern] [-D <name>[=<value>]]... [-I <dir>]...
+               [--group <n>] [--location <semantic>=<n>]... [--format <texture>=<format>]...
+               [--no-bounds-checks] [--loop-limit <n>] [--validate] [--reflect <file.json>|-]";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Args {
     input: PathBuf,
     output: Option<PathBuf>,
     entry: Option<String>,
-    vertex: bool,
-    modern: bool,
+    stage: Stage,
+    dialect: Dialect,
     defines: Vec<(String, String)>,
     include_dirs: Vec<PathBuf>,
     group: u32,
+    locations: Vec<(String, u32)>,
+    formats: Vec<(String, TextureFormat)>,
+    no_bounds_checks: bool,
     loop_limit: Option<u32>,
     validate: bool,
     reflect: Option<PathBuf>,
@@ -31,6 +36,10 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         text.parse()
             .map_err(|_| format!("`{text}` is not a number"))
     };
+    let pair = |text: String| match text.split_once('=') {
+        Some((name, value)) => Ok((name.to_string(), value.to_string())),
+        None => Err(format!("`{text}` is not a name and a value")),
+    };
     let mut args = Args::default();
     let mut input = None;
     while let Some(arg) = it.next() {
@@ -39,16 +48,18 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "-o" => args.output = Some(value()?.into()),
             "--entry" => args.entry = Some(value()?),
             "--stage" => {
-                args.vertex = match value()?.as_str() {
-                    "pixel" => false,
-                    "vertex" => true,
+                args.stage = match value()?.as_str() {
+                    "pixel" => Stage::Fragment,
+                    "vertex" => Stage::Vertex,
+                    "compute" => Stage::Compute,
                     other => return Err(format!("unknown stage `{other}`")),
                 }
             }
             "--dialect" => {
-                args.modern = match value()?.as_str() {
-                    "d3d9" => false,
-                    "modern" => true,
+                args.dialect = match value()?.as_str() {
+                    "d3d9" => Dialect::d3d9_legacy(),
+                    "d3d11" => Dialect::d3d11(),
+                    "modern" => Dialect::modern(),
                     other => return Err(format!("unknown dialect `{other}`")),
                 }
             }
@@ -59,6 +70,17 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "-I" => args.include_dirs.push(value()?.into()),
             "--group" => args.group = number(value()?)?,
+            "--location" => {
+                let (name, location) = pair(value()?)?;
+                args.locations.push((name, number(location)?));
+            }
+            "--format" => {
+                let (name, format) = pair(value()?)?;
+                let format = TextureFormat::from_name(&format)
+                    .ok_or_else(|| format!("unknown texture format `{format}`"))?;
+                args.formats.push((name, format));
+            }
+            "--no-bounds-checks" => args.no_bounds_checks = true,
             "--loop-limit" => args.loop_limit = Some(number(value()?)?),
             "--validate" => args.validate = true,
             "--reflect" => args.reflect = Some(value()?.into()),
@@ -114,19 +136,14 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
         dirs: args.include_dirs.clone(),
     };
     let mut options = Options {
-        stage: if args.vertex {
-            Stage::Vertex
-        } else {
-            Stage::Fragment
-        },
-        dialect: if args.modern {
-            Dialect::modern()
-        } else {
-            Dialect::d3d9_legacy()
-        },
+        stage: args.stage,
+        dialect: args.dialect.clone(),
         defines: args.defines.clone(),
         includes: Some(&mut includes),
         group: args.group,
+        locations: args.locations.clone(),
+        texture_formats: args.formats.clone(),
+        bounds_checks: !args.no_bounds_checks,
         loop_limit: args.loop_limit,
         ..Default::default()
     };
@@ -263,6 +280,10 @@ mod tests {
             "1",
             "--loop-limit",
             "500",
+            "--location",
+            "NORMAL=3",
+            "--format",
+            "image=rgba8unorm",
             "--validate",
             "--reflect",
             "-",
@@ -270,7 +291,9 @@ mod tests {
         .unwrap();
         assert_eq!(a.input, PathBuf::from("in.hlsl"));
         assert_eq!(a.entry.as_deref(), Some("ps"));
-        assert!(a.vertex && a.modern && a.validate);
+        assert!(a.stage == Stage::Vertex && a.dialect == Dialect::modern() && a.validate);
+        assert_eq!(a.locations, [("NORMAL".into(), 3)]);
+        assert_eq!(a.formats, [("image".into(), TextureFormat::Rgba8Unorm)]);
         assert_eq!(
             a.defines,
             [("A".into(), "2".into()), ("B".into(), "1".into())]
@@ -285,6 +308,8 @@ mod tests {
         assert!(args(&["a.hlsl", "--group", "x"]).is_err());
         assert!(args(&["a.hlsl", "--dialect", "d3d12"]).is_err());
         assert!(args(&["a.hlsl", "--reflect", "-"]).is_err());
+        assert!(args(&["a.hlsl", "--location", "NORMAL"]).is_err());
+        assert!(args(&["a.hlsl", "--format", "image=rgba8"]).is_err());
         assert!(args(&["a.hlsl", "b.hlsl"]).is_err());
     }
 
