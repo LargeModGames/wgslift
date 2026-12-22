@@ -30,8 +30,8 @@ pub struct Input {
     pub generated: bool,
     pub entry: String,
     pub stage: Stage,
-    /// Shader model 2 or 3.
-    pub legacy: bool,
+    /// The major version of the shader model.
+    pub model: u8,
     pub defines: Vec<(String, String)>,
     pub include_dirs: Vec<PathBuf>,
     /// The MilkDrop environment.
@@ -119,7 +119,7 @@ pub fn translate(input: &Input) -> Attempt {
     let stage = match input.stage {
         Stage::Vertex => wgslift::Stage::Vertex,
         Stage::Pixel => wgslift::Stage::Fragment,
-        // wgslift has no compute stage yet.
+        Stage::Compute => wgslift::Stage::Compute,
         other => {
             return Attempt {
                 parsed: true,
@@ -134,10 +134,10 @@ pub fn translate(input: &Input) -> Attempt {
     let options = Options {
         stage,
         entry_point: input.entry.clone(),
-        dialect: if input.legacy {
-            Dialect::d3d9_legacy()
-        } else {
-            Dialect::modern()
+        dialect: match input.model {
+            0..4 => Dialect::d3d9_legacy(),
+            4 | 5 => Dialect::d3d11(),
+            _ => Dialect::modern(),
         },
         defines: input.defines.clone(),
         prelude: input.prelude.map(str::to_string),

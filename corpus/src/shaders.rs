@@ -181,7 +181,7 @@ fn scan_file(source: &Arc<Source>, root: &Path, file: &str) -> Found {
                     text: text.clone(),
                     entry: entry.name,
                     stage: entry.stage,
-                    legacy: matches!(model.as_bytes().first(), Some(b'1'..=b'3')),
+                    model: model.as_bytes().first().map_or(5, |digit| digit - b'0'),
                     defines: defines.clone(),
                     include_dirs: include_dirs.clone(),
                     prelude: None,

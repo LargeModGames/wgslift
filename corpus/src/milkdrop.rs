@@ -37,7 +37,7 @@ pub fn shaders(source: &Arc<Source>, root: &Path, file: &str) -> Vec<Shader> {
                     generated: true,
                     entry: rules::ENTRY_POINT.to_string(),
                     stage: Stage::Pixel,
-                    legacy: true,
+                    model: 3,
                     defines: Vec::new(),
                     include_dirs: Vec::new(),
                     prelude: Some(rules::PRELUDE),
