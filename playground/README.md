@@ -36,7 +36,8 @@ node test.mjs
 `test.mjs` needs Node.js 22 or later and Chrome, and no packages. It starts a headless
 Chrome with a profile of its own, opens `site/` and runs every example. It fails on an
 error in the console, a request to another host, an error of the translator, naga or the
-browser, an image with one color, and a buffer that the shader did not change. Set
+browser, an image with one color, and a buffer that the shader did not change. Then it
+opens the small shaders of its list `cases` and compares what the page shows. Set
 `CHROME` when the browser is not in its usual place. Its arguments go to Chrome:
 
 ```bash
