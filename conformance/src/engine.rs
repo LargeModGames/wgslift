@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +13,9 @@ use crate::gpu::Gpu;
 use crate::image;
 use crate::report::{Backend, Class, Failure, Pair, Report, Target};
 use crate::translate::{self, Program};
+
+/// Windows resets a GPU that does not answer for two seconds.
+const SLOW: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
@@ -100,7 +103,8 @@ impl Engine {
     }
 
     /// Runs one target. Another process can lose the device too, so a case that
-    /// loses it runs once more.
+    /// loses it at once runs again. A slow case is the likely cause of the reset,
+    /// and never gets a second chance to hang the GPU.
     fn run_target(
         &mut self,
         target: Target,
@@ -109,6 +113,7 @@ impl Engine {
     ) -> Result<Vec<Tensor>, Failure> {
         let mut result = Err(Failure::execution("never ran"));
         for _ in 0..2 {
+            let start = Instant::now();
             let run = AssertUnwindSafe(|| match target {
                 Target::Reference(reference) => self.run_reference(reference, case),
                 Target::Wgpu(backend) => {
@@ -138,6 +143,9 @@ impl Engine {
                 #[cfg(not(windows))]
                 Target::Reference(_) => {}
                 Target::Wgpu(backend) => drop(self.gpus.remove(&backend)),
+            }
+            if start.elapsed() > SLOW {
+                break;
             }
         }
         result
