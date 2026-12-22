@@ -442,6 +442,10 @@ fn templates_and_their_arguments() {
             "a partial specialization must be a struct",
         ),
         (
+            "template<> struct S { float a; };",
+            "the specialization of a struct needs its arguments",
+        ),
+        (
             "template<typename T,> T f(T a);",
             "expected a type, found `>`",
         ),

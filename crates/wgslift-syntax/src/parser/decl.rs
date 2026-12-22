@@ -721,7 +721,12 @@ impl Parser<'_> {
             return self.declaration(start, Vec::new(), Some(params), items);
         }
         if self.at_type_definition() {
+            let is_special = params.is_empty();
             let mut def = self.struct_head(params)?;
+            if is_special && def.specialization.is_none() {
+                let message = "the specialization of a struct needs its arguments";
+                return Err(self.error(def.name.span, message));
+            }
             // `struct S<int>;` declares a specialization that is defined later.
             if def.specialization.is_none() || !self.at(Punct::Semi) {
                 self.struct_body(&mut def)?;
