@@ -339,6 +339,7 @@ function bindingOf(binding, { pass, index, example, resources, fields, gpu, repo
 // without one the screen and textures for the other outputs.
 function bindTargets(pass, { index, resources, format, report }) {
   pass.targets = [];
+  if (resources.has(pass.depth)) resources.get(pass.depth).usage |= GPUTextureUsage.RENDER_ATTACHMENT;
   const pixel = pass.stages.find((s) => s.stage === "pixel");
   if (!pixel?.reflection) return;
   const { outputs } = pixel.reflection;
@@ -365,7 +366,6 @@ function bindTargets(pass, { index, resources, format, report }) {
     pass.targets[location] = { resource, part, format: resource.format };
     (pass.uses ??= []).push({ resource, part, writes: true });
   }
-  if (resources.has(pass.depth)) resources.get(pass.depth).usage |= GPUTextureUsage.RENDER_ATTACHMENT;
   pass.ownDepth = !pass.depth && outputs.some((o) => o.builtin === "frag_depth");
 }
 
@@ -401,7 +401,7 @@ export class Program {
       || (this.usesCamera && !!example.camera?.drift);
     // It takes the mean of several frames, so a still picture gets better for some time.
     this.accumulates = this.live.includes("framesStill");
-    this.blank = this.passes.every((p) => !p.compute && !p.targets.length);
+    this.blank = this.passes.every((p) => !p.compute && !p.targets.length && !p.depth);
 
     // What an edit keeps: everything that a pass of each frame writes.
     for (const { passes, once } of blocks) {
@@ -625,7 +625,8 @@ export class Program {
   targetSize(pass, level) {
     if (!pass.compute) {
       const target = pass.targets.find(Boolean);
-      return !target || target.screen ? [...this.size, 1] : this.sizeOf(target.resource, level);
+      if (target ? target.screen : !pass.depth) return [...this.size, 1];
+      return this.sizeOf(target?.resource ?? this.items.get(pass.depth), level);
     }
     if (Array.isArray(pass.threads)) return pass.threads;
     const r = pass.threads ? this.items.get(refer(pass.threads).name)
@@ -690,7 +691,7 @@ export class Program {
   }
 
   draw(encoder, { pass, level, groups }, screen, cleared, timestampWrites) {
-    if (!pass.targets.length && !pass.ownDepth) return;
+    if (!pass.targets.length && !pass.ownDepth && !pass.depth) return;
     const loads = !pass.clear && (pass.draw || pass.blend || pass.mesh);
     let depthStencilAttachment;
     if (pass.depth || pass.ownDepth) {
