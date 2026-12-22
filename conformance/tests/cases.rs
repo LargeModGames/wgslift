@@ -74,3 +74,15 @@ fn only_the_known_cases_fail() {
     failures.dedup();
     assert_eq!(failures, KNOWN_FAILURES);
 }
+
+#[test]
+#[ignore = "needs a GPU, Vulkan and the Windows SDK"]
+fn a_short_fuzz_run_finds_nothing_new() {
+    for dialect in ["d3d9", "modern"] {
+        let status = Command::new(env!("CARGO_BIN_EXE_conformance"))
+            .args(["fuzz", "--count", "300", "--dialect", dialect])
+            .status()
+            .expect("the command starts");
+        assert!(status.success(), "{dialect}: {status}");
+    }
+}
