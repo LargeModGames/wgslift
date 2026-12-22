@@ -54,12 +54,15 @@ pub enum Type {
     Scalar(Scalar),
     /// A vector of 2, 3 or 4 components.
     Vector(Scalar, u8),
-    /// An HLSL `floatRxC`: `rows` rows of `cols` components. WGSL stores each HLSL
-    /// row as one column, so it is the WGSL type `matRxC`.
+    /// An HLSL matrix such as `float3x4` or `int1x2`: `rows` rows of `cols`
+    /// components. WGSL has float matrices of 2 to 4 rows and columns, where each
+    /// HLSL row is one column: `matRxC`. The others are an array of rows.
     Matrix {
-        /// The number of HLSL rows, 2 to 4.
+        /// The component type.
+        scalar: Scalar,
+        /// The number of HLSL rows, 1 to 4.
         rows: u8,
-        /// The number of HLSL columns, 2 to 4.
+        /// The number of HLSL columns, 1 to 4.
         cols: u8,
     },
     /// A fixed-size array.
@@ -96,6 +99,34 @@ impl Type {
         } else {
             Type::Vector(scalar, size)
         }
+    }
+
+    /// A float matrix.
+    pub fn matrix(rows: u8, cols: u8) -> Type {
+        Type::Matrix {
+            scalar: Scalar::Float,
+            rows,
+            cols,
+        }
+    }
+
+    /// The type of one row of a matrix, one element of an array or one component
+    /// of a vector.
+    pub fn element(&self) -> Option<Type> {
+        match self {
+            Type::Array(element, _) => Some((**element).clone()),
+            Type::Vector(s, _) => Some(Type::Scalar(*s)),
+            Type::Matrix { scalar, cols, .. } => Some(Type::vector(*scalar, *cols)),
+            _ => None,
+        }
+    }
+
+    /// A matrix that is a WGSL matrix, not an array of rows.
+    pub fn is_wgsl_matrix(&self) -> bool {
+        matches!(
+            self,
+            Type::Matrix { scalar: Scalar::Float, rows, cols } if *rows > 1 && *cols > 1
+        )
     }
 
     /// The type of an HLSL built-in type name such as `float3`, `half2x2` or
@@ -142,15 +173,11 @@ impl Type {
             let ty = match rest.as_bytes() {
                 [] => Type::Scalar(scalar),
                 [n] => Type::vector(scalar, dim(*n)?),
-                [r, b'x', c] => {
-                    let (rows, cols) = (dim(*r)?, dim(*c)?);
-                    match (rows, cols, scalar) {
-                        // A one-row or one-column matrix is a vector in practice.
-                        (1, n, _) | (n, 1, _) => Type::vector(scalar, n),
-                        (_, _, Scalar::Float) => Type::Matrix { rows, cols },
-                        _ => return None,
-                    }
-                }
+                [r, b'x', c] => Type::Matrix {
+                    scalar,
+                    rows: dim(*r)?,
+                    cols: dim(*c)?,
+                },
                 _ => return None,
             };
             Some((ty, precision))
@@ -160,8 +187,7 @@ impl Type {
     /// The scalar type of the components, for scalars, vectors and matrices.
     pub fn scalar(&self) -> Option<Scalar> {
         match self {
-            Type::Scalar(s) | Type::Vector(s, _) => Some(*s),
-            Type::Matrix { .. } => Some(Scalar::Float),
+            Type::Scalar(s) | Type::Vector(s, _) | Type::Matrix { scalar: s, .. } => Some(*s),
             _ => None,
         }
     }
@@ -175,11 +201,16 @@ impl Type {
         }
     }
 
-    /// The same shape with another component type. A matrix stays float.
+    /// The same shape with another component type.
     pub fn with_scalar(&self, scalar: Scalar) -> Type {
         match self {
             Type::Scalar(_) => Type::Scalar(scalar),
             Type::Vector(_, n) => Type::Vector(scalar, *n),
+            Type::Matrix { rows, cols, .. } => Type::Matrix {
+                scalar,
+                rows: *rows,
+                cols: *cols,
+            },
             other => other.clone(),
         }
     }
@@ -212,10 +243,14 @@ impl Type {
             Type::Vector(_, 2) => Some((8, 8)),
             Type::Vector(_, 3) => Some((12, 16)),
             Type::Vector(_, _) => Some((16, 16)),
-            Type::Matrix { rows, cols } => {
-                let (_, column_align) =
-                    Type::Vector(Scalar::Float, *cols).uniform_layout(struct_layout)?;
-                Some((u32::from(*rows) * column_align, column_align))
+            Type::Matrix { rows, .. } => {
+                let (row, row_align) = self.element()?.uniform_layout(struct_layout)?;
+                if self.is_wgsl_matrix() {
+                    return Some((u32::from(*rows) * row_align, row_align));
+                }
+                let stride = round_up(row, row_align.max(16));
+                (stride == round_up(row, row_align))
+                    .then_some((stride * u32::from(*rows), row_align.max(16)))
             }
             Type::Array(element, len) => {
                 let (size, align) = element.uniform_layout(struct_layout)?;
@@ -245,7 +280,13 @@ impl fmt::Display for WgslType<'_> {
             Type::Void => f.write_str("void"),
             Type::Scalar(s) => f.write_str(s.wgsl()),
             Type::Vector(s, n) => write!(f, "vec{n}<{}>", s.wgsl()),
-            Type::Matrix { rows, cols } => write!(f, "mat{rows}x{cols}<f32>"),
+            Type::Matrix { rows, cols, .. } if self.ty.is_wgsl_matrix() => {
+                write!(f, "mat{rows}x{cols}<f32>")
+            }
+            Type::Matrix { scalar, rows, cols } => {
+                let row = Type::vector(*scalar, *cols);
+                write!(f, "array<{}, {rows}>", row.wgsl(self.struct_name))
+            }
             Type::Array(element, len) => {
                 write!(f, "array<{}, {len}>", element.wgsl(self.struct_name))
             }
@@ -271,11 +312,13 @@ mod tests {
         assert_eq!(name("int2"), Some(Type::Vector(Scalar::Int, 2)));
         assert_eq!(name("dword"), Some(Type::Scalar(Scalar::Uint)));
         assert_eq!(name("bool3"), Some(Type::Vector(Scalar::Bool, 3)));
-        assert_eq!(name("float2x3"), Some(Type::Matrix { rows: 2, cols: 3 }));
-        assert_eq!(name("float1x3"), Some(Type::Vector(Scalar::Float, 3)));
+        assert_eq!(name("float2x3"), Some(Type::matrix(2, 3)));
+        assert_eq!(name("float1x3"), Some(Type::matrix(1, 3)));
+        let int2x2 = Type::matrix(2, 2).with_scalar(Scalar::Int);
+        assert_eq!(name("int2x2"), Some(int2x2));
         assert_eq!(name("sampler"), Some(Type::Sampler(SamplerDim::Any)));
         assert_eq!(name("samplerCUBE"), Some(Type::Sampler(SamplerDim::Cube)));
-        for bad in ["float5", "float2x", "int2x2", "floaty", "Light"] {
+        for bad in ["float5", "float2x", "int2x5", "floaty", "Light"] {
             assert_eq!(name(bad), None, "{bad}");
         }
         assert_eq!(
@@ -291,7 +334,10 @@ mod tests {
         let show = |t: Type| t.wgsl(&none).to_string();
         assert_eq!(show(Type::FLOAT), "f32");
         assert_eq!(show(Type::Vector(Scalar::Int, 3)), "vec3<i32>");
-        assert_eq!(show(Type::Matrix { rows: 2, cols: 3 }), "mat2x3<f32>");
+        assert_eq!(show(Type::matrix(2, 3)), "mat2x3<f32>");
+        assert_eq!(show(Type::matrix(1, 3)), "array<vec3<f32>, 1>");
+        let int3x2 = Type::matrix(3, 2).with_scalar(Scalar::Int);
+        assert_eq!(show(int3x2), "array<vec2<i32>, 3>");
         assert_eq!(
             show(Type::Array(Box::new(Type::Vector(Scalar::Float, 2)), 4)),
             "array<vec2<f32>, 4>"
@@ -304,8 +350,8 @@ mod tests {
         let layout = |t: Type| t.uniform_layout(&none);
         assert_eq!(layout(Type::FLOAT), Some((4, 4)));
         assert_eq!(layout(Type::Vector(Scalar::Float, 3)), Some((12, 16)));
-        assert_eq!(layout(Type::Matrix { rows: 3, cols: 3 }), Some((48, 16)));
-        assert_eq!(layout(Type::Matrix { rows: 2, cols: 2 }), Some((16, 8)));
+        assert_eq!(layout(Type::matrix(3, 3)), Some((48, 16)));
+        assert_eq!(layout(Type::matrix(2, 2)), Some((16, 8)));
         assert_eq!(
             layout(Type::Array(Box::new(Type::Vector(Scalar::Float, 4)), 3)),
             Some((48, 16))

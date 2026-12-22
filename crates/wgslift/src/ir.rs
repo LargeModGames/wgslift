@@ -327,6 +327,56 @@ pub enum ExprKind {
 }
 
 impl Expr {
+    /// The read of a variable.
+    pub fn var(root: Root, ty: Type) -> Expr {
+        Expr {
+            kind: ExprKind::Var(root),
+            ty,
+        }
+    }
+
+    /// Element `index` of an array, a matrix or a vector.
+    pub fn at(self, index: Expr) -> Expr {
+        let ty = self.ty.element().expect("an indexed type");
+        Expr {
+            kind: ExprKind::Index(Box::new(self), Box::new(index)),
+            ty,
+        }
+    }
+
+    /// Row `row` of a matrix, or element `row` of an array.
+    pub fn row(self, row: u8) -> Expr {
+        self.at(Expr::int(i32::from(row)))
+    }
+
+    /// The components `comps` of a vector; a scalar gives itself for `x`.
+    pub fn swizzle(self, comps: Vec<u8>) -> Expr {
+        let scalar = self.ty.scalar().expect("a vector");
+        if matches!(self.ty, Type::Scalar(_)) && comps == [0] {
+            return self;
+        }
+        Expr {
+            ty: Type::vector(scalar, comps.len() as u8),
+            kind: ExprKind::Swizzle(Box::new(self), comps),
+        }
+    }
+
+    /// A value built from its parts.
+    pub fn construct(parts: Vec<Expr>, ty: Type) -> Expr {
+        Expr {
+            kind: ExprKind::Construct(parts),
+            ty,
+        }
+    }
+
+    /// A binary operator with the result type `ty`.
+    pub fn binary(op: BinaryOp, a: Expr, b: Expr, ty: Type) -> Expr {
+        Expr {
+            kind: ExprKind::Binary(op, Box::new(a), Box::new(b)),
+            ty,
+        }
+    }
+
     /// A float literal.
     pub fn float(value: f32) -> Expr {
         Expr {

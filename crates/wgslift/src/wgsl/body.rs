@@ -7,7 +7,7 @@ use crate::ir::{
     Access, Arg, BinaryOp, Block, Expr, ExprKind, Literal, ParamDir, Place, Root, Sample, Space,
     Stmt, UnaryOp,
 };
-use crate::types::{SamplerDim, Scalar, Type};
+use crate::types::{SamplerDim, Type};
 
 use super::Printer;
 use super::names::Namer;
@@ -527,7 +527,7 @@ fn declared_locals(block: &Block, out: &mut HashSet<usize>) {
 fn element(ty: &Type) -> Type {
     match ty {
         Type::Array(elem, _) => (**elem).clone(),
-        Type::Matrix { cols, .. } => Type::Vector(Scalar::Float, *cols),
+        Type::Matrix { scalar, cols, .. } => Type::vector(*scalar, *cols),
         Type::Vector(s, _) => Type::Scalar(*s),
         other => other.clone(),
     }

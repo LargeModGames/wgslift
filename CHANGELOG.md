@@ -6,7 +6,24 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ## [Unreleased]
 
+### Added
+
+- `wgslift`: matrices of any component type with 1 to 4 rows and columns, such as
+  `int2x2`, `bool3x3` and `float1x4`. The ones that WGSL has no type for print as an
+  array of rows.
+- `wgslift`: comparisons, `!` and `?:` on matrices, writes to several matrix elements
+  at once (`m._m00_m11 = v`), and conversions between a matrix and a vector of the
+  same size.
+
+### Changed
+
+- `wgslift`: `Type::Matrix` has a `scalar` field. `Type::matrix(rows, cols)` makes a
+  float matrix.
+
 ### Fixed
+
+- `wgslift`: `float1x3` and `float3x1` are matrices, not vectors, so `m[0]` is a row,
+  and `mul(float3x1, float1x3)` is the outer product.
 
 - `wgslift`: the largest `float` prints as `3.4028234e38f`. Tint rejected the earlier
   `3.4028235e38f`, so shaders with a `legacy_multiply` product of large values failed

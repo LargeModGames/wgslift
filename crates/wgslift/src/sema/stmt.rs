@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Modifier, StmtKind as K};
 
+use super::expr::from_scalars;
 use super::{Analyzer, R, is_const_expr};
 use crate::ir::{self, Block, Expr, ExprKind, Root, Space, Stmt, UnaryOp};
 use crate::types::Type;
@@ -433,9 +434,10 @@ impl Analyzer<'_> {
             Type::Vector(s, n) => (0..*n)
                 .map(|_| next(self, &Type::Scalar(*s)))
                 .collect::<R<Vec<_>>>()?,
-            Type::Matrix { rows, cols } => (0..rows * cols)
-                .map(|_| next(self, &Type::FLOAT))
-                .collect::<R<Vec<_>>>()?,
+            Type::Matrix { scalar, rows, cols } => {
+                let parts = (0..rows * cols).map(|_| next(self, &Type::Scalar(*scalar)));
+                return Ok(from_scalars(parts.collect::<R<Vec<_>>>()?, ty));
+            }
             Type::Array(element, n) => (0..*n)
                 .map(|_| self.build(element, it, span))
                 .collect::<R<Vec<_>>>()?,

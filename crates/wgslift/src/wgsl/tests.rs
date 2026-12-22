@@ -227,10 +227,10 @@ fn uniforms_of_each_type_are_laid_out_and_read() {
         ("mask", Type::Scalar(Scalar::Uint)),
         ("enabled", Type::BOOL),
         ("flags", Type::Vector(Scalar::Bool, 3)),
-        ("view", Type::Matrix { rows: 4, cols: 4 }),
-        ("basis", Type::Matrix { rows: 3, cols: 3 }),
-        ("rot", Type::Matrix { rows: 2, cols: 2 }),
-        ("skew", Type::Matrix { rows: 3, cols: 2 }),
+        ("view", Type::matrix(4, 4)),
+        ("basis", Type::matrix(3, 3)),
+        ("rot", Type::matrix(2, 2)),
+        ("skew", Type::matrix(3, 2)),
         ("colors", Type::Array(Box::new(F4), 3)),
         ("weights", Type::Array(Box::new(Type::FLOAT), 4)),
         ("toggles", Type::Array(Box::new(Type::BOOL), 2)),
@@ -448,7 +448,7 @@ fn every_statement_prints_valid_wgsl() {
         var("v", F4),
         var("s", Type::Struct(0)),
         var("a", Type::Array(Box::new(Type::FLOAT), 3)),
-        var("m", Type::Matrix { rows: 2, cols: 3 }),
+        var("m", Type::matrix(2, 3)),
     ];
     let i = || local(0, Type::INT);
     let assign = |root: usize, path: Vec<Access>, value: Expr| {
@@ -578,7 +578,7 @@ fn every_statement_prints_valid_wgsl() {
 #[test]
 fn every_expression_prints_valid_wgsl() {
     let s = Type::Struct(0);
-    let m = Type::Matrix { rows: 4, cols: 4 };
+    let m = Type::matrix(4, 4);
     let floats = Type::Array(Box::new(Type::FLOAT), 2);
     let locals = vec![
         var("f", Type::FLOAT),
@@ -873,7 +873,7 @@ fn the_entry_wrapper_flattens_inputs_and_collects_outputs() {
                 ("id", Type::INT, "TEXCOORD2"),
                 ("extra", F3, ""),
                 ("normal", F3, "NORMAL"),
-                ("xf", Type::Matrix { rows: 2, cols: 2 }, "TEXCOORD4"),
+                ("xf", Type::matrix(2, 2), "TEXCOORD4"),
             ]),
         },
         StructDef {

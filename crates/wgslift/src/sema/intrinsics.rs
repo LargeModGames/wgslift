@@ -5,6 +5,7 @@
 
 use wgslift_syntax::Span;
 
+use super::expr::from_scalars;
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt, UnaryOp};
 use crate::types::{SamplerDim, Scalar, Type};
@@ -127,7 +128,7 @@ impl Shape {
         match ty {
             Type::Scalar(_) => Some(Shape::Vector(1)),
             Type::Vector(_, n) => Some(Shape::Vector(*n)),
-            Type::Matrix { rows, cols } => Some(Shape::Matrix(*rows, *cols)),
+            Type::Matrix { rows, cols, .. } => Some(Shape::Matrix(*rows, *cols)),
             _ => None,
         }
     }
@@ -135,7 +136,7 @@ impl Shape {
     fn ty(self, scalar: Scalar) -> Type {
         match self {
             Shape::Vector(n) => Type::vector(scalar, n),
-            Shape::Matrix(rows, cols) => Type::Matrix { rows, cols },
+            Shape::Matrix(rows, cols) => Type::Matrix { scalar, rows, cols },
         }
     }
 }
@@ -207,7 +208,7 @@ fn lower_componentwise(
 }
 
 /// The common shape and component type of `args`, as HLSL converts them: scalars
-/// splat, vectors truncate to the shortest, and a matrix makes the result float.
+/// splat, and vectors and matrices truncate to the smallest.
 fn common(
     cx: &mut dyn Lowerer,
     name: &str,
@@ -238,7 +239,7 @@ fn common(
             cx.error(span, format!("`{name}` cannot mix vectors and matrices"));
             return None;
         }
-        (Some((rows, cols)), None) => return Some((Shape::Matrix(rows, cols), Scalar::Float)),
+        (Some((rows, cols)), None) => Shape::Matrix(rows, cols),
         (None, size) => Shape::Vector(size.unwrap_or(1)),
     };
     let widest = args.iter().filter_map(|a| a.value.ty.scalar()).max();
@@ -250,13 +251,13 @@ fn common(
     Some((shape, scalar))
 }
 
-/// Coerces every argument to `shape`. Under a matrix shape a scalar stays a float
-/// scalar, and `apply` splats it per column.
+/// Coerces every argument to `shape`. Under a matrix shape a scalar stays a scalar,
+/// and `apply` splats it per column.
 fn fit(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, shape: Shape, scalar: Scalar) -> Vec<Expr> {
     args.into_iter()
         .map(|a| {
             let to = match shape {
-                Shape::Matrix(..) if a.value.ty.size() == Some(1) => Type::FLOAT,
+                Shape::Matrix(..) if a.value.ty.size() == Some(1) => Type::Scalar(scalar),
                 _ => shape.ty(scalar),
             };
             cx.coerce(a.value, &to, a.span)
@@ -281,13 +282,13 @@ fn apply(
         Shape::Matrix(rows, cols) => (rows, cols),
     };
     let args: Vec<Expr> = args.into_iter().map(|a| share(cx, a)).collect();
-    let column_ty = Type::Vector(Scalar::Float, cols);
+    let column_ty = Type::vector(scalar, cols);
     let mut columns = Vec::new();
     for i in 0..rows {
         let parts = args
             .iter()
             .map(|a| match a.ty {
-                Type::Matrix { .. } => column(a.clone(), i, cols),
+                Type::Matrix { .. } => a.clone().row(i),
                 _ => splat(a.clone(), &column_ty),
             })
             .collect();
@@ -295,7 +296,7 @@ fn apply(
     }
     Expr {
         kind: ExprKind::Construct(columns),
-        ty: Type::Matrix { rows, cols },
+        ty: Type::Matrix { scalar, rows, cols },
     }
 }
 
@@ -326,7 +327,7 @@ fn vectors(
 }
 
 /// `mul` after the matrix model: HLSL rows are WGSL columns, so the WGSL operands
-/// of a matrix product swap.
+/// of a matrix product swap. What is not a WGSL matrix multiplies row by row.
 fn mul(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
     let shapes = [Shape::of(&args[0].value.ty), Shape::of(&args[1].value.ty)];
     let (a, b) = match shapes {
@@ -352,55 +353,47 @@ fn mul(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     if let (Shape::Vector(_), Shape::Vector(_)) = (a, b) {
         return dot(cx, args, span);
     }
+    let number = |a: &IntrinsicArg| a.value.ty.scalar().unwrap_or(Scalar::Float);
+    let scalar = args.iter().map(number).fold(Scalar::Int, Scalar::max);
     let mut args = args.into_iter();
     let (x, y) = (args.next().unwrap(), args.next().unwrap());
-    let float = |n| Type::Vector(Scalar::Float, n);
-    let matrix = |rows, cols| Type::Matrix { rows, cols };
-    let legacy = cx.dialect().legacy_multiply;
-    Some(match (a, b) {
+    // The operands with their common inner size `k`, and the type of the result.
+    let (left, right, k, ty) = match (a, b) {
         (Shape::Vector(n), Shape::Matrix(rows, cols)) => {
             let k = n.min(rows);
-            let v = cx.coerce(x.value, &float(k), x.span);
-            let m = cx.coerce(y.value, &matrix(k, cols), y.span);
-            if legacy {
-                let (m, v) = (repeat(cx, m), repeat(cx, v));
-                return Some(columns_times(cx, &m, &v, k, cols));
-            }
-            binary(BinaryOp::MatMul, m, v, float(cols))
+            let ty = Shape::Vector(cols);
+            (Shape::Vector(k), Shape::Matrix(k, cols), k, ty)
         }
         (Shape::Matrix(rows, cols), Shape::Vector(n)) => {
             let k = n.min(cols);
-            let m = cx.coerce(x.value, &matrix(rows, k), x.span);
-            let v = cx.coerce(y.value, &float(k), y.span);
-            if legacy {
-                let (m, v) = (repeat(cx, m), repeat(cx, v));
-                let dots = (0..rows)
-                    .map(|c| dot_of(cx, v.clone(), column(m.clone(), c, k)))
-                    .collect();
-                return Some(Expr {
-                    kind: ExprKind::Construct(dots),
-                    ty: float(rows),
-                });
-            }
-            binary(BinaryOp::MatMul, v, m, float(rows))
+            let ty = Shape::Vector(rows);
+            (Shape::Matrix(rows, k), Shape::Vector(k), k, ty)
         }
         (Shape::Matrix(rows, k1), Shape::Matrix(k2, cols)) => {
             let k = k1.min(k2);
-            let l = cx.coerce(x.value, &matrix(rows, k), x.span);
-            let r = cx.coerce(y.value, &matrix(k, cols), y.span);
-            if legacy {
-                let (l, r) = (repeat(cx, l), repeat(cx, r));
-                let columns = (0..rows)
-                    .map(|c| columns_times(cx, &r, &column(l.clone(), c, k), k, cols))
-                    .collect();
-                return Some(Expr {
-                    kind: ExprKind::Construct(columns),
-                    ty: matrix(rows, cols),
-                });
-            }
-            binary(BinaryOp::MatMul, r, l, matrix(rows, cols))
+            let ty = Shape::Matrix(rows, cols);
+            (Shape::Matrix(rows, k), Shape::Matrix(k, cols), k, ty)
         }
         (Shape::Vector(_), Shape::Vector(_)) => unreachable!("handled as a dot product"),
+    };
+    let ty = ty.ty(scalar);
+    let l = cx.coerce(x.value, &left.ty(scalar), x.span);
+    let r = cx.coerce(y.value, &right.ty(scalar), y.span);
+    let in_wgsl = |s: Shape| matches!(s, Shape::Vector(_)) || s.ty(scalar).is_wgsl_matrix();
+    if in_wgsl(left) && in_wgsl(right) && !cx.dialect().legacy_multiply {
+        return Some(binary(BinaryOp::MatMul, r, l, ty));
+    }
+    let (l, r) = (repeat(cx, l), repeat(cx, r));
+    Some(match (left, right) {
+        (Shape::Vector(_), _) => rows_times(cx, &l, &r, k),
+        (Shape::Matrix(rows, _), Shape::Vector(_)) => {
+            let dots = (0..rows).map(|c| dot_of(cx, r.clone(), l.clone().row(c)));
+            from_scalars(dots.collect(), &ty)
+        }
+        (Shape::Matrix(rows, _), _) => {
+            let rows = (0..rows).map(|c| rows_times(cx, &l.clone().row(c), &r, k));
+            Expr::construct(rows.collect(), ty)
+        }
     })
 }
 
@@ -542,16 +535,27 @@ fn sign(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Exp
 fn matrix_function(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>) -> Option<Expr> {
     let a = args.into_iter().next().unwrap();
     let (wgsl, ty) = match (name, &a.value.ty) {
-        ("determinant", Type::Matrix { rows, cols }) if rows == cols => {
-            ("determinant", Type::FLOAT)
+        ("determinant", Type::Matrix { rows, cols, .. }) if rows == cols => {
+            let value = cx.coerce(a.value.clone(), &Type::matrix(*rows, *cols), a.span);
+            if *rows == 1 {
+                return Some(value.row(0));
+            }
+            return Some(call("determinant", vec![value], Type::FLOAT));
         }
-        ("transpose", Type::Matrix { rows, cols }) => (
-            "transpose",
-            Type::Matrix {
-                rows: *cols,
-                cols: *rows,
-            },
-        ),
+        ("transpose", &Type::Matrix { scalar, rows, cols }) => {
+            let ty = Type::Matrix {
+                scalar,
+                rows: cols,
+                cols: rows,
+            };
+            if !ty.is_wgsl_matrix() {
+                let m = share(cx, a.value);
+                let columns = (0..cols).flat_map(|c| (0..rows).map(move |r| (r, c)));
+                let parts = columns.map(|(r, c)| m.clone().row(r).swizzle(vec![c]));
+                return Some(from_scalars(parts.collect(), &ty));
+            }
+            ("transpose", ty)
+        }
         ("determinant", _) => {
             cx.error(a.span, "`determinant` takes a square matrix".into());
             return None;
@@ -593,11 +597,11 @@ fn reduce(
     cmp: BinaryOp,
     value: Expr,
 ) -> Expr {
-    if let Type::Matrix { rows, cols } = value.ty {
+    if let Type::Matrix { rows, .. } = value.ty {
         let m = share(cx, value);
         let mut result = None;
         for i in 0..rows {
-            let test = reduce(cx, wgsl, join, cmp, column(m.clone(), i, cols));
+            let test = reduce(cx, wgsl, join, cmp, m.clone().row(i));
             result = Some(match result {
                 None => test,
                 Some(acc) => binary(join, acc, test, Type::BOOL),
@@ -924,6 +928,9 @@ pub(crate) fn quotient(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
 /// `dot(a, b)` for two vectors of one type, with the products of `product`.
 fn dot_of(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
     let ty = Type::Scalar(a.ty.scalar().unwrap_or(Scalar::Float));
+    if a.ty == ty {
+        return product(cx, a, b);
+    }
     if a == b || !legacy_product(cx, &a, &b) {
         return call("dot", vec![a, b], ty);
     }
@@ -932,17 +939,17 @@ fn dot_of(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
     call("dot", vec![products, ones], ty)
 }
 
-/// The WGSL product `m * v` with the products of `product`: the sum of the first
-/// `count` columns of `m`, each `len` long, times the components of `v`.
-fn columns_times(cx: &mut dyn Lowerer, m: &Expr, v: &Expr, count: u8, len: u8) -> Expr {
-    let ty = Type::Vector(Scalar::Float, len);
+/// The HLSL product of the row vector `v` and the matrix `m` with the products of
+/// `product`: the sum of the first `count` rows of `m` times the components of `v`.
+fn rows_times(cx: &mut dyn Lowerer, v: &Expr, m: &Expr, count: u8) -> Expr {
+    let ty = m.ty.element().expect("a matrix");
     (0..count)
-        .map(|c| {
-            let x = splat(swizzle(v.clone(), vec![c], Type::FLOAT), &ty);
-            product(cx, column(m.clone(), c, len), x)
+        .map(|r| {
+            let x = splat(v.clone().swizzle(vec![r]), &ty);
+            product(cx, m.clone().row(r), x)
         })
         .reduce(|sum, p| binary(BinaryOp::Add, sum, p, ty.clone()))
-        .expect("a matrix has columns")
+        .expect("a matrix has rows")
 }
 
 /// Wraps the first part in `abs()`.
@@ -985,16 +992,8 @@ fn swizzle(value: Expr, components: Vec<u8>, ty: Type) -> Expr {
     }
 }
 
-/// WGSL column `i` of a matrix, which is HLSL row `i`.
-fn column(matrix: Expr, i: u8, cols: u8) -> Expr {
-    Expr {
-        kind: ExprKind::Index(Box::new(matrix), Box::new(Expr::int(i32::from(i)))),
-        ty: Type::Vector(Scalar::Float, cols),
-    }
-}
-
 /// A scalar repeated to `ty` when `ty` is a vector.
-fn splat(value: Expr, ty: &Type) -> Expr {
+pub(super) fn splat(value: Expr, ty: &Type) -> Expr {
     match ty {
         Type::Vector(..) => Expr {
             kind: ExprKind::Splat(Box::new(value)),
@@ -1233,9 +1232,12 @@ mod tests {
                     let v = swizzle(value, (0..m).collect(), Type::vector(s, m));
                     self.coerce(v, to, span)
                 }
-                (Type::Matrix { rows, cols }, Type::Matrix { rows: r, cols: c })
-                    if *r <= rows && *c <= cols =>
-                {
+                (
+                    Type::Matrix { rows, cols, .. },
+                    Type::Matrix {
+                        rows: r, cols: c, ..
+                    },
+                ) if *r <= rows && *c <= cols => {
                     self.warn(span, "truncated".into());
                     convert(value)
                 }
@@ -1300,7 +1302,7 @@ mod tests {
     }
 
     fn mat(rows: u8, cols: u8) -> Type {
-        Type::Matrix { rows, cols }
+        Type::matrix(rows, cols)
     }
 
     fn convert(value: Expr, ty: Type) -> Expr {
@@ -1511,14 +1513,14 @@ mod tests {
     fn component_wise_intrinsics_run_per_column_on_matrices() {
         let mut cx = Mock::legacy();
         let m = local(0, mat(2, 3));
-        let row = |i| call("saturate", vec![column(m.clone(), i, 3)], float(3));
+        let row = |i| call("saturate", vec![m.clone().row(i)], float(3));
         let expected = construct(vec![row(0), row(1)], mat(2, 3));
         assert_eq!(done(&mut cx, "saturate", vec![m.clone()]), expected);
 
         let (lo, hi) = (Expr::float(0.0), Expr::float(1.0));
         let row = |i| {
             min_max(
-                column(m.clone(), i, 3),
+                m.clone().row(i),
                 splat(lo.clone(), &float(3)),
                 splat(hi.clone(), &float(3)),
                 float(3),
@@ -1544,7 +1546,7 @@ mod tests {
         let init = Some(product);
         assert_eq!(cx.stmts, [Stmt::Local { id: TEMP, init }]);
         let t = local(TEMP, mat(2, 2));
-        let row = |i| call("fract", vec![column(t.clone(), i, 2)], float(2));
+        let row = |i| call("fract", vec![t.clone().row(i)], float(2));
         assert_eq!(result, construct(vec![row(0), row(1)], mat(2, 2)));
     }
 
@@ -1748,7 +1750,7 @@ mod tests {
         let m = local(3, mat(2, 2));
         let row = |k| {
             let zero = splat(Expr::float(0.0), &float(2));
-            let ne = binary(BinaryOp::Ne, column(m.clone(), k, 2), zero, bools(2));
+            let ne = binary(BinaryOp::Ne, m.clone().row(k), zero, bools(2));
             call("all", vec![ne], Type::BOOL)
         };
         let expected = binary(BinaryOp::And, row(0), row(1), Type::BOOL);
@@ -1806,7 +1808,7 @@ mod tests {
             times(v, s3)
         );
         let m = local(3, mat(2, 2));
-        let row = |i| times(splat(s.clone(), &float(2)), column(m.clone(), i, 2));
+        let row = |i| times(splat(s.clone(), &float(2)), m.clone().row(i));
         let expected = construct(vec![row(0), row(1)], mat(2, 2));
         assert_eq!(done(&mut cx, "mul", vec![s.clone(), m.clone()]), expected);
     }

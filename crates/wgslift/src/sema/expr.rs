@@ -31,8 +31,51 @@ pub(crate) struct Target {
     pub place: Place,
     /// The type of the place, before the swizzle.
     pub ty: Type,
-    /// The components of a vector place that the target names.
-    pub swizzle: Option<Vec<u8>>,
+    /// The components of a vector or matrix place that the target names.
+    pub swizzle: Option<Vec<Component>>,
+}
+
+/// One component of a vector, or of a row of a matrix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Component {
+    row: Option<u8>,
+    index: u8,
+}
+
+impl Component {
+    fn read(self, value: Expr) -> Expr {
+        match self.row {
+            Some(row) => value.row(row).swizzle(vec![self.index]),
+            None => value.swizzle(vec![self.index]),
+        }
+    }
+
+    /// The place of this component in a place of type `ty`.
+    fn of(self, place: &Place, ty: &Type) -> Place {
+        let mut place = place.clone();
+        if let Some(row) = self.row {
+            place.path.push(Access::Index(Expr::int(i32::from(row))));
+        }
+        // The rows of a matrix with one column are scalars.
+        if !matches!(ty, Type::Matrix { cols: 1, .. }) {
+            place.path.push(Access::Component(self.index));
+        }
+        place
+    }
+}
+
+/// A value of type `to` from its scalar components, in HLSL order.
+pub(crate) fn from_scalars(parts: Vec<Expr>, to: &Type) -> Expr {
+    match to {
+        Type::Matrix { cols, .. } if !to.is_wgsl_matrix() => {
+            let row = to.element().expect("a matrix has rows");
+            let rows = parts.chunks(usize::from(*cols));
+            let rows = rows.map(|r| from_scalars(r.to_vec(), &row)).collect();
+            Expr::construct(rows, to.clone())
+        }
+        Type::Scalar(_) => parts.into_iter().next().expect("one component"),
+        _ => Expr::construct(parts, to.clone()),
+    }
 }
 
 impl Target {
@@ -155,7 +198,11 @@ pub(crate) fn type_name(ty: &Type) -> String {
         Type::Void => "void".into(),
         Type::Scalar(s) => scalar(*s).into(),
         Type::Vector(s, n) => format!("{}{n}", scalar(*s)),
-        Type::Matrix { rows, cols } => format!("float{rows}x{cols}"),
+        Type::Matrix {
+            scalar: s,
+            rows,
+            cols,
+        } => format!("{}{rows}x{cols}", scalar(*s)),
         Type::Array(t, n) => format!("{}[{n}]", type_name(t)),
         Type::Struct(_) => "a struct".into(),
         Type::Sampler(_) => "sampler".into(),
@@ -202,12 +249,25 @@ fn parse_matrix_member(name: &str) -> Option<Vec<(u8, u8)>> {
     (!out.is_empty() && out.len() <= 4).then_some(out)
 }
 
+/// The elements that the member `name` of a matrix names.
+fn matrix_elements(name: &str, rows: u8, cols: u8) -> Option<Vec<Component>> {
+    let elements = parse_matrix_member(name)?;
+    let inside = elements.iter().all(|&(r, c)| r < rows && c < cols);
+    inside.then(|| {
+        let component = |(row, index)| Component {
+            row: Some(row),
+            index,
+        };
+        elements.into_iter().map(component).collect()
+    })
+}
+
 /// The number of scalar components of a numeric type.
 fn components(ty: &Type) -> Option<u32> {
     match ty {
         Type::Scalar(_) => Some(1),
         Type::Vector(_, n) => Some(u32::from(*n)),
-        Type::Matrix { rows, cols } => Some(u32::from(rows * cols)),
+        Type::Matrix { rows, cols, .. } => Some(u32::from(rows * cols)),
         _ => None,
     }
 }
@@ -224,7 +284,7 @@ fn shape(ty: &Type) -> Option<Shape> {
     match ty {
         Type::Scalar(_) => Some(Shape::Scalar),
         Type::Vector(_, n) => Some(Shape::Vector(*n)),
-        Type::Matrix { rows, cols } => Some(Shape::Matrix(*rows, *cols)),
+        Type::Matrix { rows, cols, .. } => Some(Shape::Matrix(*rows, *cols)),
         _ => None,
     }
 }
@@ -233,7 +293,7 @@ fn with_shape(scalar: Scalar, shape: Shape) -> Type {
     match shape {
         Shape::Scalar => Type::Scalar(scalar),
         Shape::Vector(n) => Type::Vector(scalar, n),
-        Shape::Matrix(rows, cols) => Type::Matrix { rows, cols },
+        Shape::Matrix(rows, cols) => Type::Matrix { scalar, rows, cols },
     }
 }
 
@@ -246,12 +306,22 @@ fn conversion_cost(arg: &Type, param: &Type) -> Option<u32> {
     let (a, p) = (shape(arg)?, shape(param)?);
     match (a, p) {
         _ if a == p => Some(1),
+        (Shape::Vector(n), Shape::Matrix(r, c)) | (Shape::Matrix(r, c), Shape::Vector(n))
+            if line(r, c) == Some(n) =>
+        {
+            Some(1)
+        }
         (Shape::Scalar, _) => Some(2),
         (_, Shape::Scalar) => Some(3),
         (Shape::Vector(n), Shape::Vector(m)) if n > m => Some(3),
         (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) if r1 >= r2 && c1 >= c2 => Some(3),
         _ => None,
     }
+}
+
+/// The length of a matrix with one row or one column, which converts to a vector.
+fn line(rows: u8, cols: u8) -> Option<u8> {
+    (rows == 1 || cols == 1).then_some(rows.max(cols))
 }
 
 /// The common shape of two operands: a scalar takes the other shape, and two
@@ -261,7 +331,9 @@ fn common_shape(a: Shape, b: Shape) -> Option<Shape> {
         (Shape::Scalar, s) | (s, Shape::Scalar) => s,
         (Shape::Vector(n), Shape::Vector(m)) => Shape::Vector(n.min(m)),
         (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) => Shape::Matrix(r1.min(r2), c1.min(c2)),
-        _ => return None,
+        (Shape::Vector(n), Shape::Matrix(r, c)) | (Shape::Matrix(r, c), Shape::Vector(n)) => {
+            Shape::Vector(n.min(line(r, c)?))
+        }
     })
 }
 
@@ -271,9 +343,6 @@ fn arith_type(a: &Type, b: &Type) -> Option<Type> {
     let shape = common_shape(shape(a)?, shape(b)?)?;
     let promote = |s: Scalar| if s == Scalar::Bool { Scalar::Int } else { s };
     let scalar = promote(a.scalar()?).max(promote(b.scalar()?));
-    if matches!(shape, Shape::Matrix(..)) && scalar != Scalar::Float {
-        return Some(with_shape(Scalar::Float, shape));
-    }
     Some(with_shape(scalar, shape))
 }
 
@@ -444,13 +513,10 @@ impl Analyzer<'_> {
                     ty: to.clone(),
                 }
             }
-            (Type::Scalar(_), Type::Matrix { rows, cols }) => {
-                let s = self.scalar_convert(v, Scalar::Float);
+            (Type::Scalar(_), Type::Matrix { scalar, rows, cols }) => {
+                let s = self.scalar_convert(v, *scalar);
                 let s = self.reuse(s);
-                Expr {
-                    kind: ExprKind::Construct(vec![s; usize::from(rows * cols)]),
-                    ty: to.clone(),
-                }
+                from_scalars(vec![s; usize::from(rows * cols)], to)
             }
             (Type::Vector(s, _), Type::Scalar(t)) => {
                 warn_truncation(self, &v.ty);
@@ -477,34 +543,38 @@ impl Analyzer<'_> {
                 }
                 v
             }
-            (Type::Matrix { rows: r1, cols: c1 }, Type::Matrix { rows: r2, cols: c2 })
-                if *r2 <= r1 && *c2 <= c1 =>
-            {
-                warn_truncation(self, &v.ty);
+            (
+                Type::Matrix {
+                    rows: r1, cols: c1, ..
+                },
+                Type::Matrix {
+                    scalar,
+                    rows: r2,
+                    cols: c2,
+                },
+            ) if *r2 <= r1 && *c2 <= c1 => {
+                if (*r2, *c2) != (r1, c1) {
+                    warn_truncation(self, &v.ty);
+                }
                 let m = self.reuse(v);
+                let row_ty = Type::vector(*scalar, *c2);
                 let rows = (0..*r2)
                     .map(|i| {
-                        let row = Expr {
-                            kind: ExprKind::Index(
-                                Box::new(m.clone()),
-                                Box::new(Expr::int(i32::from(i))),
-                            ),
-                            ty: Type::Vector(Scalar::Float, c1),
-                        };
-                        if *c2 == c1 {
-                            row
-                        } else {
-                            Expr {
-                                kind: ExprKind::Swizzle(Box::new(row), (0..*c2).collect()),
-                                ty: Type::Vector(Scalar::Float, *c2),
-                            }
-                        }
+                        let row = m.clone().row(i);
+                        self.convert(row, &row_ty, span, true)
                     })
                     .collect();
-                Expr {
-                    kind: ExprKind::Construct(rows),
-                    ty: to.clone(),
-                }
+                Expr::construct(rows, to.clone())
+            }
+            (Type::Vector(_, n), Type::Matrix { rows, cols, .. })
+                if line(*rows, *cols) == Some(n) =>
+            {
+                self.reshape(v, to, span)
+            }
+            (Type::Matrix { rows, cols, .. }, Type::Vector(_, n))
+                if line(rows, cols) == Some(*n) =>
+            {
+                self.reshape(v, to, span)
             }
             (from, to_ty)
                 if explicit
@@ -512,29 +582,14 @@ impl Analyzer<'_> {
                     && components(&from) == components(to_ty)
                     && matches!(to_ty, Type::Vector(..) | Type::Matrix { .. }) =>
             {
-                let scalars = self.flatten(v, span);
-                let target_scalar = to_ty.scalar().unwrap_or(Scalar::Float);
-                let scalars = scalars
-                    .into_iter()
-                    .map(|s| self.scalar_convert(s, target_scalar))
-                    .collect();
-                Expr {
-                    kind: ExprKind::Construct(scalars),
-                    ty: to_ty.clone(),
-                }
+                self.reshape(v, to, span)
             }
-            (Type::Matrix { cols, .. }, Type::Scalar(t)) => {
+            (Type::Matrix { rows, cols, .. }, Type::Scalar(t)) => {
                 // HLSL truncates a matrix to its first element, `_m00`.
-                warn_truncation(self, &v.ty);
-                let row = Expr {
-                    kind: ExprKind::Index(Box::new(v), Box::new(Expr::int(0))),
-                    ty: Type::Vector(Scalar::Float, cols),
-                };
-                let first = Expr {
-                    kind: ExprKind::Swizzle(Box::new(row), vec![0]),
-                    ty: Type::FLOAT,
-                };
-                self.scalar_convert(first, *t)
+                if rows * cols > 1 {
+                    warn_truncation(self, &v.ty);
+                }
+                self.scalar_convert(v.row(0).swizzle(vec![0]), *t)
             }
             (Type::Scalar(_), Type::Struct(_) | Type::Array(..)) if explicit => zero(to),
             _ => {
@@ -545,6 +600,17 @@ impl Analyzer<'_> {
                 zero(to)
             }
         }
+    }
+
+    /// The components of `v` in another shape with as many components.
+    fn reshape(&mut self, v: Expr, to: &Type, span: Span) -> Expr {
+        let scalar = to.scalar().expect("a vector or matrix");
+        let scalars = self
+            .flatten(v, span)
+            .into_iter()
+            .map(|s| self.scalar_convert(s, scalar))
+            .collect();
+        from_scalars(scalars, to)
     }
 
     /// The scalar components of a scalar, vector or matrix value, in HLSL order.
@@ -560,25 +626,12 @@ impl Analyzer<'_> {
                     })
                     .collect()
             }
-            Type::Matrix { rows, cols } => {
+            Type::Matrix { rows, cols, .. } => {
                 let m = self.reuse(v);
-                let mut out = Vec::new();
-                for r in 0..rows {
-                    let row = Expr {
-                        kind: ExprKind::Index(
-                            Box::new(m.clone()),
-                            Box::new(Expr::int(i32::from(r))),
-                        ),
-                        ty: Type::Vector(Scalar::Float, cols),
-                    };
-                    for c in 0..cols {
-                        out.push(Expr {
-                            kind: ExprKind::Swizzle(Box::new(row.clone()), vec![c]),
-                            ty: Type::FLOAT,
-                        });
-                    }
-                }
-                out
+                (0..rows)
+                    .flat_map(|r| (0..cols).map(move |c| (r, c)))
+                    .map(|(r, c)| m.clone().row(r).swizzle(vec![c]))
+                    .collect()
             }
             other => {
                 self.error(span, format!("{} has no components", type_name(&other)));
@@ -587,9 +640,39 @@ impl Analyzer<'_> {
         }
     }
 
+    /// Builds a matrix from its rows, which `f` computes from the rows of `values`.
+    /// A scalar among them is repeated to a row.
+    fn by_rows(
+        &mut self,
+        values: &[Expr],
+        mut f: impl FnMut(&mut Self, Vec<Expr>) -> Expr,
+    ) -> Expr {
+        let values: Vec<Expr> = values.iter().map(|v| self.reuse(v.clone())).collect();
+        let (rows, cols) = values
+            .iter()
+            .find_map(|v| match v.ty {
+                Type::Matrix { rows, cols, .. } => Some((rows, cols)),
+                _ => None,
+            })
+            .expect("a matrix");
+        let rows_of = |r: u8| -> Vec<Expr> {
+            let row = |v: &Expr| match v.ty {
+                Type::Matrix { .. } => v.clone().row(r),
+                _ => intrinsics::splat(v.clone(), &Type::vector(a_scalar(&v.ty), cols)),
+            };
+            values.iter().map(row).collect()
+        };
+        let out: Vec<Expr> = (0..rows).map(|r| f(self, rows_of(r))).collect();
+        let scalar = out[0].ty.scalar().expect("a row of numbers");
+        Expr::construct(out, Type::Matrix { scalar, rows, cols })
+    }
+
     /// The value as a bool of the same shape: a number is true when it is not 0.
     pub fn truth(&mut self, v: Expr, span: Span) -> Expr {
-        let Some(sh @ (Shape::Scalar | Shape::Vector(_))) = shape(&v.ty) else {
+        if matches!(v.ty, Type::Matrix { .. }) && v.ty.scalar() != Some(Scalar::Bool) {
+            return self.by_rows(&[v], |a, mut row| a.truth(row.remove(0), span));
+        }
+        let Some(sh) = shape(&v.ty) else {
             self.error(
                 span,
                 format!("expected a condition, found {}", type_name(&v.ty)),
@@ -613,7 +696,7 @@ impl Analyzer<'_> {
     pub fn condition(&mut self, e: &ast::Expr) -> R<Expr> {
         let v = self.expr(e)?;
         let v = match v.ty {
-            Type::Vector(..) => self.convert(
+            Type::Vector(..) | Type::Matrix { .. } => self.convert(
                 v.clone(),
                 &Type::Scalar(v.ty.scalar().unwrap_or(Scalar::Float)),
                 e.span,
@@ -850,31 +933,16 @@ impl Analyzer<'_> {
                     let ty = v.ty.with_scalar(Scalar::Int);
                     v = self.convert(v, &ty, span, true);
                 }
-                if matches!(v.ty, Type::Matrix { .. }) {
+                if v.ty.is_wgsl_matrix() {
                     let ty = v.ty.clone();
-                    return Ok(Expr {
-                        kind: ExprKind::Binary(
-                            BinaryOp::Mul,
-                            Box::new(v),
-                            Box::new(Expr::float(-1.0)),
-                        ),
-                        ty,
-                    });
+                    return Ok(Expr::binary(BinaryOp::Mul, v, Expr::float(-1.0), ty));
                 }
-                let ty = v.ty.clone();
-                Ok(Expr {
-                    kind: ExprKind::Unary(UnaryOp::Neg, Box::new(v)),
-                    ty,
-                })
+                Ok(self.prefix(UnaryOp::Neg, v))
             }
             AstUnary::Not => {
                 let v = self.expr(x)?;
                 let b = self.truth(v, span);
-                let ty = b.ty.clone();
-                Ok(Expr {
-                    kind: ExprKind::Unary(UnaryOp::Not, Box::new(b)),
-                    ty,
-                })
+                Ok(self.prefix(UnaryOp::Not, b))
             }
             AstUnary::BitNot => {
                 let v = self.expr(x)?;
@@ -884,13 +952,20 @@ impl Analyzer<'_> {
                         format!("`~` needs an integer, found {}", type_name(&v.ty)),
                     ));
                 }
-                let ty = v.ty.clone();
-                Ok(Expr {
-                    kind: ExprKind::Unary(UnaryOp::BitNot, Box::new(v)),
-                    ty,
-                })
+                Ok(self.prefix(UnaryOp::BitNot, v))
             }
             _ => Err(self.error(span, "this operator is not supported")),
+        }
+    }
+
+    /// A prefix operator, on each row of a matrix.
+    fn prefix(&mut self, op: UnaryOp, v: Expr) -> Expr {
+        if matches!(v.ty, Type::Matrix { .. }) {
+            return self.by_rows(&[v], |a, mut row| a.prefix(op, row.remove(0)));
+        }
+        Expr {
+            ty: v.ty.clone(),
+            kind: ExprKind::Unary(op, Box::new(v)),
         }
     }
 
@@ -922,10 +997,6 @@ impl Analyzer<'_> {
             AstBinary::Eq => BinaryOp::Eq,
             AstBinary::Ne => BinaryOp::Ne,
             AstBinary::And | AstBinary::Or => {
-                let bool_ty = with_shape(Scalar::Bool, sh);
-                if matches!(sh, Shape::Matrix(..)) {
-                    return Err(mismatch(self));
-                }
                 let a = {
                     let v = self.convert(a, &with_shape(a_scalar(&ty), sh), span, false);
                     self.truth(v, span)
@@ -939,19 +1010,14 @@ impl Analyzer<'_> {
                 } else {
                     BinaryOp::Or
                 };
-                return Ok(Expr {
-                    kind: ExprKind::Binary(bop, Box::new(a), Box::new(b)),
-                    ty: bool_ty,
-                });
+                return Ok(self.componentwise(bop, a, b));
             }
             AstBinary::BitAnd
             | AstBinary::BitOr
             | AstBinary::BitXor
             | AstBinary::Shl
             | AstBinary::Shr => {
-                if !matches!(ty.scalar(), Some(Scalar::Int | Scalar::Uint))
-                    || matches!(sh, Shape::Matrix(..))
-                {
+                if !matches!(ty.scalar(), Some(Scalar::Int | Scalar::Uint)) {
                     return Err(mismatch(self));
                 }
                 let bop = match op {
@@ -971,10 +1037,7 @@ impl Analyzer<'_> {
                 let a = self.convert(a, &ty, span, false);
                 // WGSL shifts by an unsigned amount.
                 let b = self.convert(b, &ty.with_scalar(Scalar::Uint), span, false);
-                return Ok(Expr {
-                    kind: ExprKind::Binary(bop, Box::new(a), Box::new(b)),
-                    ty,
-                });
+                return Ok(self.componentwise(bop, a, b));
             }
             _ => return Err(self.error(span, "this operator is not supported")),
         };
@@ -982,9 +1045,8 @@ impl Analyzer<'_> {
             bop,
             BinaryOp::Lt | BinaryOp::Gt | BinaryOp::Le | BinaryOp::Ge | BinaryOp::Eq | BinaryOp::Ne
         );
-        if let Shape::Matrix(rows, cols) = sh {
-            // WGSL has no element-wise matrix product, division, remainder or
-            // comparison: build the result one row at a time.
+        if matches!(sh, Shape::Matrix(..)) && ty.is_wgsl_matrix() && !compare {
+            // WGSL scales a matrix by a scalar, and adds and subtracts matrices.
             let scale = [&a, &b]
                 .into_iter()
                 .find(|e| shape(&e.ty) == Some(Shape::Scalar));
@@ -992,72 +1054,49 @@ impl Analyzer<'_> {
                 && scale.is_some_and(|s| {
                     !self.dialect.legacy_multiply || intrinsics::nonzero_literal(s)
                 });
-            if !compare && (matches!(bop, BinaryOp::Add | BinaryOp::Sub) || is_scale) {
-                // WGSL scales a matrix by a scalar, but adds only matrices.
-                let keep_scalar = |e: &Expr| is_scale && shape(&e.ty) == Some(Shape::Scalar);
-                let a = if keep_scalar(&a) {
-                    self.convert(a, &Type::FLOAT, span, false)
-                } else {
-                    self.convert(a, &ty, span, false)
+            if matches!(bop, BinaryOp::Add | BinaryOp::Sub) || is_scale {
+                let to = |e: &Expr| match shape(&e.ty) {
+                    Some(Shape::Scalar) if is_scale => Type::FLOAT,
+                    _ => ty.clone(),
                 };
-                let b = if keep_scalar(&b) {
-                    self.convert(b, &Type::FLOAT, span, false)
-                } else {
-                    self.convert(b, &ty, span, false)
-                };
-                return Ok(Expr {
-                    kind: ExprKind::Binary(bop, Box::new(a), Box::new(b)),
-                    ty,
-                });
+                let (a_ty, b_ty) = (to(&a), to(&b));
+                let a = self.convert(a, &a_ty, span, false);
+                let b = self.convert(b, &b_ty, span, false);
+                return Ok(Expr::binary(bop, a, b, ty));
             }
-            if compare {
-                return Err(self.error(span, "matrix comparisons are not supported"));
-            }
-            let a = self.convert(a, &ty, span, false);
-            let b = self.convert(b, &ty, span, false);
-            let (a, b) = (self.reuse(a), self.reuse(b));
-            let row_ty = Type::Vector(Scalar::Float, cols);
-            let rows = (0..rows)
-                .map(|r| {
-                    let row = |m: &Expr| Expr {
-                        kind: ExprKind::Index(
-                            Box::new(m.clone()),
-                            Box::new(Expr::int(i32::from(r))),
-                        ),
-                        ty: row_ty.clone(),
-                    };
-                    self.arith(bop, row(&a), row(&b))
-                })
-                .collect();
-            return Ok(Expr {
-                kind: ExprKind::Construct(rows),
-                ty,
-            });
         }
-        let a = self.convert(a, &ty, span, false);
-        let b = self.convert(b, &ty, span, false);
-        if compare {
-            return Ok(Expr {
-                kind: ExprKind::Binary(bop, Box::new(a), Box::new(b)),
-                ty: with_shape(Scalar::Bool, sh),
-            });
-        }
-        Ok(self.arith(bop, a, b))
+        // A scalar operand of a matrix is repeated for each row.
+        let to = |e: &Expr| match (sh, shape(&e.ty)) {
+            (Shape::Matrix(..), Some(Shape::Scalar)) => Type::Scalar(a_scalar(&ty)),
+            _ => ty.clone(),
+        };
+        let (a_ty, b_ty) = (to(&a), to(&b));
+        let a = self.convert(a, &a_ty, span, false);
+        let b = self.convert(b, &b_ty, span, false);
+        Ok(self.componentwise(bop, a, b))
     }
 
-    /// `a bop b` for two values of one type, with the products of the dialect.
-    fn arith(&mut self, bop: BinaryOp, a: Expr, b: Expr) -> Expr {
-        match bop {
-            BinaryOp::Mul => intrinsics::product(self, a, b),
-            BinaryOp::Div => intrinsics::quotient(self, a, b),
-            _ => {
-                let ty = a.ty.clone();
-                Expr {
-                    kind: ExprKind::Binary(bop, Box::new(a), Box::new(b)),
-                    ty,
-                }
-            }
+    /// `a bop b` on each component of two values of one type, with the products of
+    /// the dialect. WGSL has no such operators on matrices, so they go row by row.
+    fn componentwise(&mut self, bop: BinaryOp, a: Expr, b: Expr) -> Expr {
+        if [&a, &b].iter().any(|e| matches!(e.ty, Type::Matrix { .. })) {
+            return self.by_rows(&[a, b], |s, row| {
+                let [a, b] = row.try_into().expect("two rows");
+                s.componentwise(bop, a, b)
+            });
         }
+        let ty = match bop {
+            BinaryOp::Mul => return intrinsics::product(self, a, b),
+            BinaryOp::Div => return intrinsics::quotient(self, a, b),
+            BinaryOp::Lt
+            | BinaryOp::Gt
+            | BinaryOp::Le
+            | BinaryOp::Ge
+            | BinaryOp::Eq
+            | BinaryOp::Ne => a.ty.with_scalar(Scalar::Bool),
+            _ => a.ty.clone(),
+        };
+        Expr::binary(bop, a, b, ty)
     }
 
     fn assign(
@@ -1103,6 +1142,29 @@ impl Analyzer<'_> {
                 )
             })?
         };
+        // A matrix condition selects per component, as a vector condition does.
+        if let Some(cond_shape @ Shape::Matrix(..)) = shape(&cond.ty) {
+            let common = shape(&ty).and_then(|s| common_shape(s, cond_shape));
+            let Some(common @ Shape::Matrix(..)) = common else {
+                let message = "a matrix condition needs matrix values";
+                return Err(self.error(span, message));
+            };
+            let ty = with_shape(a_scalar(&ty), common);
+            let cond = self.convert(cond, &with_shape(Scalar::Bool, common), span, false);
+            let accept = self.convert(a, &ty, span, false);
+            let reject = self.convert(b, &ty, span, false);
+            return Ok(self.by_rows(&[cond, accept, reject], |_, row| {
+                let [cond, accept, reject] = row.try_into().expect("three rows");
+                Expr {
+                    ty: accept.ty.clone(),
+                    kind: ExprKind::Select {
+                        cond: Box::new(cond),
+                        accept: Box::new(accept),
+                        reject: Box::new(reject),
+                    },
+                }
+            }));
+        }
         // A vector condition selects per component.
         let ty = match (shape(&cond.ty), shape(&ty)) {
             (Some(Shape::Vector(n)), Some(Shape::Scalar)) => {
@@ -1161,7 +1223,7 @@ impl Analyzer<'_> {
         if args.iter().any(|a| components(&a.ty).is_none()) {
             return Err(self.error(span, "a constructor takes numbers only"));
         }
-        let scalar = ty.scalar().unwrap_or(Scalar::Float);
+        let scalar = ty.scalar().expect("a numeric type");
         // One value: a scalar repeats, and anything else converts.
         if let [single] = args.as_slice() {
             if single.ty.size() == Some(1) && needed > 1 {
@@ -1178,35 +1240,31 @@ impl Analyzer<'_> {
                 format!("{} needs {needed} values, found {total}", type_name(&ty)),
             ));
         }
-        let (split_all, part_scalar) = match ty {
-            // A vector takes scalars and vectors; a matrix argument splits.
-            Type::Vector(..) => (false, scalar),
-            // A matrix takes all scalars or all rows; anything else splits.
-            Type::Matrix { cols, .. } => {
-                let rows_given = args
-                    .iter()
-                    .all(|a| a.ty == Type::Vector(Scalar::Float, cols));
-                let all_scalars = args.iter().all(|a| a.ty.size() == Some(1));
-                (!(rows_given || all_scalars), Scalar::Float)
+        let part_ty = |size: u8| Type::vector(scalar, size);
+        match ty {
+            // A vector takes scalars and vectors, and a matrix takes its rows.
+            Type::Matrix { cols, .. } if args.iter().all(|a| a.ty.size() == Some(cols)) => {
+                let rows = args.into_iter();
+                let rows = rows.map(|a| self.convert(a, &part_ty(cols), span, true));
+                Ok(Expr::construct(rows.collect(), ty))
             }
-            _ => unreachable!("single values handled above"),
-        };
-        let mut parts = Vec::new();
-        for a in args {
-            let pieces = if split_all || matches!(a.ty, Type::Matrix { .. }) {
-                self.flatten(a, span)
-            } else {
-                vec![a]
-            };
-            for piece in pieces {
-                let t = piece.ty.with_scalar(part_scalar);
-                parts.push(self.convert(piece, &t, span, true));
+            _ => {
+                let split = matches!(ty, Type::Matrix { .. });
+                let mut parts = Vec::new();
+                for a in args {
+                    let pieces = if split || matches!(a.ty, Type::Matrix { .. }) {
+                        self.flatten(a, span)
+                    } else {
+                        vec![a]
+                    };
+                    for piece in pieces {
+                        let to = part_ty(piece.ty.size().expect("a scalar or vector"));
+                        parts.push(self.convert(piece, &to, span, true));
+                    }
+                }
+                Ok(from_scalars(parts, &ty))
             }
         }
-        Ok(Expr {
-            kind: ExprKind::Construct(parts),
-            ty,
-        })
     }
 
     fn member(&mut self, base: Expr, name: &ast::Ident) -> R<Expr> {
@@ -1253,39 +1311,22 @@ impl Analyzer<'_> {
                     ty,
                 })
             }
-            Type::Matrix { rows, cols } => {
-                let elements = parse_matrix_member(&name.name)
-                    .filter(|e| e.iter().all(|&(r, c)| r < rows && c < cols));
-                let Some(elements) = elements else {
+            Type::Matrix { rows, cols, scalar } => {
+                let Some(elements) = matrix_elements(&name.name, rows, cols) else {
                     return Err(self.error(
                         name.span,
                         format!("`.{}` is not a matrix element", name.name),
                     ));
                 };
+                let row = elements[0].row.expect("a matrix element");
+                if elements.iter().all(|e| e.row == Some(row)) {
+                    let comps = elements.iter().map(|e| e.index).collect();
+                    return Ok(base.row(row).swizzle(comps));
+                }
                 let m = self.reuse(base);
-                let parts: Vec<Expr> = elements
-                    .iter()
-                    .map(|&(r, c)| {
-                        let row = Expr {
-                            kind: ExprKind::Index(
-                                Box::new(m.clone()),
-                                Box::new(Expr::int(i32::from(r))),
-                            ),
-                            ty: Type::Vector(Scalar::Float, cols),
-                        };
-                        Expr {
-                            kind: ExprKind::Swizzle(Box::new(row), vec![c]),
-                            ty: Type::FLOAT,
-                        }
-                    })
-                    .collect();
-                Ok(match parts.len() {
-                    1 => parts.into_iter().next().expect("one"),
-                    n => Expr {
-                        kind: ExprKind::Construct(parts),
-                        ty: Type::Vector(Scalar::Float, n as u8),
-                    },
-                })
+                let parts: Vec<Expr> = elements.iter().map(|e| e.read(m.clone())).collect();
+                let ty = Type::vector(scalar, parts.len() as u8);
+                Ok(Expr::construct(parts, ty))
             }
             other => Err(self.error(name.span, format!("{} has no members", type_name(&other)))),
         }
@@ -1307,16 +1348,11 @@ impl Analyzer<'_> {
     }
 
     fn index(&mut self, base: Expr, index: Expr, span: Span) -> R<Expr> {
-        let ty = match &base.ty {
-            Type::Array(element, _) => (**element).clone(),
-            Type::Vector(s, _) => Type::Scalar(*s),
-            Type::Matrix { cols, .. } => Type::Vector(Scalar::Float, *cols),
-            other => return Err(self.error(span, format!("cannot index {}", type_name(other)))),
-        };
-        Ok(Expr {
-            kind: ExprKind::Index(Box::new(base), Box::new(index)),
-            ty,
-        })
+        if base.ty.element().is_none() {
+            let message = format!("cannot index {}", type_name(&base.ty));
+            return Err(self.error(span, message));
+        }
+        Ok(base.at(index))
     }
 
     // Places.
@@ -1441,21 +1477,24 @@ impl Analyzer<'_> {
                                 "a swizzle that is written cannot repeat a component",
                             ));
                         }
-                        t.swizzle = Some(comps);
+                        let component = |index| Component { row: None, index };
+                        t.swizzle = Some(comps.into_iter().map(component).collect());
                     }
                     Type::Scalar(_) if matches!(name.name.as_str(), "x" | "r") => {}
-                    Type::Matrix { rows, cols } => {
-                        let element = parse_matrix_member(&name.name)
-                            .filter(|e| e.len() == 1 && e[0].0 < rows && e[0].1 < cols);
-                        let Some(&[(r, c)]) = element.as_deref() else {
-                            return Err(self.error(
-                                name.span,
-                                "only one matrix element can be written at a time",
-                            ));
+                    Type::Matrix { rows, cols, .. } => {
+                        let elements = matrix_elements(&name.name, rows, cols);
+                        let distinct =
+                            |e: &Vec<Component>| (1..e.len()).all(|i| !e[..i].contains(&e[i]));
+                        let Some(elements) = elements.filter(distinct) else {
+                            let message = format!("`.{}` cannot be written", name.name);
+                            return Err(self.error(name.span, message));
                         };
-                        t.place.path.push(Access::Index(Expr::int(i32::from(r))));
-                        t.place.path.push(Access::Component(c));
-                        t.ty = Type::FLOAT;
+                        if let [one] = elements.as_slice() {
+                            t.place = one.of(&t.place, &t.ty);
+                            t.ty = Type::Scalar(t.ty.scalar().expect("a matrix"));
+                        } else {
+                            t.swizzle = Some(elements);
+                        }
                     }
                     other => {
                         return Err(
@@ -1474,18 +1513,11 @@ impl Analyzer<'_> {
                 if t.swizzle.is_some() {
                     return Err(self.error(e.span, "cannot index a swizzle"));
                 }
-                let (ty, access) = match t.ty.clone() {
-                    Type::Array(element, _) => (*element, Access::Index(index)),
-                    Type::Vector(s, _) => (Type::Scalar(s), Access::Index(index)),
-                    Type::Matrix { cols, .. } => {
-                        (Type::Vector(Scalar::Float, cols), Access::Index(index))
-                    }
-                    other => {
-                        return Err(
-                            self.error(e.span, format!("cannot index {}", type_name(&other)))
-                        );
-                    }
+                let Some(ty) = t.ty.element() else {
+                    let message = format!("cannot index {}", type_name(&t.ty));
+                    return Err(self.error(e.span, message));
                 };
+                let access = Access::Index(index);
                 t.ty = ty;
                 t.place.path.push(access);
                 t
@@ -1501,10 +1533,7 @@ impl Analyzer<'_> {
             Root::Local(id) => self.state().locals[id].ty.clone(),
             Root::Global(g) => self.module.globals[g].ty.clone(),
         };
-        let mut value = Expr {
-            kind: ExprKind::Var(t.place.root),
-            ty: root_ty,
-        };
+        let mut value = Expr::var(t.place.root, root_ty);
         for access in &t.place.path {
             value = match access {
                 Access::Field(i) => {
@@ -1517,35 +1546,20 @@ impl Analyzer<'_> {
                         ty,
                     }
                 }
-                Access::Index(i) => {
-                    let ty = match &value.ty {
-                        Type::Array(element, _) => (**element).clone(),
-                        Type::Vector(s, _) => Type::Scalar(*s),
-                        Type::Matrix { cols, .. } => Type::Vector(Scalar::Float, *cols),
-                        _ => unreachable!("checked in place()"),
-                    };
-                    Expr {
-                        kind: ExprKind::Index(Box::new(value), Box::new(i.clone())),
-                        ty,
-                    }
-                }
-                Access::Component(c) => {
-                    let ty = Type::Scalar(value.ty.scalar().unwrap_or(Scalar::Float));
-                    Expr {
-                        kind: ExprKind::Swizzle(Box::new(value), vec![*c]),
-                        ty,
-                    }
-                }
+                Access::Index(i) => value.at(i.clone()),
+                Access::Component(c) => value.swizzle(vec![*c]),
             };
         }
-        if let Some(sw) = &t.swizzle {
-            let ty = Type::vector(value.ty.scalar().unwrap_or(Scalar::Float), sw.len() as u8);
-            value = Expr {
-                kind: ExprKind::Swizzle(Box::new(value), sw.clone()),
-                ty,
-            };
+        match &t.swizzle {
+            None => value,
+            Some(sw) if sw.iter().all(|c| c.row.is_none()) => {
+                value.swizzle(sw.iter().map(|c| c.index).collect())
+            }
+            Some(sw) => {
+                let parts = sw.iter().map(|c| c.read(value.clone())).collect();
+                Expr::construct(parts, t.value_type())
+            }
         }
-        value
     }
 
     /// Stores a value of the target's type. A swizzle stores each component.
@@ -1553,21 +1567,13 @@ impl Analyzer<'_> {
         match &t.swizzle {
             None => self.emit_stmt(Stmt::Assign(t.place.clone(), value), span),
             Some(sw) if sw.len() == 1 => {
-                let mut place = t.place.clone();
-                place.path.push(Access::Component(sw[0]));
-                self.emit_stmt(Stmt::Assign(place, value), span);
+                self.emit_stmt(Stmt::Assign(sw[0].of(&t.place, &t.ty), value), span);
             }
             Some(sw) => {
                 let value = self.snapshot(value);
-                let scalar = value.ty.scalar().unwrap_or(Scalar::Float);
-                for (k, &c) in sw.iter().enumerate() {
-                    let mut place = t.place.clone();
-                    place.path.push(Access::Component(c));
-                    let part = Expr {
-                        kind: ExprKind::Swizzle(Box::new(value.clone()), vec![k as u8]),
-                        ty: Type::Scalar(scalar),
-                    };
-                    self.emit_stmt(Stmt::Assign(place, part), span);
+                for (k, c) in sw.iter().enumerate() {
+                    let part = value.clone().swizzle(vec![k as u8]);
+                    self.emit_stmt(Stmt::Assign(c.of(&t.place, &t.ty), part), span);
                 }
             }
         }

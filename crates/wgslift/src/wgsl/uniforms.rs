@@ -447,7 +447,8 @@ impl Uniforms {
 /// The matrix with rows and columns swapped.
 fn transposed(ty: &Type) -> Type {
     match ty {
-        Type::Matrix { rows, cols } => Type::Matrix {
+        Type::Matrix { scalar, rows, cols } => Type::Matrix {
+            scalar: *scalar,
             rows: *cols,
             cols: *rows,
         },

@@ -275,7 +275,7 @@ fn a_matrix_plus_a_scalar_splats_the_scalar() {
             _ => None,
         })
         .collect();
-    let mat = Type::Matrix { rows: 2, cols: 2 };
+    let mat = Type::matrix(2, 2);
     assert_eq!(ops, [(mat.clone(), mat.clone()), (mat, Type::FLOAT)]);
 }
 

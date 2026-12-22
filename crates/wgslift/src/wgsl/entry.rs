@@ -221,8 +221,8 @@ impl Wrapper<'_, '_, '_> {
                     Type::Scalar(_) | Type::Vector(..) => {
                         return self.located(name, semantic.to_string(), location, ty);
                     }
-                    Type::Matrix { rows, cols } => {
-                        (u32::from(*rows), Type::Vector(Scalar::Float, *cols))
+                    Type::Matrix { scalar, rows, cols } => {
+                        (u32::from(*rows), Type::vector(*scalar, *cols))
                     }
                     Type::Array(elem, len)
                         if matches!(**elem, Type::Scalar(_) | Type::Vector(..)) =>

@@ -223,9 +223,16 @@ fn a_vector_template_without_a_size_keeps_its_scalar_type() {
 }
 
 #[test]
-fn a_matrix_template_of_ints_is_an_error() {
-    let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { matrix<int> m; return uv.x; }";
-    assert!(translate("test.hlsl", source, Options::default()).is_err());
+fn a_matrix_template_of_ints_is_a_matrix_of_ints() {
+    let output = translate_ok(
+        "float4 main(float2 uv : TEXCOORD0) : COLOR0 { matrix<int> m = uv.x; return m[1]; }",
+        Options::default(),
+    );
+    assert!(
+        output.wgsl.contains("array<vec4<i32>, 4>"),
+        "{}",
+        output.wgsl
+    );
 }
 
 #[test]

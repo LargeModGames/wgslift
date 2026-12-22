@@ -377,12 +377,12 @@ impl Analyzer<'_> {
         let ty = match (t.name.name.as_str(), sizes.as_slice()) {
             ("vector", []) => Some(Type::Vector(scalar, 4)),
             ("vector", [n]) => dim(*n).map(|n| Type::vector(scalar, n)),
-            ("matrix", []) if scalar == Scalar::Float => Some(Type::Matrix { rows: 4, cols: 4 }),
-            ("matrix", [r, c]) if scalar == Scalar::Float => match (dim(*r), dim(*c)) {
-                (Some(1), Some(n)) | (Some(n), Some(1)) => Some(Type::vector(scalar, n)),
-                (Some(rows), Some(cols)) => Some(Type::Matrix { rows, cols }),
-                _ => None,
-            },
+            ("matrix", []) => Some(Type::matrix(4, 4).with_scalar(scalar)),
+            ("matrix", [r, c]) => {
+                dim(*r)
+                    .zip(dim(*c))
+                    .map(|(rows, cols)| Type::Matrix { scalar, rows, cols })
+            }
             _ => None,
         };
         ty.ok_or_else(|| self.error(t.span, "this vector or matrix type is not supported"))
