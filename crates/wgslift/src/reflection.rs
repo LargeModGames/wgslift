@@ -44,6 +44,7 @@ pub enum Feature {
     /// `texture-formats-tier2`, for storage textures that are read and written.
     TextureFormatsTier2,
     /// `bgra8unorm-storage`
+    #[cfg_attr(feature = "serde", serde(rename = "bgra8unorm-storage"))]
     Bgra8UnormStorage,
 }
 

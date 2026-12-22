@@ -309,7 +309,8 @@ impl Lower {
             _ if usage.compared => SampleType::Depth,
             Some(Scalar::Int) => SampleType::Sint,
             Some(Scalar::Uint) => SampleType::Uint,
-            _ if usage.sampled => SampleType::Float,
+            // WebGPU has no filterable multisampled texture.
+            _ if usage.sampled && !t.multisampled => SampleType::Float,
             _ => SampleType::UnfilterableFloat,
         };
         let multisampled = t.multisampled;

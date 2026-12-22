@@ -195,9 +195,10 @@ fn a_load_outside_of_a_texture_gives_zero() {
 fn textures_and_samplers_are_reflected_by_their_use() {
     let output = pixel(
         "Texture2D color : register(t3); Texture2D shadow; Texture2D<uint> ids; Texture2DMS<float> depths;
-        Texture1DArray lines; Texture2D data;",
+        Texture1DArray lines; Texture2D data;
+        uint samples() { uint w, h, n; depths.GetDimensions(w, h, n); return n; }",
         "color.Sample(s, uv.xy) + shadow.SampleCmp(c, uv.xy, 0) + ids[i.xy] + depths.Load(i.xy, 0)
-        + lines.Sample(s, uv.xy) + data[i.xy]",
+        + lines.Sample(s, uv.xy) + data[i.xy] + samples()",
     );
     let texture = |name: &str| {
         let mut bindings = output.reflection.bindings.iter();
