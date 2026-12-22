@@ -1363,12 +1363,16 @@ impl Run<'_> {
             "floor" => jump(&|x| x[0].floor()),
             "ceil" => jump(&|x| x[0].ceil()),
             "trunc" => jump(&|x| x[0].trunc()),
-            "frac" => each(&|x| {
-                if x[0].v < 0.0 && !runtime(self.program, &e.args[0]) {
-                    return Err(Rule::NegativeFraction);
-                }
-                math.sub(x[0], stable(x, &|x| x[0].floor())?)
-            }),
+            "frac" => {
+                let mut known = !runtime(self.program, &e.args[0]);
+                e.args[0].visit(&mut |e| known |= matches!(e.op, Op::Construct | Op::Select));
+                each(&|x| {
+                    if x[0].v < 0.0 && known {
+                        return Err(Rule::NegativeFraction);
+                    }
+                    math.sub(x[0], stable(x, &|x| x[0].floor())?)
+                })
+            }
             "round" => each(&|x| {
                 let tie = (x[0].v.abs().fract() - 0.5).abs() <= x[0].err;
                 match (tie, math.small) {
@@ -1802,6 +1806,32 @@ mod tests {
         };
         assert_eq!(choose(Target::Hlsl2018), Some(Rule::ConditionSelect));
         assert_eq!(choose(Target::D3d9), None);
+    }
+
+    #[test]
+    fn frac_has_no_negative_constant_in_a_part() {
+        let frac = |parts: fn(Expr) -> Expr| {
+            let mut program = program(Target::Hlsl2018, Vec::new());
+            let kind = Kind::Uniform(vec![-0.5]);
+            program.vars.push(Var {
+                ty: Type::FLOAT,
+                kind,
+            });
+            let argument = parts(name(4, &Type::FLOAT));
+            let ty = argument.ty.clone();
+            let value = op(ty, Op::Intrinsic("frac"), vec![argument]);
+            let value = op(Type::INT, Op::Convert { explicit: true }, vec![value]);
+            program.functions[0]
+                .body
+                .insert(0, Stmt::Declare(0, Some(value)));
+            check(&program, true).err().map(|v| v.rule)
+        };
+        assert_eq!(frac(|k| k), None);
+        let pair = |k| {
+            let half = Expr::literal(&Type::FLOAT, vec![-0.5]);
+            op(Type::vector(Base::Float, 2), Op::Construct, vec![k, half])
+        };
+        assert_eq!(frac(pair), Some(Rule::NegativeFraction));
     }
 
     #[test]
