@@ -214,6 +214,9 @@ function formatSelect(name, format) {
   select.onchange = () => {
     formats = { ...formats, [name]: select.value };
     update();
+    // The update makes a new menu.
+    [...$("tables").querySelectorAll("select")]
+      .find((s) => s.ariaLabel === select.ariaLabel)?.focus();
   };
   return select;
 }
@@ -574,6 +577,17 @@ function update() {
   let result;
   try {
     result = translate(options);
+    if (result.wgsl === null && Object.keys(formats).length) {
+      // A chosen format goes when it does not fit the type of its texture any more.
+      const { reflection } = translate({ ...options, texture_formats: {} });
+      for (const binding of reflection?.bindings ?? []) {
+        const { format } = kindOf(binding)[1];
+        if (format && numberKind(format) !== numberKind(formats[binding.name])) {
+          delete formats[binding.name];
+        }
+      }
+      if (reflection) result = translate(options);
+    }
   } catch (e) {
     const trap = e instanceof WebAssembly.RuntimeError || e instanceof RangeError;
     check("translation", "error", trap ? "wgslift stopped. This is a bug: please report the shader."
@@ -669,7 +683,8 @@ function openShader(shader) {
   $("entry").value = shader.entry ?? "main";
   $("loop-limit").value = shader.loop_limit ?? "";
   $("bounds-checks").checked = shader.bounds_checks !== false;
-  formats = shader.texture_formats ?? {};
+  formats = Object.fromEntries(Object.entries(shader.texture_formats ?? {})
+    .filter(([, format]) => FORMATS.includes(format)));
   values.clear();
   filled.clear();
   clearOutput();
