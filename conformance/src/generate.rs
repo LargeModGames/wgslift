@@ -19,7 +19,8 @@ const SQUARE: &str = "float2x2 to float4 without a cast, or back";
 const OVERLOAD_WRITE: &str = "swizzle of a matrix that an overload writes";
 const GLOBAL_SELECT: &str = "?: of matrices in the value of a global";
 const GLOBAL_FUNCTION: &str = "functions in the value of a global that naga does not fold";
-const SKIP: [&str; 16] = [
+const NESTED: &str = "constant condition of a ?: with a vector in a constructor";
+const SKIP: [&str; 17] = [
     "asfloat, asint, asuint",
     "countbits, reversebits, firstbitlow, firstbithigh",
     "isnan and modf of a matrix",
@@ -30,6 +31,8 @@ const SKIP: [&str; 16] = [
     SQUARE,
     GLOBAL_SELECT,
     GLOBAL_FUNCTION,
+    // naga panics when it folds the select.
+    NESTED,
     "repeated element of a matrix with one column",
     "int matrix in a uniform",
     "matrix with one row or column in a uniform",
@@ -757,6 +760,29 @@ impl Generator {
         self.make(ty, Op::Literal(values), Vec::new())
     }
 
+    /// See `NESTED`.
+    fn nested(&self, condition: &Expr, a: &Expr, b: &Expr) -> bool {
+        let mut constant = true;
+        condition.visit(&mut |e| {
+            constant &= match e.op {
+                Op::Var(id) => {
+                    let kind = &self.program.vars[id].kind;
+                    matches!(kind, Kind::Constant(_) | Kind::Macro(_))
+                }
+                Op::Call(_) | Op::Assign(_) | Op::Step { .. } => false,
+                _ => true,
+            }
+        });
+        let mut nested = false;
+        for e in [condition, a, b] {
+            e.visit(&mut |e| {
+                let scalar = |e: &Expr| matches!(e.ty, Type::Num(_, Shape::Scalar));
+                nested |= e.op == Op::Construct && !e.args.iter().all(scalar);
+            });
+        }
+        constant && nested
+    }
+
     fn select(&mut self, ty: &Type, depth: u32) -> Expr {
         let (base, shape) = ty.num().expect("a select has numbers");
         // DXC makes a vector of `c ? a : b` when `a` and `b` have one row.
@@ -776,6 +802,9 @@ impl Generator {
         } else {
             self.operands(ty, depth)
         };
+        if skips(NESTED) && self.nested(&condition, &a, &b) {
+            return self.literal(ty);
+        }
         let op = if vector && short {
             Op::Intrinsic("select")
         } else {
