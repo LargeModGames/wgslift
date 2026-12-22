@@ -127,7 +127,7 @@ pub fn check(
         .collect())
 }
 
-fn key(shader: &Shader) -> String {
+pub fn key(shader: &Shader) -> String {
     let args = shader.dxc_args.join(" ");
     let hash = scan::hash([shader.model.as_str(), &args]) ^ shader.hash;
     format!("{hash:032x}")
@@ -306,7 +306,7 @@ fn preprocessed(input: &Input) -> String {
 }
 
 /// One file with the prelude and the predeclared names that the text leaves open.
-fn standalone(input: &Input) -> String {
+pub fn standalone(input: &Input) -> String {
     let toks = adapter::lex(&input.text);
     let decls = scan::declarations(&toks);
     let declared: HashSet<&str> = decls

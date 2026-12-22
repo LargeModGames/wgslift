@@ -23,6 +23,7 @@ cargo run --release -- demand --top 100
 | `check` | Compiles the shaders with FXC and DXC only, and prints the ones that both reject. Use it after a change to `sources.toml`. |
 | `eval` | Translates every shader and prints the tables. `--json <file>` writes every result. |
 | `demand` | Counts the HLSL features that the shaders use. |
+| `export` | Writes the shaders that FXC or DXC accepts to a folder, as inputs for other compilers: one JSON line for each shader in `shaders.jsonl`, with its file, entry point, macros and include folders. `../bench` reads it. |
 
 `--source <name>` limits a command to one source and can be repeated. `--jobs <n>` sets the
 number of threads.

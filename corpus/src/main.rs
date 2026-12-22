@@ -3,6 +3,7 @@
 mod adapter;
 mod demand;
 mod eval;
+mod export;
 mod fetch;
 mod milkdrop;
 mod pool;
@@ -24,6 +25,7 @@ usage: corpus fetch  [--source <name>]...
        corpus check  [--source <name>]... [--jobs <n>]
        corpus eval   [--source <name>]... [--holdout] [--json <file>] [--jobs <n>] [--reference]
        corpus demand [--source <name>]... [--top <n>] [--jobs <n>]
+       corpus export --out <folder> [--source <name>]... [--holdout] [--jobs <n>] [--reference]
 
 The files go into the folder WGSLIFT_CORPUS_DIR, default corpus/cache.";
 
@@ -33,6 +35,7 @@ struct Args {
     only: Vec<String>,
     holdout: bool,
     json: Option<PathBuf>,
+    out: Option<PathBuf>,
     jobs: Option<usize>,
     reference: bool,
     top: Option<usize>,
@@ -54,6 +57,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--source" => args.only.push(value()?),
             "--holdout" => args.holdout = true,
             "--json" => args.json = Some(value()?.into()),
+            "--out" => args.out = Some(value()?.into()),
             "--jobs" => args.jobs = Some(number(value()?)?),
             "--reference" => args.reference = true,
             "--top" => args.top = Some(number(value()?)?),
@@ -98,6 +102,10 @@ fn run(args: &Args) -> Result<(), String> {
             },
         )?,
         "demand" => demand::run(sources, &cache, jobs, args.top.unwrap_or(usize::MAX)),
+        "export" => {
+            let out = args.out.as_deref().ok_or("`export` needs `--out`")?;
+            export::run(sources, &cache, out, args.holdout, args.reference, jobs)?;
+        }
         _ => return Err(USAGE.to_string()),
     }
     Ok(())
