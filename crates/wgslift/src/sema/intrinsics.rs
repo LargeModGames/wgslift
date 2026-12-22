@@ -823,19 +823,25 @@ fn small_power(cx: &dyn Lowerer, e: &Expr) -> Option<i32> {
     (whole && (-4.0..=8.0).contains(&n) && n != 7.0).then_some(n as i32)
 }
 
-/// `fmod(x, y)` is the fraction of `x / y` with its sign, times `y`. The WGSL `%` is
-/// `x - y * trunc(x / y)`, which rounds another way.
 fn fmod(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
     let (shape, scalar) = common(cx, "fmod", &args, Elem::Float, span)?;
     let values = fit(cx, args, shape, scalar);
-    Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
-        let y = repeat(cx, p.pop().unwrap());
-        let ratio = quotient(cx, p.pop().unwrap(), y.clone());
-        let ratio = cx.temp(ratio);
-        let whole = call("trunc", vec![ratio.clone()], ty.clone());
-        let fraction = binary(BinaryOp::Sub, ratio, whole, ty.clone());
-        product(cx, fraction, y)
+    Some(apply(cx, shape, scalar, values, &mut |cx, p, _| {
+        let [x, y] = p.try_into().expect("two arguments");
+        fraction_times(cx, x, y)
     }))
+}
+
+/// The fraction of `x / y` with its sign, times `y`. The WGSL `%` is
+/// `x - y * trunc(x / y)`, which rounds another way.
+fn fraction_times(cx: &mut dyn Lowerer, x: Expr, y: Expr) -> Expr {
+    let ty = x.ty.clone();
+    let y = repeat(cx, y);
+    let ratio = quotient(cx, x, y.clone());
+    let ratio = cx.temp(ratio);
+    let whole = call("trunc", vec![ratio.clone()], ty.clone());
+    let fraction = binary(BinaryOp::Sub, ratio, whole, ty);
+    product(cx, fraction, y)
 }
 
 /// WGSL has no `log10`: it is `log2(x) * log10(2)`.
@@ -1301,6 +1307,16 @@ pub(crate) fn quotient(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
     let b_infinite = binary(BinaryOp::Gt, magnitude, max, bools.clone());
     let either = binary(BinaryOp::Or, a_zero, b_infinite, bools);
     select(either, zero, binary(BinaryOp::Div, a, b, ty))
+}
+
+/// `a % b` for two values of one type: 0 where `b` is 0 under `legacy_multiply`.
+pub(crate) fn remainder(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
+    let float = a.ty.scalar() == Some(Scalar::Float);
+    if cx.dialect().legacy_multiply && float && !nonzero_literal(&b) {
+        return fraction_times(cx, a, b);
+    }
+    let ty = a.ty.clone();
+    binary(BinaryOp::Rem, a, b, ty)
 }
 
 /// `dot(a, b)` for two vectors of one type, with the products of `product`.

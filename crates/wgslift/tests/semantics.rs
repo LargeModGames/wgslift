@@ -474,6 +474,22 @@ fn a_shift_count_uses_its_low_5_bits() {
 }
 
 #[test]
+fn a_remainder_by_zero_is_zero_in_direct3d_9() {
+    let globals = "static float2 z; void set(float2 v) { z = v; }";
+    let cases = [
+        (
+            "set(float2(0, 4)); return float4(5 % z, z % z.x);",
+            [0., 1., 0., 0.],
+        ),
+        (
+            "set(float2(-7.5, 2)); return float4(z % 2, z.x % z.y, 0);",
+            [-1.5, 0., -1.5, 0.],
+        ),
+    ];
+    check_in(Dialect::d3d9_legacy(), globals, &cases);
+}
+
+#[test]
 fn infinity_and_nan_are_values() {
     let globals = "static const int N = 0; static const float X = 1.0 / N; static const float T[2] = { X, 3 };";
     for dialect in [Dialect::d3d11(), Dialect::modern()] {

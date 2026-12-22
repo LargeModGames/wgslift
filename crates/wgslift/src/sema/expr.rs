@@ -1988,6 +1988,7 @@ impl Analyzer<'_> {
             }
             BinaryOp::Mul => return intrinsics::product(self, a, b),
             BinaryOp::Div => return intrinsics::quotient(self, a, b),
+            BinaryOp::Rem => return intrinsics::remainder(self, a, b),
             BinaryOp::Lt
             | BinaryOp::Gt
             | BinaryOp::Le
