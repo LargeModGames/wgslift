@@ -7,6 +7,7 @@ mod names;
 mod tests;
 
 use std::fmt::Write;
+use std::rc::Rc;
 
 use crate::ir::{self, ExprKind, Literal, Space};
 use crate::reflection::{Feature, IoBinding};
@@ -68,7 +69,7 @@ struct Names {
     /// them, and rejects a const-expression with such a value.
     special_floats: Option<String>,
     /// Every module-scope name, to seed the namers of function scopes.
-    module: Namer,
+    module: Rc<Namer>,
 }
 
 /// A module with its names.
@@ -115,7 +116,7 @@ impl<'m> Printer<'m> {
                 wrapper,
                 loop_budget,
                 special_floats,
-                module: namer,
+                module: Rc::new(namer),
             },
         }
     }
@@ -150,7 +151,7 @@ impl<'m> Printer<'m> {
         }
         self.print_structs(&mut out);
         self.print_bindings(&mut out);
-        self.names.module = self.print_globals(&mut out);
+        self.names.module = Rc::new(self.print_globals(&mut out));
         if let Some((name, _)) = &self.names.loop_budget {
             let _ = writeln!(out, "var<private> {name}: u32;\n");
         }

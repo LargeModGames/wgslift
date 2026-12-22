@@ -1,6 +1,7 @@
 //! WGSL names: the words a declaration must not use, and a namer per scope.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 /// WGSL keywords and reserved words (WGSL 16.1 and 16.2).
 const RESERVED: &[&str] = &[
@@ -457,9 +458,27 @@ pub(super) struct Namer {
     /// For each stem, the lowest number suffix that may still be free.
     next: HashMap<String, usize>,
     members: bool,
+    outer: Option<Rc<Namer>>,
 }
 
 impl Namer {
+    /// A namer for a scope that sees the names of `outer`.
+    pub(super) fn inside(outer: Rc<Namer>) -> Namer {
+        Namer {
+            outer: Some(outer),
+            ..Namer::default()
+        }
+    }
+
+    fn is_used(&self, name: &str) -> bool {
+        self.used.contains(name) || self.outer.as_ref().is_some_and(|o| o.is_used(name))
+    }
+
+    fn next_suffix(&self, stem: &str) -> usize {
+        let outer = || self.outer.as_ref().map(|o| o.next_suffix(stem));
+        self.next.get(stem).copied().or_else(outer).unwrap_or(1)
+    }
+
     /// A namer for struct members.
     pub(super) fn members() -> Namer {
         Namer {
@@ -486,15 +505,13 @@ impl Namer {
             stem.push('_');
         }
         let mut candidate = stem.clone();
-        if self.used.contains(&candidate) {
-            let n = self.next.entry(stem.clone()).or_insert(1);
-            loop {
+        if self.is_used(&candidate) {
+            let mut n = self.next_suffix(&stem);
+            while self.is_used(&candidate) {
                 candidate = format!("{stem}_{n}");
-                *n += 1;
-                if !self.used.contains(&candidate) {
-                    break;
-                }
+                n += 1;
             }
+            self.next.insert(stem, n);
         }
         self.used.insert(candidate.clone());
         candidate

@@ -292,7 +292,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         entry_point: &entry_point,
         dialect: &dialect,
     };
-    let Some(module) = sema::analyze(&units, &settings, &mut diagnostics) else {
+    let Some(module) = sema::analyze(units, &settings, &mut diagnostics) else {
         return Err(failed(diagnostics, files));
     };
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {

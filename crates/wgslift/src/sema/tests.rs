@@ -18,7 +18,7 @@ fn run(src: &str) -> (Option<Module>, Vec<Diagnostic>) {
         dialect: &dialect,
     };
     let mut diagnostics = Vec::new();
-    let module = analyze(&[parsed.unit], &settings, &mut diagnostics);
+    let module = analyze(vec![parsed.unit], &settings, &mut diagnostics);
     (module, diagnostics)
 }
 
@@ -360,7 +360,7 @@ fn predeclared_units_are_visible_in_the_values_of_source_globals() {
         dialect: &dialect,
     };
     let mut d = Vec::new();
-    let m = analyze(&[source.unit, extra.unit], &settings, &mut d);
+    let m = analyze(vec![source.unit, extra.unit], &settings, &mut d);
     assert!(m.is_some(), "{d:?}");
 }
 
@@ -882,7 +882,7 @@ fn evaluate(src: &str, dialect: &Dialect, inputs: &[(&str, f32)]) -> Vec<f32> {
         dialect,
     };
     let mut d = Vec::new();
-    let m = analyze(&[parsed.unit], &settings, &mut d).unwrap_or_else(|| panic!("{d:?}"));
+    let m = analyze(vec![parsed.unit], &settings, &mut d).unwrap_or_else(|| panic!("{d:?}"));
     let f = &m.functions[m.entry];
     let mut locals = vec![None; f.locals.len()];
     for stmt in &f.body {

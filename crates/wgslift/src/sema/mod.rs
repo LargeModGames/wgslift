@@ -88,7 +88,7 @@ pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
 /// Checks `units` (the source first, then predeclared units) and lowers them to
 /// the IR. Returns `None` after errors.
 pub(crate) fn analyze(
-    units: &[TranslationUnit],
+    mut units: Vec<TranslationUnit>,
     settings: &Settings<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<ir::Module> {
@@ -122,13 +122,8 @@ pub(crate) fn analyze(
     };
     // Predeclared units come first: the source can use them anywhere, also in the
     // values of its globals.
-    let flats = scope::flatten(
-        units[1..]
-            .iter()
-            .chain(&units[..1])
-            .flat_map(|u| u.items.iter().cloned())
-            .collect(),
-    );
+    units.rotate_left(1);
+    let flats = scope::flatten(units.into_iter().flat_map(|u| u.items).collect());
     for flat in &flats {
         let decls = match &flat.item {
             Item::Variable(v) => std::slice::from_ref(v),
@@ -163,6 +158,7 @@ pub(crate) fn analyze(
         }
     }
     let mut declared: Vec<(Option<usize>, &scope::Flat)> = Vec::new();
+    let mut places: HashMap<usize, usize> = HashMap::new();
     for flat in &flats {
         if let Item::Function(f) = &flat.item {
             a.enter(flat);
@@ -181,13 +177,13 @@ pub(crate) fn analyze(
                     overloads.push(i);
                 }
             }
-            match declared
-                .iter_mut()
-                .find(|(i, _)| index.is_some() && *i == index)
-            {
-                Some(entry) if f.body.is_some() => entry.1 = flat,
+            match index.and_then(|i| places.get(&i)) {
+                Some(place) if f.body.is_some() => declared[*place].1 = flat,
                 Some(_) => {}
-                None => declared.push((index, flat)),
+                None => {
+                    places.extend(index.map(|i| (i, declared.len())));
+                    declared.push((index, flat));
+                }
             }
         }
     }
@@ -338,6 +334,28 @@ struct Scan {
     this_calls: Vec<String>,
     /// The locals in scope, which hide globals and fields.
     locals: Vec<String>,
+    /// How many locals in scope have each name.
+    counts: HashMap<String, usize>,
+}
+
+impl Scan {
+    fn declare(&mut self, name: &str) {
+        self.locals.push(name.to_string());
+        *self.counts.entry(name.to_string()).or_default() += 1;
+    }
+
+    /// Drops the locals after the first `len`.
+    fn leave(&mut self, len: usize) {
+        for name in self.locals.drain(len..) {
+            if let Some(count) = self.counts.get_mut(&name) {
+                *count -= 1;
+            }
+        }
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.counts.get(name).is_some_and(|count| *count > 0)
+    }
 }
 
 pub(crate) struct Analyzer<'a> {
@@ -842,15 +860,12 @@ impl Analyzer<'_> {
     /// The scan of one function body, with its parameters as locals. The object
     /// of a method is not a local: its writes count as writes of `this`.
     fn scan_body(&self, f: &ast::Function) -> Scan {
-        let mut scan = Scan {
-            locals: f
-                .params
-                .iter()
-                .filter_map(|p| p.name.as_ref().map(|n| n.name.clone()))
-                .filter(|n| n != "this")
-                .collect(),
-            ..Scan::default()
-        };
+        let mut scan = Scan::default();
+        for name in f.params.iter().filter_map(|p| p.name.as_ref()) {
+            if name.name != "this" {
+                scan.declare(&name.name);
+            }
+        }
         for s in f.body.iter().flat_map(|b| &b.stmts) {
             self.scan_stmt(s, &mut scan);
         }
@@ -917,7 +932,7 @@ impl Analyzer<'_> {
                     if let Some(ast::Initializer::Expr(e)) = &d.init {
                         self.scan_expr(e, out);
                     }
-                    out.locals.push(d.name.name.clone());
+                    out.declare(&d.name.name);
                 }
                 return;
             }
@@ -959,7 +974,7 @@ impl Analyzer<'_> {
             _ => {}
         }
         // Names declared inside a statement end with it.
-        out.locals.truncate(outer);
+        out.leave(outer);
     }
 
     fn scan_expr(&self, e: &ast::Expr, out: &mut Scan) {
@@ -1003,7 +1018,7 @@ impl Analyzer<'_> {
                         if self.inout_methods.contains(&method.name) {
                             self.mark_written(object, out);
                         }
-                        let key = root_name(object).and_then(|n| self.written_key(n, &out.locals));
+                        let key = root_name(object).and_then(|n| self.written_key(n, out));
                         if key.as_deref() == Some("this") {
                             out.this_calls.push(method.name.clone());
                         }
@@ -1033,7 +1048,7 @@ impl Analyzer<'_> {
 
     /// Records a write of the variable at the root of `e`.
     fn mark_written(&self, e: &ast::Expr, out: &mut Scan) {
-        if let Some(key) = root_name(e).and_then(|n| self.written_key(n, &out.locals)) {
+        if let Some(key) = root_name(e).and_then(|n| self.written_key(n, out)) {
             out.written.insert(key);
         }
     }
@@ -1041,8 +1056,8 @@ impl Analyzer<'_> {
     /// What a write of the name `name` writes: nothing that counts for a local,
     /// `this` for the object of a method or one of its fields, and else the
     /// global with the qualified name.
-    fn written_key(&self, name: &str, locals: &[String]) -> Option<String> {
-        if locals.iter().any(|l| l == name) {
+    fn written_key(&self, name: &str, scan: &Scan) -> Option<String> {
+        if scan.is_local(name) {
             return None;
         }
         let field = self
@@ -1648,46 +1663,39 @@ fn prune(module: ir::Module) -> ir::Module {
             used_globals[g] = true;
         }
     }
-    let mut stack = vec![module.entry];
-    // Globals that are reached through other globals' values are found as well.
-    while let Some(f) = stack.pop() {
-        if std::mem::replace(&mut used_functions[f], true) {
-            continue;
-        }
-        let function = &module.functions[f];
-        record_uses(&function.body, &mut stack, &mut used_globals);
-    }
-    // Values of used globals can use other globals; repeat until nothing changes.
+    // The functions and the globals to look into.
+    let mut functions = vec![module.entry];
+    let mut globals: Vec<usize> = (0..module.globals.len())
+        .filter(|g| used_globals[*g])
+        .collect();
     loop {
-        let mut changed = false;
-        for g in 0..module.globals.len() {
-            if !used_globals[g] {
-                continue;
+        let (mut reads, mut calls) = (Vec::new(), Vec::new());
+        if let Some(f) = functions.pop() {
+            if !std::mem::replace(&mut used_functions[f], true) {
+                let mut written = Vec::new();
+                visit_block(
+                    &module.functions[f].body,
+                    &mut |e| uses(e, &mut reads, &mut calls),
+                    &mut |root| written.push(root),
+                );
+                reads.extend(written.into_iter().filter_map(|root| match root {
+                    Root::Global(g) => Some(g),
+                    Root::Local(_) => None,
+                }));
             }
+        } else if let Some(g) = globals.pop() {
             let global = &module.globals[g];
             for value in global.init.iter().chain(&global.entry_init) {
-                visit_expr(value, &mut |e| match e.kind {
-                    ExprKind::Var(Root::Global(other))
-                    | ExprKind::Sample { sampler: other, .. }
-                        if !used_globals[other] =>
-                    {
-                        used_globals[other] = true;
-                        changed = true;
-                    }
-                    ExprKind::Call(callee, _) => stack.push(callee),
-                    _ => {}
-                });
+                visit_expr(value, &mut |e| uses(e, &mut reads, &mut calls));
             }
-        }
-        while let Some(f) = stack.pop() {
-            if std::mem::replace(&mut used_functions[f], true) {
-                continue;
-            }
-            changed = true;
-            record_uses(&module.functions[f].body, &mut stack, &mut used_globals);
-        }
-        if !changed {
+        } else {
             break;
+        }
+        functions.extend(calls);
+        for g in reads {
+            if !std::mem::replace(&mut used_globals[g], true) {
+                globals.push(g);
+            }
         }
     }
     // The members of a buffer that Direct3D lays out keep their places.
@@ -1765,26 +1773,6 @@ fn prune(module: ir::Module) -> ir::Module {
         blocks,
         workgroup_size,
         interface,
-    }
-}
-
-/// Records the functions a body calls and the globals it uses.
-fn record_uses(body: &[Stmt], calls: &mut Vec<usize>, used_globals: &mut [bool]) {
-    let mut roots = Vec::new();
-    visit_block(
-        body,
-        &mut |e| match &e.kind {
-            ExprKind::Call(callee, _) => calls.push(*callee),
-            ExprKind::Var(Root::Global(g)) => used_globals[*g] = true,
-            ExprKind::Sample { sampler, .. } => used_globals[*sampler] = true,
-            _ => {}
-        },
-        &mut |root| roots.push(root),
-    );
-    for root in roots {
-        if let Root::Global(g) = root {
-            used_globals[g] = true;
-        }
     }
 }
 
@@ -2143,6 +2131,7 @@ pub(crate) fn entry_init_order(module: &ir::Module) -> Vec<usize> {
 fn uses(e: &Expr, reads: &mut Vec<usize>, calls: &mut Vec<usize>) {
     match e.kind {
         ExprKind::Var(Root::Global(g)) => reads.push(g),
+        ExprKind::Sample { sampler, .. } => reads.push(sampler),
         ExprKind::Call(callee, _) => calls.push(callee),
         _ => {}
     }

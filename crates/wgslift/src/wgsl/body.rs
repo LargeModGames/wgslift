@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::rc::Rc;
 
 use crate::ir::{
     Access, Arg, BinaryOp, Block, Expr, ExprKind, Literal, ParamDir, Place, Root, Stmt, UnaryOp,
@@ -56,7 +57,7 @@ impl<'p, 'm> Body<'p, 'm> {
             local_types: Vec::new(),
             pointer: Vec::new(),
             written: None,
-            namer: p.names.module.clone(),
+            namer: Namer::inside(Rc::clone(&p.names.module)),
             lets: Vec::new(),
             hoist: "let",
             out: String::new(),
