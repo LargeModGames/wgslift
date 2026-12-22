@@ -119,6 +119,8 @@ origin of a texture, at the top left. wgslift flips nothing.
 | A matrix in a buffer | `d3d9` | rows, unless the source says `column_major`. This is not the default of FXC |
 | `StructuredBuffer<float3>` | `d3d11`, `modern` | `array<array<f32, 3>>`, because a `vec3f` takes 16 bytes |
 | `ByteAddressBuffer` | `d3d11`, `modern` | `array<u32>` with the address divided by 4 |
+| `Buffer<T>`, `RWBuffer<T>` | `d3d11`, `modern` | a storage buffer with 32 bits for each component: `Buffer<unorm float4>` is an `array<vec4f>`. WebGPU has no texel buffers, so the host converts data of another format, such as RGBA8 |
+| `tbuffer`, `TextureBuffer<T>` | `d3d11`, `modern` | a uniform buffer, as for a `cbuffer` |
 | `Append`, `Consume`, `IncrementCounter`, `DecrementCounter` | `d3d11`, `modern` | an atomic in a second storage buffer (`BindingKind::Counter`), which the host creates and resets |
 | A read past the end gives 0, a write there does nothing | `d3d11`, `modern` | a test of `arrayLength`, `textureDimensions` and `textureNumLevels`. See [`bounds_checks`](#options-that-change-results) |
 | `InterlockedCompareExchange` | `d3d11`, `modern` | a loop around `atomicCompareExchangeWeak`, which can fail for no reason |
@@ -181,6 +183,7 @@ wgslift warns about each of these, except where the table says so.
 | The mip levels of a 1D texture | all | WebGPU allows one level, so bias and gradients have no effect. No warning | use a 2D texture of height 1 |
 | `precise` | `d3d11`, `modern` | no effect, without a warning: WGSL has no such word | |
 | Formats of `RWTexture2D<float4>` and the others | `d3d11`, `modern` | the format that holds a texel exactly, such as `rgba32float`. No warning | name the format of the texture with `[[vk::image_format]]` or `Options::texture_formats` |
+| Reads and writes of one `RWTexture` | `d3d11`, `modern` | WebGPU allows them for `RWTexture2D<float>`, `<int>` and `<uint>`. More components need its feature `texture-formats-tier2` | read from one texture and write to another |
 | Products that can be 0 times infinity | `d3d9` | exact by default, faster with [`input_limit`](#options-that-change-results) | |
 
 Small differences that are left:
