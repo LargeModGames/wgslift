@@ -41,11 +41,22 @@ impl Value {
         })
     }
 
-    /// The value with another component `i`.
-    pub fn with(&self, i: usize, component: Literal) -> Value {
-        let mut components = self.to_vec();
-        components[i] = component;
-        Value::new(components)
+    /// Zero in every component of `ty`.
+    pub fn zero(ty: &Type, structs: &[StructDef]) -> Value {
+        let zero = |scalar| convert(Literal::Int(0), scalar, &mut true);
+        Value::new(scalars(ty, structs).into_iter().map(zero).collect())
+    }
+
+    /// This value of `count` components with the ones in `range` from `part`.
+    pub fn with(&self, count: usize, range: &Range<usize>, part: &Value) -> Option<Value> {
+        let component = |i: usize| match range.contains(&i) {
+            true => part.at(i - range.start),
+            false => self.at(i),
+        };
+        (0..count)
+            .map(component)
+            .collect::<Option<_>>()
+            .map(Value::new)
     }
 
     /// Component `i`; a scalar stands for all components.

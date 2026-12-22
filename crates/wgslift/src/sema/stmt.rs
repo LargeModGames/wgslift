@@ -617,7 +617,7 @@ impl Analyzer<'_> {
 }
 
 /// `!c` for a bool condition.
-fn not(c: Expr) -> Expr {
+pub(super) fn not(c: Expr) -> Expr {
     Expr {
         kind: ExprKind::Unary(UnaryOp::Not, Box::new(c)),
         ty: Type::BOOL,
@@ -644,7 +644,7 @@ pub(super) fn completes(s: &Stmt) -> bool {
 
 /// `block` can leave the loop or `switch` around it with a `break`, or, when
 /// `returns` is set, with a `return`.
-fn leaves(block: &[Stmt], returns: bool) -> bool {
+pub(super) fn leaves(block: &[Stmt], returns: bool) -> bool {
     block.iter().any(|s| match s {
         Stmt::Break => true,
         Stmt::Return(_) => returns,
@@ -656,7 +656,7 @@ fn leaves(block: &[Stmt], returns: bool) -> bool {
     })
 }
 
-fn returns_inside(block: &[Stmt]) -> bool {
+pub(super) fn returns_inside(block: &[Stmt]) -> bool {
     block.iter().any(|s| match s {
         Stmt::Return(_) => true,
         Stmt::If(_, a, b) => returns_inside(a) || returns_inside(b),

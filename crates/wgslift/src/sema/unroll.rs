@@ -5,10 +5,12 @@
 //! program from the entry point with the values of the locals that it knows.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use wgslift_syntax::Span;
 
 use super::fold::{self, Value};
+use super::stmt::{leaves, not, returns_inside};
 use super::{children_mut, has_call, read_locals, visit_block, visit_expr};
 use crate::ir::{
     Access, Arg, Block, Expr, ExprKind, Function, Literal, Module, ParamDir, Place, Root, Stmt,
@@ -19,6 +21,10 @@ use crate::types::Type;
 const MAX_STEPS: usize = 1 << 16;
 /// The most functions that the pass adds.
 const MAX_COPIES: usize = 1024;
+/// The most components of a local whose value it knows.
+const MAX_COMPONENTS: usize = 256;
+/// The most `continue` statements that it replaces in one pass of a loop.
+const MAX_CONTINUES: usize = 32;
 
 type Problem = (Span, String);
 
@@ -48,6 +54,8 @@ struct Unroller<'m> {
     queue: Vec<(usize, usize, Env)>,
     /// The needed locals of the current function.
     current: HashSet<usize>,
+    /// The types of the locals of the current function.
+    types: Vec<Type>,
     steps: usize,
     problems: Vec<Problem>,
 }
@@ -65,6 +73,7 @@ pub(super) fn unroll(module: &mut Module) -> Result<(), Vec<Problem>> {
         copies: HashMap::new(),
         queue: Vec::new(),
         current: HashSet::new(),
+        types: Vec::new(),
         steps: 0,
         problems: Vec::new(),
         module,
@@ -287,8 +296,57 @@ fn drop_jump(block: &mut Block) {
     }
 }
 
+/// `block` without its `continue` statements: the code after one goes in the other branch.
+/// `None` when an `if` does not simply end in it.
+fn without_continue(block: Block, left: usize) -> Option<Block> {
+    let mut out = Vec::new();
+    let mut rest = block.into_iter();
+    while let Some(s) = rest.next() {
+        if !has_jump(std::slice::from_ref(&s), false) {
+            out.push(s);
+            continue;
+        }
+        let left = left.checked_sub(1)?;
+        match s {
+            Stmt::Continue => {}
+            Stmt::Block(b) => {
+                let all = b.into_iter().chain(rest).collect();
+                out.extend(without_continue(all, left)?);
+            }
+            Stmt::If(cond, mut a, mut b) => {
+                let open = match (ends_in_continue(&a), ends_in_continue(&b)) {
+                    (true, _) => &mut b,
+                    (_, true) => &mut a,
+                    _ => return None,
+                };
+                open.extend(rest);
+                let (a, b) = (without_continue(a, left)?, without_continue(b, left)?);
+                out.push(match a.is_empty() {
+                    true => Stmt::If(not(cond), b, a),
+                    false => Stmt::If(cond, a, b),
+                });
+            }
+            _ => return None,
+        }
+        break;
+    }
+    Some(out)
+}
+
+fn ends_in_continue(block: &[Stmt]) -> bool {
+    match block.last() {
+        Some(Stmt::Block(b)) => ends_in_continue(b),
+        last => matches!(last, Some(Stmt::Continue)),
+    }
+}
+
 fn same(a: &Value, b: &Value) -> bool {
     a.len() == b.len() && a.iter().zip(&**b).all(|(a, b)| bits(*a) == bits(*b))
+}
+
+/// `env` knows the value of local `id` as `v`.
+fn knows(env: &Env, id: usize, v: Option<&Value>) -> bool {
+    matches!((v, env.get(&id)), (Some(v), Some(Some(o))) if same(v, o))
 }
 
 fn bits(l: Literal) -> (u8, u32) {
@@ -330,6 +388,7 @@ impl Unroller<'_> {
     fn function(&mut self, target: usize, source: usize, env: &mut Env) {
         let mut function = self.sources[source].clone();
         self.current = self.needed[source].clone();
+        self.types = function.locals.iter().map(|l| l.ty.clone()).collect();
         let mut body = Vec::new();
         let known = |id: &usize| env.contains_key(id);
         for p in function.params.iter().filter(|p| known(&p.local)) {
@@ -374,8 +433,16 @@ impl Unroller<'_> {
             Stmt::Local { id, init } => {
                 init.iter_mut().for_each(|e| self.expr(e, env));
                 env.remove(id);
-                if let Some(e) = init {
-                    self.learn(*id, e, env);
+                match init {
+                    Some(e) => self.learn(*id, e, env),
+                    None if self.current.contains(id)
+                        && fold::count(&self.types[*id], &self.module.structs)
+                            <= MAX_COMPONENTS =>
+                    {
+                        let zero = Value::zero(&self.types[*id], &self.module.structs);
+                        env.insert(*id, Some(zero));
+                    }
+                    None => {}
                 }
             }
             Stmt::Assign(place, value) => {
@@ -400,14 +467,29 @@ impl Unroller<'_> {
                 let (then, otherwise) = (std::mem::take(a), std::mem::take(b));
                 self.block(&then, env, a);
                 self.block(&otherwise, &mut other, b);
-                env.retain(|id, v| match (v, other.get(id)) {
-                    (Some(v), Some(Some(o))) => same(v, o),
-                    _ => false,
-                });
+                env.retain(|id, v| knows(&other, *id, v.as_ref()));
             }
             Stmt::Loop { .. } => return self.loop_stmt(s, env, out),
             Stmt::Switch(value, cases) => {
                 self.expr(value, env);
+                if let Some([Literal::Int(i)]) = self.value(value, env).as_deref() {
+                    let label = Some(i64::from(*i));
+                    let find = |label| cases.iter().find(|(labels, _)| labels.contains(&label));
+                    let (mut taken, mut known) = (Vec::new(), env.clone());
+                    let mut end = End::Next;
+                    if let Some((_, body)) = find(label).or_else(|| find(None)) {
+                        end = self.block(body, &mut known, &mut taken);
+                    }
+                    if end == End::Break {
+                        drop_jump(&mut taken);
+                        end = End::Next;
+                    }
+                    if !leaves(&taken, false) {
+                        *env = known;
+                        nest(taken, out);
+                        return end;
+                    }
+                }
                 for (_, body) in cases.iter_mut() {
                     let old = std::mem::take(body);
                     self.block(&old, &mut env.clone(), body);
@@ -518,13 +600,21 @@ impl Unroller<'_> {
             Some((vec![once], End::Next))
         };
         loop {
+            let start = env.clone();
             let mut pass = Vec::new();
             let end = self.block(body, env, &mut pass);
             if matches!(end, End::Break | End::Continue) {
                 drop_jump(&mut pass);
             }
-            if self.steps > MAX_STEPS || has_jump(&pass, false) {
+            if self.steps > MAX_STEPS {
                 return None;
+            }
+            if has_jump(&pass, false) {
+                if matches!(end, End::Break | End::Return) {
+                    return None;
+                }
+                pass = without_continue(pass, MAX_CONTINUES)?;
+                assigned(&pass).for_each(|id| drop(env.remove(&id)));
             }
             breaks |= has_jump(&pass, true);
             if matches!(end, End::Break | End::Return) {
@@ -543,15 +633,80 @@ impl Unroller<'_> {
                     None => return None,
                 }
             }
+            // The next pass would be the same.
+            let known = |(id, v): (&usize, &Option<Value>)| knows(&start, *id, v.as_ref());
+            if start.len() == env.len() && env.iter().all(known) {
+                return None;
+            }
         }
     }
 
-    fn value(&self, e: &Expr, env: &Env) -> Option<Value> {
-        fold::value(e, self.module, Some(env))
+    /// The value of `e`, when it is constant. The functions that it calls only compute then.
+    fn value(&mut self, e: &Expr, env: &Env) -> Option<Value> {
+        if !has_call(e) {
+            return fold::value(e, self.module, Some(env));
+        }
+        let mut e = e.clone();
+        self.run_calls(&mut e, env)?;
+        fold::value(&e, self.module, Some(env))
+    }
+
+    /// Replaces each call in `e` by its value.
+    fn run_calls(&mut self, e: &mut Expr, env: &Env) -> Option<()> {
+        let mut known = Some(());
+        children_mut(e, &mut |x| {
+            if known.is_some() {
+                known = self.run_calls(x, env);
+            }
+        });
+        known?;
+        if let ExprKind::Call(f, args) = &e.kind {
+            let params = &self.sources.get(*f)?.params;
+            let mut known = Env::new();
+            for (p, arg) in params.iter().zip(args) {
+                let Arg::Value(v) = arg else { return None };
+                known.insert(p.local, Some(fold::value(v, self.module, Some(env))?));
+            }
+            let value = self.run(*f, &mut known)?;
+            *e = fold::literal(&value, &e.ty, &self.module.structs);
+        }
+        Some(())
+    }
+
+    /// The result of the function `f` for the parameters `env`, when it has no other effects.
+    fn run(&mut self, f: usize, env: &mut Env) -> Option<Value> {
+        if self.sites[f].is_some() {
+            return None;
+        }
+        let Function { locals, body, .. } = self.sources[f].clone();
+        let current = std::mem::replace(&mut self.current, (0..locals.len()).collect());
+        let types = locals.into_iter().map(|l| l.ty).collect();
+        let types = std::mem::replace(&mut self.types, types);
+        let mut done = Vec::new();
+        let end = self.block(&body, env, &mut done);
+        let mut value = None;
+        while let Some(last) = done.pop().filter(|_| end == End::Return) {
+            let mut only_computes = !returns_inside(&done);
+            let mut look = |e: &Expr| only_computes &= !matches!(e.kind, ExprKind::Call(..));
+            visit_block(&done, &mut look, &mut |_| {});
+            let mut look = |root| only_computes &= matches!(root, Root::Local(_));
+            visit_block(&done, &mut |_| {}, &mut look);
+            match last {
+                Stmt::Return(Some(e)) if only_computes => value = self.value(&e, env),
+                Stmt::Block(b) if only_computes => {
+                    done = b;
+                    continue;
+                }
+                _ => {}
+            }
+            break;
+        }
+        (self.current, self.types) = (current, types);
+        value
     }
 
     /// Remembers the value of local `id` when an offset needs it.
-    fn learn(&self, id: usize, e: &Expr, env: &mut Env) {
+    fn learn(&mut self, id: usize, e: &Expr, env: &mut Env) {
         if self.current.contains(&id)
             && let Some(value) = self.value(e, env)
         {
@@ -559,19 +714,53 @@ impl Unroller<'_> {
         }
     }
 
-    fn assign(&self, place: &Place, value: &Expr, env: &mut Env) {
+    fn assign(&mut self, place: &Place, value: &Expr, env: &mut Env) {
         let Root::Local(id) = place.root else {
             return;
         };
-        match (place.path.as_slice(), env.remove(&id)) {
-            ([], _) => self.learn(id, value, env),
-            ([Access::Component(c)], Some(Some(old))) => {
-                if let Some([new]) = self.value(value, env).as_deref() {
-                    env.insert(id, Some(old.with(usize::from(*c), *new)));
-                }
-            }
-            _ => {}
+        if place.path.is_empty() {
+            env.remove(&id);
+            return self.learn(id, value, env);
         }
+        let new = self.value(value, env);
+        let range = self.components(id, &place.path, env);
+        let count = fold::count(&self.types[id], &self.module.structs);
+        if let Some(old) = env.remove(&id).flatten()
+            && let Some((range, new)) = range.zip(new)
+            && let Some(value) = old.with(count, &range, &new)
+        {
+            env.insert(id, Some(value));
+        }
+    }
+
+    /// The components of local `id` at `path`.
+    fn components(&mut self, id: usize, path: &[Access], env: &Env) -> Option<Range<usize>> {
+        let mut ty = self.types[id].clone();
+        let mut start = 0;
+        for access in path {
+            let (skipped, inner) = match access {
+                Access::Component(c) => (usize::from(*c), Type::Scalar(ty.scalar()?)),
+                Access::Field(i) => {
+                    let Type::Struct(s) = ty else { return None };
+                    let fields = &self.module.structs[s].fields;
+                    let before = fields[..*i].iter();
+                    let sizes = before.map(|f| fold::count(&f.ty, &self.module.structs));
+                    (sizes.sum(), fields[*i].ty.clone())
+                }
+                Access::Index(i) => {
+                    let inner = ty.element()?;
+                    let len = fold::count(&inner, &self.module.structs);
+                    let i = fold::index(&self.value(i, env)?)?;
+                    if i.checked_mul(len)? >= fold::count(&ty, &self.module.structs) {
+                        return None;
+                    }
+                    (i * len, inner)
+                }
+            };
+            start += skipped;
+            ty = inner;
+        }
+        Some(start..start + fold::count(&ty, &self.module.structs))
     }
 
     fn expr(&mut self, e: &mut Expr, env: &mut Env) {
@@ -605,22 +794,17 @@ impl Unroller<'_> {
         }
     }
 
-    /// Calls the copy of `f` for the constant arguments that its offsets need.
+    /// Calls the copy of `f` for the constant arguments that its offsets may need.
     fn call(&mut self, f: &mut usize, args: &mut Vec<Arg>, site: Span, env: &Env) {
-        let params = &self.sources[*f].params;
+        let params = self.sources[*f].params.clone();
         let mut known = Env::new();
         for (p, arg) in params.iter().zip(&*args) {
-            if !self.needed[*f].contains(&p.local) {
-                continue;
-            }
-            match arg {
-                Arg::Value(v) if p.dir == ParamDir::In => {
-                    let Some(value) = self.value(v, env) else {
-                        return self.report(site);
-                    };
-                    known.insert(p.local, Some(value));
-                }
-                _ => return self.report(site),
+            if let Arg::Value(v) = arg
+                && p.dir == ParamDir::In
+                && self.needed[*f].contains(&p.local)
+                && let Some(value) = self.value(v, env)
+            {
+                known.insert(p.local, Some(value));
             }
         }
         if self.module.functions.len() >= self.sources.len() + MAX_COPIES {

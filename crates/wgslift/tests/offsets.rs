@@ -61,6 +61,35 @@ fn loops_are_unrolled_for_an_offset() {
             "int2 k = int2(5, 6); k.y = 7; o = t.Sample(s, uv, k);",
             &["5i, 7i"],
         ),
+        (
+            "",
+            "for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) o += t.Sample(s, uv, int2(i, j));",
+            &["0i", "0i, 1i", "1i, 0i", "1i"],
+        ),
+        (
+            "int2 off(int i) { return int2(i, -i); }",
+            "o = t.Sample(s, uv, off(1));",
+            &["1i, -1i"],
+        ),
+        (
+            "struct K { int2 o; };",
+            "K q; q.o = int2(1, 2); o = t.Sample(s, uv, q.o);",
+            &["1i, 2i"],
+        ),
+        (
+            "",
+            "int2 k = 0; k[1] = 3; o = t.Sample(s, uv, k);",
+            &["0i, 3i"],
+        ),
+        (
+            "",
+            "for (int i = 0; i < 2; i++) {
+                int2 k;
+                switch (i) { case 0: k = int2(1, 0); break; default: k = int2(0, 1); break; }
+                o += t.Sample(s, uv, k);
+            }",
+            &["1i, 0i", "0i, 1i"],
+        ),
     ] {
         let wgsl = shader(globals, body).unwrap();
         assert_eq!(offsets(&wgsl), expected, "{wgsl}");
@@ -89,6 +118,15 @@ fn a_break_that_is_not_constant_leaves_the_passes() {
     let wgsl = shader("", body).unwrap();
     assert_eq!(offsets(&wgsl), ["1i", "2i, 1i", "3i, 1i"], "{wgsl}");
     assert_eq!(wgsl.matches("break;").count(), 4, "{wgsl}");
+}
+
+#[test]
+fn a_continue_that_is_not_constant_skips_the_rest_of_a_pass() {
+    let body =
+        "for (int i = 0; i < 3; i++) { if (uv.x > i) continue; o += t.Sample(s, uv, int2(i, 0)); }";
+    let wgsl = shader("", body).unwrap();
+    assert_eq!(offsets(&wgsl), ["0i", "1i, 0i", "2i, 0i"], "{wgsl}");
+    assert!(!wgsl.contains("continue"), "{wgsl}");
 }
 
 #[test]
