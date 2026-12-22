@@ -108,6 +108,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   gives 1 / w.
 - `wgslift`: `a / b` and `a % b` of uints give 0xffffffff when b is 0, as in Direct3D. WGSL
   gives a and 0. The result for ints is undefined in HLSL: fxc and dxc differ.
+- `wgslift`: in `Dialect::modern()` a call takes the intrinsic and not a function with the
+  same name when the intrinsic takes the arguments, as in dxc. There is a warning.
 - `wgslift`: nothing after a part that wgslift cannot translate is reported in the same
   function, because it often follows from it.
 - `wgslift`: plain integers follow the compiler of the dialect. In FXC they have 32 bits,

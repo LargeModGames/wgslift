@@ -2644,15 +2644,18 @@ impl Analyzer<'_> {
             return Err(self.error(at, format!("`{name}` is a variable, not a function")));
         }
         let intrinsic = intrinsics::takes(name, args.len());
+        let written = intrinsic_out_args(name, args.len());
         let overloads = key.map(|k| self.overloads(&k, targs)).unwrap_or_default();
         let user = |a: &Self| {
+            // DXC does not look at functions when the intrinsic takes the arguments.
+            let hidden = written.is_some() && a.dialect.short_circuit;
             let function = |&f: &usize| {
                 let sig = &a.signatures[f];
-                sig.method || sig.takes(args.len())
+                sig.method || (!hidden && sig.takes(args.len()))
             };
             let template = |&t: &usize| {
                 let template = a.templates.get(t);
-                template.is_method() || template.takes(args.len())
+                template.is_method() || (!hidden && template.takes(args.len()))
             };
             overloads.functions.iter().any(function) || overloads.templates.iter().any(template)
         };
@@ -2776,6 +2779,40 @@ impl Analyzer<'_> {
                 Err(self.unknown(span, name, message))
             }
         }
+    }
+
+    /// The intrinsic takes arguments of these types.
+    fn intrinsic_fits(
+        &mut self,
+        name: &str,
+        lowered: &[Option<(CallArg, usize)>],
+        span: Span,
+    ) -> bool {
+        let mut args = Vec::new();
+        for (arg, _) in lowered.iter().flatten() {
+            let mut value = zero(&arg.ty());
+            value.ty.erase();
+            args.push(IntrinsicArg {
+                value,
+                place: None,
+                span,
+            });
+        }
+        let (errors, count) = (self.errors, self.diagnostics.len());
+        let pending = self.pending_len();
+        let result = intrinsics::lower(self, name, args, span);
+        if let Some(state) = &mut self.func {
+            state.pre.truncate(pending);
+        }
+        self.diagnostics.truncate(count);
+        self.errors = errors;
+        let fits = matches!(result, Lowered::Done(_));
+        if fits {
+            let message =
+                format!("this calls the intrinsic `{name}` and not the function, as dxc does");
+            self.warning(span, message);
+        }
+        fits
     }
 
     /// Adds the functions that `templates` give for these arguments to `candidates`.
@@ -3075,17 +3112,6 @@ impl Analyzer<'_> {
         let best: Vec<usize> = (0..many.len())
             .filter(|&i| costs[i].is_some() && costs[i].as_ref() == least)
             .collect();
-        let numeric = |a: &(CallArg, usize)| a.0.ty().scalar().is_some();
-        if intrinsic
-            && self.dialect.short_circuit
-            && !best.is_empty()
-            && lowered.iter().flatten().all(numeric)
-        {
-            let message = format!(
-                "`{name}` is also an intrinsic, which dxc calls when it takes these arguments"
-            );
-            self.warning(span, message);
-        }
         match best.as_slice() {
             [i] => Ok(Some(many[*i])),
             [] if intrinsic => Ok(None),
@@ -3249,8 +3275,16 @@ impl Analyzer<'_> {
                     let arg = self.overload_arg(a, writes)?;
                     lowered.push(Some((arg, self.pending_len())));
                 }
-                let targs = overloads.targs;
-                self.add_instances(&mut candidates, &templates, targs, args, &lowered, span)?;
+                // DXC does not look at functions when the intrinsic takes the arguments.
+                if intrinsic
+                    && self.dialect.short_circuit
+                    && self.intrinsic_fits(name, &lowered, span)
+                {
+                    candidates.clear();
+                } else {
+                    let targs = overloads.targs;
+                    self.add_instances(&mut candidates, &templates, targs, args, &lowered, span)?;
+                }
                 match self.choose(name, &candidates, args, &lowered, intrinsic, span)? {
                     Some(index) => index,
                     None => {

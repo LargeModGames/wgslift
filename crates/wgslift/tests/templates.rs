@@ -1,5 +1,5 @@
-//! Templates against DXC (`ps_6_2`, HLSL 2021), which folds each of these bodies to a
-//! constant.
+//! Templates, and functions with the name of an intrinsic, against DXC (`ps_6_2`, HLSL
+//! 2021), which folds each of these bodies to a constant.
 
 mod interp;
 
@@ -273,6 +273,11 @@ const RESULTS: &[(&str, &str, [f32; 4])] = &[
         [1., 1., 1., 1.],
     ),
     (
+        "template<typename T> float saturate(T a){return 5;}",
+        "return saturate(0.5);",
+        [0.5, 0.5, 0.5, 0.5],
+    ),
+    (
         "template<typename T> float sqr(T a){return 5;} float sqr(float a){return 6;}",
         "return float4(sqr<float>(1.0),sqr<>(1.0),0,0);",
         [5., 5., 0., 0.],
@@ -532,6 +537,191 @@ const RESULTS: &[(&str, &str, [f32; 4])] = &[
 #[test]
 fn the_results_are_those_of_dxc() {
     for (globals, body, expected) in RESULTS {
+        assert_eq!(run(globals, body), expected, "{globals}\n{body}");
+    }
+}
+
+const NAMED_AS_AN_INTRINSIC: &[(&str, &str, [f32; 4])] = &[
+    (
+        "float saturate(float a){return 5;}",
+        "float x=0.5; return saturate(x);",
+        [0.5, 0.5, 0.5, 0.5],
+    ),
+    (
+        "float3 saturate(float4 a){return 5;}",
+        "return float4(saturate(float4(0.5,1,2,3)));",
+        [0.5, 1., 1., 1.],
+    ),
+    (
+        "int saturate(int a){return 5;}",
+        "int x=3; return saturate(x);",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "int saturate(int a){return 5;}",
+        "float x=3; return saturate(x);",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "float saturate(float a){return 5;}",
+        "int x=3; return saturate(x);",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "int abs(int a){return 5;}",
+        "int x=-3; return abs(x);",
+        [3., 3., 3., 3.],
+    ),
+    (
+        "bool abs(bool a){return true;}",
+        "bool x=true; return abs(x);",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "float dot(float a, float b){return 5;}",
+        "return dot(2.0,3.0);",
+        [6., 6., 6., 6.],
+    ),
+    (
+        "float dot(float2 a, float3 b){return 5;}",
+        "return dot(float2(1,2),float3(1,2,3));",
+        [5., 5., 5., 5.],
+    ),
+    (
+        "float dot(float3x3 a, float3x3 b){return 5;}",
+        "float3x3 m=(float3x3)1; return dot(m,m);",
+        [5., 5., 5., 5.],
+    ),
+    (
+        "float length(float3x3 a){return 5;}",
+        "float3x3 m=(float3x3)1; return length(m);",
+        [5., 5., 5., 5.],
+    ),
+    (
+        "float3 cross(float3 a, float3 b){return 5;}",
+        "return cross(float3(1,0,0),float3(0,1,0)).zzzz;",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "float3 cross(float4 a, float4 b){return 5;}",
+        "return cross(float4(1,0,0,0),float4(0,1,0,0)).zzzz;",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "float3 cross(float2 a, float2 b){return 5;}",
+        "return cross(float2(1,0),float2(0,1)).zzzz;",
+        [5., 5., 5., 5.],
+    ),
+    (
+        "float3x3 mul(float3x3 a, float3x3 b){return 5;}",
+        "float3x3 m=(float3x3)1; return mul(m,m)[0][0];",
+        [3., 3., 3., 3.],
+    ),
+    (
+        "float max3(float a){return 5;} float min(float a, float b){return 7;}",
+        "return min(2.0,3.0);",
+        [2., 2., 2., 2.],
+    ),
+    (
+        "float min(float a, float b){return 7;}",
+        "return min(2.0,3);",
+        [2., 2., 2., 2.],
+    ),
+    (
+        "float min(int a, float b){return 7;}",
+        "int i=2; float f=3; return min(i,f);",
+        [2., 2., 2., 2.],
+    ),
+    (
+        "float min(float2 a, float3 b){return 7;}",
+        "return min(float2(2,3),float3(1,2,3)).x;",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "struct P{float x;}; float min(P a, P b){return 7;}",
+        "P p; p.x=1; return min(p,p);",
+        [7., 7., 7., 7.],
+    ),
+    (
+        "struct P{float x;}; float min(P a, P b){return 7;} float min(float a, float b){return 8;}",
+        "P p; p.x=1; return float4(min(p,p),min(1.0,2.0),0,0);",
+        [7., 1., 0., 0.],
+    ),
+    (
+        "float asfloat(float a){return 5;}",
+        "return asfloat(2.0);",
+        [2., 2., 2., 2.],
+    ),
+    (
+        "uint firstbithigh(float a){return 5;}",
+        "return firstbithigh(2.0);",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "void sincos(float a, out float b, out float c){b=5;c=6;}",
+        "float s,c; sincos(0.0,s,c); return float4(s,c,0,0);",
+        [0., 1., 0., 0.],
+    ),
+    (
+        "float lerp(float a, float b, bool c){return 5;}",
+        "bool c=true; return lerp(1.0,2.0,c);",
+        [2., 2., 2., 2.],
+    ),
+    (
+        "float3 reflect(float3 a, float3 b, float c){return 5;}",
+        "return reflect(float3(1,2,3),float3(1,0,0),1).x;",
+        [5., 5., 5., 5.],
+    ),
+    (
+        "float tex2D(float a, float2 b){return 5;}",
+        "return tex2D(1.0,float2(1,2));",
+        [5., 5., 5., 5.],
+    ),
+    (
+        "float isnan(float a){return 5;}",
+        "return isnan(2.0);",
+        [0., 0., 0., 0.],
+    ),
+    (
+        "template<typename T> float saturate(T a){return 5;}",
+        "int x=3; return saturate(x);",
+        [1., 1., 1., 1.],
+    ),
+    (
+        "template<typename T> float cross(T a, T b){return 5;}",
+        "return cross(float2(1,0),float2(0,1));",
+        [5., 5., 5., 5.],
+    ),
+    (
+        "template<typename T> T mad(T a, T b, T c){return 5;}",
+        "return mad(1.0,2.0,4.0);",
+        [6., 6., 6., 6.],
+    ),
+    (
+        "template<typename T> float saturate(T a){return 5;}",
+        "return saturate<float>(0.5);",
+        [0.5, 0.5, 0.5, 0.5],
+    ),
+    (
+        "struct P{float x;}; template<typename T> float length(T a){return 5;}",
+        "P p; p.x=1; return float4(length(p),length(float2(3,4)),0,0);",
+        [5., 5., 0., 0.],
+    ),
+    (
+        "namespace N{ float saturate(float a){return 5;} float g(){return saturate(0.5);} }",
+        "return float4(N::g(),N::saturate(0.5),0,0);",
+        [0.5, 5., 0., 0.],
+    ),
+    (
+        "struct Q{ float x; float saturate(float a){return 5;} float g(){return saturate(0.5);} };",
+        "Q q; q.x=1; return float4(q.g(),q.saturate(0.5),0,0);",
+        [5., 5., 0., 0.],
+    ),
+];
+
+#[test]
+fn an_intrinsic_that_takes_the_arguments_hides_a_function() {
+    for (globals, body, expected) in NAMED_AS_AN_INTRINSIC {
         assert_eq!(run(globals, body), expected, "{globals}\n{body}");
     }
 }

@@ -1467,16 +1467,19 @@ fn a_function_with_the_name_of_an_intrinsic_leaves_the_other_types_to_it() {
     ] {
         assert!(wgsl.contains(text), "{text}\n{wgsl}");
     }
-    let warns = |dialect| {
+    let warns = |dialect, call: &str| {
         let options = Options {
             dialect,
             ..Options::default()
         };
         let output = translate_ok(source, options);
         let mut warnings = output.diagnostics.iter();
-        warnings.any(|d| d.message.contains("`saturate` is also an intrinsic"))
+        let warns = warnings.any(|d| d.message.contains("the intrinsic `saturate` and not"));
+        assert!(output.wgsl.contains(call), "{}", output.wgsl);
+        warns
     };
-    assert!(warns(Dialect::modern()) && !warns(Dialect::d3d11()));
+    assert!(warns(Dialect::modern(), "saturate(p)"));
+    assert!(!warns(Dialect::d3d11(), "saturate_(p.x)"));
 }
 
 #[test]
