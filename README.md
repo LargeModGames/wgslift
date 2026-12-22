@@ -1,76 +1,193 @@
 # wgslift
 
-A translator from HLSL to WGSL, written in Rust. It needs no C++ toolchain.
+Bring your HLSL shaders to WebGPU. wgslift compiles HLSL to WGSL in pure Rust: in your
+build, in your app or in the browser.
 
-wgslift lifts HLSL shaders, starting with the Direct3D 9 era (shader models 2 and 3),
-into WGSL for `wgpu` and WebGPU.
+[![crates.io](https://img.shields.io/crates/v/wgslift.svg)](https://crates.io/crates/wgslift)
+[![docs.rs](https://img.shields.io/docsrs/wgslift)](https://docs.rs/wgslift)
+[![CI](https://github.com/LargeModGames/wgslift/actions/workflows/ci.yml/badge.svg)](https://github.com/LargeModGames/wgslift/actions/workflows/ci.yml)
 
-Try it in your browser in the [wgslift playground](https://largemodgames.github.io/wgslift/).
-It translates while you type and checks the WGSL with naga.
+**[Playground](https://largemodgames.github.io/wgslift/)** ·
+[Guides](https://github.com/LargeModGames/wgslift/blob/main/docs/README.md) ·
+[Examples](https://github.com/LargeModGames/wgslift/blob/main/examples/README.md) ·
+[What works](https://github.com/LargeModGames/wgslift/blob/main/docs/features.md) ·
+[Differences from Direct3D](https://github.com/LargeModGames/wgslift/blob/main/docs/semantics.md)
 
-## Status
+<!-- number: picture -->
 
-Early development: the API can change between releases.
+- **Your buffers stay as they are.** Each `cbuffer` keeps its Direct3D offsets, matrices keep
+  their order, and the bindings can follow `register(...)`.
+- **Compared with Direct3D.** The [conformance suite](https://github.com/LargeModGames/wgslift/blob/main/docs/testing.md)
+  runs one shader through FXC or DXC and through wgslift on a GPU, and compares the values.
+- **One crate.** No C++ toolchain, no DLL and no SPIR-V in between. It also runs as WebAssembly.
 
-- `wgslift-syntax`: the preprocessor, the lexer and the parser.
-- `wgslift`: type checking, the HLSL intrinsics, and a WGSL writer with a reflection
-  of the uniform buffer, the textures and the entry point.
-- `wgslift-cli`: the `wgslift` command.
+wgslift is a young project with one author. The API can still change between releases.
 
-Direct3D 9 pixel shaders translate today. Of the 15,895 shaders in a large MilkDrop
-preset collection, 15,892 translate to WGSL that both naga and Tint accept. The 3
-that fail are not valid HLSL. Vertex shaders translate too. Later shader models come next.
+## Try it
 
-```toml
-wgslift = "0.2"
-```
+The [playground](https://largemodgames.github.io/wgslift/) translates while you type, and your
+shader stays in the browser. In Rust, after `cargo add wgslift`:
 
+<!-- from: crates/wgslift/examples/quickstart.rs -->
 ```rust
-let options = wgslift::Options {
-    entry_point: "main".to_string(),
-    ..Default::default()
-};
-let source = "sampler2D tex;\nfloat4 main(float2 uv : TEXCOORD0) : COLOR0 { return tex2D(tex, uv); }";
-match wgslift::translate("main.hlsl", source, options) {
-    Ok(output) => println!("{}", output.wgsl),
-    Err(failed) => {
-        for diagnostic in &failed.diagnostics {
-            eprintln!("{}", diagnostic.display(&failed.files));
+match wgslift::translate("tint.hlsl", HLSL, wgslift::Options::default()) {
+    Ok(output) => {
+        println!("{}", output.wgsl);
+        for b in &output.reflection.bindings {
+            println!("{}: @group({}) @binding({})", b.name, b.group, b.binding);
         }
     }
+    // Each message has the file, the line and the column.
+    Err(failed) => eprint!("{failed}"),
 }
 ```
 
-`Dialect::d3d9_legacy()` (the default) follows the Direct3D 9 compiler: for example,
-`pow`, `log` and `sqrt` use the absolute value of their input, 0 times infinity is 0,
-and a shader may write to a uniform.
-`Dialect::modern()` drops these rules.
+On the command line:
 
-The [demos](demos/README.md) show how an engine uses wgslift at run time with wgpu: a
-scene with hot reload, and compute shaders that are checked against the CPU.
-
-## Command line
-
-```bash
+<!-- unchecked: docs/cli.md runs these options -->
+```sh
 cargo install wgslift-cli
-wgslift shader.hlsl -o shader.wgsl --validate --reflect shader.json
+wgslift shader.hlsl -o shader.wgsl --reflect shader.json --validate
 ```
 
-`--validate` checks the WGSL with naga, `--reflect` writes the bindings as JSON, and
-`wgslift` without arguments lists the other options.
+## What works
 
-wgslift is not affiliated with Microsoft. HLSL is used here only to name the language
-that wgslift reads.
+| | |
+| --- | --- |
+| Stages | pixel, vertex and compute shaders |
+| Language | shader models 2 to 6, HLSL 2021 with templates, methods and operators, and the preprocessor |
+| Resources | textures, samplers, constant, structured, byte address and append buffers, `RWTexture`, arrays with a size |
+| Compute | `groupshared`, barriers, atomics, wave and quad functions |
+| Direct3D 9 | `tex2D`, `.fx` files, global uniforms, and the math rules of that time, such as 0 times infinity is 0 |
+
+[features.md](https://github.com/LargeModGames/wgslift/blob/main/docs/features.md) has a row for
+each feature, and a test checks every row.
+
+## What does not
+
+- **Stages and resources that WebGPU does not have:** geometry, hull, domain, mesh and ray
+  tracing shaders, resource arrays without a size, and atomics on textures. The error says so.
+- **Some HLSL that FXC or DXC accepts:** resources in structs, interfaces, and 16-bit or 64-bit members
+  in buffers. Outside of buffers, such numbers become 32-bit values, with a warning.
+- **The uniformity check of WebGPU.** It rejects texture samples in a branch that only some
+  pixels take. HLSL accepts them, with an undefined mip level, so the WGSL switches the check
+  off. `--uniformity-check` keeps it.
+- **A C interface.** Other languages start the command and read its JSON.
+
+## An example
+
+In this buffer, WGSL would put `color` at byte 16, and it does not allow the array at all:
+
+<!-- file: light.hlsl -->
+```hlsl
+cbuffer Light : register(b0) {
+    float intensity;
+    float3 color;
+    float weights[3];
+    float2x2 rotation;
+};
+
+float4 main(float2 uv : TEXCOORD0) : SV_Target {
+    float2 p = mul(rotation, uv) * weights[1];
+    return float4(color * intensity, p.x + p.y);
+}
+```
+
+wgslift keeps the offsets of Direct3D, so the host uploads the same bytes as before:
+
+<!-- run: wgslift light.hlsl -o light.wgsl --reflect light.json --validate -->
+<!-- output: light.wgsl -->
+```wgsl
+...
+struct Light_buffer {
+    intensity_color: vec4<f32>,
+    weights: array<vec4<f32>, 3>,
+    rotation: array<vec4<f32>, 2>,
+}
+
+@group(0) @binding(0) var<uniform> Light: Light_buffer;
+...
+```
+
+The reflection says where each value lies, for a host that fills buffers by name:
+
+<!-- output: light.json -->
+```json
+...
+{
+  "name": "weights",
+  "offset": 16,
+  ...
+  "layout": {
+    "size": 36,
+    "type": "array",
+    "len": 3,
+    "stride": 16,
+...
+```
+
+## Use it with wgpu
+
+The reflection has what a bind group layout needs. This is a part of a
+[complete program](https://github.com/LargeModGames/wgslift/blob/main/examples/wgpu/src/main.rs):
+
+<!-- from: examples/wgpu/src/main.rs -->
+```rust
+let ty = match &binding.kind {
+    BindingKind::UniformBuffer { size, .. } => wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset: false,
+        min_binding_size: wgpu::BufferSize::new(u64::from(*size)),
+    },
+```
+
+There are guides for [wgpu](https://github.com/LargeModGames/wgslift/blob/main/docs/wgpu.md),
+[Bevy](https://github.com/LargeModGames/wgslift/blob/main/docs/bevy.md),
+[web pages](https://github.com/LargeModGames/wgslift/blob/main/docs/browser.md),
+[build.rs, CMake, C++ and C#](https://github.com/LargeModGames/wgslift/blob/main/docs/build-scripts.md)
+and [engines](https://github.com/LargeModGames/wgslift/blob/main/docs/engine-integration.md).
+
+## Pick the dialect
+
+| Your shaders | Library | Command |
+| --- | --- | --- |
+| Shader model 6, compiled with DXC | `Dialect::modern()`, the default | `--dialect modern` |
+| Shader models 4 and 5, compiled with FXC | `Dialect::d3d11()` | `--dialect d3d11` |
+| Shader models 2 and 3, `.fx` files with `tex2D` | `Dialect::d3d9_legacy()` | `--dialect d3d9` |
+
+The wrong one can change the picture.
+[Dialects](https://github.com/LargeModGames/wgslift/blob/main/docs/dialects.md) says how to tell.
+
+## Numbers
+
+<!-- number: corpus-holdout -->
+<!-- number: milkdrop -->
+<!-- number: benchmarks -->
+
+## When to use something else
+
+- **You write new shaders for many graphics APIs.** Look at [Slang](https://shader-slang.org),
+  a shading language with many targets.
+- **Your shaders need HLSL that wgslift refuses.** DXC reads more of the language. It writes
+  SPIR-V, which Tint and naga translate to WGSL.
+- **Your engine is written in .NET.** [OneShader](https://recursiveai.org/oneshader/) is an HLSL
+  compiler in C# that also writes WGSL.
+
+## Contributing
+
+A shader that fails is the most useful report. There is a
+[form](https://github.com/LargeModGames/wgslift/issues/new?template=shader-fails.yml) for it.
+[CONTRIBUTING.md](https://github.com/LargeModGames/wgslift/blob/main/CONTRIBUTING.md) says how to
+build and test, and [ROADMAP.md](https://github.com/LargeModGames/wgslift/blob/main/ROADMAP.md)
+what comes next.
 
 ## License
 
-Licensed under either of
+Licensed under the [Apache License, Version 2.0](https://github.com/LargeModGames/wgslift/blob/main/LICENSE-APACHE)
+or the [MIT license](https://github.com/LargeModGames/wgslift/blob/main/LICENSE-MIT), at your option.
 
-- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
-- MIT license ([LICENSE-MIT](LICENSE-MIT))
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
+the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without
+any additional terms or conditions.
 
-at your option.
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for
-inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual
-licensed as above, without any additional terms or conditions.
+wgslift is not affiliated with Microsoft. HLSL is the name of the language that it reads.
