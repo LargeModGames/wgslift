@@ -20,8 +20,18 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: casts between structs, arrays and vectors with the same number of
   components, and from a scalar to a struct with a copy in each member.
 
+- `wgslift`: arrays that take their size from their value (`float a[] = { 1, 2, 3 }`),
+  and `case`s that fall into the next one, which copy its code.
+- `wgslift`: any constant expression as an array size, a `case` label or a template
+  argument: `const` locals, function-style casts and intrinsics.
+
 ### Changed
 
+- `wgslift`: more invalid HLSL is an error, as in fxc and dxc: two declarations of a
+  name in one scope, writes to `const` variables, vector conditions, `float4(x)` with
+  too few values, arithmetic assignments to a bool, `?:` on structs and arrays, casts
+  between matrices of different shapes, and loops that never end.
+- `wgslift`: in `Dialect::d3d11()` a `for` variable stays visible after the loop.
 - `wgslift`: `Dialect::modern()` is HLSL 2021: `&&`, `||` and `?:` evaluate only the
   operands that they need. Use `Dialect::d3d11()` for the rules before 2021.
 - `wgslift`: a constant infinity or NaN keeps its value in the dialects other than
@@ -43,6 +53,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: `pow` with a constant exponent of -4 to 6, or 8, keeps the sign of the
   base as fxc does. `mad` keeps ints, `sign` of a `uint` is 0 or 1, and `frexp` takes
   the exponent from the bits. In the Direct3D 9 dialect `round` rounds halves up.
+- `wgslift`: the choice between overloads follows fxc. It picked another function for
+  some calls (`f(int)` instead of `f(float2)` for a float) and called others ambiguous.
+- `wgslift`: calls of overloads and chains of constants no longer take exponential time.
+- `wgslift`: a `static` variable in a `cbuffer` is not a uniform.
+- `wgslift`: code after a `return` is left out, which Tint could reject.
 - `wgslift`: `float1x3` and `float3x1` are matrices, not vectors, so `m[0]` is a row,
   and `mul(float3x1, float1x3)` is the outer product.
 

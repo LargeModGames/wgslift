@@ -439,3 +439,89 @@ fn comparisons_are_arguments_and_steps_can_have_equal_edges() {
         ),
     ]);
 }
+
+#[test]
+fn the_best_overload_is_the_one_fxc_calls() {
+    check_with(
+        "float f(int v) { return 1; } float f(float2 v) { return 2; }
+        float g(uint v) { return 1; } float g(float v) { return 2; }
+        float h(bool v) { return 1; } float h(int2 v) { return 2; } float h(float3 v) { return 3; }
+        float o(float a, int b) { return 1; } float o(int a, int b) { return 2; }
+        float p(float2 v) { return 1; } float p(out float v) { v = 4; return 2; }",
+        &[
+            (
+                "float x = 1; int i = 1; return float4(f(x), f(i), f(float3(1, 2, 3)), f(1.5));",
+                [2., 1., 2., 2.],
+            ),
+            (
+                "int i = 1; return float4(g(1), g(1.0), g(i), g(2u));",
+                [1., 2., 1., 1.],
+            ),
+            (
+                "return float4(h(float2(1, 2)), h(int3(1, 2, 3)), h(2), h(true));",
+                [2., 3., 2., 1.],
+            ),
+            (
+                "int i = 1; float x = 1; return float4(o(x, i), o(i, i), o(1, 1), 0);",
+                [1., 2., 2., 0.],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn constants_are_computed_with_the_rules_of_hlsl() {
+    check_with(
+        "static const int N = int(3); static const float2 F[] = { float2(4, 5), 6, 7 };
+        static const float K[N - 1] = { 1, 2 }; enum E { A = 2, B = A * N };
+        cbuffer C { static float s = 8; float u; }",
+        &[
+            (
+                "const int M = N * 2; float a[M] = { 1, 2, 3, 4, 5, 6 }; return a[M - 1];",
+                [6.; 4],
+            ),
+            (
+                "float a[] = { 1, 2, 3 }; float3 b[] = { float3(4, 5, 6), a }; return float4(a[2], b[1]);",
+                [3., 1., 2., 3.],
+            ),
+            ("return float4(F[1], K[1], B);", [6., 7., 2., 6.]),
+            (
+                "int i = 4; switch (i) { case (int)4.0: return 7; default: return 0; }",
+                [7.; 4],
+            ),
+            (
+                "const float P = 3; float x = -2; return float4(pow(x, P), s, F[max(0, 1)].y, 0);",
+                [-8., 8., 7., 0.],
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_case_can_fall_into_the_next_one() {
+    check_with(
+        "float f(int i) {
+            float r = 0;
+            switch (i) {
+                case 0: r += 1;
+                case 1: r += 10; if (r > 10) break;
+                case 2: { r += 100; break; }
+                case 3: if (r > 0) return 5; else return 6;
+                default: r = 1000;
+            }
+            return r;
+        }",
+        &[(
+            "return float4(f(0), f(1), f(2), f(3) + f(9));",
+            [11., 110., 100., 1006.],
+        )],
+    );
+}
+
+#[test]
+fn a_loop_variable_belongs_to_the_scope_of_the_dialect() {
+    let body = "int i = 5; for (int i = 0; i < 3; i++) {} return i;";
+    check_in(Dialect::d3d9_legacy(), "", &[(body, [3.; 4])]);
+    check_in(Dialect::d3d11(), "", &[(body, [3.; 4])]);
+    check_in(Dialect::modern(), "", &[(body, [5.; 4])]);
+}

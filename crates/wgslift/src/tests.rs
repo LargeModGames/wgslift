@@ -109,17 +109,12 @@ fn an_unsigned_literal_keeps_its_bits_as_an_int() {
 }
 
 #[test]
-fn a_ternary_on_a_matrix_struct_or_array_prints_valid_wgsl() {
+fn a_ternary_on_a_matrix_prints_valid_wgsl() {
     translate_ok(
         "float2x2 a; float2x2 b;
-        struct P { float v; };
         float4 main(float2 uv : TEXCOORD0) : COLOR0 {
             float2x2 m = uv.x > 0 ? a : b;
-            P p; p.v = uv.x; P q; q.v = uv.y;
-            P r = uv.y > 0 ? p : q;
-            float c[2] = { uv.x, uv.y }; float d[2] = { uv.y, uv.x };
-            float e[2] = uv.x > uv.y ? c : d;
-            return float4(mul(m, uv), r.v, e[1]);
+            return float4(mul(m, uv), 0, 1);
         }",
         Options::default(),
     );
@@ -329,7 +324,7 @@ fn a_case_label_twice_or_out_of_range_is_an_error() {
         ),
         (
             "case 0: r = 1; break; case 0x100000000: r = 2; break;",
-            "is out of range",
+            "`0x100000000` does not fit in 32 bits",
         ),
         (
             "case 0xFFFFFFFF: r = 1; break; case -1: r = 2; break;",
@@ -360,12 +355,12 @@ fn an_overload_with_an_out_parameter_needs_a_place_and_converts_back() {
     translate_ok(
         "void f(out float x) { x = 1; }
         void f(float2 x) { }
-        void g(out float2 v) { v = 1; }
+        void g(out int2 v) { v = 1; }
         void g(out float v) { v = 2; }
         float4 main(float2 uv : TEXCOORD0) : COLOR0 {
             f(1.0);
-            float4 c = 0; g(c);
-            return c;
+            float2 c = 0; g(c);
+            return c.xyxy;
         }",
         Options::default(),
     );

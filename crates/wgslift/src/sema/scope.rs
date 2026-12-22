@@ -245,6 +245,13 @@ impl Analyzer<'_> {
         })
     }
 
+    /// An enumerator of the enum that is being declared.
+    pub fn open_enumerator(&self, name: &str) -> Option<(i64, Scalar)> {
+        let (_, value) = self.open_enum.iter().rev().find(|(n, _)| n == name)?;
+        let unsigned = *value > i64::from(i32::MAX);
+        Some((*value, if unsigned { Scalar::Uint } else { Scalar::Int }))
+    }
+
     /// An enumerator that the current function declares, unless a local variable
     /// in the same or an inner scope hides it.
     pub fn local_enumerator(&self, name: &str) -> Option<(i64, Scalar)> {
@@ -287,9 +294,11 @@ impl Analyzer<'_> {
 
     /// Declares a struct, typedef or enum name: in the current function, or
     /// globally.
-    pub fn declare_type_name(&mut self, name: String, ty: Type) {
+    pub fn declare_type_name(&mut self, name: String, ty: Type, span: Span) {
         if self.in_function() {
             self.declare_local(name, LocalKind::Type(ty));
+        } else if self.types.get(&name).is_some_and(|old| *old != ty) {
+            self.error(span, format!("the type `{name}` is declared twice"));
         } else {
             self.types.insert(name, ty);
         }
@@ -313,7 +322,7 @@ impl Analyzer<'_> {
         let ty = Type::Scalar(scalar);
         let enum_name = e.name.as_ref().map(|n| qualify(outer, &n.name));
         if let Some(name) = &enum_name {
-            self.declare_type_name(name.clone(), ty.clone());
+            self.declare_type_name(name.clone(), ty.clone(), e.span);
         }
         let range = match scalar {
             Scalar::Uint => 0..=i64::from(u32::MAX),

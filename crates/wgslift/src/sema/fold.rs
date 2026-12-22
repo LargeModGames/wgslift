@@ -70,14 +70,20 @@ pub(crate) struct Folder<'a> {
     /// The globals whose constants are read on demand.
     globals: &'a [Global],
     constants: HashMap<usize, Folded>,
+    /// The `const` locals of the function.
+    locals: Option<&'a Locals>,
 }
 
+/// `const` locals, with their values when these are constant.
+type Locals = HashMap<usize, Option<Value>>;
+
 /// The value of `e`, when it is a constant.
-pub(crate) fn value(e: &Expr, module: &Module) -> Option<Value> {
+pub(crate) fn value(e: &Expr, module: &Module, locals: Option<&Locals>) -> Option<Value> {
     let mut folder = Folder {
         structs: &module.structs,
         globals: &module.globals,
         constants: HashMap::new(),
+        locals,
     };
     folder.fold(&mut e.clone()).value
 }
@@ -90,6 +96,7 @@ pub(crate) fn fold_module(module: &mut Module, finite: bool) {
         structs: &module.structs,
         globals: &[],
         constants: HashMap::new(),
+        locals: None,
     };
     for (g, global) in module.globals.iter_mut().enumerate() {
         if let Some(value) = &mut global.entry_init {
@@ -140,7 +147,7 @@ impl Folder<'_> {
             && e.ty.is_numeric()
             && !matches!(e.kind, ExprKind::Literal(_))
         {
-            *e = literal(&value, &e.ty);
+            *e = literal(&value, &e.ty, self.structs);
             special = false;
         }
         special |= value.iter().any(not_finite);
@@ -167,7 +174,7 @@ impl Folder<'_> {
                 *special |= folded.special;
                 return folded.value.clone();
             }
-            ExprKind::Var(Root::Local(_)) => return None,
+            ExprKind::Var(Root::Local(id)) => return self.locals?.get(id)?.clone(),
             ExprKind::Field(x, i) => {
                 let Type::Struct(s) = x.ty else { return None };
                 let fields = &self.structs[s].fields;
@@ -227,7 +234,7 @@ impl Folder<'_> {
                     };
                     let masked: Vec<Literal> = by.iter().map(low).collect();
                     if masked != by[..] {
-                        **b = literal(&masked, &b.ty);
+                        **b = literal(&masked, &b.ty, self.structs);
                     }
                 }
                 let (left, right) = (left?, right?);
@@ -315,8 +322,25 @@ pub(crate) fn count(ty: &Type, structs: &[StructDef]) -> usize {
     }
 }
 
-/// The literal value of a scalar, a vector or a matrix.
-fn literal(components: &[Literal], ty: &Type) -> Expr {
+/// The value of type `ty` with these components.
+pub(crate) fn literal(components: &[Literal], ty: &Type, structs: &[StructDef]) -> Expr {
+    let mut rest = components;
+    let mut part = |ty: &Type| {
+        let (part, tail) = rest.split_at(count(ty, structs));
+        rest = tail;
+        literal(part, ty, structs)
+    };
+    match ty {
+        Type::Array(element, n) => {
+            let parts = (0..*n).map(|_| part(element)).collect();
+            return Expr::construct(parts, ty.clone());
+        }
+        Type::Struct(s) => {
+            let parts = structs[*s].fields.iter().map(|f| part(&f.ty)).collect();
+            return Expr::construct(parts, ty.clone());
+        }
+        _ => {}
+    }
     let one = |l: Literal| Expr {
         kind: ExprKind::Literal(l),
         ty: Type::Scalar(ty.scalar().expect("a numeric type")),

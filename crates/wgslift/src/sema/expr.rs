@@ -202,14 +202,14 @@ struct Branch {
 }
 
 /// A number without a type suffix.
-enum Number {
+pub(super) enum Number {
     Int(i64),
     Float(f64),
 }
 
 /// The value of an expression of plain numbers. HLSL computes the ones with a float
 /// in double precision.
-fn literal_number(e: &ast::Expr) -> Option<Number> {
+pub(super) fn literal_number(e: &ast::Expr) -> Option<Number> {
     use Number::{Float, Int};
     let float = |n: &Number| match n {
         Int(i) => *i as f64,
@@ -217,7 +217,9 @@ fn literal_number(e: &ast::Expr) -> Option<Number> {
     };
     Some(match &e.kind {
         K::Literal(ast::Literal::Float(text)) => Float(text.parse().ok()?),
-        K::Literal(ast::Literal::Int(text)) => Int(text.parse().ok()?),
+        K::Literal(ast::Literal::Int(text)) if text == "0" || !text.starts_with('0') => {
+            Int(text.parse().ok()?)
+        }
         K::Unary(AstUnary::Plus, x) => literal_number(x)?,
         K::Unary(AstUnary::Neg, x) => match literal_number(x)? {
             Int(i) => Int(i.checked_neg()?),
@@ -367,26 +369,41 @@ fn with_shape(scalar: Scalar, shape: Shape) -> Type {
     }
 }
 
-/// The rank of passing `arg` to a parameter of type `param`: an exact match, a
-/// component conversion, a splat, then a truncation. `None` when it does not convert.
-fn conversion_cost(arg: &Type, param: &Type) -> Option<u32> {
+/// The conversions that a call needs, by kind, from the worst kind to the best: lost
+/// components, an int to a float or a bool to a number, a float to an int or a number
+/// to a bool, an int to an uint or back, and a repeated scalar. As in fxc and dxc, the
+/// best overload is the one with the lowest sum over all arguments.
+type Cost = [u32; 5];
+
+/// The cost of passing `arg` to a parameter of type `param`, or `None` when it does not
+/// convert. A plain whole number (`literal`) is an `uint` as much as an `int`.
+fn conversion_cost(arg: &Type, param: &Type, literal: bool) -> Option<Cost> {
+    let mut cost = Cost::default();
     if arg == param {
-        return Some(0);
+        return Some(cost);
     }
-    let (a, p) = (shape(arg)?, shape(param)?);
-    match (a, p) {
-        _ if a == p => Some(1),
+    match (shape(arg)?, shape(param)?) {
+        (a, p) if a == p => {}
         (Shape::Vector(n), Shape::Matrix(r, c)) | (Shape::Matrix(r, c), Shape::Vector(n))
-            if line(r, c) == Some(n) =>
-        {
-            Some(1)
-        }
-        (Shape::Scalar, _) => Some(2),
-        (_, Shape::Scalar) => Some(3),
-        (Shape::Vector(n), Shape::Vector(m)) if n > m => Some(3),
-        (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) if r1 >= r2 && c1 >= c2 => Some(3),
-        _ => None,
+            if line(r, c) == Some(n) => {}
+        (Shape::Scalar, _) => cost[4] = 1,
+        (_, Shape::Scalar) => cost[0] = 1,
+        (Shape::Vector(n), Shape::Vector(m) | Shape::Matrix(1, m)) if n > m => cost[0] = 1,
+        (Shape::Matrix(r1, c1), Shape::Matrix(r2, c2)) if r1 >= r2 && c1 >= c2 => cost[0] = 1,
+        _ => return None,
     }
+    match (arg.scalar()?, param.scalar()?) {
+        (a, p) if a == p => {}
+        (Scalar::Int | Scalar::Uint, Scalar::Int | Scalar::Uint) => cost[3] = u32::from(!literal),
+        (Scalar::Bool, _) | (_, Scalar::Float) => cost[1] = 1,
+        _ => cost[2] = 1,
+    }
+    Some(cost)
+}
+
+/// The sum of two costs.
+fn plus(a: Cost, b: Cost) -> Cost {
+    std::array::from_fn(|i| a[i] + b[i])
 }
 
 /// The length of a matrix with one row or one column, which converts to a vector.
@@ -635,6 +652,10 @@ impl Analyzer<'_> {
                     .collect();
                 Expr::construct(rows, to.clone())
             }
+            (Type::Vector(s, n), Type::Matrix { rows: 1, cols, .. }) if *cols < n => {
+                let row = self.convert(v, &Type::vector(s, *cols), span, explicit);
+                self.reshape(row, to, span)
+            }
             (Type::Vector(_, n), Type::Matrix { rows, cols, .. })
                 if line(*rows, *cols) == Some(n) =>
             {
@@ -649,7 +670,7 @@ impl Analyzer<'_> {
                 if explicit
                     && components(&from).is_some()
                     && components(&from) == components(to_ty)
-                    && matches!(to_ty, Type::Vector(..) | Type::Matrix { .. }) =>
+                    && (matches!(from, Type::Vector(..)) || matches!(to_ty, Type::Vector(..))) =>
             {
                 self.reshape(v, to, span)
             }
@@ -662,7 +683,7 @@ impl Analyzer<'_> {
             }
             (Type::Scalar(_), Type::Struct(_) | Type::Array(..)) if explicit => {
                 let is_zero = |c: &Literal| matches!(c, Literal::Int(0) | Literal::Bool(false));
-                if fold::value(&v, &self.module).is_some_and(|v| v.iter().all(is_zero)) {
+                if self.value_of(&v).is_some_and(|v| v.iter().all(is_zero)) {
                     return zero(to);
                 }
                 let parts = vec![self.reuse(v); fold::count(to, &self.module.structs)];
@@ -805,16 +826,12 @@ impl Analyzer<'_> {
     /// A scalar bool condition, for `if` and loops.
     pub fn condition(&mut self, e: &ast::Expr) -> R<Expr> {
         let v = self.expr(e)?;
-        let v = match v.ty {
-            Type::Vector(..) | Type::Matrix { .. } => self.convert(
-                v.clone(),
-                &Type::Scalar(v.ty.scalar().unwrap_or(Scalar::Float)),
-                e.span,
-                false,
-            ),
-            _ => v,
-        };
-        Ok(self.truth(v, e.span))
+        if components(&v.ty).is_some_and(|n| n > 1) {
+            let message = format!("a condition must be a scalar, found {}", type_name(&v.ty));
+            return Err(self.error(e.span, message));
+        }
+        let v = self.truth(v, e.span);
+        Ok(self.convert(v, &Type::BOOL, e.span, true))
     }
 
     // Expressions.
@@ -963,7 +980,10 @@ impl Analyzer<'_> {
     }
 
     fn ident(&mut self, name: &str, span: Span) -> R<Expr> {
-        if let Some((v, s)) = self.local_enumerator(name) {
+        if let Some((v, s)) = self
+            .open_enumerator(name)
+            .or_else(|| self.local_enumerator(name))
+        {
             return Ok(enumerator(v, s));
         }
         let scoped = self.lookup_scoped(name);
@@ -982,7 +1002,9 @@ impl Analyzer<'_> {
             return Ok(self.read(&field));
         }
         let key = self.resolve_name(name, |n| {
-            self.globals.contains_key(n) || self.enumerators.contains_key(n)
+            self.globals.contains_key(n)
+                || self.enumerators.contains_key(n)
+                || (self.folding && self.constants.contains_key(n))
         });
         let global = match scoped {
             Some(Root::Global(g)) => Some(g),
@@ -994,8 +1016,12 @@ impl Analyzer<'_> {
                 ty: self.module.globals[g].ty.clone(),
             });
         }
-        if let Some(&(v, s)) = key.and_then(|k| self.enumerators.get(&k)) {
-            return Ok(enumerator(v, s));
+        if let Some(key) = key {
+            if let Some(&(v, s)) = self.enumerators.get(&key) {
+                return Ok(enumerator(v, s));
+            }
+            let value = self.global_constant(&key);
+            return value.ok_or_else(|| self.error(span, format!("`{name}` is not a constant")));
         }
         if self
             .resolve_name(name, |n| self.functions.contains_key(n))
@@ -1065,7 +1091,11 @@ impl Analyzer<'_> {
                 Ok(self.prefix(UnaryOp::Not, b))
             }
             AstUnary::BitNot => {
-                let v = self.expr(x)?;
+                let mut v = self.expr(x)?;
+                if v.ty.scalar() == Some(Scalar::Bool) {
+                    let ty = v.ty.with_scalar(Scalar::Int);
+                    v = self.convert(v, &ty, span, true);
+                }
                 if !matches!(v.ty.scalar(), Some(Scalar::Int | Scalar::Uint)) {
                     return Err(self.error(
                         span,
@@ -1203,7 +1233,7 @@ impl Analyzer<'_> {
         let b = self.convert(b, &b_ty, span, false);
         if matches!(bop, BinaryOp::Div | BinaryOp::Rem)
             && ty.scalar() != Some(Scalar::Float)
-            && let Some(divisor) = fold::value(&b, &self.module)
+            && let Some(divisor) = self.value_of(&b)
             && (divisor.iter()).any(|c| matches!(c, Literal::Int(0) | Literal::Uint(0)))
         {
             return Err(self.error(span, "integer division by zero"));
@@ -1248,6 +1278,10 @@ impl Analyzer<'_> {
         self.settle_place(&mut place, mark);
         if let Some(op) = op {
             let current = self.read(&place);
+            let bitwise = matches!(op, AstBinary::BitAnd | AstBinary::BitOr | AstBinary::BitXor);
+            if current.ty.scalar() == Some(Scalar::Bool) && !bitwise {
+                return Err(self.error(span, "a bool cannot be the target of this operator"));
+            }
             v = self.binary(op, current, v, span)?;
         }
         let ty = place.value_type();
@@ -1331,7 +1365,7 @@ impl Analyzer<'_> {
 
     /// The type of `c ? a : b`.
     fn common_type(&mut self, a: &Type, b: &Type, span: Span) -> R<Type> {
-        if a == b {
+        if a == b && a.is_numeric() {
             return Ok(a.clone());
         }
         arith_type(a, b).ok_or_else(|| {
@@ -1404,7 +1438,8 @@ impl Analyzer<'_> {
                 Type::vector(ty.scalar().unwrap_or(Scalar::Float), n)
             }
             (Some(Shape::Vector(n)), Some(Shape::Vector(m))) if n != m => {
-                Type::vector(ty.scalar().unwrap_or(Scalar::Float), n.min(m))
+                let message = format!("a condition of {n} components selects between {m}");
+                return Err(self.error(span, message));
             }
             _ => ty,
         };
@@ -1416,7 +1451,7 @@ impl Analyzer<'_> {
         };
         let cond = self.convert(cond, &cond_ty, span, false);
         // WGSL `select` takes only scalars and vectors.
-        if matches!(ty, Type::Matrix { .. } | Type::Array(..) | Type::Struct(_)) {
+        if matches!(ty, Type::Matrix { .. }) {
             if !self.in_function() {
                 return Err(self.error(span, "this is not allowed in the value of a global"));
             }
@@ -1455,15 +1490,8 @@ impl Analyzer<'_> {
             return Err(self.error(span, "a constructor takes numbers only"));
         }
         let scalar = ty.scalar().expect("a numeric type");
-        // One value: a scalar repeats, and anything else converts.
-        if let [single] = args.as_slice() {
-            if single.ty.size() == Some(1) && needed > 1 {
-                let s = self.convert(single.clone(), &Type::Scalar(scalar), span, true);
-                return Ok(self.convert(s, &ty, span, true));
-            }
-            if total == needed || matches!(ty, Type::Scalar(_)) {
-                return Ok(self.convert(single.clone(), &ty, span, true));
-            }
+        if let ([single], true) = (args.as_slice(), total == needed) {
+            return Ok(self.convert(single.clone(), &ty, span, true));
         }
         if total != needed {
             return Err(self.error(
@@ -1594,7 +1622,7 @@ impl Analyzer<'_> {
             Type::Vector(_, n) | Type::Matrix { rows: n, .. } => u32::from(n),
             _ => return Ok(()),
         };
-        let i = match fold::value(index, &self.module).as_deref() {
+        let i = match self.value_of(index).as_deref() {
             Some([Literal::Int(i)]) => i64::from(*i),
             Some([Literal::Uint(i)]) => i64::from(*i),
             _ => return Ok(()),
@@ -1643,6 +1671,9 @@ impl Analyzer<'_> {
                 };
                 if let Some(Root::Local(id)) = scoped {
                     let state = self.state();
+                    if state.consts.contains_key(&id) {
+                        return Err(self.error(e.span, format!("`{name}` is `const`")));
+                    }
                     state.locals[id].written = true;
                     Target {
                         place: Place {
@@ -2037,21 +2068,75 @@ impl Analyzer<'_> {
     /// An argument that some overloads write: a place when it can be written,
     /// otherwise a value.
     fn overload_arg(&mut self, a: &ast::Expr, writes: bool) -> R<CallArg> {
-        if writes && matches!(a.kind, K::Ident(_) | K::Member(..) | K::Index(..)) {
-            let marks = self.func.as_ref().map(|s| (s.pre.len(), s.locals.len()));
-            let (messages, errors) = (self.diagnostics.len(), self.errors);
-            if let Ok(target) = self.place(a) {
-                return Ok(CallArg::Place(target));
-            }
-            if let Some((pre, locals)) = marks {
-                let state = self.state();
-                state.pre.truncate(pre);
-                state.locals.truncate(locals);
-            }
-            self.diagnostics.truncate(messages);
-            self.errors = errors;
+        let value = self.expr(a)?;
+        let named = matches!(a.kind, K::Ident(_) | K::Member(..) | K::Index(..));
+        if writes && named && self.is_place(&value) {
+            return Ok(CallArg::Place(self.target_of(value)));
         }
-        Ok(CallArg::Value(self.expr(a)?))
+        Ok(CallArg::Value(value))
+    }
+
+    /// The value reads a variable or a part of one that can be written.
+    fn is_place(&self, value: &Expr) -> bool {
+        match &value.kind {
+            ExprKind::Var(Root::Local(id)) => {
+                let state = self.func.as_ref();
+                state.is_some_and(|s| !s.consts.contains_key(id))
+            }
+            ExprKind::Var(Root::Global(g)) => self.module.globals[*g].space == Space::Private,
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) => self.is_place(x),
+            ExprKind::Swizzle(x, picks) => {
+                let distinct = (1..picks.len()).all(|i| !picks[..i].contains(&picks[i]));
+                distinct && self.is_place(x)
+            }
+            _ => false,
+        }
+    }
+
+    /// The target that a value for which `is_place` holds reads.
+    fn target_of(&mut self, value: Expr) -> Target {
+        let ty = value.ty.clone();
+        let mut target = match value.kind {
+            ExprKind::Var(root) => {
+                if let Root::Local(id) = root {
+                    self.state().locals[id].written = true;
+                }
+                let path = Vec::new();
+                Target {
+                    place: Place { root, path },
+                    ty,
+                    swizzle: None,
+                }
+            }
+            ExprKind::Field(x, i) => {
+                let mut target = self.target_of(*x);
+                target.place.path.push(Access::Field(i));
+                Target { ty, ..target }
+            }
+            ExprKind::Index(x, i) => {
+                let index = self.reuse(*i);
+                let mut target = self.target_of(*x);
+                target.place.path.push(Access::Index(index));
+                Target { ty, ..target }
+            }
+            ExprKind::Swizzle(x, picks) => {
+                let target = self.target_of(*x);
+                let component = |&i: &u8| match &target.swizzle {
+                    Some(outer) => outer[usize::from(i)],
+                    None => Component {
+                        row: None,
+                        index: i,
+                    },
+                };
+                let swizzle = Some(picks.iter().map(component).collect());
+                Target { swizzle, ..target }
+            }
+            _ => unreachable!("checked by `is_place`"),
+        };
+        if matches!(target.ty, Type::Scalar(_)) {
+            target.swizzle = None;
+        }
+        target
     }
 
     fn pending_len(&self) -> usize {
@@ -2116,39 +2201,37 @@ impl Analyzer<'_> {
                 }
                 // An `out` value converts from the parameter to the argument, which
                 // must be a place.
-                let cost = |p: &super::SigParam, a: &CallArg| {
+                let cost = |p: &super::SigParam, a: &CallArg, literal: bool| {
                     let t = a.ty();
                     let base = self.base_cost(&t, &p.ty);
-                    let into = conversion_cost(&t, &p.ty).or(base);
-                    let back = conversion_cost(&p.ty, &t).or(base);
+                    let into = conversion_cost(&t, &p.ty, literal).or(base);
+                    let back = conversion_cost(&p.ty, &t, false).or(base);
+                    let same_size = components(&t) == components(&p.ty);
                     match p.dir {
                         ParamDir::In => into,
-                        _ if !matches!(a, CallArg::Place(_)) => None,
+                        _ if !matches!(a, CallArg::Place(_)) || !same_size => None,
                         ParamDir::Out => back,
-                        ParamDir::InOut => into.zip(back).map(|(x, y)| x.max(y)),
+                        ParamDir::InOut => into.zip(back).map(|(x, y)| plus(x, y)),
                     }
                 };
-                let costs: Vec<Option<Vec<u32>>> = many
+                let literals: Vec<bool> = args
+                    .iter()
+                    .map(|a| matches!(literal_number(a), Some(Number::Int(_))))
+                    .collect();
+                let costs: Vec<Option<Cost>> = many
                     .iter()
                     .map(|&f| {
-                        let params = &self.signatures[f].params;
+                        let params = self.signatures[f].params.iter();
+                        let args = lowered.iter().flatten().zip(&literals);
                         params
-                            .iter()
-                            .zip(lowered.iter().flatten())
-                            .map(|(p, (a, _))| cost(p, a))
-                            .collect()
+                            .zip(args)
+                            .map(|(p, ((a, _), literal))| cost(p, a, *literal))
+                            .try_fold(Cost::default(), |sum, c| Some(plus(sum, c?)))
                     })
                     .collect();
-                // The best overload is no worse than every other one on each argument.
-                let no_worse = |a: &[u32], b: &[u32]| a.iter().zip(b).all(|(x, y)| x <= y);
+                let least = costs.iter().flatten().min();
                 let best: Vec<usize> = (0..many.len())
-                    .filter(|&i| {
-                        costs[i].as_ref().is_some_and(|ci| {
-                            costs.iter().enumerate().all(|(j, cj)| {
-                                j == i || cj.as_ref().is_none_or(|cj| no_worse(ci, cj))
-                            })
-                        })
-                    })
+                    .filter(|&i| costs[i].is_some() && costs[i].as_ref() == least)
                     .collect();
                 match best.as_slice() {
                     [i] => many[*i],
@@ -2276,7 +2359,13 @@ impl Analyzer<'_> {
                 }
                 continue;
             }
-            let v = self.convert(v, &target.value_type(), arg_span, false);
+            let to = target.value_type();
+            if components(&ty) < components(&to) {
+                let (from, to) = (type_name(&ty), type_name(&to));
+                let message = format!("an `out` value of type {from} cannot fill {to}");
+                return Err(self.error(arg_span, message));
+            }
+            let v = self.convert(v, &to, arg_span, false);
             self.store(&target, v, arg_span);
         }
         Ok(result)
@@ -2294,9 +2383,9 @@ impl Analyzer<'_> {
         }
     }
 
-    /// The rank of passing a derived struct for its base, like a conversion.
-    fn base_cost(&self, from: &Type, to: &Type) -> Option<u32> {
-        self.base_struct(from, to).map(|_| 1)
+    /// The cost of passing a derived struct for its base.
+    fn base_cost(&self, from: &Type, to: &Type) -> Option<Cost> {
+        self.base_struct(from, to).map(|_| [0, 0, 0, 0, 1])
     }
 
     /// The base part of a value of a derived struct, when `to` is its base.
@@ -2340,7 +2429,7 @@ impl Lowerer for Analyzer<'_> {
     }
 
     fn constant(&self, value: &Expr) -> Option<Vec<Literal>> {
-        fold::value(value, &self.module).map(|v| v.to_vec())
+        self.value_of(value).map(|v| v.to_vec())
     }
 
     fn error(&mut self, span: Span, message: String) {

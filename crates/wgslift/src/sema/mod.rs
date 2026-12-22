@@ -17,7 +17,7 @@ mod tests;
 use std::collections::{HashMap, HashSet};
 
 use wgslift_syntax::ast::{self, Item, Modifier, TranslationUnit, TypeArg};
-use wgslift_syntax::{Diagnostic, Span};
+use wgslift_syntax::{Diagnostic, Severity, Span};
 
 use crate::ir::{self, Expr, ExprKind, ParamDir, Root, Space, Stmt};
 use crate::types::{Precision, SamplerDim, Scalar, Type};
@@ -92,6 +92,8 @@ pub(crate) fn analyze(
         globals: HashMap::new(),
         constants: HashMap::new(),
         enumerators: HashMap::new(),
+        folding: false,
+        copied_stmts: 0,
         open_enum: Vec::new(),
         functions: HashMap::new(),
         signatures: Vec::new(),
@@ -130,11 +132,10 @@ pub(crate) fn analyze(
             && v.modifiers.contains(&Modifier::Const)
             && !v.modifiers.contains(&Modifier::Uniform)
         {
-            for d in &v.declarators {
-                if let (true, Some(ast::Initializer::Expr(init))) = (d.array.is_empty(), &d.init) {
-                    let value = (init.clone(), flat.scope.clone());
-                    a.constants.insert(d.name.name.clone(), value);
-                }
+            for d in v.declarators.iter().filter(|d| d.init.is_some()) {
+                let source = Box::new((v.ty.clone(), d.clone(), flat.scope.clone()));
+                a.constants
+                    .insert(d.name.name.clone(), Constant::Source(source));
             }
         }
     }
@@ -250,6 +251,14 @@ pub(crate) struct SigParam {
     pub default: Option<ast::Expr>,
 }
 
+/// A `const` global in a constant expression.
+pub(crate) enum Constant {
+    /// Its type, its declarator and the scope of its declaration.
+    Source(Box<(ast::TypeRef, ast::Declarator, String)>),
+    /// Its folded value. `None` when it has none, and while it is computed.
+    Value(Option<Expr>),
+}
+
 /// The state of the function that is being analyzed.
 pub(crate) struct FnState {
     pub locals: Vec<ir::Local>,
@@ -265,6 +274,8 @@ pub(crate) struct FnState {
     pub switches: usize,
     /// The types and enumerators declared in the open scopes.
     pub local_names: Vec<scope::LocalName>,
+    /// The `const` locals, with their values when these are constant.
+    pub consts: HashMap<usize, Option<fold::Value>>,
 }
 
 /// What a scan of a function body finds before the analysis.
@@ -288,9 +299,12 @@ pub(crate) struct Analyzer<'a> {
     pub types: HashMap<String, Type>,
     /// Global names, by index into `module.globals`.
     pub globals: HashMap<String, usize>,
-    /// The source values of `const` globals, for `const_int` before globals exist,
-    /// with the scopes they are declared in.
-    pub constants: HashMap<String, (ast::Expr, String)>,
+    /// The `const` globals, for constant expressions before globals exist.
+    pub constants: HashMap<String, Constant>,
+    /// A constant expression is being analyzed: names can refer to `constants`.
+    pub folding: bool,
+    /// The statements that `case`s copied from the ones they fall into, for the limit.
+    pub copied_stmts: usize,
     /// The global enumerators, with their values and types.
     pub enumerators: HashMap<String, (i64, Scalar)>,
     /// The enumerators of the enum that is being declared, by their plain names.
@@ -421,101 +435,124 @@ impl Analyzer<'_> {
         }
     }
 
-    /// Evaluates a constant integer: literals, integer constants and arithmetic.
+    /// The value of a constant integer expression.
     pub fn const_int(&mut self, e: &ast::Expr) -> R<i64> {
-        let value = match &e.kind {
-            ast::ExprKind::Literal(ast::Literal::Int(text)) => {
-                let digits = text.trim_end_matches(['u', 'U', 'l', 'L']);
-                let parsed = if let Some(hex) = digits
-                    .strip_prefix("0x")
-                    .or_else(|| digits.strip_prefix("0X"))
-                {
-                    i64::from_str_radix(hex, 16).ok()
-                } else if digits.len() > 1 && digits.starts_with('0') {
-                    i64::from_str_radix(&digits[1..], 8).ok()
-                } else {
-                    digits.parse().ok()
-                };
-                parsed.ok_or_else(|| self.error(e.span, "a bad integer"))?
+        if let Some(expr::Number::Int(n)) = expr::literal_number(e) {
+            return Ok(n);
+        }
+        let value = match self.constant_value(|a| a.expr(e)) {
+            Ok((value, _)) => value.first().copied(),
+            Err(None) => None,
+            Err(Some(message)) => {
+                self.errors = true;
+                self.diagnostics.push(message);
+                return Err(Reported);
             }
-            ast::ExprKind::Unary(ast::UnaryOp::Neg, x) => match self.const_int(x)?.checked_neg() {
-                Some(n) => n,
-                None => return Err(self.error(e.span, "expected a constant integer")),
-            },
-            ast::ExprKind::Unary(ast::UnaryOp::Plus, x) => self.const_int(x)?,
-            ast::ExprKind::Unary(ast::UnaryOp::BitNot, x) => !self.const_int(x)?,
-            ast::ExprKind::Unary(ast::UnaryOp::Not, x) => i64::from(self.const_int(x)? == 0),
-            ast::ExprKind::Literal(ast::Literal::Bool(b)) => i64::from(*b),
-            ast::ExprKind::Ternary(c, a, b) => {
-                let c = self.const_int(c)?;
-                self.const_int(if c != 0 { a } else { b })?
-            }
-            ast::ExprKind::Cast(ty, x) => {
-                let to = self.resolve_type(ty)?;
-                let x = self.const_int(x)?;
-                match to {
-                    Type::Scalar(Scalar::Bool) => i64::from(x != 0),
-                    Type::Scalar(Scalar::Int | Scalar::Uint) => x,
-                    _ => return Err(self.error(e.span, "expected a constant integer")),
-                }
-            }
-            ast::ExprKind::Binary(op, a, b) => {
-                let (a, b) = (self.const_int(a)?, self.const_int(b)?);
-                let value = match op {
-                    ast::BinaryOp::Add => Some(a.wrapping_add(b)),
-                    ast::BinaryOp::Sub => Some(a.wrapping_sub(b)),
-                    ast::BinaryOp::Mul => Some(a.wrapping_mul(b)),
-                    ast::BinaryOp::Div => a.checked_div(b),
-                    ast::BinaryOp::Rem => a.checked_rem(b),
-                    ast::BinaryOp::Shl => Some(a.wrapping_shl(b as u32)),
-                    ast::BinaryOp::Shr => Some(a.wrapping_shr(b as u32)),
-                    ast::BinaryOp::BitAnd => Some(a & b),
-                    ast::BinaryOp::BitOr => Some(a | b),
-                    ast::BinaryOp::BitXor => Some(a ^ b),
-                    ast::BinaryOp::Lt => Some(i64::from(a < b)),
-                    ast::BinaryOp::Gt => Some(i64::from(a > b)),
-                    ast::BinaryOp::Le => Some(i64::from(a <= b)),
-                    ast::BinaryOp::Ge => Some(i64::from(a >= b)),
-                    ast::BinaryOp::Eq => Some(i64::from(a == b)),
-                    ast::BinaryOp::Ne => Some(i64::from(a != b)),
-                    ast::BinaryOp::And => Some(i64::from(a != 0 && b != 0)),
-                    ast::BinaryOp::Or => Some(i64::from(a != 0 || b != 0)),
-                    _ => None,
-                };
-                value.ok_or_else(|| self.error(e.span, "expected a constant integer"))?
-            }
-            ast::ExprKind::Ident(name) => {
-                if let Some(&(_, v)) = self.open_enum.iter().rev().find(|(n, _)| n == name) {
-                    return Ok(v);
-                }
-                if let Some((v, _)) = self.local_enumerator(name) {
-                    return Ok(v);
-                }
-                let key = self.resolve_name(name, |n| {
-                    self.enumerators.contains_key(n) || self.constants.contains_key(n)
-                });
-                let Some(key) = key else {
-                    return Err(self.error(e.span, "expected a constant integer"));
-                };
-                if let Some(&(v, _)) = self.enumerators.get(&key) {
-                    return Ok(v);
-                }
-                // Taken out during its own evaluation, so a cycle is an error. The
-                // value sees the names of its own scope, not the ones here.
-                let (init, scope) = self.constants.remove(&key).expect("resolved above");
-                let outer = std::mem::replace(&mut self.scope, scope);
-                let func = self.func.take();
-                let open = std::mem::take(&mut self.open_enum);
-                let value = self.const_int(&init);
-                self.open_enum = open;
-                self.func = func;
-                let scope = std::mem::replace(&mut self.scope, outer);
-                self.constants.insert(key, (init, scope));
-                value?
-            }
-            _ => return Err(self.error(e.span, "expected a constant integer")),
         };
-        Ok(value)
+        match value {
+            Some(ir::Literal::Int(n)) => Ok(i64::from(n)),
+            Some(ir::Literal::Uint(n)) => Ok(i64::from(n)),
+            Some(ir::Literal::Bool(b)) => Ok(i64::from(b)),
+            Some(ir::Literal::Float(f)) if f.fract() == 0.0 => Ok(f as i64),
+            _ => Err(self.error(e.span, "expected a constant integer")),
+        }
+    }
+
+    /// The constant that `lower` gives, with its type, or its first error.
+    fn constant_value(
+        &mut self,
+        lower: impl FnOnce(&mut Self) -> R<Expr>,
+    ) -> Result<(fold::Value, Type), Option<Diagnostic>> {
+        let folding = std::mem::replace(&mut self.folding, true);
+        let state = self.func.as_ref().map(|s| (s.pre.len(), s.locals.len()));
+        let (messages, errors) = (self.diagnostics.len(), self.errors);
+        let result = lower(self);
+        self.folding = folding;
+        self.errors = errors;
+        let messages = self.diagnostics.split_off(messages);
+        let error = messages.into_iter().find(|d| d.severity == Severity::Error);
+        let mut effects = false;
+        if let Some((pre, locals)) = state {
+            let state = self.state();
+            effects = state.pre.len() > pre;
+            state.pre.truncate(pre);
+            state.locals.truncate(locals);
+        }
+        match result {
+            Ok(v) if error.is_none() && !effects => match self.value_of(&v) {
+                Some(value) => Ok((value, v.ty)),
+                None => Err(None),
+            },
+            _ => Err(error),
+        }
+    }
+
+    /// The value of `e`, when it is a constant.
+    pub fn value_of(&self, e: &Expr) -> Option<fold::Value> {
+        let locals = self.func.as_ref().map(|s| &s.consts);
+        fold::value(e, &self.module, locals)
+    }
+
+    /// The value of the `const` global `key`, before its declaration is analyzed.
+    fn global_constant(&mut self, key: &str) -> Option<Expr> {
+        let entry = self.constants.get_mut(key)?;
+        // Taken out while it is computed, so a cycle has no value.
+        let (ty, declarator, scope) = match std::mem::replace(entry, Constant::Value(None)) {
+            Constant::Source(source) => *source,
+            Constant::Value(value) => {
+                *entry = Constant::Value(value.clone());
+                return value;
+            }
+        };
+        // The value sees the names of its own scope, not the ones here.
+        let outer = std::mem::replace(&mut self.scope, scope);
+        let func = self.func.take();
+        let this = self.this_struct.take();
+        let open = std::mem::take(&mut self.open_enum);
+        let value = self.constant_value(|a| {
+            let base = a.resolve_type(&ty)?;
+            let (ty, value) = a.declared(&base, &declarator)?;
+            Ok(value.unwrap_or_else(|| zero(&ty)))
+        });
+        self.open_enum = open;
+        self.this_struct = this;
+        self.func = func;
+        self.scope = outer;
+        let value = value.map(|(v, ty)| fold::literal(&v, &ty, &self.module.structs));
+        let value = value.ok();
+        let entry = Constant::Value(value.clone());
+        self.constants.insert(key.to_string(), entry);
+        value
+    }
+
+    /// The type of a declarator, and its value when it has one. An array without a
+    /// size takes it from the value.
+    pub fn declared(&mut self, base: &Type, d: &ast::Declarator) -> R<(Type, Option<Expr>)> {
+        let (Some(None), Some(init)) = (d.array.first(), &d.init) else {
+            let ty = self.array_type(base.clone(), &d.array, d.span)?;
+            let value = d.init.as_ref().map(|i| self.initializer(i, &ty, d.span));
+            return Ok((ty, value.transpose()?));
+        };
+        let element = self.array_type(base.clone(), &d.array[1..], d.span)?;
+        let ast::Initializer::List(items, span) = init else {
+            return Err(self.error(d.span, "an array needs a size"));
+        };
+        let scalars = self.list_scalars(items, d.span)?;
+        let per = fold::count(&element, &self.module.structs).max(1);
+        if scalars.is_empty() || !scalars.len().is_multiple_of(per) {
+            let message = format!(
+                "{} values do not fill an array of {}",
+                scalars.len(),
+                expr::type_name(&element)
+            );
+            return Err(self.error(*span, message));
+        }
+        let ty = Type::Array(Box::new(element), (scalars.len() / per) as u32);
+        if self.elements(&ty) > MAX_ELEMENTS {
+            return Err(self.error(*span, "this array is too large"));
+        }
+        let value = self.build(&ty, &mut scalars.into_iter(), *span)?;
+        Ok((ty, Some(value)))
     }
 
     // Declarations.
@@ -571,6 +608,14 @@ impl Analyzer<'_> {
                     self.error(d.span, "samplers in structs are not supported");
                     continue;
                 }
+                if fields[inherited.len()..]
+                    .iter()
+                    .any(|f| f.name == d.name.name)
+                {
+                    let message = format!("the field `{}` is declared twice", d.name.name);
+                    self.error(d.name.span, message);
+                    continue;
+                }
                 if inherited.contains(&d.name.name) {
                     let message = format!("the field `{}` is also in the base struct", d.name.name);
                     self.error(d.name.span, message);
@@ -597,7 +642,7 @@ impl Analyzer<'_> {
         } else if let Some(b) = base_index {
             self.base_of.insert(index, b);
         }
-        self.declare_type_name(s.name.name.clone(), Type::Struct(index));
+        self.declare_type_name(s.name.name.clone(), Type::Struct(index), s.name.span);
     }
 
     fn declare_typedef(&mut self, t: &ast::Typedef) {
@@ -606,7 +651,7 @@ impl Analyzer<'_> {
         };
         for (name, dims) in &t.names {
             if let Ok(ty) = self.array_type(base.clone(), dims, name.span) {
-                self.declare_type_name(name.name.clone(), ty);
+                self.declare_type_name(name.name.clone(), ty, name.span);
             }
         }
     }
@@ -669,6 +714,19 @@ impl Analyzer<'_> {
                 sig.has_body = true;
             }
             return Some(index);
+        }
+        let overloads = self.functions.get(&name).into_iter().flatten();
+        let types =
+            |params: &[SigParam]| -> Vec<Type> { params.iter().map(|p| p.ty.clone()).collect() };
+        let dirs =
+            |params: &[SigParam]| -> Vec<ParamDir> { params.iter().map(|p| p.dir).collect() };
+        if overloads
+            .map(|&i| &self.signatures[i])
+            .any(|s| types(&s.params) == types(&params) && dirs(&s.params) == dirs(&params))
+        {
+            let message = format!("`{name}` is declared twice with the same parameters");
+            self.error(f.name.span, message);
+            return None;
         }
         let index = self.signatures.len();
         self.signatures.push(Signature {
@@ -944,12 +1002,23 @@ impl Analyzer<'_> {
             );
             return;
         }
-        let is_uniform = in_buffer || v.modifiers.contains(&Modifier::Uniform);
+        let is_uniform = (in_buffer && !is_static) || v.modifiers.contains(&Modifier::Uniform);
         for d in &v.declarators {
-            let Ok(ty) = self.array_type(base.clone(), &d.array, d.span) else {
+            let unsized_array = matches!(d.array.first(), Some(None)) && d.init.is_some();
+            let declared = if unsized_array {
+                self.declared(&base, d)
+            } else {
+                let ty = self.array_type(base.clone(), &d.array, d.span);
+                ty.map(|ty| (ty, None))
+            };
+            let Ok((ty, sized_value)) = declared else {
                 continue;
             };
             let name = d.name.name.clone();
+            if self.globals.contains_key(&name) {
+                self.error(d.span, format!("`{name}` is declared twice"));
+                continue;
+            }
             let is_written = written.contains(&name);
             if matches!(ty, Type::Array(..)) && matches!(element(&ty), Type::Sampler(_)) {
                 self.error(d.span, "arrays of samplers are not supported yet");
@@ -991,7 +1060,11 @@ impl Analyzer<'_> {
                     );
                 }
                 (Some(init), _) => {
-                    let Ok(value) = self.initializer(init, &ty, d.span) else {
+                    let value = match sized_value {
+                        Some(value) => Ok(value),
+                        None => self.initializer(init, &ty, d.span),
+                    };
+                    let Ok(value) = value else {
                         continue;
                     };
                     if is_const_expr(&value, &self.module.globals) {
@@ -1060,6 +1133,7 @@ impl Analyzer<'_> {
             loops: 0,
             switches: 0,
             local_names: Vec::new(),
+            consts: HashMap::new(),
         };
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
@@ -1071,6 +1145,9 @@ impl Analyzer<'_> {
                 written: false,
             });
             state.scopes[0].insert(name, Root::Local(local));
+            if f.params[i].modifiers.contains(&Modifier::Const) {
+                state.consts.insert(local, None);
+            }
             params.push(ir::Param {
                 local,
                 dir: p.dir,
@@ -1153,6 +1230,20 @@ impl Analyzer<'_> {
 
     pub fn in_function(&self) -> bool {
         self.func.is_some()
+    }
+
+    /// Reports a second declaration of the variable `name` in one scope. The
+    /// parameters and the body of a function share a scope.
+    pub fn check_new_name(&mut self, name: &str, span: Span) {
+        let scopes = &self.state().scopes;
+        let scope = if scopes.len() == 2 {
+            0
+        } else {
+            scopes.len() - 1
+        };
+        if scopes[scope..].iter().any(|s| s.contains_key(name)) {
+            self.error(span, format!("`{name}` is declared twice"));
+        }
     }
 
     /// Declares a local in the innermost scope and returns its index.

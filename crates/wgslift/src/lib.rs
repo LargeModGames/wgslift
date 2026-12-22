@@ -82,6 +82,7 @@ impl Dialect {
     pub fn modern() -> Dialect {
         Dialect {
             short_circuit: true,
+            for_init_outer_scope: false,
             ..Dialect::d3d11()
         }
     }
@@ -94,7 +95,7 @@ impl Dialect {
             legacy_intrinsics: false,
             short_circuit: false,
             writable_globals: false,
-            for_init_outer_scope: false,
+            for_init_outer_scope: true,
             uniformity: Uniformity::DirectiveOff,
         }
     }

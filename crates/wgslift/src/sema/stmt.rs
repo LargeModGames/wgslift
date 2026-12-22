@@ -10,6 +10,9 @@ use super::{Analyzer, R, is_const_expr};
 use crate::ir::{self, Block, Expr, ExprKind, Root, Space, Stmt, UnaryOp};
 use crate::types::Type;
 
+/// The most statements that all `case`s together copy from the ones they fall into.
+const MAX_COPIED_STMTS: usize = 65536;
+
 impl Analyzer<'_> {
     /// Lowers statements in a new scope.
     pub fn block_stmts(&mut self, stmts: &[ast::Stmt]) -> Block {
@@ -19,6 +22,10 @@ impl Analyzer<'_> {
             self.stmt(s, &mut out);
         }
         self.pop_scope();
+        // Code that never runs can make the module invalid.
+        if let Some(end) = out.iter().position(|s| !completes(s)) {
+            out.truncate(end + 1);
+        }
         out
     }
 
@@ -49,7 +56,7 @@ impl Analyzer<'_> {
     fn stmt_inner(&mut self, s: &ast::Stmt, out: &mut Block) -> R<()> {
         match &s.kind {
             K::Empty => {}
-            K::Var(v) => self.local_decl(v, out)?,
+            K::Var(v) => self.local_decl(v, false, out)?,
             K::Expr(e) => {
                 self.effect(e)?;
                 out.extend(self.take_pre());
@@ -83,8 +90,17 @@ impl Analyzer<'_> {
                     self.state().scopes.push(HashMap::new());
                 }
                 let mut outer = Vec::new();
-                if let Some(init) = init {
-                    self.stmt(init, &mut outer);
+                match init.as_deref() {
+                    // fxc lets a loop variable replace one of the same name.
+                    Some(ast::Stmt {
+                        kind: K::Var(v), ..
+                    }) if !own_scope => {
+                        if self.local_decl(v, true, &mut outer).is_err() {
+                            self.take_pre();
+                        }
+                    }
+                    Some(init) => self.stmt(init, &mut outer),
+                    None => {}
                 }
                 let result = self.loop_stmt(cond.as_ref(), step.as_ref(), body, s.span);
                 if own_scope {
@@ -167,7 +183,7 @@ impl Analyzer<'_> {
                 }
                 self.declare_struct(def);
                 if let Some(v) = vars {
-                    self.local_decl(v, out)?;
+                    self.local_decl(v, false, out)?;
                 }
             }
             _ => return Err(self.error(s.span, "this statement is not supported")),
@@ -184,7 +200,6 @@ impl Analyzer<'_> {
         body: &ast::Stmt,
         span: Span,
     ) -> R<Stmt> {
-        let _ = span;
         let mut lowered = Vec::new();
         if let Some(c) = cond {
             let c = self.condition(c)?;
@@ -200,6 +215,9 @@ impl Analyzer<'_> {
         };
         self.state().switches = saved_switches;
         self.state().loops -= 1;
+        if !leaves(&lowered, true) {
+            return Err(self.error(span, "this loop never ends"));
+        }
         Ok(Stmt::Loop {
             body: lowered,
             continuing: continuing?,
@@ -246,27 +264,31 @@ impl Analyzer<'_> {
                 labels.push(n);
             }
             let block = self.block_stmts(&case.stmts);
-            let last = i + 1 == cases.len();
-            if block.is_empty() && !last {
+            if block.is_empty() && i + 1 < cases.len() {
                 // An empty case falls into the next one: they share a body.
                 carried = labels;
                 continue;
             }
-            if !ends_case(&block) && !last {
-                self.error(
-                    case.span,
-                    "a `case` that falls into the next one is not supported",
-                );
-            }
             lowered.push((labels, block));
         }
         self.state().switches -= 1;
-        let _ = span;
+        // WGSL has no fallthrough: a case that falls into the next one gets a copy.
+        for i in (0..lowered.len().saturating_sub(1)).rev() {
+            let falls = |s: &Stmt| completes(s) && !matches!(s, Stmt::Discard);
+            if lowered[i].1.iter().all(falls) {
+                let next = lowered[i + 1].1.clone();
+                self.copied_stmts += count_stmts(&next);
+                if self.copied_stmts > MAX_COPIED_STMTS {
+                    return Err(self.error(span, "too much code falls into the next `case`"));
+                }
+                lowered[i].1.push(Stmt::Block(next));
+            }
+        }
         out.push(Stmt::Switch(v, lowered));
         Ok(())
     }
 
-    fn local_decl(&mut self, v: &ast::VarDecl, out: &mut Block) -> R<()> {
+    fn local_decl(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
         let base = self.resolve_type(&v.ty)?;
         if matches!(base, Type::Sampler(_)) {
             return Err(self.error(v.span, "local samplers are not supported"));
@@ -275,12 +297,11 @@ impl Analyzer<'_> {
         let is_static =
             v.modifiers.contains(&Modifier::Static) && !v.modifiers.contains(&Modifier::Const);
         for d in &v.declarators {
-            let ty = self.array_type(base.clone(), &d.array, d.span)?;
+            if !replaces {
+                self.check_new_name(&d.name.name, d.name.span);
+            }
             if is_static {
-                let value = match &d.init {
-                    Some(init) => Some(self.static_value(init, &ty, d.span)?),
-                    None => None,
-                };
+                let (ty, value) = self.static_value(&base, d)?;
                 let (init, entry_init) = match value {
                     Some(v) if !is_const_expr(&v, &self.module.globals) => (None, Some(v)),
                     value => (value, None),
@@ -300,11 +321,12 @@ impl Analyzer<'_> {
                 scope.insert(d.name.name.clone(), Root::Global(g));
                 continue;
             }
-            let init = match &d.init {
-                Some(init) => Some(self.initializer(init, &ty, d.span)?),
-                None => None,
-            };
+            let (ty, init) = self.declared(&base, d)?;
+            let value = init.as_ref().and_then(|v| self.value_of(v));
             let id = self.new_local(&d.name.name, ty);
+            if v.modifiers.contains(&Modifier::Const) {
+                self.state().consts.insert(id, value);
+            }
             out.extend(self.take_pre());
             out.push(Stmt::Local { id, init });
         }
@@ -313,8 +335,8 @@ impl Analyzer<'_> {
 
     /// The value of a `static` local. fxc sets it once, when the shader starts, so
     /// it is the value of a global: it sees globals and other `static` locals only.
-    fn static_value(&mut self, init: &ast::Initializer, ty: &Type, span: Span) -> R<Expr> {
-        if let Some((name, at)) = self.local_in(init) {
+    fn static_value(&mut self, base: &Type, d: &ast::Declarator) -> R<(Type, Option<Expr>)> {
+        if let Some((name, at)) = d.init.as_ref().and_then(|init| self.local_in(init)) {
             return Err(self.error(
                 at,
                 format!("the value of a `static` local cannot use the local `{name}`"),
@@ -329,7 +351,7 @@ impl Analyzer<'_> {
                 }
             }
         }
-        let value = self.initializer(init, ty, span);
+        let value = self.declared(base, d);
         for (name, previous) in shadowed.into_iter().rev() {
             match previous {
                 Some(g) => self.globals.insert(name, g),
@@ -377,15 +399,7 @@ impl Analyzer<'_> {
                 Ok(self.convert(v, ty, e.span, false))
             }
             ast::Initializer::List(items, list_span) => {
-                let mut parts = Vec::new();
-                self.list_values(items, &mut parts, span)?;
-                let mut scalars = Vec::new();
-                for (v, e) in self.operands(&parts)?.into_iter().zip(&parts) {
-                    if !v.ty.is_numeric() {
-                        return Err(self.error(e.span, "a `{}` list takes numbers only"));
-                    }
-                    scalars.extend(self.flatten(v, e.span));
-                }
+                let scalars = self.list_scalars(items, span)?;
                 let total = scalars.len();
                 let mut it = scalars.into_iter();
                 let value = self.build(ty, &mut it, *list_span)?;
@@ -402,6 +416,20 @@ impl Analyzer<'_> {
             }
             _ => Err(self.error(span, "this initializer is not supported")),
         }
+    }
+
+    /// The scalar components of the values in a `{}` list.
+    pub fn list_scalars(&mut self, items: &[ast::Initializer], span: Span) -> R<Vec<Expr>> {
+        let mut parts = Vec::new();
+        self.list_values(items, &mut parts, span)?;
+        let mut scalars = Vec::new();
+        for (v, e) in self.operands(&parts)?.into_iter().zip(&parts) {
+            if !v.ty.is_numeric() && !v.ty.is_aggregate() {
+                return Err(self.error(e.span, "a `{}` list takes numbers only"));
+            }
+            scalars.extend(self.flatten(v, e.span));
+        }
+        Ok(scalars)
     }
 
     /// The expressions in a `{}` list, nested lists included.
@@ -471,11 +499,55 @@ fn not(c: Expr) -> Expr {
     }
 }
 
-/// The last statement of a case leaves it, also from inside a nested block.
-fn ends_case(block: &[Stmt]) -> bool {
-    match block.last() {
-        Some(Stmt::Break | Stmt::Return(_) | Stmt::Discard | Stmt::Continue) => true,
-        Some(Stmt::Block(inner)) => ends_case(inner),
-        _ => false,
+/// Control can reach the statement after `s`.
+fn completes(s: &Stmt) -> bool {
+    match s {
+        Stmt::Break | Stmt::Continue | Stmt::Return(_) => false,
+        Stmt::If(_, a, b) => a.iter().all(completes) || b.iter().all(completes),
+        Stmt::Block(b) => b.iter().all(completes),
+        Stmt::Switch(_, cases) => {
+            !cases.iter().any(|(labels, _)| labels.contains(&None))
+                || (cases.iter()).any(|(_, b)| b.iter().all(completes) || leaves(b, false))
+        }
+        Stmt::Loop { body, break_if, .. } => break_if.is_some() || leaves(body, false),
+        _ => true,
     }
+}
+
+/// `block` can leave the loop or `switch` around it with a `break`, or, when
+/// `returns` is set, with a `return`.
+fn leaves(block: &[Stmt], returns: bool) -> bool {
+    block.iter().any(|s| match s {
+        Stmt::Break => true,
+        Stmt::Return(_) => returns,
+        Stmt::If(_, a, b) => leaves(a, returns) || leaves(b, returns),
+        Stmt::Block(b) => leaves(b, returns),
+        Stmt::Loop { body, .. } => returns && returns_inside(body),
+        Stmt::Switch(_, cases) => returns && cases.iter().any(|(_, b)| returns_inside(b)),
+        _ => false,
+    })
+}
+
+fn returns_inside(block: &[Stmt]) -> bool {
+    block.iter().any(|s| match s {
+        Stmt::Return(_) => true,
+        Stmt::If(_, a, b) => returns_inside(a) || returns_inside(b),
+        Stmt::Block(b) | Stmt::Loop { body: b, .. } => returns_inside(b),
+        Stmt::Switch(_, cases) => cases.iter().any(|(_, b)| returns_inside(b)),
+        _ => false,
+    })
+}
+
+/// The number of statements in `block`, nested ones included.
+fn count_stmts(block: &[Stmt]) -> usize {
+    let nested = |s: &Stmt| match s {
+        Stmt::If(_, a, b) => count_stmts(a) + count_stmts(b),
+        Stmt::Block(b) => count_stmts(b),
+        Stmt::Loop {
+            body, continuing, ..
+        } => count_stmts(body) + count_stmts(continuing),
+        Stmt::Switch(_, cases) => cases.iter().map(|(_, b)| count_stmts(b)).sum(),
+        _ => 0,
+    };
+    block.iter().map(|s| 1 + nested(s)).sum()
 }

@@ -1311,7 +1311,7 @@ mod tests {
 
     impl Lowerer for Mock {
         fn constant(&self, value: &Expr) -> Option<Vec<Literal>> {
-            crate::sema::fold::value(value, &Default::default()).map(|v| v.to_vec())
+            crate::sema::fold::value(value, &Default::default(), None).map(|v| v.to_vec())
         }
 
         fn dialect(&self) -> &Dialect {
