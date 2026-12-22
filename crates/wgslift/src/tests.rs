@@ -508,6 +508,27 @@ fn sized_scalar_type_names_map_to_wgsl_types() {
 }
 
 #[test]
+fn a_predeclared_item_has_the_macros_of_the_dialect() {
+    let decl = "float f() {\n#ifdef __HLSL_VERSION\nreturn 2;\n#else\nreturn 9;\n#endif\n}";
+    for (dialect, value) in [
+        (Dialect::d3d9_legacy(), "9.0f"),
+        (Dialect::d3d11(), "9.0f"),
+        (Dialect::modern(), "2.0f"),
+    ] {
+        let options = Options {
+            predeclare: vec![("f".to_string(), decl.to_string())],
+            dialect,
+            ..Default::default()
+        };
+        let source = "float4 main() : COLOR0 { return f(); }";
+        let wgsl = translate("test.hlsl", source, options)
+            .expect("translates")
+            .wgsl;
+        assert!(wgsl.contains(&format!("return {value};")), "{wgsl}");
+    }
+}
+
+#[test]
 fn an_error_in_a_predeclared_item_names_its_own_file() {
     let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(); }";
     for (decl, line) in [

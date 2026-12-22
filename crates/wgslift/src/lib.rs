@@ -293,7 +293,10 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
             &mut files,
             &format!("<predeclared {decl_name}>"),
             decl,
-            Default::default(),
+            wgslift_syntax::Options {
+                fxc: dialect.fxc_preprocessor,
+                ..Default::default()
+            },
         );
         for d in extra {
             diagnostics.push(Diagnostic::error(
