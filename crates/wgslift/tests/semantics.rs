@@ -507,6 +507,25 @@ fn the_best_overload_is_the_one_fxc_calls() {
 }
 
 #[test]
+fn a_static_in_a_buffer_can_read_the_members() {
+    let source = "cbuffer C { float4 a[2]; static float s[8] = (float[8])a; float b; };
+        float4 main() : SV_Target { return s[5] + b; }";
+    let options = Options {
+        dialect: Dialect::d3d11(),
+        ..Options::default()
+    };
+    let wgsl = translate("test.hlsl", source, options).unwrap().wgsl;
+    let texts = [
+        "a: array<vec4<f32>, 2>,\n    b: f32,",
+        "v_1 = C.a[1i];",
+        "v.w, v_1.x,",
+    ];
+    for text in texts {
+        assert!(wgsl.contains(text), "no `{text}` in\n{wgsl}");
+    }
+}
+
+#[test]
 fn constants_are_computed_with_the_rules_of_hlsl() {
     check_with(
         "static const int N = int(3); static const float2 F[] = { float2(4, 5), 6, 7 };

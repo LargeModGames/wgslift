@@ -948,7 +948,7 @@ impl Parser<'_> {
         for item in inner {
             match item {
                 Item::Variable(v) if !v.modifiers.contains(&Modifier::Static) => members.push(v),
-                Item::Function(_) | Item::Buffer(_) => after.push(item),
+                Item::Variable(_) | Item::Function(_) | Item::Buffer(_) => after.push(item),
                 _ => items.push(item),
             }
         }

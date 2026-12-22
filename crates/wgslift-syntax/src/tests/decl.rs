@@ -386,8 +386,8 @@ fn types_and_functions_in_a_buffer_move_out_of_it() {
             "cbuffer C { struct S { float a; } s; static const int N = 2; float b[N];; \
              float f() { return b[0]; } cbuffer D { float d; } typedef float2 V; V v; };"
         ),
-        "struct S {float a}; static const int N=2; typedef float2 V; \
-         cbuffer C {S s; float b[N]; V v}; float f(){}; cbuffer D {float d}"
+        "struct S {float a}; typedef float2 V; cbuffer C {S s; float b[N]; V v}; \
+         static const int N=2; float f(){}; cbuffer D {float d}"
     );
     assert_eq!(
         items("cbuffer C <int a = 1;> { float x; }"),

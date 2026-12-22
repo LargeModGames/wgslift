@@ -131,6 +131,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ### Fixed
 
+- `wgslift`: the value of a `static` in a `cbuffer` can read the members of that buffer.
 - `wgslift`: a value that a function call in a later operand changes is read first,
   and the operands of `?:` run in order: `g * f()` and `f(1) ? f(2) : f(3)`.
 - `wgslift`: constants that WGSL rejects are folded with the rules of HLSL: `1 << 33`,
