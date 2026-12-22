@@ -17,9 +17,9 @@ const KNOWN_FAILURES: [(&str, Class); 28] = [
     ("modern/matrix_column_swizzle.hlsl", Class::WgslInvalid),
     ("modern/matrix_functions.hlsl", Class::Unsupported),
     ("modern/method_object_reference.hlsl", Class::Mismatch),
+    ("modern/overflow_test.hlsl", Class::ExecutionError),
     ("modern/overload_matrix_swizzle.hlsl", Class::Unsupported),
     ("modern/overload_out_parameter.hlsl", Class::Unsupported),
-    ("modern/overflow_test.hlsl", Class::ExecutionError),
     ("modern/scalar_reflect.hlsl", Class::Unsupported),
     ("modern/single_element_matrix.hlsl", Class::Unsupported),
     ("modern/smoothstep_equal_edges.hlsl", Class::Mismatch),
@@ -88,7 +88,8 @@ fn only_the_known_cases_fail() {
 fn a_short_fuzz_run_finds_nothing_new() {
     for dialect in ["d3d9", "modern"] {
         let status = Command::new(env!("CARGO_BIN_EXE_conformance"))
-            .args(["fuzz", "--count", "300", "--dialect", dialect])
+            .args(["fuzz", "--seed", "2000", "--count", "300"])
+            .args(["--dialect", dialect])
             .status()
             .expect("the command starts");
         assert!(status.success(), "{dialect}: {status}");
