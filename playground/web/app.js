@@ -633,10 +633,10 @@ function update() {
   startBrowser(result, options);
 }
 
-// The last good output stays on the page, but grey.
+// The last good output stays on the page, but grey and with a label.
 function fail() {
   generation++;
-  document.body.classList.add("stale");
+  document.body.classList.toggle("stale", output !== "");
   check("naga", "none", "not run");
   check("browser", "none", "not run");
   check("preview", "none", "not run");

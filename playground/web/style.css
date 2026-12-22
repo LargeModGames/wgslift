@@ -48,7 +48,6 @@ input[type="range"] { accent-color: var(--accent); padding: 0; min-width: 0; wid
 .checks dd { font-weight: 550; overflow-wrap: anywhere; }
 [data-state="ok"] dd { color: var(--ok); }
 [data-state="error"] dd { color: var(--bad); }
-[data-state="warning"] dd { color: var(--warn); }
 [data-state="none"] dd, [data-state="busy"] dd { color: var(--muted); font-weight: 400; }
 
 main { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.05fr) minmax(0, 0.9fr);
@@ -83,7 +82,12 @@ textarea { width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; re
 textarea::selection { background: color-mix(in srgb, var(--accent) 35%, transparent);
   color: transparent; }
 .code:focus-visible, .code:focus-within { outline: 0; border-color: var(--accent); }
-.stale .wgsl .code, .stale .run, .stale .reflection { opacity: 0.45; }
+/* The output of the last good version stays after an error in the source. */
+.stale :is(.wgsl, .preview, .reflection) h2::after { content: " of the last good version";
+  font-weight: 400; }
+.stale :is(.wgsl, .preview, .reflection), .stale #output i, .stale #wgsl-messages * {
+  color: var(--muted); }
+.stale canvas { opacity: 0.45; }
 .stale #play { display: none; }
 
 .messages { list-style: none; flex: none; max-height: 40%; overflow: auto;
