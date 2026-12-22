@@ -20,7 +20,10 @@ const OVERLOAD_WRITE: &str = "swizzle of a matrix that an overload writes";
 const GLOBAL_SELECT: &str = "?: of matrices in the value of a global";
 const GLOBAL_FUNCTION: &str = "functions in the value of a global that naga does not fold";
 const NESTED: &str = "constant condition of a ?: with a vector in a constructor";
-const SKIP: [&str; 17] = [
+pub(crate) const EQUAL_EDGES: &str = "smoothstep with two equal edges";
+pub(crate) const WIDE_SHIFT: &str = "uint vector shifted by a vector with a count above 31";
+pub(crate) const OVERFLOW_TEST: &str = "largest uint divided by a uint";
+const SKIP: [&str; 20] = [
     "asfloat, asint, asuint",
     "countbits, reversebits, firstbitlow, firstbithigh",
     "isnan and modf of a matrix",
@@ -33,6 +36,12 @@ const SKIP: [&str; 17] = [
     GLOBAL_FUNCTION,
     // naga panics when it folds the select.
     NESTED,
+    // WGSL leaves it open, and Vulkan gives another value than Direct3D.
+    EQUAL_EDGES,
+    // naga rejects the constant part of the vector.
+    WIDE_SHIFT,
+    // The NVIDIA compiler fails for `a > 0xffffffff / b`.
+    OVERFLOW_TEST,
     "repeated element of a matrix with one column",
     "int matrix in a uniform",
     "matrix with one row or column in a uniform",
@@ -43,7 +52,7 @@ const SKIP: [&str; 17] = [
     "array of matrices in a struct",
 ];
 
-fn skips(feature: &str) -> bool {
+pub(crate) fn skips(feature: &str) -> bool {
     SKIP.contains(&feature)
 }
 

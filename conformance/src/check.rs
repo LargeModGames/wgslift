@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::case::Texture;
+use crate::generate::{EQUAL_EDGES, OVERFLOW_TEST, WIDE_SHIFT, skips};
 use crate::tree::{
     Base, Binary, COORDINATE, Expr, Function, Id, Kind, Loop, Mode, Op, Program, SIDE, Shape, Stmt,
     Style, Target, Type, visit,
@@ -89,6 +90,11 @@ pub enum Rule {
     BoolIndex,
     /// DXC folds `frac(-0.25)` to 0.25 when it finds out late that the value is constant.
     NegativeFraction,
+    /// DXC computes `floor(b ? 0.5 : 1.0)` in 64 bits, because the literals have no type, and
+    /// then rejects its own code. naga writes the same HLSL.
+    LiteralFunction,
+    /// A known defect of wgslift, naga or a driver; see `SKIP` in `generate`.
+    Known,
 }
 
 /// The first broken rule and the expression that breaks it.
@@ -239,6 +245,10 @@ impl Math {
         if b.v.abs() <= b.err || b.v == 0.0 {
             return Err(Rule::DivisionByZero);
         }
+        // The GPU multiplies with the reciprocal, and a denormal one is 0.
+        if (1.0 / b.v).abs() < f64::from(f32::MIN_POSITIVE) {
+            return Err(Rule::Special);
+        }
         let v = a.v / b.v;
         // Only the reciprocal of a power of two is exact.
         let power = b.v.abs().log2().fract() == 0.0;
@@ -353,6 +363,8 @@ impl Math {
         let x = args[0].v;
         let y = args.get(1).map_or(0.0, |a| a.v);
         let low = args[0].v - args[0].err;
+        // The GPU divides one argument by the other.
+        let divides = |v: f64| (1e-3..1e6).contains(&v.abs());
         let domain = match name {
             "sqrt" => low >= 0.0,
             "rsqrt" | "log" | "log2" | "log10" => low > 0.0,
@@ -361,7 +373,7 @@ impl Math {
             "sin" | "cos" => x.abs() < 100.0,
             "tan" => x.abs() < 100.0 && x.cos().abs() > 0.1,
             "asin" | "acos" => x.abs() + args[0].err <= 1.0,
-            "atan2" => y.abs() > 1e-3 && x.abs() > 1e-3,
+            "atan2" => divides(x) && divides(y),
             _ => true,
         };
         if !domain {
@@ -683,6 +695,12 @@ impl Outline<'_> {
         if divides && matches!(&e.args[1].strip().op, Op::Literal(v) if v.contains(&0.0)) {
             return Err(rule(Rule::DivisionByZero, e.id));
         }
+        let literals = e.args.iter().all(|a| self.is_literal(a));
+        let mut selects = false;
+        e.visit(&mut |e| selects |= e.op == Op::Select);
+        if matches!(e.op, Op::Intrinsic(_)) && literals && selects {
+            return Err(rule(Rule::LiteralFunction, e.id));
+        }
         let copy = e.op == Op::Assign(None)
             && e.ty.num().is_none()
             && e.args[0].root() == e.args[1].root();
@@ -746,6 +764,18 @@ impl Outline<'_> {
             }
         }
         Ok(())
+    }
+
+    /// True for a float without a type: a number, or an operation on numbers.
+    fn is_literal(&self, e: &Expr) -> bool {
+        let args = match e.op {
+            Op::Literal(_) => return e.ty == Type::FLOAT,
+            Op::Var(id) => return matches!(self.program.vars[id].kind, Kind::Macro(_)),
+            Op::Select => &e.args[1..],
+            Op::Neg | Op::Binary(_) | Op::Intrinsic(_) => &e.args[..],
+            _ => return false,
+        };
+        e.ty == Type::FLOAT && args.iter().all(|a| self.is_literal(a))
     }
 
     fn derivatives(&self, main: &[Stmt]) -> Result<(), Violation> {
@@ -1151,6 +1181,7 @@ impl Run<'_> {
                     return broken(Rule::LiteralWidth, e);
                 }
                 let base = e.args[0].ty.base();
+                known(e, *op, base, &a, &b)?;
                 self.zip(e, &a, &b, |a, b| self.math.binary(*op, base, a, b))
             }
             Op::Assign(op) => {
@@ -1161,6 +1192,7 @@ impl Run<'_> {
                     self.set(e, &old)?;
                     let from = e.args[1].ty.base();
                     let wide = base.max(from).max(Base::Int);
+                    known(e, *op, wide, &old, &value)?;
                     value = self.zip(e, &old, &value, |a, b| {
                         let a = self.math.convert(a, base, wide)?;
                         let b = self.math.convert(b, from, wide)?;
@@ -1389,15 +1421,16 @@ impl Run<'_> {
                 math.binary(Binary::Add, base, product, x[2])
             }),
             "lerp" => each(&|x| math.add(x[0], math.mul(x[2], math.sub(x[1], x[0])?)?)),
-            "smoothstep" => each(&|x| {
-                let t = math.div(math.sub(x[2], x[0])?, math.sub(x[1], x[0])?)?;
-                let t = Num {
-                    v: t.v.clamp(0.0, 1.0),
-                    err: t.err,
-                };
-                let slope = math.sub(Num::exact(3.0), math.mul(Num::exact(2.0), t)?)?;
-                math.mul(math.mul(t, t)?, slope)
-            }),
+            "smoothstep" => each(&|x| self.smoothstep(x)),
+            "faceforward" => {
+                let away = math.compare(
+                    Binary::Less,
+                    math.dot(base, &args[1], &args[2])?,
+                    Num::exact(0.0),
+                )?;
+                let side = if away.v != 0.0 { 1.0 } else { -1.0 };
+                each(&|x| math.mul(x[0], Num::exact(side)))
+            }
             "any" => one(Num::exact(f64::from(a.iter().any(|n| n.v != 0.0)))),
             "all" => one(Num::exact(f64::from(a.iter().all(|n| n.v != 0.0)))),
             "isnan" => jump(&|x| f64::from(x[0].is_nan())),
@@ -1478,6 +1511,25 @@ impl Run<'_> {
             }
             _ => each(&|x| math.approximate(name, x)),
         }
+    }
+
+    fn smoothstep(&self, x: &[Num]) -> Result<Num, Rule> {
+        let math = self.math;
+        // FXC and DXC compute `saturate((x - a) / 0)`, and the NaN of 0 / 0 becomes 0. FXC for
+        // shader model 3 rejects a constant one.
+        if x[0] == x[1] && x[0].err == 0.0 && !math.small {
+            return match skips(EQUAL_EDGES) {
+                true => Err(Rule::Known),
+                false => math.compare(Binary::Greater, x[2], x[0]),
+            };
+        }
+        let t = math.div(math.sub(x[2], x[0])?, math.sub(x[1], x[0])?)?;
+        let t = Num {
+            v: t.v.clamp(0.0, 1.0),
+            err: t.err,
+        };
+        let slope = math.sub(Num::exact(3.0), math.mul(Num::exact(2.0), t)?)?;
+        math.mul(math.mul(t, t)?, slope)
     }
 
     fn determinant(&self, m: &[Num], n: usize) -> Result<Num, Rule> {
@@ -1573,6 +1625,17 @@ impl Run<'_> {
         let value = self.texels[id][level as usize][texel[1] * width + texel[0]];
         Ok(value.map(Num::exact).to_vec())
     }
+}
+
+/// `Known` for an operation that `SKIP` names and that only the values show.
+fn known(e: &Expr, op: Binary, base: Base, a: &[Num], b: &[Num]) -> Result<()> {
+    let any = |values: &[Num], f: fn(f64) -> bool| values.iter().any(|n| f(n.v));
+    let shift = matches!(op, Binary::Shl | Binary::Shr) && b.len() > 1 && any(b, |v| v > 31.0);
+    let quotient = op == Binary::Div && any(a, |v| v == f64::from(u32::MAX));
+    if base == Base::Uint && (shift && skips(WIDE_SHIFT) || quotient && skips(OVERFLOW_TEST)) {
+        return broken(Rule::Known, e);
+    }
+    Ok(())
 }
 
 /// True for the value of a write to a matrix or to some of its elements.
@@ -1854,6 +1917,79 @@ mod tests {
         };
         assert_eq!(isnan(1.0), None);
         assert_eq!(isnan(f64::NAN), Some(Rule::NotANumber));
+    }
+
+    /// The rule that `make(k)` breaks when the uniform `k` has this value.
+    fn with_uniform(ty: Type, value: f64, make: impl Fn(Expr) -> Expr) -> Option<Rule> {
+        let mut program = program(Target::Hlsl2018, Vec::new());
+        let values = vec![value; ty.num().map_or(0, |n| n.1.size())];
+        let value = make(name(4, &ty));
+        program.vars.push(Var {
+            ty,
+            kind: Kind::Uniform(values),
+        });
+        program.vars.push(Var {
+            ty: value.ty.clone(),
+            kind: Kind::Local,
+        });
+        let declare = Stmt::Declare(5, Some(value));
+        program.functions[0].body.insert(0, declare);
+        check(&program, true).err().map(|v| v.rule)
+    }
+
+    #[test]
+    fn a_division_has_a_reciprocal() {
+        let one = |k| binary(Binary::Div, float(1.0), k);
+        assert_eq!(with_uniform(Type::FLOAT, 1e20, one), None);
+        assert_eq!(with_uniform(Type::FLOAT, 2e38, one), Some(Rule::Special));
+        let angle = |k: Expr| op(Type::FLOAT, Op::Intrinsic("atan2"), vec![k.clone(), k]);
+        assert_eq!(with_uniform(Type::FLOAT, 100.0, angle), None);
+        for far in [0.0, 1e-6, 1e30, 3.4e38] {
+            let rule = with_uniform(Type::FLOAT, far, angle);
+            assert_eq!(rule, Some(Rule::Domain), "{far}");
+        }
+    }
+
+    #[test]
+    fn known_defects_depend_on_the_values() {
+        let uint = |n| Type::vector(Base::Uint, n);
+        let shift = |n| {
+            move |k: Expr| {
+                let count = Expr::literal(&uint(n), vec![35.0; n]);
+                op(uint(n), Op::Binary(Binary::Shr), vec![k, count])
+            }
+        };
+        assert_eq!(with_uniform(uint(2), 8.0, shift(2)), Some(Rule::Known));
+        assert_eq!(with_uniform(uint(1), 8.0, shift(1)), None);
+        let most = |k| {
+            let most = Expr::literal(&uint(1), vec![f64::from(u32::MAX)]);
+            op(uint(1), Op::Binary(Binary::Div), vec![most, k])
+        };
+        assert_eq!(with_uniform(uint(1), 3.0, most), Some(Rule::Known));
+        let edges = |k: Expr| {
+            let args = vec![k.clone(), k, float(2.0)];
+            op(Type::FLOAT, Op::Intrinsic("smoothstep"), args)
+        };
+        assert_eq!(with_uniform(Type::FLOAT, 1.0, edges), Some(Rule::Known));
+    }
+
+    #[test]
+    fn a_function_has_an_argument_with_a_type() {
+        let floor = |yes: fn(Expr) -> Expr| {
+            move |k: Expr| {
+                let above = op(
+                    Type::BOOL,
+                    Op::Binary(Binary::Greater),
+                    vec![k.clone(), float(0.0)],
+                );
+                let select = op(Type::FLOAT, Op::Select, vec![above, yes(k), float(0.5)]);
+                op(Type::FLOAT, Op::Intrinsic("floor"), vec![select])
+            }
+        };
+        let literal = floor(|_| float(1.0));
+        let rule = with_uniform(Type::FLOAT, 1.0, literal);
+        assert_eq!(rule, Some(Rule::LiteralFunction));
+        assert_eq!(with_uniform(Type::FLOAT, 1.0, floor(|k| k)), None);
     }
 
     #[test]
