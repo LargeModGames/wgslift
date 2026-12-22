@@ -663,13 +663,14 @@ fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     let abs = cx.dialect().abs_domain_math;
     let legacy = cx.dialect().legacy_multiply;
     Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
+        let exact = !legacy || p.iter().any(|v| never_zero(cx, v));
         if abs {
             abs_first(&mut p);
         }
-        if !legacy || never_zero(cx, &p[1]) {
+        if exact {
             return call("pow", p, ty.clone());
         }
-        // `exp2(y * log2(x))`, where a 0 for `y` makes the product 0.
+        // `exp2(y * log2(x))` is 1 for a 0 in `y`, and WGSL has no value for `pow(0, 0)`.
         let y = repeat(cx, p.pop().unwrap());
         let none = splat(zero(Scalar::Float), ty);
         let is_zero = binary(BinaryOp::Eq, y.clone(), none, ty.with_scalar(Scalar::Bool));
