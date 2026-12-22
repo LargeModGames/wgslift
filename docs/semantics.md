@@ -163,8 +163,8 @@ vertex shader an entry sets the attribute and the output with that semantic.
 | HLSL | WGSL |
 | --- | --- |
 | `GroupMemoryBarrierWithGroupSync` | `workgroupBarrier()` |
-| `DeviceMemoryBarrierWithGroupSync` | `storageBarrier()` |
-| `AllMemoryBarrierWithGroupSync` | both |
+| `DeviceMemoryBarrierWithGroupSync` | `storageBarrier()`, which orders buffers |
+| `AllMemoryBarrierWithGroupSync` | `workgroupBarrier()` and `storageBarrier()` |
 | `WaveIsFirstLane()` | `subgroupExclusiveAdd(1u) == 0u` |
 | `WaveReadLaneAt` | `subgroupShuffle`, because the index of `subgroupBroadcast` must be constant |
 | `WaveActiveAllEqual` | a comparison with `subgroupBroadcastFirst`, and `subgroupAll` |
@@ -179,6 +179,7 @@ wgslift warns about each of these, except where the table says so.
 | `float16_t`, `int16_t`, `uint16_t` | `modern` | 32 bits. `(int16_t)40000` stays 40000 | mask the integers in the source |
 | `half`, `min16float` and the other minimum types | all | 32 bits, without a warning: HLSL allows it | |
 | `GroupMemoryBarrier` and the others without `WithGroupSync` | `d3d11`, `modern` | they also wait for the other threads. In a branch that only some threads take, WGSL forbids them: Tint and Chrome reject the module, naga does not | use the form `WithGroupSync` where all threads pass |
+| A barrier between a write and a read of one `RWTexture` | `d3d11`, `modern` | nothing orders the two: WGSL has `textureBarrier()` for this, and wgslift does not print it. No warning | read the texture in the next dispatch, or use an `RWStructuredBuffer` |
 | An offset of `Gather` that is computed or outside of -8 to 7, and any offset on a 1D texture | `d3d11`, `modern` | the position moves by the offset, which can round to another texel | use `Load` |
 | The mip levels of a 1D texture | all | WebGPU allows one level, so bias and gradients have no effect. No warning | use a 2D texture of height 1 |
 | `precise` | `d3d11`, `modern` | no effect, without a warning: WGSL has no such word | |
