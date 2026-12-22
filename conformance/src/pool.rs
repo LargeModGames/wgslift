@@ -5,10 +5,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::case::Case;
-use crate::engine::{Engine, Options};
+use crate::engine::{Engine, Options, SLOW};
 use crate::report::{Class, Report};
 
 /// The variable that makes a process a worker; its value is the options.
@@ -150,7 +150,7 @@ impl Pool {
         let targets = Engine::targets(&self.options, case);
         let failed = |class, detail: String| Report::failed(&case.name, class, detail, &targets);
         let mut last = String::new();
-        // A crash can come from an earlier case, so the case gets a second worker.
+        // A crash can come from an earlier case, so a fast case gets a second worker.
         for _ in 0..2 {
             let mut worker = match slot.take() {
                 Some(worker) => worker,
@@ -165,6 +165,7 @@ impl Pool {
                     }
                 },
             };
+            let start = Instant::now();
             match worker.run(case, self.timeout) {
                 Ok(report) => {
                     *slot = Some(worker);
@@ -175,6 +176,9 @@ impl Pool {
                     return failed(Class::Timeout, detail);
                 }
                 Err(Broken::Died(detail)) => last = detail,
+            }
+            if start.elapsed() > SLOW {
+                break;
             }
         }
         failed(Class::ExecutionError, last)

@@ -15,7 +15,7 @@ use crate::report::{Backend, Class, Failure, Pair, Report, Target};
 use crate::translate::{self, Program};
 
 /// Windows resets a GPU that does not answer for two seconds.
-const SLOW: Duration = Duration::from_millis(500);
+pub(crate) const SLOW: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Options {
