@@ -112,7 +112,7 @@ const TEXTURE_SIZE: u32 = 128;
 
 /// A texture of square layers with all mips. `texel` gets the layer and the place from
 /// 0 to 1.
-fn layered(
+pub fn layered(
     gpu: &Gpu,
     layers: u32,
     dimension: TextureViewDimension,
@@ -211,6 +211,11 @@ pub fn sky_color(direction: Vec3) -> Vec3 {
 }
 
 pub fn sky(gpu: &Gpu) -> wgpu::TextureView {
+    cube(gpu, |direction, _| sky_color(direction))
+}
+
+/// A cube map. `color` gets the direction and the place in the face.
+pub fn cube(gpu: &Gpu, color: impl Fn(Vec3, Vec2) -> Vec3) -> wgpu::TextureView {
     layered(gpu, 6, TextureViewDimension::Cube, |face, p| {
         let (x, y) = (p.x * 2.0 - 1.0, p.y * 2.0 - 1.0);
         let direction = match face {
@@ -221,6 +226,6 @@ pub fn sky(gpu: &Gpu) -> wgpu::TextureView {
             4 => Vec3::new(x, -y, 1.0),
             _ => Vec3::new(-x, -y, -1.0),
         };
-        sky_color(direction.normalize()).extend(1.0).to_array()
+        color(direction.normalize(), p).extend(1.0).to_array()
     })
 }

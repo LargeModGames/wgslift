@@ -1,16 +1,21 @@
-//! Runs both demos without a window. The checks compare with the geometry on the CPU, not
-//! with a stored image.
+//! Runs both demos without a window. The scene is compared with the same formulas on the
+//! CPU, not with a stored image.
 
+mod reference;
+
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard};
 
+use demos::assets::sky_color;
 use demos::compute::JOBS;
 use demos::gpu::{BACKENDS, Gpu};
-use demos::scene::{self, GROUND_ID, Image, Renderer, SPHERE, SPHERE_ID, SUN, View};
+use demos::scene::{self, GROUND_ID, Image, RING_ID, Renderer, SPHERE_ID, View};
 use demos::shaders::FOLDER;
 use glam::{Vec3, Vec4Swizzles};
+use reference::{Reference, post, smooth_textures};
 
 const SIZE: [u32; 2] = [640, 360];
 
@@ -21,19 +26,18 @@ fn turn() -> MutexGuard<'static, ()> {
 }
 
 /// Runs `test` on each back end that has an adapter.
-fn each_gpu(mut test: impl FnMut(Gpu)) {
+fn each_gpu(mut test: impl FnMut(Rc<Gpu>)) {
     let _turn = turn();
     for &backend in BACKENDS {
         match Gpu::new(backend, &scene::needs(Path::new(FOLDER)).unwrap()).unwrap() {
-            Some(gpu) => test(gpu),
+            Some(gpu) => test(Rc::new(gpu)),
             None => eprintln!("skipped: {backend:?} has no adapter"),
         }
     }
 }
 
-fn renderer(gpu: Gpu, shaders: &Path) -> Renderer {
-    let format = wgpu::TextureFormat::Rgba8Unorm;
-    Renderer::new(Rc::new(gpu), shaders, format).unwrap()
+fn renderer(gpu: Rc<Gpu>, shaders: &Path) -> Renderer {
+    Renderer::new(gpu, shaders, wgpu::TextureFormat::Rgba8Unorm).unwrap()
 }
 
 /// The ray through the center of each pixel.
@@ -47,13 +51,6 @@ fn rays(view: &View) -> impl Iterator<Item = Vec3> {
     })
 }
 
-/// The ray meets a sphere in the place of the large one.
-fn meets(origin: Vec3, direction: Vec3, radius: f32) -> bool {
-    let to_center = SPHERE.0 - origin;
-    let along = to_center.dot(direction);
-    along > 0.0 && (to_center - direction * along).length() < radius
-}
-
 fn half(bits: u16) -> f32 {
     let (exponent, fraction) = (i32::from(bits >> 10 & 31), f32::from(bits & 1023) / 1024.0);
     let value = match exponent {
@@ -64,111 +61,77 @@ fn half(bits: u16) -> f32 {
     if bits >> 15 == 1 { -value } else { value }
 }
 
-fn brightness(image: &Image) -> Vec<f32> {
+/// The linear colors before the tone map.
+fn linear(image: &Image) -> Vec<Vec3> {
     let texels = image.hdr.iter();
     texels
-        .map(|t| t[..3].iter().map(|&c| half(c)).sum())
+        .map(|t| Vec3::new(half(t[0]), half(t[1]), half(t[2])))
         .collect()
 }
 
-fn check(frame: &Image, view: &View) {
-    let hdr = brightness(frame);
-    assert!(
-        hdr.iter().all(|v| v.is_finite() && *v >= 0.0),
-        "NaN or below 0"
-    );
-    assert!(
-        hdr.iter().any(|&v| v > 3.0),
-        "nothing for the tone map to compress"
-    );
-    let white = frame.color.iter().filter(|c| c[..3] == [255; 3]).count();
-    assert!(white * 200 < frame.color.len(), "{white} white pixels");
-    let mean = frame.color.iter().map(|c| u64::from(c[1])).sum::<u64>() / frame.color.len() as u64;
-    assert!((60..200).contains(&mean), "the mean is {mean}");
-
-    // The silhouette of the sphere, where nothing else is in front.
-    let (mut covered, mut wrong) = (0, 0);
-    for (ray, &id) in rays(view).zip(&frame.ids) {
-        let expected = meets(view.eye(), ray, SPHERE.1);
-        covered += u32::from(id == SPHERE_ID);
-        wrong += u32::from(if expected {
-            id <= GROUND_ID
-        } else {
-            id == SPHERE_ID
-        });
-    }
-    assert!(
-        covered > 5000 && wrong * 100 < covered,
-        "{wrong} of {covered} are wrong"
-    );
+#[test]
+fn each_pixel_has_the_object_and_the_color_of_the_cpu() {
+    each_gpu(|gpu| {
+        let mut renderer = renderer(gpu.clone(), Path::new(FOLDER));
+        smooth_textures(&gpu, &mut renderer);
+        let view = View::new(SIZE, 0.5);
+        let reference = Reference::new(&gpu, &renderer, &view);
+        for on in [true, false] {
+            let view = View {
+                lights: on,
+                shadows: on,
+                ..view
+            };
+            let frame = renderer.capture(&view).unwrap();
+            // The pixels of each object, and the ones with a wrong id or a wrong color.
+            let mut objects: BTreeMap<u32, [u32; 3]> = BTreeMap::new();
+            for (i, color) in linear(&frame).into_iter().enumerate() {
+                let (id, expected) = reference.pixel(i, &view).unwrap_or((0, color));
+                let error = (color - expected).abs().max_element();
+                let [pixels, ids, colors] = objects.entry(id.min(RING_ID)).or_default();
+                *pixels += 1;
+                *ids += u32::from(frame.ids[i] != id);
+                *colors += u32::from(error.is_nan() || error > 0.05 * expected.max_element());
+            }
+            println!("[pixels, wrong ids, wrong colors] of each object: {objects:?}");
+            assert_eq!(objects.len(), 6);
+            for (id, [pixels, ids, colors]) in objects {
+                // The normals of the ground hardly change, so only the shadows have edges.
+                let one_of = if id == GROUND_ID { 500 } else { 20 };
+                assert!(ids * 1000 < pixels && colors * one_of < pixels);
+            }
+        }
+    });
 }
 
 #[test]
-fn the_scene_is_right_and_stable_and_the_same_on_all_back_ends() {
+fn the_image_is_right_and_stable_and_the_same_on_all_back_ends() {
     let mut frames: Vec<Image> = Vec::new();
     each_gpu(|gpu| {
         let mut renderer = renderer(gpu, Path::new(FOLDER));
-        let view = View::new(SIZE, 0.5);
+        let view = View {
+            selected: SPHERE_ID,
+            ..View::new(SIZE, 0.5)
+        };
         let frame = renderer.capture(&view).unwrap();
-        check(&frame, &view);
         let again = renderer.capture(&view).unwrap();
         assert!(
             frame.color == again.color && frame.hdr == again.hdr,
             "two frames differ"
         );
 
-        // The sphere throws a shadow where the ray to the sun meets it.
-        let dark = View {
-            lights: false,
-            ..view
-        };
-        let shadow = brightness(&renderer.capture(&dark).unwrap());
-        let lit = View {
-            shadows: false,
-            ..dark
-        };
-        let lit = brightness(&renderer.capture(&lit).unwrap());
-        let (mut inside, mut same, mut ground) = (Vec::new(), 0, 0);
-        for (i, ray) in rays(&view)
-            .enumerate()
-            .filter(|(i, _)| frame.ids[*i] == GROUND_ID)
-        {
-            let point = view.eye() - ray * (view.eye().y / ray.y);
-            ground += 1;
-            same += u32::from(shadow[i] == lit[i]);
-            if meets(point, SUN.normalize(), SPHERE.1 * 0.9) {
-                inside.push(shadow[i] / lit[i]);
-            }
+        let hdr = linear(&frame);
+        for (i, ray) in rays(&view).enumerate().filter(|(i, _)| frame.ids[*i] == 0) {
+            // The horizon is too sharp for the texture.
+            let error = (hdr[i] - sky_color(ray)).abs().max_element();
+            assert!(error < 0.005 || ray.y.abs() < 0.02, "{ray} is {}", hdr[i]);
         }
-        assert!(inside.len() > 500, "{} pixels in the shadow", inside.len());
-        assert!(
-            inside.iter().all(|&r| r < 0.6),
-            "{:?}",
-            inside.iter().cloned().fold(0.0, f32::max)
-        );
-        assert!(same * 2 > ground, "only {same} of {ground} pixels are lit");
-
-        let selected = View {
-            selected: SPHERE_ID,
-            ..view
-        };
-        let outlined = renderer.capture(&selected).unwrap();
-        let changed = outlined
-            .color
-            .iter()
-            .zip(&frame.color)
-            .filter(|(a, b)| a != b);
-        let changed: Vec<_> = changed.map(|(a, _)| *a).collect();
-        assert!(
-            (200..4000).contains(&changed.len()),
-            "{} pixels",
-            changed.len()
-        );
-        assert!(
-            changed
-                .iter()
-                .all(|c| *c == [255, 153, 26, 255] || *c == [255, 153, 25, 255])
-        );
+        let expected = post(&hdr, &frame.ids, SIZE, SPHERE_ID);
+        for (i, (found, expected)) in frame.color.iter().zip(expected).enumerate() {
+            let found = Vec3::from([found[0], found[1], found[2]].map(f32::from));
+            let error = (found - expected).abs().max_element();
+            assert!(error < 1.0, "pixel {i} is {found}, not {expected}");
+        }
         frames.push(frame);
     });
     if let [a, b] = &frames[..] {

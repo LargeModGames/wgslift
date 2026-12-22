@@ -22,7 +22,7 @@ use crate::shaders::Sources;
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
 const IDS: TextureFormat = TextureFormat::R32Uint;
 const DEPTH: TextureFormat = TextureFormat::Depth32Float;
-const SHADOW_SIZE: u32 = 2048;
+pub const SHADOW_SIZE: u32 = 2048;
 /// These two are in common.hlsli too.
 const TILE_SIZE: u32 = 16;
 const MAX_LIGHTS: u32 = 64;
@@ -30,10 +30,12 @@ const LIGHTS: u32 = 48;
 const RING: u32 = 12;
 
 pub const SUN: Vec3 = Vec3::new(0.5, 0.75, 0.43);
+pub const SUN_COLOR: [f32; 3] = [3.2, 3.0, 2.7];
+pub const BLUR_WEIGHTS: [f32; 5] = [0.227, 0.1946, 0.1216, 0.0541, 0.0162];
 pub const GROUND_ID: u32 = 1;
 pub const SPHERE_ID: u32 = 2;
-/// The place and the radius of the large sphere.
-pub const SPHERE: (Vec3, f32) = (Vec3::new(0.0, 1.3, 0.0), 1.2);
+/// The first of the small spheres.
+pub const RING_ID: u32 = 100;
 
 /// What one frame shows.
 #[derive(Debug, Clone, Copy)]
@@ -71,8 +73,8 @@ impl View {
 
 /// The permutations of the mesh shaders.
 const PERMUTATIONS: [&[&str]; 3] = [&["NORMAL_MAP"], &["INSTANCED"], &["SKINNED", "NORMAL_MAP"]];
-const INSTANCED: usize = 1;
-const SKINNED: usize = 2;
+pub const INSTANCED: usize = 1;
+pub const SKINNED: usize = 2;
 
 /// The places in the list of `recipes`. The first two are followed by the other permutations.
 const MESH: usize = 0;
@@ -151,21 +153,21 @@ pub fn needs(shaders: &Path) -> Result<Needs, String> {
 }
 
 /// The tint, the roughness, the metalness and the scale of the texture for each layer.
-const MATERIALS: [([f32; 3], f32, f32, [f32; 2]); assets::LAYERS as usize] = [
+pub const MATERIALS: [([f32; 3], f32, f32, [f32; 2]); assets::LAYERS as usize] = [
     ([1.0, 1.0, 1.0], 1.0, 0.0, [8.0, 8.0]),
     ([1.0, 1.0, 1.0], 0.6, 0.0, [2.0, 6.0]),
     ([1.0, 0.72, 0.3], 0.3, 1.0, [6.0, 3.0]),
     ([1.0, 1.0, 1.0], 0.6, 0.0, [6.0, 3.0]),
 ];
 
-struct Object {
-    mesh: Mesh,
-    permutation: usize,
-    instances: u32,
+pub struct Object {
+    pub mesh: Mesh,
+    pub permutation: usize,
+    pub instances: u32,
     /// The first of the instances.
-    id: u32,
-    world: Mat4,
-    layer: u32,
+    pub id: u32,
+    pub world: Mat4,
+    pub layer: u32,
 }
 
 fn place(x: f32, y: f32, z: f32, size: f32) -> Mat4 {
@@ -182,15 +184,14 @@ fn objects(gpu: &Gpu) -> Vec<Object> {
         layer,
     };
     let ground = place(0.0, 0.0, 0.0, 24.0);
-    let (center, radius) = SPHERE;
-    let sphere = place(center.x, center.y, center.z, radius);
+    let sphere = place(0.0, 1.3, 0.0, 1.2);
     let torus = place(-3.2, 1.35, 0.6, 1.0) * Mat4::from_rotation_x(1.2);
     let mut objects = vec![
         object(Mesh::plane(gpu), GROUND_ID, ground, 0),
         object(Mesh::sphere(gpu), SPHERE_ID, sphere, 3),
         object(Mesh::torus(gpu, 0.32), 3, torus, 2),
         object(Mesh::tube(gpu), 4, Mat4::IDENTITY, 1),
-        object(Mesh::sphere(gpu), 100, Mat4::IDENTITY, 1),
+        object(Mesh::sphere(gpu), RING_ID, Mat4::IDENTITY, 1),
     ];
     objects[3].permutation = SKINNED;
     objects[4].permutation = INSTANCED;
@@ -203,27 +204,26 @@ fn rows(matrix: Mat4) -> [f32; 16] {
     matrix.transpose().to_cols_array()
 }
 
-fn ring() -> Vec<f32> {
-    let instance = |i| {
+pub fn ring() -> [Mat4; RING as usize] {
+    std::array::from_fn(|i| {
         let (sin, cos) = (i as f32 / RING as f32 * TAU).sin_cos();
-        rows(place(cos * 5.0, 0.45, sin * 5.0, 0.45))[..12].to_vec()
-    };
-    (0..RING).flat_map(instance).collect()
+        place(cos * 5.0, 0.45, sin * 5.0, 0.45)
+    })
 }
 
 /// The matrices of a tube that waves in the wind.
-fn bones(time: f32) -> [[f32; 16]; BONES] {
+pub fn bones(time: f32) -> [Mat4; BONES] {
     let mut joint = place(3.2, 0.0, 0.4, 0.45);
     std::array::from_fn(|i| {
         let bone = joint * place(0.0, -(i as f32), 0.0, 1.0);
         let bend = Mat4::from_rotation_z(0.18 * (time * 1.5 + i as f32 * 0.7).sin());
         joint = joint * place(0.0, 1.0, 0.0, 1.0) * bend;
-        rows(bone)
+        bone
     })
 }
 
 /// The `Light` structs of common.hlsli.
-fn lights() -> Vec<[f32; 8]> {
+pub fn lights() -> Vec<[f32; 8]> {
     let light = |i: u32| {
         let t = i as f32;
         let (sin, cos) = (t * 2.4).sin_cos();
@@ -234,6 +234,17 @@ fn lights() -> Vec<[f32; 8]> {
         [cos * distance, height, sin * distance, 2.2, r, g, b, speed]
     };
     (0..LIGHTS).map(light).collect()
+}
+
+pub fn sun_camera() -> Mat4 {
+    let view = look_at_mat4(SUN.normalize() * 20.0, Vec3::ZERO, Vec3::Y);
+    orthographic(-9.0, 9.0, -9.0, 9.0, 0.1, 40.0) * view
+}
+
+/// The light from the sides +x, -x, +y, -y, +z and -z.
+pub fn ambient_cube() -> [Vec3; 6] {
+    let sides = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| [axis, -axis]);
+    std::array::from_fn(|i| assets::sky_color(sides.as_flattened()[i]) * 0.45)
 }
 
 /// The color, the ids, the depth and two small images for the bloom.
@@ -265,12 +276,12 @@ pub struct Renderer {
     sources: Sources,
     shaders: Shaders,
     output: TextureFormat,
-    objects: Vec<Object>,
+    pub objects: Vec<Object>,
     ring: wgpu::Buffer,
     lights: wgpu::Buffer,
-    albedo: wgpu::TextureView,
-    surface: wgpu::TextureView,
-    sky: wgpu::TextureView,
+    pub albedo: wgpu::TextureView,
+    pub surface: wgpu::TextureView,
+    pub sky: wgpu::TextureView,
     shadow_map: wgpu::TextureView,
     wrap: wgpu::Sampler,
     clamp: wgpu::Sampler,
@@ -293,13 +304,16 @@ impl Renderer {
             })
         };
         let clamp = wgpu::AddressMode::ClampToEdge;
+        let ring = ring()
+            .map(|instance| rows(instance)[..12].to_vec())
+            .concat();
         let mut sources = Sources::new(shaders);
         Ok(Renderer {
             shaders: Shaders::new(&gpu, &mut sources, output)?,
             sources,
             output,
             objects: objects(&gpu),
-            ring: gpu.buffer(cast_slice(&ring()), BufferUsages::VERTEX),
+            ring: gpu.buffer(cast_slice(&ring), BufferUsages::VERTEX),
             lights: gpu.buffer(cast_slice(&lights()), BufferUsages::STORAGE),
             albedo: assets::albedo(&gpu),
             surface: assets::surface(&gpu),
@@ -330,25 +344,19 @@ impl Renderer {
     }
 
     fn per_frame(&self, frame: &View, tiles: [u32; 2]) -> Result<wgpu::Buffer, String> {
-        let sun = SUN.normalize();
-        let sun_view = look_at_mat4(sun * 20.0, Vec3::ZERO, Vec3::Y);
-        let sun_camera = orthographic(-9.0, 9.0, -9.0, 9.0, 0.1, 40.0) * sun_view;
         let mut values = self.shaders.uniforms("PerFrame");
         values.set("g_viewProj", &rows(frame.camera()))?;
         values.set("g_invViewProj", &rows(frame.camera().inverse()))?;
-        values.set("g_sunViewProj", &rows(sun_camera))?;
+        values.set("g_sunViewProj", &rows(sun_camera()))?;
         values.set("g_eye", &frame.eye().to_array())?;
         values.set("g_time", &[frame.time])?;
-        values.set("g_sunDirection", &sun.to_array())?;
+        values.set("g_sunDirection", &SUN.normalize().to_array())?;
         values.set("g_shadows", &[frame.shadows])?;
-        values.set("g_sunColor", &[3.2f32, 3.0, 2.7])?;
+        values.set("g_sunColor", &SUN_COLOR)?;
         values.set("g_lightCount", &[if frame.lights { LIGHTS } else { 0 }])?;
         values.set("g_tiles", &tiles)?;
         values.set("g_viewport", &frame.size.map(|s| s as f32))?;
-        let sides = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| [axis, -axis]);
-        let light = |side: &Vec3| (assets::sky_color(*side) * 0.45).to_array();
-        let ambient: Vec<f32> = sides.as_flattened().iter().flat_map(light).collect();
-        values.set("g_ambientCube", &ambient)?;
+        values.set("g_ambientCube", cast_slice::<_, f32>(&ambient_cube()))?;
         Ok(self.uniform(&values))
     }
 
@@ -404,7 +412,7 @@ impl Renderer {
         let per_frame = self.per_frame(frame, tiles)?;
         let mut values = self.shaders.uniforms("Bones");
         for (i, bone) in bones(frame.time).iter().enumerate() {
-            values.set(&format!("g_bones[{i}]"), &bone[..12])?;
+            values.set(&format!("g_bones[{i}]"), &rows(*bone)[..12])?;
         }
         let bones = self.uniform(&values);
         let mask = vec![0; (tiles[0] * tiles[1] * MAX_LIGHTS / 8) as usize];
@@ -452,7 +460,7 @@ impl Renderer {
             values.set("g_threshold", &[1.0f32])?;
             values.set("g_exposure", &[1.0f32])?;
             values.set("g_selected", &[frame.selected])?;
-            values.set("g_weights", &[0.227f32, 0.1946, 0.1216, 0.0541, 0.0162])?;
+            values.set("g_weights", &BLUR_WEIGHTS)?;
             let post = self.uniform(&values);
             let resources = [
                 ("Post", post.as_entire_binding()),
