@@ -1719,10 +1719,57 @@ impl Analyzer<'_> {
         span: Span,
         want_value: bool,
     ) -> R<Expr> {
+        if let K::Construct(t, parts) = &target.kind
+            && self.dialect.fxc
+        {
+            return self.assign_parts(op, (t, parts), value, span);
+        }
         let place = self.place(target)?;
         let mark = self.pending_len();
         let v = (self.expr(value)?, self.literal_type(value));
         self.assign_value(op, (place, mark), v, span, want_value)
+    }
+
+    /// `float4(a, b) = value` of FXC, where each part takes its components.
+    fn assign_parts(
+        &mut self,
+        op: Option<AstBinary>,
+        (t, parts): (&ast::TypeRef, &[ast::Expr]),
+        value: &ast::Expr,
+        span: Span,
+    ) -> R<Expr> {
+        let ty = self.resolve_type(t)?;
+        let mut places = Vec::new();
+        for part in parts {
+            places.push((self.place(part)?, self.pending_len()));
+        }
+        let mut v = self.expr(value)?;
+        for (place, mark) in &mut places {
+            self.settle_place(place, *mark);
+        }
+        let count = |place: &Target| components(&place.value_type()).unwrap_or(0);
+        let total = places.iter().map(|(place, _)| count(place)).sum();
+        if matches!(ty, Type::Matrix { .. }) || components(&ty) != Some(total) {
+            let message = format!("the parts do not have the components of {}", type_name(&ty));
+            return Err(self.error(span, message));
+        }
+        if let Some(op) = op {
+            let parts = places.iter().map(|(place, _)| self.read(place)).collect();
+            let current = self.construct(ty.clone(), parts, span)?;
+            self.adapt(value, &mut v, &ty);
+            v = self.binary(op, current, v, span)?;
+        }
+        let v = self.convert(v, &ty, span, false);
+        let v = self.snapshot(v);
+        let mut next = 0;
+        for (place, _) in &places {
+            let end = next + count(place) as u8;
+            let part = v.clone().swizzle((next..end).collect());
+            let part = self.convert(part, &place.value_type(), span, true);
+            self.store(place, part, span);
+            next = end;
+        }
+        Ok(v)
     }
 
     /// `target op= value` for each target, the last one first.
@@ -3084,7 +3131,7 @@ impl Analyzer<'_> {
             }
         };
         if !self.has_body(index) {
-            return Err(self.error(span, format!("`{name}` is declared but has no body")));
+            return Err(self.unsupported(span, format!("`{name}` is declared but has no body")));
         }
         let sig = self.signatures[index].clone();
         let mut call_args = Vec::new();

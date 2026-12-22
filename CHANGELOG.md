@@ -46,6 +46,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   needs it. Files with functions, types and variables for other stages or for features
   that WebGPU does not have translate now, and so do effect files with state objects.
 - `wgslift`: `NonUniformResourceIndex`.
+- `wgslift`: `float4(a, b) = value`, and `Matrix`, `Vector`, `Float` and the other names of
+  the effect files in any case, as in fxc.
 - `wgslift`: an enum with a value above 2147483647, such as `0xFFFFFFFF`, is a `uint` as in
   dxc. Next to an `int` or a plain number, every enum is an `int`.
 - `wgslift`: overloads can differ only in `half`, `double`, `min16float` and the other

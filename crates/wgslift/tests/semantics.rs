@@ -646,3 +646,35 @@ fn a_definition_outside_belongs_to_the_scope_that_declares_it() {
         ],
     );
 }
+
+#[test]
+fn fxc_assigns_to_the_parts_of_a_constructor() {
+    for dialect in [Dialect::d3d9_legacy(), Dialect::d3d11()] {
+        check_in(
+            dialect,
+            "",
+            &[
+                (
+                    "float2 a,b; float4(a,b)=float4(1,2,3,4); return float4(b,a);",
+                    [3., 4., 1., 2.],
+                ),
+                (
+                    "int a; float b; float c=(float2(a,b)=float2(1.5,2.5)).x; return float4(a,b,c,0);",
+                    [1., 2.5, 1.5, 0.],
+                ),
+                (
+                    "float4 v=float4(1,2,3,4); float2(v.x,v.y)=v.yx; float2(v.z,v.z)*=2; return v;",
+                    [2., 1., 6., 4.],
+                ),
+                (
+                    "float2x2 m; float4(m)=float4(1,2,3,4); return float4(m);",
+                    [1., 2., 3., 4.],
+                ),
+                (
+                    "Matrix m=2; Vector v=m[0]; FLOAT f=3; return float4(v.xy,f,Vector(1,2,3,4).w);",
+                    [2., 2., 3., 4.],
+                ),
+            ],
+        );
+    }
+}

@@ -596,9 +596,12 @@ impl Analyzer<'_> {
             self.supported(&key)?;
             return Ok(self.types[&key].clone());
         }
-        match name {
-            "vector" | "matrix" => return self.template_type(t),
-            _ => {}
+        // FXC reads the names of the effect files in any case.
+        let mut effect_names = ["float", "vector", "matrix", "dword", "string"].into_iter();
+        let effect_name = effect_names.find(|n| self.dialect.fxc && n.eq_ignore_ascii_case(name));
+        let name = effect_name.unwrap_or(name);
+        if matches!(name, "vector" | "matrix") {
+            return self.template_type(name, t);
         }
         match Type::from_hlsl_name(name) {
             Some((ty, precision)) => {
@@ -618,7 +621,7 @@ impl Analyzer<'_> {
     }
 
     /// `vector<T, N>` and `matrix<T, R, C>`.
-    fn template_type(&mut self, t: &ast::TypeRef) -> R<Named> {
+    fn template_type(&mut self, name: &str, t: &ast::TypeRef) -> R<Named> {
         let mut element = Named::from(Type::FLOAT);
         let mut sizes = Vec::new();
         for (i, arg) in t.args.iter().enumerate() {
@@ -638,7 +641,7 @@ impl Analyzer<'_> {
         }
         let scalar = element.ty.scalar().expect("a scalar type");
         let dim = |n: i64| (1..=4).contains(&n).then_some(n as u8);
-        let ty = match (t.name.name.as_str(), sizes.as_slice()) {
+        let ty = match (name, sizes.as_slice()) {
             ("vector", []) => Some(Type::Vector(scalar, 4)),
             ("vector", [n]) => dim(*n).map(|n| Type::vector(scalar, n)),
             ("matrix", []) => Some(Type::matrix(4, 4).with_scalar(scalar)),
