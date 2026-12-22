@@ -2,6 +2,7 @@
 //! compiler and through wgslift and wgpu, and the outputs are compared.
 
 pub mod case;
+pub mod compare;
 pub mod data;
 pub mod directive;
 
