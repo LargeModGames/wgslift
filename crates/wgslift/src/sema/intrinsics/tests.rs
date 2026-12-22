@@ -294,8 +294,10 @@ fn two_and_three_argument_intrinsics_keep_their_argument_order() {
     }
     let mut cx = Mock::modern();
     let args = vec![a.clone(), b.clone(), c.clone()];
-    let expected = call("smoothstep", args.clone(), float(3));
-    assert_eq!(done(&mut cx, "smoothstep", args.clone()), expected);
+    let edge = |x| splat(Expr::float(x), &float(3));
+    let edges = vec![edge(0.0), edge(1.0), args[2].clone()];
+    let expected = call("smoothstep", edges.clone(), float(3));
+    assert_eq!(done(&mut cx, "smoothstep", edges), expected);
     let expected = min_max(a.clone(), b.clone(), c.clone(), float(3));
     assert_eq!(done(&mut cx, "clamp", args), expected);
 }

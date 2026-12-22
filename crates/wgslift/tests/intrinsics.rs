@@ -155,6 +155,22 @@ fn a_constant_nan_keeps_its_bits() {
 }
 
 #[test]
+fn smoothstep_with_equal_edges_is_a_step() {
+    let edges = |low, high| {
+        format!("float e=0.5,w=0; return float4(smoothstep({low},{high},float3(0.25,0.5,0.75)),0);")
+    };
+    for dialect in [Dialect::d3d9_legacy(), Dialect::modern()] {
+        for body in [edges("0.5", "0.5"), edges("e-w", "e+w"), edges("e", "0.5")] {
+            assert_eq!(run(&body, dialect.clone()), [0., 0., 1., 0.], "{body}");
+            let wgsl = shader(&body, dialect.clone()).expect(&body);
+            assert!(!wgsl.contains("smoothstep("), "{wgsl}");
+        }
+        let wgsl = shader(&edges("0", "1"), dialect).expect("it translates");
+        assert!(wgsl.contains("smoothstep("), "{wgsl}");
+    }
+}
+
+#[test]
 fn half_floats_round_toward_zero() {
     check(&[
         (

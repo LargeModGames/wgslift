@@ -283,7 +283,7 @@ fn lower_componentwise(
                 let x = binary(BinaryOp::Add, parts.remove(0), half, ty.clone());
                 return call("floor", vec![x], ty.clone());
             }
-            if wgsl == "smoothstep" && same_edges(cx, &parts) {
+            if wgsl == "smoothstep" && !distinct_edges(cx, &parts) {
                 return step_between(cx, parts, ty);
             }
             call(wgsl, parts, ty.clone())
@@ -291,20 +291,29 @@ fn lower_componentwise(
     ))
 }
 
-/// Two constant edges that are the same in a component, which WGSL rejects.
-fn same_edges(cx: &dyn Lowerer, args: &[Expr]) -> bool {
+/// Two constant edges that differ in every component. For equal edges the WGSL
+/// `smoothstep` is an error or has any value, also outside 0 to 1.
+fn distinct_edges(cx: &dyn Lowerer, args: &[Expr]) -> bool {
     let (low, high) = (cx.constant(&args[0]), cx.constant(&args[1]));
     low.zip(high)
-        .is_some_and(|(low, high)| low.iter().zip(&high).any(|(a, b)| a == b))
+        .is_some_and(|(low, high)| low.iter().zip(&high).all(|(a, b)| a != b))
 }
 
-/// `smoothstep` written out, as fxc compiles it.
+/// `smoothstep` written out, as fxc compiles it. Between equal edges it is a step:
+/// drivers have no exact value for a division by a constant 0. The bits tell 0 from
+/// -0, where the sign of the quotient counts.
 fn step_between(cx: &mut dyn Lowerer, args: Vec<Expr>, ty: &Type) -> Expr {
     let [low, high, x]: [Expr; 3] = args.try_into().expect("three arguments");
+    let (low, high, x) = (repeat(cx, low), repeat(cx, high), repeat(cx, x));
     let of = |op, a, b| binary(op, a, b, ty.clone());
+    let bools = ty.with_scalar(Scalar::Bool);
+    let bits = |x: &Expr| bitcast(x.clone(), Scalar::Uint);
+    let equal = binary(BinaryOp::Eq, bits(&low), bits(&high), bools.clone());
+    let above = binary(BinaryOp::Gt, x.clone(), low.clone(), bools);
     let from_low = of(BinaryOp::Sub, x, low.clone());
     let ratio = of(BinaryOp::Div, from_low, of(BinaryOp::Sub, high, low));
-    let t = cx.temp(call("saturate", vec![ratio], ty.clone()));
+    let ratio = call("saturate", vec![ratio], ty.clone());
+    let t = cx.temp(select(equal, convert(above, Scalar::Float), ratio));
     let number = |f| splat(Expr::float(f), ty);
     let twice = of(BinaryOp::Mul, number(2.0), t.clone());
     let factor = of(BinaryOp::Sub, number(3.0), twice);
