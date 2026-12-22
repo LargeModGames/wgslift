@@ -227,7 +227,7 @@ compared: `TEXCOORDn` has n, `COLORn` has n + 8. `Options::locations` can set ea
 
 ## HLSL that is an error now
 
-FXC and DXC also reject these. 0.2 translated them:
+0.2 translated these. FXC and DXC reject them too, except where the table says so:
 
 | HLSL | Message |
 | --- | --- |
@@ -236,13 +236,16 @@ FXC and DXC also reject these. 0.2 translated them:
 | `const float a = 1; a = 2;` | `a` is `const` |
 | `if (v.xy > 0)` | a condition must be a scalar, found bool2 |
 | `b += 1` on a `bool` | a bool cannot be the target of this operator |
-| `7 / 0` | integer division by zero |
+| `7 / 0`, which DXC accepts | integer division by zero |
 | `a[2]` on a `float a[2]` | the index 2 is out of bounds for float[2] |
 | `c ? s1 : s2` on structs | the two values of `?:` have the types a struct and a struct |
-| a vertex shader with `POSITION` and no `SV_Position`, in `modern` | a vertex shader must write a float4 with the semantic SV_Position |
+| a vertex shader with `POSITION` and no `SV_Position`, in `modern`. DXC accepts it, for a hull or geometry shader that follows | a vertex shader must write a float4 with the semantic SV_Position |
+| `cbuffer C { double a; };` and members with 16 bits, in `modern`. DXC accepts them; 0.2 gave them 32 bits | 16-bit and 64-bit values in buffers are not supported |
 
-In the other direction, code for other stages no longer stops the translation: only what
-the entry point needs has to translate.
+In the other direction, code for other stages no longer stops the translation. A file can
+hold a geometry shader, and functions that the entry point does not call can use features
+without a WGSL form. A type or a function that wgslift does not know is still an error
+everywhere.
 
 ## The command line
 
