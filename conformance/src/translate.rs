@@ -47,6 +47,7 @@ pub fn translate(case: &Case) -> Result<Program, String> {
         },
         defines: case.defines.clone(),
         loop_limit: Some(case.loop_limit),
+        target: wgslift::Target::Naga,
         ..Default::default()
     };
     let output = wgslift::translate(&case.name, &case.hlsl, options).map_err(|failed| {

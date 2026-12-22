@@ -20,6 +20,52 @@ pub struct Reflection {
     pub outputs: Vec<IoBinding>,
     /// The `numthreads` of a compute shader.
     pub workgroup_size: Option<[u32; 3]>,
+    /// The WebGPU features that the device needs.
+    pub features: Vec<Feature>,
+    /// The WebGPU limits that the device needs, where the default is not enough.
+    pub limits: Vec<RequiredLimit>,
+}
+
+/// An optional feature of WebGPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
+#[non_exhaustive]
+pub enum Feature {
+    /// `primitive-index`, for `SV_PrimitiveID`.
+    PrimitiveIndex,
+    /// `subgroups`, for the wave and quad functions.
+    Subgroups,
+    /// `texture-formats-tier1`, for storage textures of more formats.
+    TextureFormatsTier1,
+    /// `texture-formats-tier2`, for storage textures that are read and written.
+    TextureFormatsTier2,
+    /// `bgra8unorm-storage`
+    Bgra8UnormStorage,
+}
+
+impl Feature {
+    /// The WebGPU name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Feature::PrimitiveIndex => "primitive-index",
+            Feature::Subgroups => "subgroups",
+            Feature::TextureFormatsTier1 => "texture-formats-tier1",
+            Feature::TextureFormatsTier2 => "texture-formats-tier2",
+            Feature::Bgra8UnormStorage => "bgra8unorm-storage",
+        }
+    }
+}
+
+/// A limit of WebGPU and the value that a module needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct RequiredLimit {
+    /// The WebGPU name, such as `maxStorageBuffersPerShaderStage`.
+    pub name: String,
+    /// The least value.
+    pub value: u32,
 }
 
 /// One WGSL resource variable.

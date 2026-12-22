@@ -6,6 +6,7 @@
 mod interface;
 mod ir;
 mod lower;
+mod needs;
 pub mod reflection;
 mod sema;
 #[cfg(test)]
@@ -42,6 +43,18 @@ pub enum Uniformity {
     DirectiveOff,
     /// Print nothing: a validator that checks uniformity can reject the output.
     Keep,
+}
+
+/// Who reads the WGSL. The targets differ only in what is optional in WebGPU.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Target {
+    /// WGSL as the specification has it, for the browsers.
+    #[default]
+    WebGpu,
+    /// WGSL for naga and wgpu. They have subgroup functions, but reject
+    /// `enable subgroups;`.
+    Naga,
 }
 
 /// Switches for the behaviour of older compilers.
@@ -145,6 +158,8 @@ pub struct Options<'a> {
     /// all loops. When the budget is spent, every loop exits. Use it for untrusted
     /// shaders: a loop that never ends can hang the GPU.
     pub loop_limit: Option<u32>,
+    /// Who reads the WGSL.
+    pub target: Target,
     /// The bind group of the uniform buffer, the textures and the samplers.
     pub group: u32,
     /// The `@location` of semantics, for vertex outputs and pixel inputs, such as
@@ -171,6 +186,7 @@ impl Default for Options<'_> {
             predeclare: Vec::new(),
             includes: None,
             loop_limit: None,
+            target: Target::WebGpu,
             group: 0,
             locations: Vec::new(),
             bounds_checks: true,
@@ -226,6 +242,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         predeclare,
         includes,
         loop_limit,
+        target,
         group,
         locations,
         bounds_checks,
@@ -290,14 +307,26 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(failed(diagnostics, files));
     }
-    let printed = wgsl::print(
-        &module,
-        &wgsl::PrintOptions {
-            stage,
-            uniformity: dialect.uniformity,
-            loop_limit,
-        },
-    );
+    let features = needs::features(&module, &bindings);
+    let print_options = wgsl::PrintOptions {
+        stage,
+        uniformity: dialect.uniformity,
+        loop_limit,
+        features: &features,
+        target,
+    };
+    let index = Some(interface::Builtin::SubgroupInvocationId);
+    if print_options.counts_lanes(&module)
+        && let Some(global) = module.globals.iter().find(|g| g.builtin == index)
+    {
+        diagnostics.push(Diagnostic::warning(
+            global.span,
+            "naga has no lane index for this `numthreads`: this counts the lanes that start, \
+             which is the same when the wave is full",
+        ));
+    }
+    let printed = wgsl::print(&module, &print_options);
+    let limits = needs::limits(&module, stage, &bindings, &printed.inputs, &printed.outputs);
     Ok(Output {
         wgsl: printed.wgsl,
         reflection: Reflection {
@@ -306,6 +335,8 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
             inputs: printed.inputs,
             outputs: printed.outputs,
             workgroup_size: module.workgroup_size,
+            features,
+            limits,
         },
         diagnostics,
         files,

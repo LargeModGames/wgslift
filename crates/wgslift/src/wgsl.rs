@@ -9,21 +9,34 @@ mod tests;
 use std::fmt::Write;
 
 use crate::ir::{self, ExprKind, Literal, Space};
-use crate::reflection::IoBinding;
+use crate::reflection::{Feature, IoBinding};
 use crate::types::{Resource, Type};
-use crate::{Stage, Uniformity};
+use crate::{Stage, Target, Uniformity};
 
 use body::Body;
 use names::Namer;
 
 /// Settings for the printer.
-pub(crate) struct PrintOptions {
+pub(crate) struct PrintOptions<'a> {
     /// The stage of the entry point.
     pub stage: Stage,
     /// The uniformity policy.
     pub uniformity: Uniformity,
     /// The loop budget of one invocation.
     pub loop_limit: Option<u32>,
+    /// The features of the module, which can need a directive.
+    pub features: &'a [Feature],
+    /// Who reads the text.
+    pub target: Target,
+}
+
+impl PrintOptions<'_> {
+    /// The entry point counts the lanes to get the lane index: naga has no
+    /// `subgroup_invocation_id` for a workgroup with a height or a depth.
+    pub fn counts_lanes(&self, module: &ir::Module) -> bool {
+        let [_, y, z] = module.workgroup_size.unwrap_or([1; 3]);
+        self.target == Target::Naga && (y > 1 || z > 1)
+    }
 }
 
 /// The text of a module and its interface.
@@ -37,8 +50,8 @@ pub(crate) struct Printed {
 }
 
 /// Prints `module` as WGSL.
-pub(crate) fn print(module: &ir::Module, options: &PrintOptions) -> Printed {
-    Printer::new(module, options.loop_limit).print(options.uniformity, options.stage)
+pub(crate) fn print(module: &ir::Module, options: &PrintOptions<'_>) -> Printed {
+    Printer::new(module, options.loop_limit).print(options)
 }
 
 /// The WGSL names of everything at module scope.
@@ -112,10 +125,28 @@ impl<'m> Printer<'m> {
         ty.wgsl(&|i| self.names.structs[i].clone()).to_string()
     }
 
-    fn print(mut self, uniformity: Uniformity, stage: Stage) -> Printed {
+    fn print(mut self, options: &PrintOptions<'_>) -> Printed {
         let mut out = String::new();
-        if uniformity == Uniformity::DirectiveOff {
-            out.push_str("diagnostic(off, derivative_uniformity);\n\n");
+        let mut subgroups = false;
+        for feature in options.features {
+            let extension = match feature {
+                Feature::PrimitiveIndex => "primitive_index",
+                Feature::Subgroups if options.target == Target::WebGpu => {
+                    subgroups = true;
+                    "subgroups"
+                }
+                _ => continue,
+            };
+            let _ = writeln!(out, "enable {extension};");
+        }
+        if options.uniformity == Uniformity::DirectiveOff {
+            out.push_str("diagnostic(off, derivative_uniformity);\n");
+            if subgroups {
+                out.push_str("diagnostic(off, subgroup_uniformity);\n");
+            }
+        }
+        if !out.is_empty() {
+            out.push('\n');
         }
         self.print_structs(&mut out);
         self.print_bindings(&mut out);
@@ -135,7 +166,7 @@ impl<'m> Printer<'m> {
         }
         let mut printed = Printed::default();
         if self.module.functions.get(self.module.entry).is_some() {
-            let (text, inputs, outputs) = entry::wrapper(&self, stage);
+            let (text, inputs, outputs) = entry::wrapper(&self, options);
             out.push_str(&text);
             printed.inputs = inputs;
             printed.outputs = outputs;

@@ -9,9 +9,9 @@ use crate::ir::ParamDir;
 use crate::reflection::IoBinding;
 use crate::types::{Scalar, Type};
 
-use super::Printer;
 use super::body::Body;
 use super::names::Namer;
+use super::{PrintOptions, Printer};
 
 /// One member of the input or output struct.
 struct Member {
@@ -313,7 +313,11 @@ impl Wrapper<'_, '_> {
 }
 
 /// Prints the wrapper of the entry point with its interface.
-pub(super) fn wrapper(p: &Printer<'_>, stage: Stage) -> (String, Vec<IoBinding>, Vec<IoBinding>) {
+pub(super) fn wrapper(
+    p: &Printer<'_>,
+    options: &PrintOptions<'_>,
+) -> (String, Vec<IoBinding>, Vec<IoBinding>) {
+    let stage = options.stage;
     let module = p.module;
     let func = &module.functions[module.entry];
     let (kind, attribute) = match stage {
@@ -330,14 +334,6 @@ pub(super) fn wrapper(p: &Printer<'_>, stage: Stage) -> (String, Vec<IoBinding>,
     let output_struct = body.fresh(&format!("{kind}Output"));
     let input_var = body.fresh("input");
     let output_var = body.fresh("output");
-    let mut lines = Vec::new();
-    for g in crate::sema::entry_init_order(module) {
-        if let Some(init) = &module.globals[g].entry_init {
-            let value = body.top(init);
-            lines.extend(body.take_lets());
-            lines.push(format!("{} = {value};", p.names.globals[g]));
-        }
-    }
     let mut w = Wrapper {
         p,
         inputs: Members::new(),
@@ -347,6 +343,28 @@ pub(super) fn wrapper(p: &Printer<'_>, stage: Stage) -> (String, Vec<IoBinding>,
         stores: Vec::new(),
         stage,
     };
+    let mut lines = Vec::new();
+    let mut params = Vec::new();
+    for (global, name) in module.globals.iter().zip(&p.names.globals) {
+        if let Some(builtin) = global.builtin {
+            if builtin == Builtin::SubgroupInvocationId && options.counts_lanes(module) {
+                lines.push(format!("{name} = subgroupExclusiveAdd(1u);"));
+                continue;
+            }
+            // naga's HLSL output is wrong for a subgroup value in a struct.
+            let param = body.fresh(&global.name);
+            let ty = p.ty(&builtin.ty());
+            params.push(format!("@builtin({}) {param}: {ty}", builtin.name()));
+            lines.push(format!("{name} = {param};"));
+        }
+    }
+    for g in crate::sema::entry_init_order(module) {
+        if let Some(init) = &module.globals[g].entry_init {
+            let value = body.top(init);
+            lines.extend(body.take_lets());
+            lines.push(format!("{} = {value};", p.names.globals[g]));
+        }
+    }
     let mut args = Vec::new();
     let mut after = Vec::new();
     for (param, (input, output)) in func.params.iter().zip(&module.interface.params) {
@@ -387,11 +405,10 @@ pub(super) fn wrapper(p: &Printer<'_>, stage: Stage) -> (String, Vec<IoBinding>,
     if has_outputs {
         w.outputs.declare(&mut out, &output_struct);
     }
-    let params = if has_inputs {
-        format!("{}: {input_struct}", w.input_var)
-    } else {
-        String::new()
-    };
+    if has_inputs {
+        params.insert(0, format!("{}: {input_struct}", w.input_var));
+    }
+    let params = params.join(", ");
     let ret = if has_outputs {
         format!(" -> {output_struct}")
     } else {

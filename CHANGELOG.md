@@ -18,6 +18,11 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   names the format of an `RWTexture`.
 - `wgslift`: compute shaders (`Stage::Compute`): `[numthreads]`, `groupshared`, the
   barriers and the `Interlocked` functions.
+- `wgslift`: the wave and quad functions of shader model 6.0 (and `QuadAny`, `QuadAll`)
+  as subgroup functions, and `SV_PrimitiveID` in a pixel shader. `Options::target`
+  chooses between WGSL for the browsers and for naga, which rejects `enable subgroups;`.
+- `wgslift`: `Reflection::features` and `Reflection::limits`: what the WebGPU device needs
+  besides the defaults.
 - `wgslift`: resources as function parameters and local variables, and arrays of resources
   with constant or computed indexes. The functions are copied for each set of resources.
 - `wgslift`: a struct or an array converts to another one with the same scalars, as in fxc.
@@ -29,8 +34,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   `centroid`, `sample`, `noperspective` and `nointerpolation`, `SV_SampleIndex`,
   `SV_Coverage`, `SV_DepthGreaterEqual`, and `uniform` and resource parameters of the
   entry point. `Options::locations` sets the `@location` of a semantic.
-- `wgslift-cli`: `--stage compute`, `--dialect d3d11`, `--location`, `--format` and
-  `--no-bounds-checks`.
+- `wgslift-cli`: `--stage compute`, `--dialect d3d11`, `--location`, `--format`,
+  `--target` and `--no-bounds-checks`. `--validate` accepts the optional features.
 - `wgslift`: matrices of any component type with 1 to 4 rows and columns, such as
   `int2x2`, `bool3x3` and `float1x4`. The ones that WGSL has no type for print as an
   array of rows.

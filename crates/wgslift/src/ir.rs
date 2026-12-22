@@ -4,7 +4,7 @@
 
 use wgslift_syntax::Span;
 
-use crate::interface::Interface;
+use crate::interface::{Builtin, Interface};
 use crate::reflection::{Register, TextureFormat};
 use crate::types::Type;
 
@@ -142,6 +142,8 @@ pub struct Global {
     /// For a private variable whose HLSL initializer is not a const-expression:
     /// the value that the entry point assigns first.
     pub entry_init: Option<Expr>,
+    /// The input value that the entry point stores in it first.
+    pub builtin: Option<Builtin>,
     /// Where it was declared.
     pub span: Span,
     /// A matrix, or array of them, that a buffer holds column by column.
@@ -163,6 +165,7 @@ impl Global {
             space,
             init: None,
             entry_init: None,
+            builtin: None,
             span,
             column_major: false,
             register: None,

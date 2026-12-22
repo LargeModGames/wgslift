@@ -35,6 +35,9 @@ pub(crate) enum Builtin {
     LocalInvocationId,
     LocalInvocationIndex,
     WorkgroupId,
+    PrimitiveIndex,
+    SubgroupSize,
+    SubgroupInvocationId,
 }
 
 impl Builtin {
@@ -52,6 +55,9 @@ impl Builtin {
             Builtin::LocalInvocationId => "local_invocation_id",
             Builtin::LocalInvocationIndex => "local_invocation_index",
             Builtin::WorkgroupId => "workgroup_id",
+            Builtin::PrimitiveIndex => "primitive_index",
+            Builtin::SubgroupSize => "subgroup_size",
+            Builtin::SubgroupInvocationId => "subgroup_invocation_id",
         }
     }
 
@@ -277,6 +283,7 @@ impl Mapper<'_> {
             (Stage::Fragment, false, "SV_ISFRONTFACE") if self.legacy => Some(Builtin::FaceSign),
             (Stage::Fragment, false, "SV_ISFRONTFACE") => Some(Builtin::FrontFacing),
             (Stage::Fragment, false, "SV_SAMPLEINDEX") => Some(Builtin::SampleIndex),
+            (Stage::Fragment, false, "SV_PRIMITIVEID") => Some(Builtin::PrimitiveIndex),
             (Stage::Fragment, _, "SV_COVERAGE") => Some(Builtin::SampleMask),
             (
                 Stage::Fragment,
@@ -297,6 +304,7 @@ impl Mapper<'_> {
                 Builtin::FrontFacing
                 | Builtin::FaceSign
                 | Builtin::LocalInvocationIndex
+                | Builtin::PrimitiveIndex
                 | Builtin::SampleIndex
                 | Builtin::SampleMask => expect(size == Some(1), "a scalar")?,
                 Builtin::VertexIndex | Builtin::InstanceIndex => {
@@ -342,7 +350,7 @@ impl Mapper<'_> {
             "TEXCOORD" => Ok(Slot::Location(u32::try_from(semantic.index).ok())),
             "COLOR" => Ok(Slot::Location(u32::try_from(semantic.index + 8).ok())),
             "SV_INSTANCEID" | "SV_VERTEXID" => Ok(Slot::Location(None)),
-            "SV_CLIPDISTANCE" | "SV_PRIMITIVEID" => Err("is not supported yet".to_string()),
+            "SV_CLIPDISTANCE" => Err("is not supported yet".to_string()),
             _ if base.starts_with("SV_") => Err("has no equivalent in WebGPU".to_string()),
             _ => Ok(Slot::Location(None)),
         }

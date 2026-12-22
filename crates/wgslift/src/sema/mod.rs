@@ -17,6 +17,7 @@ mod specialize;
 mod stmt;
 #[cfg(test)]
 mod tests;
+mod waves;
 
 use std::collections::{HashMap, HashSet};
 
@@ -1410,6 +1411,10 @@ impl Analyzer<'_> {
 
     /// The `[numthreads(x, y, z)]` of the compute shader `f`.
     fn workgroup_size(&mut self, f: &ast::Function) {
+        if let Some(a) = f.attributes.iter().find(|a| a.name.name == "WaveSize") {
+            let message = "`WaveSize` has no effect: WebGPU chooses the number of lanes";
+            self.warning(a.span, message);
+        }
         let attribute = f.attributes.iter().find(|a| a.name.name == "numthreads");
         let Some(attribute) = attribute else {
             self.error(

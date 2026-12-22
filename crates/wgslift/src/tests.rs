@@ -330,7 +330,7 @@ fn an_entry_value_without_a_semantic_is_an_error() {
             "`i` with the semantic SV_ViewportArrayIndex has no equivalent in WebGPU",
         ),
         (
-            "float4 main(float2 uv : TEXCOORD0, uint i : SV_PrimitiveID) : SV_Target0 { return uv.xyxy; }",
+            "float4 main(float2 uv : TEXCOORD0, float i : SV_ClipDistance) : SV_Target0 { return uv.xyxy; }",
             "is not supported yet",
         ),
     ] {

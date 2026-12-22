@@ -3,15 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use wgslift::reflection::TextureFormat;
+use wgslift::reflection::{Feature, TextureFormat};
 use wgslift::syntax::IncludeResolver;
-use wgslift::{Dialect, Options, Stage};
+use wgslift::{Dialect, Options, Stage, Target};
 
 const USAGE: &str = "\
 usage: wgslift <input.hlsl> [-o <out.wgsl>] [--entry <name>] [--stage pixel|vertex|compute]
                [--dialect d3d9|d3d11|modern] [-D <name>[=<value>]]... [-I <dir>]...
                [--group <n>] [--location <semantic>=<n>]... [--format <texture>=<format>]...
-               [--no-bounds-checks] [--loop-limit <n>] [--validate] [--reflect <file.json>|-]";
+               [--target webgpu|naga] [--no-bounds-checks] [--loop-limit <n>] [--validate] [--reflect <file.json>|-]";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Args {
@@ -25,6 +25,7 @@ struct Args {
     group: u32,
     locations: Vec<(String, u32)>,
     formats: Vec<(String, TextureFormat)>,
+    target: Target,
     no_bounds_checks: bool,
     loop_limit: Option<u32>,
     validate: bool,
@@ -79,6 +80,13 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 let format = TextureFormat::from_name(&format)
                     .ok_or_else(|| format!("unknown texture format `{format}`"))?;
                 args.formats.push((name, format));
+            }
+            "--target" => {
+                args.target = match value()?.as_str() {
+                    "webgpu" => Target::WebGpu,
+                    "naga" => Target::Naga,
+                    other => return Err(format!("unknown target `{other}`")),
+                };
             }
             "--no-bounds-checks" => args.no_bounds_checks = true,
             "--loop-limit" => args.loop_limit = Some(number(value()?)?),
@@ -135,22 +143,26 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
     let mut includes = Includes {
         dirs: args.include_dirs.clone(),
     };
-    let mut options = Options {
-        stage: args.stage,
-        dialect: args.dialect.clone(),
-        defines: args.defines.clone(),
-        includes: Some(&mut includes),
-        group: args.group,
-        locations: args.locations.clone(),
-        texture_formats: args.formats.clone(),
-        bounds_checks: !args.no_bounds_checks,
-        loop_limit: args.loop_limit,
-        ..Default::default()
+    let mut translate = |target| {
+        let mut options = Options {
+            stage: args.stage,
+            dialect: args.dialect.clone(),
+            defines: args.defines.clone(),
+            includes: Some(&mut includes),
+            group: args.group,
+            locations: args.locations.clone(),
+            texture_formats: args.formats.clone(),
+            target,
+            bounds_checks: !args.no_bounds_checks,
+            loop_limit: args.loop_limit,
+            ..Default::default()
+        };
+        if let Some(entry) = &args.entry {
+            options.entry_point = entry.clone();
+        }
+        wgslift::translate(name, text, options)
     };
-    if let Some(entry) = &args.entry {
-        options.entry_point = entry.clone();
-    }
-    let output = match wgslift::translate(name, text, options) {
+    let output = match translate(args.target) {
         Ok(output) => output,
         Err(failed) => {
             return Run {
@@ -175,26 +187,40 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
         }),
         ..Run::default()
     };
-    if args.validate
-        && let Err(report) = validate(&output.wgsl)
-    {
-        run.messages.push(report);
-        run.failed = true;
+    if args.validate {
+        // naga cannot read the `enable subgroups;` of the text for WebGPU.
+        let same = !output.reflection.features.contains(&Feature::Subgroups);
+        let report = match same || args.target == Target::Naga {
+            true => validate(&output.wgsl),
+            false => validate(&translate(Target::Naga).expect("the same source").wgsl),
+        };
+        if let Err(report) = report {
+            run.messages.push(report);
+            run.failed = true;
+        }
     }
     run.wgsl = output.wgsl;
     run
 }
 
-/// Checks the WGSL with naga, as wgpu does when it creates the shader module.
+/// Checks the WGSL with naga, as wgpu does on a device with the optional features that
+/// the translation can use.
 fn validate(wgsl: &str) -> Result<(), String> {
+    use naga::valid::{
+        Capabilities, ShaderStages, SubgroupOperationSet, ValidationFlags, Validator,
+    };
+
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::default(),
-    )
-    .validate(&module)
-    .map(|_| ())
-    .map_err(|e| e.emit_to_string(wgsl))
+    let features = Capabilities::SUBGROUP
+        | Capabilities::PRIMITIVE_INDEX
+        | Capabilities::SHADER_FLOAT16_IN_FLOAT32
+        | Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS;
+    Validator::new(ValidationFlags::all(), Capabilities::default() | features)
+        .subgroup_stages(ShaderStages::COMPUTE | ShaderStages::FRAGMENT)
+        .subgroup_operations(SubgroupOperationSet::all())
+        .validate(&module)
+        .map(|_| ())
+        .map_err(|e| e.emit_to_string(wgsl))
 }
 
 fn write(path: Option<&Path>, text: &str) -> Result<(), String> {

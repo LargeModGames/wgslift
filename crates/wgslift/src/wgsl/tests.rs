@@ -58,6 +58,8 @@ fn print_with(module: &Module, uniformity: Uniformity) -> (String, Reflection) {
             stage: Stage::Fragment,
             uniformity,
             loop_limit: None,
+            features: &[],
+            target: Target::WebGpu,
         },
     );
     validate(&printed.wgsl);
@@ -67,6 +69,8 @@ fn print_with(module: &Module, uniformity: Uniformity) -> (String, Reflection) {
         inputs: printed.inputs,
         outputs: printed.outputs,
         workgroup_size: None,
+        features: Vec::new(),
+        limits: Vec::new(),
     };
     (printed.wgsl, reflection)
 }

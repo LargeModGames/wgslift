@@ -149,13 +149,16 @@ impl Effects {
         effects
     }
 
-    /// Adds the effects of an atomic operation or a barrier.
+    /// Adds the effects of an atomic operation, a barrier or a subgroup function.
     fn add_builtin(&mut self, name: &str, args: &[Expr], module: &Module) {
         if name.ends_with("Barrier") {
             // The writes of the other threads become visible.
             let shared = |g: &usize| is_shared(&module.globals[*g]);
             let globals = (0..module.globals.len()).filter(shared);
             self.writes.extend(globals.map(Root::Global));
+        } else if name.starts_with("subgroup") || name.starts_with("quad") {
+            // The result depends on the threads that run it.
+            self.unknown = true;
         } else if (name.starts_with("atomic") || name == "compareExchange")
             && let Some(ExprKind::Address(part)) = args.first().map(|a| &a.kind)
         {
@@ -2035,6 +2038,9 @@ impl Analyzer<'_> {
             return self.user_call(name, &overloads, &with_object, None, span);
         }
         if let Some(value) = self.memory_function(name, args, span)? {
+            return Ok(value);
+        }
+        if let Some(value) = self.wave_function(name, args, span)? {
             return Ok(value);
         }
         let outs = intrinsic_out_args(name, args.len()).unwrap_or(&[]);
