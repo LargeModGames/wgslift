@@ -817,10 +817,6 @@ impl Parser<'_> {
                 self.expect(Punct::Comma)?;
             }
         }
-        // A `const` method does not change its object.
-        if self.in_struct || function.name.name.contains("::") {
-            self.eat_word("const");
-        }
         function.attributes.extend(self.attributes()?);
         function.return_bindings = self.bindings()?;
         if self.at(Punct::Lt) {

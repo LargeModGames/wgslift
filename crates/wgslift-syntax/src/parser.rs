@@ -145,11 +145,9 @@ fn is_name(t: &Token) -> bool {
     t.kind == TokenKind::Ident && !is_reserved(&t.text)
 }
 
-/// The type of `unsigned int2` or `signed int2`.
-fn int_with_sign(sign: &str, word: &str) -> Option<String> {
-    let sized = word.starts_with("int") && !word.ends_with("_t") && is_builtin_type(word);
-    let prefix = if sign == "unsigned" { "u" } else { "" };
-    sized.then(|| format!("{prefix}{word}"))
+/// `word` is `int`, or a vector or matrix of it, so it can follow `unsigned`.
+fn takes_unsigned(word: &str) -> bool {
+    word.starts_with("int") && !word.ends_with("_t") && is_builtin_type(word)
 }
 
 fn is_template_type(word: &str) -> bool {
@@ -515,11 +513,9 @@ impl Parser<'_> {
     /// If the tokens at `p` name a type, the index after it, with its arguments in `<>`.
     fn type_at(&self, p: usize) -> Option<usize> {
         let t = self.tokens.get(p)?;
-        if t.is_word("unsigned") || t.is_word("signed") {
+        if t.is_word("unsigned") {
             let next = self.tokens.get(p + 1)?;
-            let sized =
-                next.kind == TokenKind::Ident && int_with_sign(&t.text, &next.text).is_some();
-            return Some(p + 1 + usize::from(sized));
+            return takes_unsigned(&next.text).then_some(p + 2);
         }
         if t.is_word("void") {
             return Some(p + 1);
@@ -549,19 +545,16 @@ impl Parser<'_> {
             })
     }
 
-    /// The name of a type. `unsigned int2` is `uint2`, and `signed` is `int`.
+    /// The name of a type. `unsigned int2` is `uint2`.
     fn type_name(&mut self) -> PResult<Ident> {
         let start = self.here();
-        if let Some(sign) = ["unsigned", "signed"].into_iter().find(|w| self.at_word(w)) {
-            self.pos += 1;
-            let sized = self
-                .peek()
-                .filter(|t| t.kind == TokenKind::Ident)
-                .and_then(|t| int_with_sign(sign, &t.text));
-            self.pos += usize::from(sized.is_some());
-            let plain = if sign == "unsigned" { "uint" } else { "int" };
+        if self.eat_word("unsigned") {
+            if !self.peek().is_some_and(|t| takes_unsigned(&t.text)) {
+                return Err(self.expected("`int` after `unsigned`"));
+            }
+            let int = self.word()?;
             return Ok(Ident {
-                name: sized.unwrap_or_else(|| plain.to_string()),
+                name: format!("u{}", int.name),
                 span: self.since(start),
             });
         }

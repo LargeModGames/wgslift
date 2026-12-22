@@ -244,8 +244,8 @@ fn a_struct_definition_is_a_type() {
         ("float const a = 1, b; float;", "const float a=1,b"),
         ("::S f(::N::T x);", "::S f(::N::T x)"),
         (
-            "unsigned int2 a; signed b; unsigned int3x3 c;",
-            "uint2 a; int b; uint3x3 c",
+            "unsigned int2 a; unsigned int b; unsigned int3x3 c;",
+            "uint2 a; uint b; uint3x3 c",
         ),
         ("using V = float2; V v;", "typedef float2 V; V v"),
     ] {
@@ -269,6 +269,15 @@ fn a_struct_definition_is_a_type() {
         error("struct S { float a; } const s;"),
         "expected a name, found `const`"
     );
+    for (text, found) in [
+        ("unsigned b = 1;", "`int` after `unsigned`, found `b`"),
+        ("unsigned dword b;", "`int` after `unsigned`, found `dword`"),
+        ("signed int b;", "a type, found `signed`"),
+    ] {
+        assert_eq!(error(text), format!("expected {found}"));
+        let local = format!("void f() {{ {text} }}");
+        assert_eq!(error(&local), format!("expected {found}"));
+    }
 }
 
 #[test]
@@ -301,7 +310,7 @@ fn classes_interfaces_and_operators() {
             "interface I {float f(float x)}; interface E {}",
         ),
         (
-            "class C : B, I { float a; static float b; float f(float x) { return this.a; }; float g() const; };",
+            "class C : B, I { float a; static float b; float f(float x) { return this.a; }; float g(); };",
             "struct C:B,I {float a; static float b; float f(float x){}; float g()}",
         ),
         (
@@ -341,6 +350,10 @@ fn classes_interfaces_and_operators() {
         ("struct S { float a = 1; };", "a field cannot have a value"),
         (
             "float f() const { return 1; }",
+            "expected `{`, found `const`",
+        ),
+        (
+            "struct S { float f() const { return 1; } };",
             "expected `{`, found `const`",
         ),
         ("namespace { float a; }", "expected a name, found `{`"),

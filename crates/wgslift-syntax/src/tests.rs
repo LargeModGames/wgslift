@@ -709,22 +709,15 @@ fn global_types(text: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn unsigned_and_signed_int_name_uint_and_int() {
+fn unsigned_int_names_uint() {
     let types = global_types(
-        "unsigned int a; unsigned b; signed int c; signed d; const unsigned int e = 1;\n\
-         vector<unsigned int, 4> f; matrix<signed int, 2, 2> g;",
+        "unsigned int a; const unsigned int b = 1; vector<unsigned int, 4> c;\n\
+         matrix<unsigned int, 2, 2> d;",
     );
     let names: Vec<&str> = types.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(
-        names,
-        ["uint", "uint", "int", "int", "uint", "vector", "matrix"]
-    );
+    assert_eq!(names, ["uint", "uint", "vector", "matrix"]);
     assert_eq!(types[0].1, "unsigned int");
-    assert_eq!(types[1].1, "unsigned");
-    assert_eq!(
-        expr("(unsigned int)x + (unsigned)y + (signed int)z"),
-        "(Add (Add (cast uint x) (cast uint y)) (cast int z))"
-    );
+    assert_eq!(expr("(unsigned int)x"), "(cast uint x)");
     let unit = ok(
         "unsigned int f(unsigned int x) { unsigned int y = x; return y; }\ntypedef unsigned int u32;",
     );
