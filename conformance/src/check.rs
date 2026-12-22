@@ -71,7 +71,8 @@ pub enum Rule {
     MatrixWriteValue,
     /// DXC evaluates one side of `true ? a : b` and `false && b` in HLSL 2018 too.
     ConstantCondition,
-    /// DXC folds plain integers in 64 bits, FXC in 32: `4 >> 33` is 0 or 2.
+    /// DXC does not cut the distance of a shift that it folds: `4 >> 33` is 0, and 2 for
+    /// FXC and at run time.
     LiteralWidth,
     /// FXC for shader model 3 runs the last case for a constant value, and rejects a value
     /// that it cannot prove to be positive.
@@ -108,6 +109,17 @@ impl Num {
 
     fn exact(v: f64) -> Num {
         Num { v, err: 0.0 }
+    }
+
+    /// A number from the text of the program. FXC folds it in 64 bits.
+    fn literal(v: f64, base: Base) -> Num {
+        match base {
+            Base::Float if v.is_finite() => Num {
+                v: f64::from(v as f32),
+                err: (v - f64::from(v as f32)).abs(),
+            },
+            _ => Num::exact(v),
+        }
     }
 }
 
@@ -631,6 +643,11 @@ impl Outline<'_> {
                 | Op::Assign(Some(Binary::Div | Binary::Mod))
                 | Op::Intrinsic("fmod")
         );
+        let logarithm = matches!(e.op, Op::Intrinsic("log" | "log2" | "log10" | "pow"));
+        // FXC for shader model 3 rejects one that has no value in code that never runs.
+        if logarithm && self.program.target == Target::D3d9 && !runtime(self.program, &e.args[0]) {
+            return Err(rule(Rule::Domain, e.id));
+        }
         // Every compiler rejects a constant one, also in code that never runs.
         if divides && matches!(&e.args[1].strip().op, Op::Literal(v) if v.contains(&0.0)) {
             return Err(rule(Rule::DivisionByZero, e.id));
@@ -846,9 +863,10 @@ impl Run<'_> {
         let program = self.program;
         let initial = |var: &crate::tree::Var| match &var.kind {
             Kind::Uniform(v) | Kind::Static(v) | Kind::Constant(v) => {
-                v.iter().copied().map(Num::exact).collect()
+                let values = v.iter().zip(program.bases(&var.ty));
+                values.map(|(v, base)| Num::literal(*v, base)).collect()
             }
-            Kind::Macro(v) => vec![Num::exact(*v)],
+            Kind::Macro(v) => vec![Num::literal(*v, var.ty.base())],
             Kind::Position => position(pixel),
             Kind::Coordinate => coordinate(pixel, program.target),
             _ => Vec::new(),
@@ -1093,7 +1111,7 @@ impl Run<'_> {
                 }
                 let b = self.eval(&e.args[1])?;
                 let shift = matches!(op, Binary::Shl | Binary::Shr);
-                if shift && b.iter().any(|n| n.v > 31.0) && plain(e) {
+                if shift && b.iter().any(|n| n.v > 31.0) && !runtime(self.program, e) {
                     return broken(Rule::LiteralWidth, e);
                 }
                 let base = e.args[0].ty.base();
@@ -1169,7 +1187,8 @@ impl Run<'_> {
             };
             let Some(arg) = e.args.get(i) else {
                 let default = default.into_iter().flatten();
-                values[i] = default.copied().map(Num::exact).collect();
+                let default = default.zip(program.bases(&var.ty));
+                values[i] = default.map(|(v, base)| Num::literal(*v, base)).collect();
                 continue;
             };
             values[i] = match mode {
@@ -1522,15 +1541,6 @@ fn matrix_write(e: &Expr) -> bool {
         _ => return false,
     };
     is_matrix(place) || matches!(place.op, Op::Swizzle(_)) && is_matrix(&place.args[0])
-}
-
-/// An expression of integers without a type suffix.
-fn plain(e: &Expr) -> bool {
-    match e.op {
-        Op::Literal(_) => e.ty.base() == Base::Int,
-        Op::Var(_) | Op::Call(_) => false,
-        _ => e.args.iter().all(plain),
-    }
 }
 
 /// True when `e` reads an input or a uniform itself, so no compiler knows its value.

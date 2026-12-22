@@ -15,14 +15,17 @@ const BUDGET: u32 = 220;
 /// What wgslift does not support yet or translates wrong. Each of these hides the other
 /// failures of a program, so the generator leaves it out. Remove a line when wgslift has
 /// the fix. `tests/cases.rs` pins the wrong ones.
-const SKIP: [&str; 13] = [
+const SQUARE: &str = "float2x2 to float4 without a cast, or back";
+const OVERLOAD_WRITE: &str = "swizzle of a matrix that an overload writes";
+const SKIP: [&str; 14] = [
     "asfloat, asint, asuint",
     "countbits, reversebits, firstbitlow, firstbithigh",
     "isnan and modf of a matrix",
     "select, and, or",
     "cast of 0 to a struct",
     "overload with an out parameter",
-    "call of an overload in an overload",
+    OVERLOAD_WRITE,
+    SQUARE,
     "repeated element of a matrix with one column",
     "int matrix in a uniform",
     "matrix with one row or column in a uniform",
@@ -42,6 +45,14 @@ const FLOATS: [f64; 18] = [
     16.0,
 ];
 const ROUGH: [f64; 8] = [0.1, 0.3, -0.7, 1.7, 3.1, 0.01, -2.6, 6.2];
+/// Only a uniform can hold these.
+const SPECIAL: [f64; 5] = [
+    f64::INFINITY,
+    f64::NEG_INFINITY,
+    f64::NAN,
+    f32::MAX as f64,
+    -0.0,
+];
 const INTS: [f64; 16] = [
     0.0, 1.0, 2.0, 3.0, -1.0, -2.0, 4.0, 5.0, 7.0, 8.0, 16.0, -7.0, 31.0, 100.0, 255.0, -16.0,
 ];
@@ -291,7 +302,12 @@ impl Generator {
             while !self.uniform(&ty) {
                 ty = self.any_type();
             }
-            let values = self.values(&ty);
+            let mut values = self.values(&ty);
+            for (value, base) in values.iter_mut().zip(self.program.bases(&ty)) {
+                if base == Base::Float && !self.d3d9() && self.chance(4) {
+                    *value = self.pick(&SPECIAL);
+                }
+            }
             let id = self.var(ty, Kind::Uniform(values));
             self.scope.push(id);
         }
@@ -588,6 +604,8 @@ impl Generator {
             3 => match shape {
                 Shape::Scalar => Type::vector(ty.base(), self.below(3) + 2),
                 Shape::Vector(n) if n < 4 => Type::vector(ty.base(), n + 1),
+                Shape::Vector(4) if !skips(SQUARE) => Type::Num(ty.base(), Shape::Matrix(2, 2)),
+                Shape::Matrix(2, 2) if !skips(SQUARE) => Type::vector(ty.base(), 4),
                 _ => ty.clone(),
             },
             _ => ty.clone(),
@@ -624,11 +642,9 @@ impl Generator {
 
     fn invoke(&mut self, f: usize, depth: u32) -> Option<Expr> {
         let function = self.program.functions[f].clone();
-        let inside = function.name == self.function;
-        if self.nesting + self.nestings[f] > MAX_NESTING
-            || self.owner.is_some()
-            || inside && skips("call of an overload in an overload")
-        {
+        let name = |f: &&Function| f.name == function.name;
+        let overloads = self.program.functions.iter().filter(name).count();
+        if self.nesting + self.nestings[f] > MAX_NESTING || self.owner.is_some() {
             return None;
         }
         self.deepest = self.deepest.max(self.nesting + self.nestings[f]);
@@ -638,7 +654,9 @@ impl Generator {
             args.push(match var.kind {
                 Kind::Param(Mode::In, Some(_)) if self.chance(50) => break,
                 Kind::Param(Mode::In, _) => self.implicit(&var.ty, depth),
-                _ => self.path(&var.ty, true)?,
+                _ => self
+                    .path(&var.ty, true)
+                    .filter(|e| overloads == 1 || !(matrix_swizzle(e) && skips(OVERLOAD_WRITE)))?,
             });
         }
         let ty = function.result.unwrap_or(Type::Sampler);
@@ -691,7 +709,13 @@ impl Generator {
         };
         let float = ty.base() == Base::Float;
         if self.chance(if float && !self.approximate { 5 } else { 10 }) {
-            return self.expr(ty, depth);
+            let value = self.expr(ty, depth);
+            if float || !matches!(op, Binary::Div | Binary::Mod) {
+                return value;
+            }
+            if let Some(input) = self.outside(ty) {
+                return self.make(ty, Op::Binary(Binary::Add), vec![value, input]);
+            }
         }
         let powers = match op {
             Binary::Div | Binary::Mod if !float => &powers[..4],
@@ -1104,8 +1128,8 @@ impl Generator {
         }
     }
 
-    /// A value for the `switch` of shader model 3; see `Rule::ConstantSwitch`.
-    fn selector(&mut self) -> Option<Expr> {
+    /// A value from outside the program, which no compiler knows.
+    fn outside(&mut self, ty: &Type) -> Option<Expr> {
         let outside = |id: &Id| {
             matches!(
                 self.program.vars[*id].kind,
@@ -1115,10 +1139,15 @@ impl Generator {
         let inputs = self.scope.iter().copied().filter(outside).collect();
         let scope = std::mem::replace(&mut self.scope, inputs);
         let value = self
-            .path(&Type::INT, false)
-            .or(self.path(&Type::FLOAT, false));
+            .path(ty, false)
+            .or(self.path(&ty.with_base(Base::Float), false));
         self.scope = scope;
-        let value = self.convert(value?, &Type::INT, true);
+        Some(self.convert(value?, ty, true))
+    }
+
+    /// A value for the `switch` of shader model 3; see `Rule::ConstantSwitch`.
+    fn selector(&mut self) -> Option<Expr> {
+        let value = self.outside(&Type::INT)?;
         let bounds = [0.0, 4.0].map(|v| Expr::literal(&Type::INT, vec![v]));
         let args = [vec![value], bounds.to_vec()].concat();
         Some(self.make(&Type::INT, Op::Intrinsic("clamp"), args))
@@ -1529,6 +1558,10 @@ impl Generator {
         });
         drop_idle(&mut self.program);
     }
+}
+
+fn matrix_swizzle(e: &Expr) -> bool {
+    matches!(e.op, Op::Swizzle(_)) && matches!(e.args[0].ty, Type::Num(_, Shape::Matrix(..)))
 }
 
 /// True for a type that can be in a struct.
