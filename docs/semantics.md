@@ -202,7 +202,7 @@ Small differences that are left:
 - In `d3d9`, 0 times infinity inside of `lerp`, `cross`, `refract` and `faceforward`. WGSL
   has a function for each, and the product in it is NaN, where Direct3D 9 has 0.
 - In `d3d9`, a global with a value and without the word `uniform`, such as `float a = 1.5;`, is
-  a constant. FXC makes it a uniform with a default value. There is no warning.
+  a constant, with a warning. FXC makes it a uniform with a default value.
 - `a % b` on floats in `d3d9` and `d3d11`. FXC divides first and WGSL does not, so the last
   bits differ: by 2e-6 at most for numbers up to 16. `fmod` does not have this difference.
 - `smoothstep(y, 0, x)` with a `y` that is exactly 0 at run time, and `smoothstep` with

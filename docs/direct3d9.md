@@ -103,7 +103,8 @@ depth test, the filter and the address modes.
   can say `column_major`, or set `Dialect::column_major`.
 - **A global with a value needs `uniform`.** `uniform float Strength = 1.5;` is in the buffer, and
   the reflection has the 1.5 as `default`, which the host writes. Without the word `uniform`, it
-  becomes a constant, and the host cannot change it. In an effect file it would be a parameter.
+  becomes a constant that the host cannot change, with a warning. In an effect file it would be
+  a parameter.
 - Two entry points can have different buffers, because each has only the uniforms that it uses.
 
 ## Samplers
