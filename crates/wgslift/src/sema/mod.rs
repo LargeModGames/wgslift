@@ -205,6 +205,7 @@ pub(crate) fn analyze(
     a.this_struct = None;
     let entry = a.entry?;
     a.module.entry = entry;
+    a.drop_unused_values();
     a.report_stage_problems();
     for doubt in std::mem::take(&mut a.doubts) {
         match doubt.severity {
@@ -991,6 +992,11 @@ impl Analyzer<'_> {
 
     fn declare_function(&mut self, f: &ast::Function, flat: &scope::Flat) -> Option<usize> {
         let ret = self.resolve_type(&f.return_type).ok()?;
+        if is_resource(element(&ret)) {
+            let message = "functions that return a resource are not supported yet";
+            self.unsupported(f.name.span, message);
+            return None;
+        }
         let mut params = Vec::new();
         for p in &f.params {
             let base = self.resolve_type(&p.ty).ok()?;
@@ -1857,19 +1863,7 @@ impl Analyzer<'_> {
     /// Reports what the stage does not have in the functions that the entry point
     /// reaches.
     fn report_stage_problems(&mut self) {
-        let mut reached = vec![false; self.module.functions.len()];
-        let mut stack = vec![self.module.entry];
-        for g in &self.module.globals {
-            for value in g.init.iter().chain(&g.entry_init) {
-                visit_expr(value, &mut |e| push_call(e, &mut stack));
-            }
-        }
-        while let Some(f) = stack.pop() {
-            if !std::mem::replace(&mut reached[f], true) {
-                let body = &self.module.functions[f].body;
-                visit_block(body, &mut |e| push_call(e, &mut stack), &mut |_| {});
-            }
-        }
+        let (reached, _) = reach(&self.module, |g| g.init.is_some() || g.entry_init.is_some());
         for (function, span, message) in std::mem::take(&mut self.stage_problems) {
             if reached.get(function).copied().unwrap_or(true) {
                 self.error(span, message);
@@ -1879,6 +1873,19 @@ impl Analyzer<'_> {
         let functions = self.module.functions.iter_mut().zip(reached);
         for (f, _) in functions.filter(|(_, reached)| !reached) {
             f.body.clear();
+        }
+    }
+
+    /// Drops the values without effects of the globals that nothing reads.
+    fn drop_unused_values(&mut self) {
+        let (_, used) = reach(&self.module, |g| {
+            let value = g.entry_init.as_ref();
+            value.is_some_and(|e| expr::Effects::of_value(e, &self.module, &self.effects).changes())
+        });
+        for (global, used) in self.module.globals.iter_mut().zip(used) {
+            if !used {
+                global.entry_init = None;
+            }
         }
     }
 
@@ -2215,17 +2222,10 @@ fn const_expr_builtin(name: &str) -> bool {
     !name.starts_with("dpd") && !name.starts_with("fwidth")
 }
 
-/// Removes the globals and functions that the entry point does not reach, and
-/// renumbers the rest.
-fn prune(module: ir::Module) -> ir::Module {
+/// The functions and the globals that the entry point or a global that `keeps` uses.
+fn reach(module: &ir::Module, keeps: impl Fn(&ir::Global) -> bool) -> (Vec<bool>, Vec<bool>) {
     let mut used_functions = vec![false; module.functions.len()];
-    let mut used_globals = vec![false; module.globals.len()];
-    // A value that calls a function can have effects, so its global stays.
-    for (g, global) in module.globals.iter().enumerate() {
-        if global.entry_init.as_ref().is_some_and(has_call) {
-            used_globals[g] = true;
-        }
-    }
+    let mut used_globals: Vec<bool> = module.globals.iter().map(keeps).collect();
     // The functions and the globals to look into.
     let mut functions = vec![module.entry];
     let mut globals: Vec<usize> = (0..module.globals.len())
@@ -2261,6 +2261,15 @@ fn prune(module: ir::Module) -> ir::Module {
             }
         }
     }
+    (used_functions, used_globals)
+}
+
+/// Removes the globals and functions that the entry point does not reach, and
+/// renumbers the rest.
+fn prune(module: ir::Module) -> ir::Module {
+    // A value that calls a function can have effects, so its global stays.
+    let calls = |g: &ir::Global| g.entry_init.as_ref().is_some_and(has_call);
+    let (used_functions, mut used_globals) = reach(&module, calls);
     // The members of a buffer that Direct3D lays out keep their places.
     for block in module.blocks.iter().filter(|b| b.kind != BlockKind::Merged) {
         if block.members.iter().any(|m| used_globals[m.global]) {

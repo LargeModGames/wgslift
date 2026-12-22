@@ -137,7 +137,7 @@ impl Analyzer<'_> {
                 let continuing = self.take_pre();
                 let forever = self.is_true(&c);
                 if forever && !leaves(&body, true) {
-                    return Err(self.error(s.span, "this loop never ends"));
+                    return Err(self.unsupported(s.span, "this loop never ends"));
                 }
                 out.push(Stmt::Loop {
                     body,
@@ -322,7 +322,7 @@ impl Analyzer<'_> {
         self.state().switches = saved_switches;
         self.state().loops -= 1;
         if !leaves(&lowered, true) {
-            return Err(self.error(span, "this loop never ends"));
+            return Err(self.unsupported(span, "this loop never ends"));
         }
         Ok(Stmt::Loop {
             body: lowered,

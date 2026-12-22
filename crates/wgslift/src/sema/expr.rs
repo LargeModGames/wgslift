@@ -203,6 +203,11 @@ impl Effects {
         }
     }
 
+    /// The code does more than compute its value.
+    pub fn changes(&self) -> bool {
+        self.unknown || self.discards || !self.writes.is_empty()
+    }
+
     pub fn reads_global(&self, global: usize) -> bool {
         self.unknown || self.reads.contains(&Root::Global(global))
     }
@@ -2054,6 +2059,10 @@ impl Analyzer<'_> {
         value: &ast::Expr,
         span: Span,
     ) -> R<Target> {
+        if self.is_resource_name(target) {
+            let message = "a variable that names another resource later is not supported yet";
+            return Err(self.unsupported(span, message));
+        }
         let literal = self.literal_type(value);
         if !self.dialect.fxc {
             let v = self.expr(value)?;
@@ -2063,6 +2072,21 @@ impl Analyzer<'_> {
         let mark = self.pending_len();
         let v = self.expr(value)?;
         self.assign_before(op, (place, mark), (v, literal), span)
+    }
+
+    fn is_resource_name(&mut self, e: &ast::Expr) -> bool {
+        let K::Ident(name) = &e.kind else {
+            return false;
+        };
+        let global = |a: &Self, g: usize| a.module.globals[g].ty.clone();
+        let ty = match self.lookup_scoped(name) {
+            Some(Root::Local(id)) => Some(self.state().locals[id].ty.clone()),
+            Some(Root::Global(g)) => Some(global(self, g)),
+            None => self
+                .resolve_name(name, |n| self.globals.contains_key(n))
+                .map(|key| global(self, self.globals[&key])),
+        };
+        ty.is_some_and(|ty| is_resource(element(&ty)))
     }
 
     /// Stores `v`, which runs after the indexes of `place`, as in fxc.

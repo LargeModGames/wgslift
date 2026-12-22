@@ -19,33 +19,42 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 /// Declarations that the shader needs with the first body, and not with the second.
-const PARTS: [(&str, &str, &str); 10] = [
-    ("struct S { uint a : 4; };", "S s = (S)0;", "bit fields"),
+const PARTS: [(&str, &str, &str); 11] = [
+    (
+        "struct S { Texture2D a; };",
+        "S s = (S)0;",
+        "resources in structs",
+    ),
     ("struct S { Texture2D t; };", "S s;", "resources in structs"),
     (
-        "typedef struct { uint a : 4; } T; T f();",
+        "typedef struct { Texture2D a; } T; T f();",
         "f();",
-        "bit fields",
+        "resources in structs",
     ),
     (
-        "struct S { uint a : 4; }; void f(S s) {}",
+        "struct S { Texture2D a; }; void f(S s) {}",
         "S s; f(s);",
-        "bit fields",
+        "resources in structs",
     ),
     (
-        "struct S { uint a : 4; static const int n = 3; };",
+        "struct S { Texture2D a; static const int n = 3; };",
         "x = S::n;",
-        "bit fields",
+        "resources in structs",
     ),
     (
-        "struct S { uint a : 4; static int f() { return 1; } };",
+        "struct S { Texture2D a; static int f() { return 1; } };",
         "x = S::f();",
-        "bit fields",
+        "resources in structs",
     ),
     (
         "Texture2D all[];",
         "x = all[0][uint2(0, 0)].x;",
         "without a size",
+    ),
+    (
+        "Texture2D one; Texture2D two;",
+        "Texture2D t = one; t = two; x = t[uint2(0, 0)].x;",
+        "names another resource",
     ),
     (
         "RaytracingAccelerationStructure scene;",
@@ -85,7 +94,7 @@ fn an_unsupported_part_is_an_error_when_the_entry_point_needs_it() {
 
 #[test]
 fn an_unsupported_part_is_found_through_values_of_globals() {
-    let s = "struct S { uint a : 4; };";
+    let s = "struct S { Texture2D a; };";
     for source in [
         format!("{s} float f() {{ S s = (S)0; return 1; }} static float g = f(); BODY g; }}"),
         format!("{s} static const uint n = ((S)0).a; BODY n; }}"),
@@ -95,7 +104,10 @@ fn an_unsupported_part_is_found_through_values_of_globals() {
         let source = source.replace("BODY", "float4 main() : SV_Target { return");
         let found = errors(&source);
         assert_eq!(found.len(), 1, "{source}: {found:?}");
-        assert!(found[0].contains("bit fields"), "{source}: {found:?}");
+        assert!(
+            found[0].contains("resources in structs"),
+            "{source}: {found:?}"
+        );
     }
 }
 
@@ -103,12 +115,12 @@ fn an_unsupported_part_is_found_through_values_of_globals() {
 fn the_uniforms_after_an_unsupported_one_have_no_offset() {
     let shader = |globals: &str, value: &str| {
         errors(&format!(
-            "struct S {{ uint a : 4; }}; {globals} float4 main() : SV_Target {{ return {value}; }}"
+            "struct S {{ Texture2D a; }}; {globals} float4 main() : SV_Target {{ return {value}; }}"
         ))
     };
     assert_eq!(shader("float before; S s; float after;", "before"), [""; 0]);
     let found = shader("float before; S s; float after;", "after");
-    assert!(found[0].contains("bit fields"), "{found:?}");
+    assert!(found[0].contains("resources in structs"), "{found:?}");
     // These take no place in the buffer.
     for other in [
         "static S s;",
@@ -128,8 +140,8 @@ fn the_uniforms_after_an_unsupported_one_have_no_offset() {
 
 #[test]
 fn an_unsupported_entry_point_is_an_error() {
-    let found = errors("struct S { uint a : 4; }; float4 main(S s) : SV_Target { return 1; }");
-    assert_eq!(found, ["bit fields are not supported yet"]);
+    let found = errors("struct S { Texture2D a; }; float4 main(S s) : SV_Target { return 1; }");
+    assert_eq!(found, ["resources in structs are not supported yet"]);
 }
 
 #[test]
@@ -156,8 +168,11 @@ fn a_name_with_an_error_in_its_declaration_is_not_reported_again() {
 
 #[test]
 fn errors_after_an_unsupported_part_are_not_reported() {
-    let source = "struct S { uint a : 4; }; float4 main() : SV_Target { S s; return missing(s); }";
-    assert_eq!(errors(source), ["bit fields are not supported yet"]);
+    let source = "struct S { Texture2D a; }; float4 main() : SV_Target { S s; return missing(s); }";
+    assert_eq!(
+        errors(source),
+        ["resources in structs are not supported yet"]
+    );
 }
 
 #[test]
