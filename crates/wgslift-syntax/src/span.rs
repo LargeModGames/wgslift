@@ -118,7 +118,7 @@ impl SourceFile {
     }
 
     /// The file name at a byte offset: the last name `#line` gave, or `name`.
-    pub(crate) fn name_at(&self, offset: u32) -> &str {
+    pub fn name_at(&self, offset: u32) -> &str {
         self.mark(offset)
             .and_then(|m| m.name.as_deref())
             .unwrap_or(&self.name)
@@ -156,6 +156,11 @@ impl SourceFiles {
     /// The file with this id.
     pub fn get(&self, id: FileId) -> Option<&SourceFile> {
         self.files.get(id.0 as usize)
+    }
+
+    /// All files, in the order of their ids.
+    pub fn iter(&self) -> impl Iterator<Item = &SourceFile> {
+        self.files.iter()
     }
 
     pub(crate) fn get_mut(&mut self, id: FileId) -> Option<&mut SourceFile> {
