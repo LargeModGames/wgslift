@@ -17,12 +17,13 @@ Signs in the source:
 
 ## `d3d11` or `modern`
 
-Most shaders give the same result in both. These are the differences that can change one:
+Most shaders give the same result in both. These are the main differences that can change one:
 
 | | `d3d11` | `modern` |
 | --- | --- | --- |
 | `a && f()`, `c ? f() : g()` | every operand runs | only the operands that are needed, as in HLSL 2021 |
 | Plain numbers such as `1 << 31` | 32 bits | 64 bits |
+| `a[i++] = i` | the index runs first | the value runs first |
 | The variable of a `for` | visible after the loop | not visible after the loop |
 | The preprocessor | as in FXC | as in C |
 
