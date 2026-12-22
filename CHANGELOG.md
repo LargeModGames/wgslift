@@ -38,6 +38,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   packed as before, from `register`, `space` and `[[vk::binding]]`, or from a function.
   `Binding::array_index` tells the elements of an array of resources apart.
 - `wgslift-cli`: `--bindings` and `--shift`.
+- `wgslift`: `Options::input_limit`, a promise about the values of the host that leaves
+  out most tests for zero times infinity in the Direct3D 9 dialect. MilkDrop shaders took
+  14 % less time on an integrated AMD GPU and 2 % less on an RTX 4070 Ti SUPER.
+- `wgslift-cli`: `--input-limit`.
 - `wgslift`: Direct3D 9 samplers as function parameters, local variables and arrays.
 - `wgslift`: a struct or an array converts to another one with the same scalars, as in fxc.
 - `wgslift`: `Options::bounds_checks`, on by default: a read outside of a texture or a

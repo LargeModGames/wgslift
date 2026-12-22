@@ -6,6 +6,7 @@
 //! removal of everything the entry point does not reach.
 
 mod blocks;
+mod bounds;
 mod expr;
 mod fold;
 mod intrinsics;
@@ -47,6 +48,8 @@ pub(crate) struct Settings<'a> {
     pub locations: &'a [(String, u32)],
     /// The dialect switches.
     pub dialect: &'a Dialect,
+    /// The largest number that the host puts in an input.
+    pub input_limit: Option<f32>,
 }
 
 /// The names that a unit declares at the top level.
@@ -265,6 +268,9 @@ pub(crate) fn analyze(
     fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
     drop_write_only(&mut a.module);
     let mut module = prune(a.module);
+    if let Some(limit) = settings.input_limit {
+        bounds::drop_zero_rule(&mut module, limit);
+    }
     resolve_interface(&mut module, settings, a.diagnostics)?;
     check_stage(&module, settings.stage, a.diagnostics)?;
     find_sampler_dims(&mut module, a.diagnostics)?;

@@ -174,6 +174,12 @@ pub struct Options<'a> {
     /// nothing, as in Direct3D. Without the checks, WebGPU can read or write any other
     /// element of the same resource.
     pub bounds_checks: bool,
+    /// A promise of the host: no component of a uniform, an input or a texel is a NaN or
+    /// has a larger magnitude, such as 65504.0 for `f16` textures. Shaders of the
+    /// Direct3D 9 dialect then run faster, because most products cannot be zero times
+    /// infinity and need no `Dialect::legacy_multiply`. A product that is zero can be
+    /// minus zero then.
+    pub input_limit: Option<f32>,
     /// The formats of the `RWTexture` variables, by name. HLSL does not name the format,
     /// so the default is the one that holds a texel exactly, such as `rgba32float`.
     pub texture_formats: Vec<(String, reflection::TextureFormat)>,
@@ -195,6 +201,7 @@ impl Default for Options<'_> {
             bindings: Bindings::Packed,
             locations: Vec::new(),
             bounds_checks: true,
+            input_limit: None,
             texture_formats: Vec::new(),
         }
     }
@@ -252,6 +259,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         bindings: policy,
         locations,
         bounds_checks,
+        input_limit,
         texture_formats,
     } = options;
     let parsed = wgslift_syntax::parse(
@@ -297,6 +305,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         locations: &locations,
         entry_point: &entry_point,
         dialect: &dialect,
+        input_limit,
     };
     let Some(module) = sema::analyze(units, &settings, &mut diagnostics) else {
         return Err(failed(diagnostics, files));

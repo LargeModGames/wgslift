@@ -16,6 +16,7 @@ fn run(src: &str) -> (Option<Module>, Vec<Diagnostic>) {
         stage: Stage::Fragment,
         entry_point: "main",
         dialect: &dialect,
+        input_limit: None,
     };
     let mut diagnostics = Vec::new();
     let module = analyze(vec![parsed.unit], &settings, &mut diagnostics);
@@ -359,6 +360,7 @@ fn predeclared_units_are_visible_in_the_values_of_source_globals() {
         stage: Stage::Fragment,
         entry_point: "main",
         dialect: &dialect,
+        input_limit: None,
     };
     let mut d = Vec::new();
     let m = analyze(vec![source.unit, extra.unit], &settings, &mut d);
@@ -881,6 +883,7 @@ fn evaluate(src: &str, dialect: &Dialect, inputs: &[(&str, f32)]) -> Vec<f32> {
         stage: Stage::Fragment,
         entry_point: "main",
         dialect,
+        input_limit: None,
     };
     let mut d = Vec::new();
     let m = analyze(vec![parsed.unit], &settings, &mut d).unwrap_or_else(|| panic!("{d:?}"));
