@@ -32,6 +32,12 @@ pub struct Options<'a> {
     pub prelude: Option<String>,
     /// Finds `#include` files. Without one, every `#include` is an error.
     pub includes: Option<&'a mut dyn IncludeResolver>,
+    /// Preprocess as FXC does where FXC and DXC differ: a macro that contains
+    /// itself stays as written, arguments expand before `#` and `##`, `##` keeps two
+    /// tokens that do not make one, and `#if` has 32 unsigned bits and no `true`.
+    /// Without it, the rules are those of C++, and `__HLSL_VERSION` (2021) and
+    /// `__hlsl_dx_compiler` are defined.
+    pub fxc: bool,
 }
 
 /// The result of a parse.
@@ -91,6 +97,7 @@ pub fn parse_into(
         files,
         &sources,
         &options.defines,
+        options.fxc,
         includes,
         &mut diagnostics,
     );

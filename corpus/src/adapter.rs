@@ -108,6 +108,7 @@ pub fn translate(input: &Input) -> Attempt {
             defines: input.defines.clone(),
             prelude: input.prelude.map(str::to_string),
             includes: Some(&mut includes),
+            fxc: input.model < 6,
         },
     );
     if parsed.has_errors() {

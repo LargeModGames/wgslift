@@ -658,15 +658,28 @@ fn register_spaces_and_one_register_per_profile() {
 #[test]
 fn numbers_with_a_bad_suffix_or_exponent_are_errors() {
     let e = errors(
-        "float a = 1.5u; float b = 3fu; int c = 0x1uuuLLL; float d = 1e+x; float e = 2e; float f = 1.0hf;",
+        "float a = 1.5u; float b = 3fu; int c = 0x1uuuLLL; float d = 1e+x; float e = 2e; float f = 1.0hf; float g = 1f; int h = 08;",
     );
-    assert_eq!(e.len(), 6, "{e:#?}");
+    assert_eq!(e.len(), 8, "{e:#?}");
     assert!(
         e.iter().all(|e| e.ends_with("is not a valid number")),
         "{e:#?}"
     );
     assert!(e[3].contains("`1e+x`"), "{e:#?}");
-    ok("float f = 1.0h + 1.5L + 3f + 10u + 0x1Fu + 1e-3f + 2ul + 3ll + .5 + 2. + 1E3 + 0xFFLU;");
+    ok("float f = 1.0h + 1.5L + 3.f + 10u + 0x1Fu + 1e-3f + 2ul + 3ll + .5 + 2. + 1E3 + 0xFFLU;");
+}
+
+#[test]
+fn special_literals_are_written_in_decimal() {
+    assert_eq!(
+        expr("0b101u + 0B11 + 'a' + '\\n'"),
+        "(Add (Add (Add 5u 3) 97) 10)"
+    );
+    assert_eq!(expr("0x1.8p3 + 0xAp-1f"), "(Add 1.2e1 5e0f)");
+    assert_eq!(expr("1.#INF + 0x1p99999999999h"), "(Add 1e999 1e999)");
+    assert_eq!(expr("0.xxxx + 1.0.x"), "(Add (. 0 xxxx) (. 1.0 x))");
+    assert_eq!(errors("int a = 'ab';").len(), 1);
+    assert_eq!(errors("float a = 1.0; \"open\n").len(), 1);
 }
 
 #[test]

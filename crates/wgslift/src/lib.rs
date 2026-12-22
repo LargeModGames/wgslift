@@ -86,6 +86,9 @@ pub struct Dialect {
     /// Buffers hold a matrix without `row_major` or `column_major` by columns, as HLSL
     /// does. Without this, they hold it by rows.
     pub column_major: bool,
+    /// The preprocessor follows FXC where FXC and C++ differ, as
+    /// [`syntax::Options::fxc`] says.
+    pub fxc_preprocessor: bool,
     /// The uniformity policy.
     pub uniformity: Uniformity,
 }
@@ -102,6 +105,7 @@ impl Dialect {
             for_init_outer_scope: true,
             constant_buffers: false,
             column_major: false,
+            fxc_preprocessor: true,
             uniformity: Uniformity::DirectiveOff,
         }
     }
@@ -111,6 +115,7 @@ impl Dialect {
         Dialect {
             short_circuit: true,
             for_init_outer_scope: false,
+            fxc_preprocessor: false,
             ..Dialect::d3d11()
         }
     }
@@ -126,6 +131,7 @@ impl Dialect {
             for_init_outer_scope: true,
             constant_buffers: true,
             column_major: true,
+            fxc_preprocessor: true,
             uniformity: Uniformity::DirectiveOff,
         }
     }
@@ -269,6 +275,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
             defines,
             prelude,
             includes,
+            fxc: dialect.fxc_preprocessor,
         },
     );
     let mut files = parsed.files;

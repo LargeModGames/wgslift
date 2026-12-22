@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{Punct, Token, TokenKind, is_valid_number};
+use crate::pp::{char_value, parse_int};
 use crate::span::Span;
 
 /// The deepest nesting of expressions and statements the parser accepts.
@@ -161,10 +162,12 @@ pub fn parse_tokens(
 ) -> TranslationUnit {
     tokens.retain(|t| {
         if t.kind == TokenKind::Other {
-            diagnostics.push(Diagnostic::error(
-                t.site(),
-                format!("unexpected character `{}`", t.text),
-            ));
+            let message = if t.text.starts_with('"') {
+                "this string has no closing quote".to_string()
+            } else {
+                format!("unexpected character `{}`", t.text)
+            };
+            diagnostics.push(Diagnostic::error(t.site(), message));
         }
         t.kind != TokenKind::Other
     });
@@ -1790,8 +1793,10 @@ impl Parser<'_> {
         };
         let span = t.site();
         let literal = match t.kind {
-            TokenKind::Int => Some(Literal::Int(t.text.clone())),
-            TokenKind::Float => Some(Literal::Float(t.text.clone())),
+            TokenKind::Int => Some(Literal::Int(decimal(&t.text))),
+            TokenKind::Float => Some(Literal::Float(decimal(&t.text))),
+            // The type of a character literal is `int`.
+            TokenKind::Char => char_value(&t.text).map(|c| Literal::Int(c.to_string())),
             TokenKind::Str => Some(Literal::Str(t.text.clone())),
             TokenKind::Ident if t.text == "true" || t.text == "false" => {
                 Some(Literal::Bool(t.text == "true"))
@@ -1835,6 +1840,52 @@ impl Parser<'_> {
         self.pos = end;
         let span = self.since(span);
         self.node(ExprKind::Ident(name), span, 0)
+    }
+}
+
+/// The text of a number, in decimal when it is a binary literal, a hexadecimal
+/// floating-point literal or a name such as `1.#INF`.
+fn decimal(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("0b") {
+        let suffix = &lower[lower.trim_end_matches(['u', 'l']).len()..];
+        return match parse_int(text) {
+            Some((value, _)) => format!("{value}{suffix}"),
+            None => text.to_string(),
+        };
+    }
+    if let Some((_, name)) = text.split_once('#') {
+        return if name.starts_with("INF") {
+            "1e999"
+        } else {
+            "nan"
+        }
+        .to_string();
+    }
+    let hex = lower.strip_prefix("0x").and_then(|h| h.split_once('p'));
+    let Some((mantissa, exponent)) = hex else {
+        return text.to_string();
+    };
+    let digits = exponent.trim_end_matches(['f', 'h', 'l']);
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digit = |c: char| f64::from(c.to_digit(16).unwrap_or(0));
+    let mut value = whole.chars().fold(0.0, |v, c| v * 16.0 + digit(c));
+    let mut scale = 1.0;
+    for c in fraction.chars() {
+        scale /= 16.0;
+        value += digit(c) * scale;
+    }
+    // An exponent past the range of `i32` gives infinity or 0 for its sign.
+    let limit = if digits.starts_with('-') {
+        i32::MIN
+    } else {
+        i32::MAX
+    };
+    let value = value * 2f64.powi(digits.parse().unwrap_or(limit));
+    if value.is_finite() {
+        format!("{value:e}{}", &exponent[digits.len()..])
+    } else {
+        "1e999".to_string()
     }
 }
 
