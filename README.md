@@ -46,6 +46,9 @@ match wgslift::translate("main.hlsl", source, options) {
 and a shader may write to a uniform.
 `Dialect::modern()` drops these rules.
 
+The [demos](demos/README.md) show how an engine uses wgslift at run time with wgpu: a
+scene with hot reload, and compute shaders that are checked against the CPU.
+
 ## Command line
 
 ```bash

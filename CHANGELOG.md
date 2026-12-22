@@ -50,6 +50,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   dxc. Next to an `int` or a plain number, every enum is an `int`.
 - `wgslift`: overloads can differ only in `half`, `double`, `min16float` and the other
   types that are 32-bit in WGSL, and a call takes the one that dxc takes.
+- `demos`: a renderer and four compute shaders in HLSL that are translated at run time and
+  drawn with wgpu, and `demos/src/bridge.rs`, which turns a `Reflection` into wgpu
+  layouts, bindings and uniforms.
 - Playground: a preview that draws or runs the shader with the WebGPU of the browser,
   tables of the reflection, examples, and links to a shader.
 - `wgslift`: Direct3D 9 samplers as function parameters, local variables and arrays.
