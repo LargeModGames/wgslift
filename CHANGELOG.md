@@ -103,9 +103,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: `ddx`, `ddy` and `fwidth` use the `Coarse` functions of WGSL, because
   Direct3D takes one derivative for each 2x2 quad.
 - `wgslift`: a global that the shader writes and reads first starts with the value that
-  the host set, as in Direct3D 9, so it is a member of the uniform buffer.
-- `wgslift`: `Type::Matrix` has a `scalar` field. `Type::matrix(rows, cols)` makes a
-  float matrix.
+  the host set, as in Direct3D 9, so it is a member of the uniform buffer. One that a
+  function of the shader overwrites first is not.
+- `wgslift`: `SamplerDim` is no longer public, because `BindingKind::Texture` has a
+  `TextureDimension`.
 
 ### Fixed
 

@@ -19,7 +19,6 @@ use std::fmt;
 
 pub use bindings::{Bindings, RegisterShifts};
 pub use reflection::Reflection;
-pub use types::SamplerDim;
 pub use wgslift_syntax as syntax;
 use wgslift_syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
 
@@ -158,7 +157,8 @@ pub struct Options<'a> {
     pub includes: Option<&'a mut dyn IncludeResolver>,
     /// The most loop passes one invocation of the entry point can make, summed over
     /// all loops. When the budget is spent, every loop exits. Use it for untrusted
-    /// shaders: a loop that never ends can hang the GPU.
+    /// shaders: a loop that never ends can hang the GPU. A loop without a way out is an
+    /// error also with a limit, as in fxc and dxc.
     pub loop_limit: Option<u32>,
     /// Who reads the WGSL.
     pub target: Target,
