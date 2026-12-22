@@ -1,0 +1,24 @@
+[package]
+name = "wgslift-conformance"
+description = "Runs HLSL through Direct3D and through wgslift with wgpu, and compares the outputs"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "conformance"
+
+[[bin]]
+name = "conformance"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+# wgpu, naga and wgslift run many thousand cases from a dev build.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Not a member of the main workspace: it needs a GPU and the Windows SDK.
+[workspace]
