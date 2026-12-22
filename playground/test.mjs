@@ -220,9 +220,8 @@ async function test({ send, run }) {
   await size(1440, 900);
   await open();
   await until("translate", good);
-  const adapter = await run(`navigator.gpu?.requestAdapter().then((a) => (a ? a.info.vendor + " " + a.info.architecture : ""))`);
-  const gpu = !!adapter || !!process.env.SITE;
-  console.log(`adapter: ${adapter || "none"}`);
+  const gpu = await run(`navigator.gpu?.requestAdapter().then((a) => (a ? a.info.vendor + " " + a.info.architecture : ""))`);
+  console.log(`adapter: ${gpu || "none"}`);
 
   // The layout at each width.
   for (const [width, height] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [320, 568], [844, 390]]) {
@@ -339,7 +338,6 @@ async function test({ send, run }) {
 
   // Without WebGPU.
   for (const [mode, text] of [["no-webgpu", "This browser has no WebGPU"], ["no-adapter", "no graphics card"]]) {
-    if (process.env.SITE) break; // The test double does not ask the browser.
     await open("", { mode });
     await until(mode, `shown("#notice")`);
     same(mode, await run(`[shown("#poster"), $("#notice").innerText.includes("${text}"), $("#translated").className]`),
@@ -375,10 +373,8 @@ async function test({ send, run }) {
   await open("#own", { storage: { own: free(compute("uint big = 4294967295; RWStructuredBuffer<float> o",
     "o[0] = 1234567; o[1] = 0.1; o[2] = big == 4294967295;"), {}) } });
   await until("values", `shown("#values table")`);
-  if (!process.env.SITE) {
-    same("exact numbers", await run(`[texts("#values td:nth-child(2)").slice(0, 3), texts("#panel-controls input").at(0)]`),
-      [["1234567", "0.1", "1"], "4294967295"]);
-  }
+  same("exact numbers", await run(`[texts("#values td:nth-child(2)").slice(0, 3), texts("#panel-controls input").at(0)]`),
+    [["1234567", "0.1", "1"], "4294967295"]);
   await shot("values");
 
   // The device goes away. Nothing starts again before the click.

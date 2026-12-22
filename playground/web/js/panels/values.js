@@ -15,11 +15,11 @@ export function showValues(buffers) {
   if (now === shown) return;
   shown = now;
   box.hidden = !buffers.length;
-  box.replaceChildren(...buffers.flatMap(({ name, columns, rows, count: all }) => [
+  box.replaceChildren(...buffers.map(({ name, columns, rows, count: all }) => element("section", {},
     element("h3", { textContent: name }),
     table(["", ...columns.map((c) => c.path || c.type)],
       rows.map((cells, i) => [i, ...cells.map((list, c) =>
         list.map((x) => (columns[c].type.startsWith("float") ? shortFloat(x) : x)).join(", "))])),
     ...(all > rows.length ? [element("p", { textContent: `The first ${rows.length} of ${count(all, "element")}.` })] : []),
-  ]));
+  )));
 }

@@ -111,6 +111,8 @@ function open(next) {
   showControls([], "", null);
   showValues([]);
   $("canvas").classList.add("waiting");
+  $("time").textContent = clock(0);
+  for (const id of ["rate", "cost", "pixels"]) $(id).textContent = "";
   player?.pause();
   showPoster();
   showFiles();
@@ -374,13 +376,13 @@ async function offerRescue() {
   button.hidden = true;
   if (session.free || !errorsOf().length) return;
   const file = source.name;
-  const names = passes.filter((p) => p.file === file).map((p) => p.entry);
-  if (!names.length) return;
+  const own = passes.filter((p) => p.file === file);
+  if (!own.length) return;
   const mine = turn;
   const { dialect } = session.options;
   const found = await entryPoints({ file, files: session.files, stage: "pixel", dialect, entry: "main", target: "webgpu", bounds_checks: true },
     session.files[file]).catch(() => []);
-  if (mine !== turn || !found.length || names.every((n) => found.some((e) => e.name === n))) return;
+  if (mine !== turn || !found.length || own.every((p) => found.some((e) => e.name === p.entry && e.stage === p.stage))) return;
   button.hidden = false;
   button.textContent = "Open as your own shader";
   button.onclick = () => startFree({ "shader.hlsl": session.files[file] }, { dialect });
@@ -438,6 +440,7 @@ const REASONS = {
 
 function showPoster() {
   const poster = $("poster");
+  clearTimeout(posterTimer);
   const { example, trusted } = session;
   const has = !!example.poster && trusted;
   poster.hidden = !has;
@@ -582,18 +585,27 @@ function fillControls() {
   showTab();
 }
 
+let posterTimer;
+function hidePoster(delay) {
+  clearTimeout(posterTimer);
+  posterTimer = setTimeout(() => ($("poster").hidden = true), delay);
+}
+
 const clock = (time) => `${String(Math.floor(time / 60)).padStart(2, "0")}:${(time % 60).toFixed(1).padStart(4, "0")}`;
 const paces = [];
 let spokeAt = 0;
 let valuesAt = 0;
 
 function onFrame({ time, width, height, gpuMilliseconds, frameMilliseconds }) {
-  if (waitsForFrame && programSession === session) {
+  if (programSession !== session) return;
+  if (waitsForFrame) {
     waitsForFrame = false;
     $("canvas").classList.remove("waiting");
-    $("poster").hidden = true;
+    // The first frames are small. The recorded picture is better than those, but not for long.
+    hidePoster(1000);
     showPicture();
   }
+  if (!$("poster").hidden && width > $("canvas").clientWidth / 2) hidePoster(0);
   $("time").textContent = clock(time);
   const size = `${width} x ${height}`;
   if ($("pixels").textContent !== size) $("pixels").textContent = size;
@@ -603,8 +615,7 @@ function onFrame({ time, width, height, gpuMilliseconds, frameMilliseconds }) {
   if (now - spokeAt > 500) {
     spokeAt = now;
     $("rate").textContent = player.playing && paces.length > 1 ? `${paces.length - 1} fps` : "";
-    $("cost").textContent = gpuMilliseconds ? `GPU ${gpuMilliseconds.toFixed(1)} ms`
-      : frameMilliseconds ? `frame ${frameMilliseconds.toFixed(1)} ms` : "";
+    $("cost").textContent = gpuMilliseconds === null ? `frame ${duration(frameMilliseconds)}` : `GPU ${duration(gpuMilliseconds)}`;
   }
   if (now - valuesAt > 500 || !player.playing) {
     valuesAt = now;

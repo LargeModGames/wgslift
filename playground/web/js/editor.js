@@ -8,7 +8,7 @@ import {
   indentWithTab, isolateHistory, keymap, lineNumbers, search, searchKeymap, setDiagnostics,
   syntaxHighlighting, tags,
 } from "../vendor/codemirror.js";
-import { calm, element } from "./dom.js";
+import { calm, element, marked } from "./dom.js";
 import { foldRange } from "./languages.js";
 
 const sheet = new CSSStyleSheet();
@@ -164,7 +164,7 @@ export function createEditor(host, { language, label, keys, readOnly = false, on
     diagnose(list) {
       const { length } = view.state.doc;
       const marks = list.filter((d) => d.from <= length)
-        .map((d) => ({ ...d, to: Math.min(d.to, length) }));
+        .map((d) => ({ ...d, to: Math.min(d.to, length), renderMessage: () => element("span", {}, ...marked(d.message)) }));
       view.dispatch(setDiagnostics(view.state, marks));
       for (const [kind, severity] of [["wrong", "error"], ["doubt", "warning"]]) {
         editor.paint(kind, marks.filter((d) => d.severity === severity)

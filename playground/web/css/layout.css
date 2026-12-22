@@ -173,9 +173,10 @@ main.plain { grid-template-columns: minmax(0, var(--split)) 24px minmax(0, 1fr) 
 }
 .ask p { max-width: 44ch; text-wrap: balance; }
 .ask small { font-size: 14px; color: var(--muted); }
-.values { position: absolute; inset: 0; overflow: auto; padding: 12px 14px; background: var(--void); }
+.values { position: absolute; inset: 0; display: flex; align-items: start; gap: 24px; overflow: auto; padding: 12px 14px; background: var(--void); }
 .values h3 { margin-bottom: 4px; font: 480 12px/20px var(--mono); font-stretch: 75%; }
-.values table + p, .values p { color: var(--muted); margin: 4px 0 18px; }
+.values td:first-child, .values p { color: var(--muted); }
+.view:has(#values:not([hidden])) ~ .bar .size { display: none; }
 table { border-spacing: 0; font: 370 12px/20px var(--mono); font-stretch: 75%; font-variant-numeric: tabular-nums; }
 th { font-weight: 370; text-align: left; color: var(--muted); }
 th, td { padding: 0 24px 0 0; white-space: nowrap; }
