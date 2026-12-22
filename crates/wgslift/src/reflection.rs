@@ -14,7 +14,8 @@ pub struct Reflection {
     /// Every buffer, texture and sampler that the entry point uses, by group and
     /// binding.
     pub bindings: Vec<Binding>,
-    /// The entry-point inputs.
+    /// The entry-point inputs that the HLSL declares. The WGSL can have more builtins,
+    /// for the wave functions.
     pub inputs: Vec<IoBinding>,
     /// The entry-point outputs.
     pub outputs: Vec<IoBinding>,

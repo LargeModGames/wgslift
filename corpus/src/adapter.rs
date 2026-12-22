@@ -44,9 +44,9 @@ pub struct Input {
 pub struct Attempt {
     pub parsed: bool,
     /// Today `translate` reports type errors and printing as one step, so this is
-    /// the same as `wgsl.is_some()`.
+    /// the same as `output.is_some()`.
     pub checked: bool,
-    pub wgsl: Option<String>,
+    pub output: Option<wgslift::Output>,
     /// In the order of the source.
     pub errors: Vec<Error>,
 }
@@ -150,7 +150,7 @@ pub fn translate(input: &Input) -> Attempt {
         Ok(output) => Attempt {
             parsed: true,
             checked: true,
-            wgsl: Some(output.wgsl),
+            output: Some(output),
             errors: Vec::new(),
         },
         Err(failed) => Attempt {
@@ -180,8 +180,9 @@ fn errors(diagnostics: &[Diagnostic], files: &SourceFiles) -> Vec<Error> {
 }
 
 /// Parses and validates the module the way wgpu would on a device with the optional
-/// features that wgslift uses.
-pub fn validate(wgsl: &str) -> Result<(), String> {
+/// features that wgslift uses, and compares the reflection with it.
+pub fn validate(output: &wgslift::Output) -> Result<(), String> {
+    let wgsl = &output.wgsl;
     let first_line = |report: String| {
         let line = report.lines().find(|l| !l.trim().is_empty());
         line.unwrap_or("empty report").trim().to_string()
@@ -193,12 +194,13 @@ pub fn validate(wgsl: &str) -> Result<(), String> {
         | Capabilities::CLIP_DISTANCES
         | Capabilities::SHADER_FLOAT16_IN_FLOAT32
         | Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS;
-    Validator::new(ValidationFlags::all(), Capabilities::default() | features)
+    let info = Validator::new(ValidationFlags::all(), Capabilities::default() | features)
         .subgroup_stages(ShaderStages::COMPUTE | ShaderStages::FRAGMENT)
         .subgroup_operations(SubgroupOperationSet::all())
         .validate(&module)
         .map_err(|e| first_line(e.emit_to_string(wgsl)))?;
-    Ok(())
+    crate::reflection::check(&output.reflection, &module, &info)
+        .map_err(|e| format!("the reflection is wrong: {e}"))
 }
 
 /// Finds an include next to the file that names it, next to the main file, then in

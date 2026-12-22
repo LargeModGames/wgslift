@@ -218,7 +218,7 @@ pub fn run(mut sources: Vec<Source>, cache: &Path, options: &Options) -> Result<
     let translate_started = Instant::now();
     let results = pool::map(inputs, options.jobs, LIMIT, |input| {
         let attempt = adapter::translate(input);
-        let naga = attempt.wgsl.as_deref().map(adapter::validate);
+        let naga = attempt.output.as_ref().map(adapter::validate);
         (attempt, naga)
     });
     let translate_time = translate_started.elapsed();
@@ -228,7 +228,7 @@ pub fn run(mut sources: Vec<Source>, cache: &Path, options: &Options) -> Result<
             Outcome::Done((attempt, naga)) => {
                 row.parsed = attempt.parsed;
                 row.checked = attempt.checked;
-                row.translated = attempt.wgsl.is_some();
+                row.translated = attempt.output.is_some();
                 (row.state, row.errors) = match naga {
                     None => (State::Unsupported, attempt.errors),
                     Some(Ok(())) => (State::NagaValid, Vec::new()),

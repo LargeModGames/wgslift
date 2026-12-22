@@ -7,6 +7,7 @@ mod fetch;
 mod milkdrop;
 mod pool;
 mod reference;
+mod reflection;
 mod report;
 mod scan;
 mod shaders;

@@ -96,6 +96,7 @@ pub(crate) fn assign(
         bound[i].binding = Some((group, binding));
         (bindings[i].group, bindings[i].binding) = (group, binding);
     }
+    bindings.sort_by_key(|b| (b.group, b.binding));
 }
 
 /// The place of each binding for `Bindings::Registers`.

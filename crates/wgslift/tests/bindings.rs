@@ -69,7 +69,7 @@ fn vulkan_bindings_count_without_a_register() {
     let output = run(globals, value, 0, Bindings::Registers(SHIFTS)).unwrap();
     assert_eq!(
         places(&output),
-        ["$Globals 0.1", "a 1.4", "b 0.13", "s 0.0"]
+        ["s 0.0", "$Globals 0.1", "b 0.13", "a 1.4"]
     );
     let packed = run(globals, value, 0, Bindings::Packed).unwrap();
     assert_eq!(places(&packed), ["$Globals 0.0", "a 0.1", "b 0.2", "s 0.3"]);
@@ -84,7 +84,7 @@ fn a_function_chooses_the_bindings() {
         None => (1, b.binding),
     };
     let output = run(globals, value, 0, Bindings::Custom(&mut choose)).unwrap();
-    assert_eq!(places(&output), ["arr[0] 3.4", "arr[1] 3.5", "s 1.2"]);
+    assert_eq!(places(&output), ["s 1.2", "arr[0] 3.4", "arr[1] 3.5"]);
 }
 
 #[test]
