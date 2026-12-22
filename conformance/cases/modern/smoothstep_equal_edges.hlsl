@@ -2,7 +2,7 @@
 //! input TEXCOORD0: u(0,4) v(0,4) u(-2,2) v(1,-1)
 //! uniform k: float4 = 1 1 0.75 0
 //! tolerance ulp=2
-// Two equal edges are a step. WGSL leaves them open, and Vulkan always gives 0 or 1.
+// Two equal edges make a step. WGSL does not define them, and Vulkan gives another value.
 cbuffer C {
     float4 k;
 };

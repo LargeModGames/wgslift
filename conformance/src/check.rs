@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::case::Texture;
-use crate::generate::{EQUAL_EDGES, OVERFLOW_TEST, WIDE_SHIFT, skips};
+use crate::generate::{EQUAL_EDGES, METHOD_OBJECT, OVERFLOW_TEST, SAME_PLACE, WIDE_SHIFT, skips};
 use crate::tree::{
     Base, Binary, COORDINATE, Expr, Function, Id, Kind, Loop, Mode, Op, Program, SIDE, Shape, Stmt,
     Style, Target, Type, visit,
@@ -724,6 +724,14 @@ impl Outline<'_> {
                 parts[0].reads.remove(&object);
                 parts[0].writes.remove(&object);
             }
+            if method && skips(METHOD_OBJECT) {
+                let object = e.args[0].root().unwrap_or(usize::MAX);
+                if let Some(i) = (1..parts.len()).find(|&i| parts[i].writes.contains(&object)) {
+                    // A place cannot become another expression.
+                    let at = if written(&i) { e.id } else { e.args[i].id };
+                    return Err(rule(Rule::Known, at));
+                }
+            }
         }
         let constant = |id: &Id| {
             matches!(
@@ -1343,6 +1351,12 @@ impl Run<'_> {
                 let second = self.place(&e.args[2])?;
                 let sin = each(&|x| math.approximate("sin", &[x]))?;
                 let cos = each(&|x| math.approximate("cos", &[x]))?;
+                // FXC writes the cosine last, and DXC the sine.
+                let same = first.var == second.var;
+                if same && skips(SAME_PLACE) && first.parts.iter().any(|i| second.parts.contains(i))
+                {
+                    return broken(Rule::Known, e);
+                }
                 self.store(&first, &sin);
                 self.store(&second, &cos);
                 return Ok(Vec::new());
@@ -1446,6 +1460,11 @@ impl Run<'_> {
                 math.binary(Binary::Add, base, product, x[2])
             }),
             "lerp" => each(&|x| math.add(x[0], math.mul(x[2], math.sub(x[1], x[0])?)?)),
+            // FXC folds one with a larger first edge to another value.
+            "smoothstep" if !runtime(self.program, e) => each(&|x| match x[0].v > x[1].v {
+                true => Err(Rule::Domain),
+                false => self.smoothstep(x),
+            }),
             "smoothstep" => each(&|x| self.smoothstep(x)),
             "faceforward" => {
                 let away = math.compare(
@@ -1998,6 +2017,70 @@ mod tests {
             op(Type::FLOAT, Op::Intrinsic("smoothstep"), args)
         };
         assert_eq!(with_uniform(Type::FLOAT, 1.0, edges), Some(Rule::Known));
+    }
+
+    #[test]
+    fn a_constant_smoothstep_has_edges_in_order() {
+        let step = |low: Expr| {
+            let args = vec![low, float(1.0), float(1.0)];
+            op(Type::FLOAT, Op::Intrinsic("smoothstep"), args)
+        };
+        assert_eq!(with_uniform(Type::FLOAT, 2.0, step), None);
+        let constant = |low| broken(Target::Hlsl2018, vec![set(2, step(float(low)))]);
+        assert_eq!(constant(2.0), Some(Rule::Domain));
+        assert_eq!(constant(0.0), None);
+    }
+
+    #[test]
+    fn a_method_and_sincos_have_known_defects() {
+        // `int m(int v) { return v; }` of a struct with one int.
+        let object = Type::Struct(0);
+        let called = |argument: Expr| {
+            let mut program = program(Target::Hlsl2018, Vec::new());
+            program.structs.push(vec![Type::INT]);
+            let local = |ty: &Type, kind| Var {
+                ty: ty.clone(),
+                kind,
+            };
+            program.vars.extend([
+                local(&object, Kind::This),
+                local(&Type::INT, Kind::Param(Mode::In, None)),
+                local(&object, Kind::Local),
+            ]);
+            let method = Function {
+                name: 1,
+                owner: Some(0),
+                params: vec![4, 5],
+                result: Some(Type::INT),
+                statics: Vec::new(),
+                body: vec![Stmt::Return(Some(name(5, &Type::INT)))],
+            };
+            program.functions.insert(0, method);
+            let zero = Expr::literal(&object, vec![0.0]);
+            let call = op(Type::INT, Op::Call(0), vec![name(6, &object), argument]);
+            let body = &mut program.functions[1].body;
+            body.insert(0, Stmt::Declare(6, Some(zero)));
+            body.insert(1, Stmt::Expr(call));
+            check(&program, false).err().map(|v| v.rule)
+        };
+        let field = op(Type::INT, Op::Field(0), vec![name(6, &object)]);
+        assert_eq!(called(field.clone()), None);
+        let write = op(Type::INT, Op::Assign(None), vec![field, int(2)]);
+        assert_eq!(called(write), Some(Rule::Known));
+
+        let sincos = |cos: Id| {
+            let args = vec![float(0.0), name(2, &Type::FLOAT), name(cos, &Type::FLOAT)];
+            let call = op(Type::Sampler, Op::Intrinsic("sincos"), args);
+            let mut program = program(Target::D3d9, vec![Stmt::Expr(call)]);
+            program.vars.push(Var {
+                ty: Type::FLOAT,
+                kind: Kind::Local,
+            });
+            program.functions[0].body.insert(0, Stmt::Declare(4, None));
+            check(&program, true).err().map(|v| v.rule)
+        };
+        assert_eq!(sincos(4), None);
+        assert_eq!(sincos(2), Some(Rule::Known));
     }
 
     #[test]

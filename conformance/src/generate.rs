@@ -26,7 +26,10 @@ pub(crate) const OVERFLOW_TEST: &str = "largest uint divided by a uint";
 const SWIZZLE_INDEX: &str = "write to an element of a swizzle";
 const SCALAR_REFLECT: &str = "reflect and faceforward of scalars";
 const SINGLE: &str = "float1x1 to a larger type";
-const SKIP: [&str; 23] = [
+const SINCOS_MATRIX: &str = "sincos of a matrix";
+pub(crate) const METHOD_OBJECT: &str = "write to the object of a method in an argument";
+pub(crate) const SAME_PLACE: &str = "sincos with one place for both results";
+const SKIP: [&str; 26] = [
     "asfloat, asint, asuint",
     "countbits, reversebits, firstbitlow, firstbithigh",
     "isnan and modf of a matrix",
@@ -35,6 +38,9 @@ const SKIP: [&str; 23] = [
     SWIZZLE_INDEX,
     SCALAR_REFLECT,
     SINGLE,
+    SINCOS_MATRIX,
+    METHOD_OBJECT,
+    SAME_PLACE,
     "overload with an out parameter",
     OVERLOAD_WRITE,
     SQUARE,
@@ -1222,6 +1228,10 @@ impl Generator {
 
     fn sincos(&mut self) -> Option<Stmt> {
         let ty = self.numeric().with_base(Base::Float);
+        // DXC crashes for a matrix.
+        if matches!(ty, Type::Num(_, Shape::Matrix(..))) && (skips(SINCOS_MATRIX) || !self.d3d9()) {
+            return None;
+        }
         let (sin, cos) = (self.path(&ty, true)?, self.path(&ty, true)?);
         let args = vec![self.expr(&ty, 2), sin, cos];
         let call = self.make(&Type::Sampler, Op::Intrinsic("sincos"), args);
