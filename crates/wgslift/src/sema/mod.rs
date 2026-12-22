@@ -64,7 +64,8 @@ pub(crate) struct Settings<'a> {
 /// The names that a unit declares at the top level.
 pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
     let mut names = HashSet::new();
-    for item in &unit.items {
+    let mut items: Vec<&Item> = unit.items.iter().collect();
+    while let Some(item) = items.pop() {
         match item {
             Item::Variable(v) => names.extend(v.declarators.iter().map(|d| d.name.name.as_str())),
             Item::Function(f) => {
@@ -74,11 +75,11 @@ pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
                 names.insert(s.name.name.as_str());
             }
             Item::Typedef(t) => names.extend(t.names.iter().map(|(n, _)| n.name.as_str())),
-            Item::Buffer(b) => names.extend(
-                b.members
-                    .iter()
-                    .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
-            ),
+            Item::Buffer(b) => {
+                let members = b.members.iter().flat_map(|m| &m.declarators);
+                names.extend(members.map(|d| d.name.name.as_str()));
+                items.extend(&b.nested);
+            }
             Item::Enum(e) => {
                 names.extend(e.name.iter().map(|n| n.name.as_str()));
                 if !e.scoped {

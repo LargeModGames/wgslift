@@ -164,7 +164,11 @@ pub(super) fn show(items: &[Item]) -> String {
             }
             Item::Buffer(b) => {
                 let members: Vec<String> = b.members.iter().map(variable).collect();
-                format!("cbuffer {} {{{}}}", b.name.name, members.join("; "))
+                let nested = match b.nested.as_slice() {
+                    [] => String::new(),
+                    nested => format!(" [{}]", show(nested)),
+                };
+                format!("cbuffer {} {{{}{nested}}}", b.name.name, members.join("; "))
             }
             Item::Enum(e) => {
                 let names: Vec<&str> = e.enumerators.iter().map(|e| e.name.name.as_str()).collect();
@@ -380,14 +384,14 @@ fn classes_interfaces_and_operators() {
 }
 
 #[test]
-fn types_and_functions_in_a_buffer_move_out_of_it() {
+fn a_buffer_keeps_its_types_statics_and_functions_apart() {
     assert_eq!(
         items(
             "cbuffer C { struct S { float a; } s; static const int N = 2; float b[N];; \
              float f() { return b[0]; } cbuffer D { float d; } typedef float2 V; V v; };"
         ),
-        "struct S {float a}; typedef float2 V; cbuffer C {S s; float b[N]; V v}; \
-         static const int N=2; float f(){}; cbuffer D {float d}"
+        "cbuffer C {S s; float b[N]; V v [struct S {float a}; static const int N=2; \
+         float f(){}; cbuffer D {float d}; typedef float2 V]}"
     );
     assert_eq!(
         items("cbuffer C <int a = 1;> { float x; }"),

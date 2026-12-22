@@ -537,6 +537,24 @@ fn a_static_in_a_buffer_can_read_the_members() {
 }
 
 #[test]
+fn a_buffer_can_use_the_constants_and_types_in_it() {
+    let source = "cbuffer C {
+            static const int N = 3;
+            struct S { float4 a[N]; float4 last() { return a[N - 1]; } };
+            S s;
+            float4 b[N];
+            float4 sum() { return s.last() + b[N - 1]; }
+        };
+        float4 main() : SV_Target { return sum() * N; }";
+    let wgsl = translate("test.hlsl", source, Options::default())
+        .unwrap()
+        .wgsl;
+    for text in ["    a: array<vec4<f32>, 3>", "    b: array<vec4<f32>, 3>"] {
+        assert!(wgsl.contains(text), "no `{text}` in\n{wgsl}");
+    }
+}
+
+#[test]
 fn constants_are_computed_with_the_rules_of_hlsl() {
     check_with(
         "static const int N = int(3); static const float2 F[] = { float2(4, 5), 6, 7 };

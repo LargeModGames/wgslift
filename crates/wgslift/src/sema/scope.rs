@@ -84,22 +84,20 @@ impl Flat {
 /// An entry of the work list of `flatten`.
 struct Work {
     item: Item,
-    /// The items nested in a struct are done; the first of them has this place.
-    nested_from: Option<usize>,
+    /// The place of the first item of its struct or buffer. For a struct, the items
+    /// nested in it are done.
+    from: Option<usize>,
 }
 
 impl Work {
     fn new(item: Item) -> Work {
-        Work {
-            item,
-            nested_from: None,
-        }
+        Work { item, from: None }
     }
 }
 
 /// The items, the items of the namespaces in them and the types nested in
-/// structs, in source order. A struct comes after its nested types, and its
-/// static fields and methods come after it.
+/// structs, in source order. A struct or a buffer comes after the types in it, and
+/// its static fields, methods and functions come after it.
 pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
     let mut out = Vec::new();
     // A stack of its own: namespaces and structs nest as deep as the parser lets them.
@@ -111,7 +109,7 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             continue;
         };
         let scope = scope.clone();
-        let item = match (work.item, work.nested_from) {
+        let item = match (work.item, work.from) {
             (Item::Struct(s), Some(from)) => {
                 struct_members(s, from, &mut out);
                 // A method sees every member of the structs around it.
@@ -135,6 +133,22 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             Item::Variable(mut v) => {
                 qualify_declarators(&mut v, &scope);
                 Item::Variable(v)
+            }
+            Item::Buffer(mut b) if !b.nested.is_empty() => {
+                let nested = std::mem::take(&mut b.nested).into_iter();
+                let is_type = |i: &Item| {
+                    !matches!(i, Item::Variable(_) | Item::Function(_) | Item::Buffer(_))
+                };
+                let (types, others): (Vec<Item>, Vec<Item>) = nested.partition(is_type);
+                let from = Some(out.len());
+                let types = types.into_iter().map(Work::new);
+                let others = others.into_iter().map(|item| Work { item, from });
+                let items: Vec<Work> = types
+                    .chain([Work::new(Item::Buffer(b))])
+                    .chain(others)
+                    .collect();
+                stack.push((scope, items.into_iter()));
+                continue;
             }
             Item::Buffer(mut b) => {
                 for m in &mut b.members {
@@ -163,7 +177,7 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
                 let nested = std::mem::take(&mut s.nested).into_iter().map(Work::new);
                 let this = Work {
                     item: Item::Struct(s),
-                    nested_from: Some(out.len()),
+                    from: Some(out.len()),
                 };
                 let items: Vec<Work> = nested.chain([this]).collect();
                 stack.push((path, items.into_iter()));
@@ -177,7 +191,7 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
             scope,
             method_of: None,
             outside: false,
-            at: out.len(),
+            at: work.from.unwrap_or(out.len()),
             sees: out.len(),
         });
     }

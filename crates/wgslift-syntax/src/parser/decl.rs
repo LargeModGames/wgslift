@@ -65,7 +65,8 @@ impl Parser<'_> {
             return self.template(items);
         }
         if self.at_word("cbuffer") || self.at_word("tbuffer") {
-            return self.buffer(start, attributes, items);
+            items.push(self.buffer(start, attributes)?);
+            return Ok(());
         }
         if self.at_technique() {
             self.no_attributes(&attributes)?;
@@ -920,15 +921,8 @@ impl Parser<'_> {
         })
     }
 
-    /// `cbuffer Name : register(b0) { members }`. The types and the static variables in
-    /// it come before it, and its functions and inner buffers after it: they are
-    /// ordinary global declarations.
-    fn buffer(
-        &mut self,
-        start: Span,
-        attributes: Vec<Attribute>,
-        items: &mut Vec<Item>,
-    ) -> PResult<()> {
+    /// `cbuffer Name : register(b0) { members }`.
+    fn buffer(&mut self, start: Span, attributes: Vec<Attribute>) -> PResult<Item> {
         let kind = if self.eat_word("cbuffer") {
             BufferKind::Constant
         } else {
@@ -944,24 +938,22 @@ impl Parser<'_> {
         let mut inner = Vec::new();
         self.nested(|p| p.body_list(|p| p.item(&mut inner)))?;
         let mut members = Vec::new();
-        let mut after = Vec::new();
+        let mut nested = Vec::new();
         for item in inner {
             match item {
                 Item::Variable(v) if !v.modifiers.contains(&Modifier::Static) => members.push(v),
-                Item::Variable(_) | Item::Function(_) | Item::Buffer(_) => after.push(item),
-                _ => items.push(item),
+                _ => nested.push(item),
             }
         }
-        items.push(Item::Buffer(BufferBlock {
+        Ok(Item::Buffer(BufferBlock {
             attributes,
             kind,
             name,
             bindings,
             members,
+            nested,
             span: self.since(start),
-        }));
-        items.append(&mut after);
-        Ok(())
+        }))
     }
 
     /// The rest of a variable after its name. Attributes after the name go to

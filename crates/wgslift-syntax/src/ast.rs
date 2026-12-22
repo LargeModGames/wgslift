@@ -470,6 +470,9 @@ pub struct BufferBlock {
     pub bindings: Bindings,
     /// The members.
     pub members: Vec<VarDecl>,
+    /// The types, `static` variables, functions and buffers in it. They are ordinary
+    /// global declarations.
+    pub nested: Vec<Item>,
     /// The whole block.
     pub span: Span,
 }
