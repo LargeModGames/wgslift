@@ -132,20 +132,38 @@ fn difference(d: &Difference) -> String {
     )
 }
 
-fn print_pair(name: &str, pair: &Pair) {
-    println!("{} {name}: {} and {}", pair.class, pair.left, pair.right);
-    if let Some(c) = &pair.comparison {
-        println!(
-            "    {} of {} values outside the tolerance, {} with other bits, \
-             max {} ulp, max error {:e}, mean error {:e}, {} finite on one side only",
-            c.failed, c.compared, c.different, c.max_ulp, c.max_abs, c.mean_abs, c.non_finite
-        );
-        for d in &c.first {
-            println!("    {}", difference(d));
+/// Prints the pairs of a case. Pairs that failed with one message share it.
+fn print_report(report: &Report, verbose: bool) {
+    let mut printed: Vec<&Pair> = Vec::new();
+    for pair in &report.pairs {
+        let same = |other: &&Pair| {
+            other.comparison.is_none()
+                && pair.comparison.is_none()
+                && (other.class, &other.detail) == (pair.class, &pair.detail)
+        };
+        if (pair.class == Class::Match && !verbose) || printed.iter().any(&same) {
+            continue;
         }
-    }
-    for line in pair.detail.lines() {
-        println!("    {line}");
+        printed.push(pair);
+        let group = report
+            .pairs
+            .iter()
+            .filter(|other| std::ptr::eq(*other, pair) || same(other));
+        let names: Vec<String> = group.map(|p| format!("{} - {}", p.left, p.right)).collect();
+        println!("{} {}: {}", pair.class, report.name, names.join(", "));
+        if let Some(c) = &pair.comparison {
+            println!(
+                "    {} of {} values outside the tolerance, {} with other bits, \
+                 max {} ulp, max error {:e}, mean error {:e}, {} finite on one side only",
+                c.failed, c.compared, c.different, c.max_ulp, c.max_abs, c.mean_abs, c.non_finite
+            );
+            for d in &c.first {
+                println!("    {}", difference(d));
+            }
+        }
+        for line in pair.detail.lines() {
+            println!("    {line}");
+        }
     }
 }
 
@@ -192,10 +210,7 @@ fn run(args: &Args) -> Result<ExitCode, String> {
         }
     }
     for report in &reports {
-        report
-            .pairs
-            .iter()
-            .for_each(|pair| print_pair(&report.name, pair));
+        print_report(report, args.verbose);
     }
     let pool = Pool {
         jobs: args.jobs.min(cases.len().max(1)),
@@ -203,11 +218,7 @@ fn run(args: &Args) -> Result<ExitCode, String> {
         options: args.options.clone(),
     };
     pool.run(cases.into_iter(), |report| {
-        for pair in &report.pairs {
-            if args.verbose || pair.class != Class::Match {
-                print_pair(&report.name, pair);
-            }
-        }
+        print_report(&report, args.verbose);
         reports.push(report);
     });
     reports.sort_by(|a, b| a.name.cmp(&b.name));
@@ -279,10 +290,7 @@ fn show(args: &Args) -> Result<ExitCode, String> {
         }
         println!("== comparison");
         let report = engine.run(&case);
-        report
-            .pairs
-            .iter()
-            .for_each(|pair| print_pair(&report.name, pair));
+        print_report(&report, true);
         failed |= report.is_failure();
     }
     Ok(ExitCode::from(u8::from(failed)))
