@@ -11,7 +11,8 @@ const USAGE: &str = "\
 usage: wgslift <input.hlsl> [-o <out.wgsl>] [--entry <name>] [--stage pixel|vertex|compute]
                [--dialect d3d9|d3d11|modern] [-D <name>[=<value>]]... [-I <dir>]...
                [--group <n>] [--bindings packed|registers] [--shift b|t|s|u=<n>]... [--location <semantic>=<n>]... [--format <texture>=<format>]...
-               [--target webgpu|naga] [--no-bounds-checks] [--loop-limit <n>] [--validate] [--reflect <file.json>|-]";
+               [--target webgpu|naga] [--no-bounds-checks] [--input-limit <x>]
+               [--loop-limit <n>] [--validate] [--reflect <file.json>|-]";
 
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Args {
@@ -29,6 +30,7 @@ struct Args {
     formats: Vec<(String, TextureFormat)>,
     target: Target,
     no_bounds_checks: bool,
+    input_limit: Option<f32>,
     loop_limit: Option<u32>,
     validate: bool,
     reflect: Option<PathBuf>,
@@ -107,6 +109,11 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
                 };
             }
             "--no-bounds-checks" => args.no_bounds_checks = true,
+            "--input-limit" => {
+                let limit = value()?;
+                let limit = limit.parse();
+                args.input_limit = Some(limit.map_err(|_| "`--input-limit` needs a number")?);
+            }
             "--loop-limit" => args.loop_limit = Some(number(value()?)?),
             "--validate" => args.validate = true,
             "--reflect" => args.reflect = Some(value()?.into()),
@@ -173,6 +180,7 @@ fn translate_file(args: &Args, name: &str, text: &str) -> Run {
             texture_formats: args.formats.clone(),
             target,
             bounds_checks: !args.no_bounds_checks,
+            input_limit: args.input_limit,
             loop_limit: args.loop_limit,
             ..Default::default()
         };
