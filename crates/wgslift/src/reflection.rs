@@ -79,6 +79,8 @@ pub struct Binding {
     /// The HLSL name. `$Globals` is the buffer of the uniforms outside a `cbuffer`. A
     /// Direct3D 9 sampler gives a texture and a sampler with the same name.
     pub name: String,
+    /// The index of this element, for an array of resources. Each element is a binding.
+    pub array_index: Option<u32>,
     /// The WGSL `@group`.
     pub group: u32,
     /// The WGSL `@binding`.

@@ -12,8 +12,8 @@ use wgslift_syntax::Span;
 
 use super::{children_mut, element, fold, is_resource, push_call, visit_block, visit_expr};
 use crate::ir::{
-    Access, Arg, Block, Expr, ExprKind, Function, Literal, Local, Module, Param, ParamDir, Place,
-    Root, Stmt,
+    Access, Arg, Block, Element, Expr, ExprKind, Function, Literal, Local, Module, Param, ParamDir,
+    Place, Root, Stmt,
 };
 use crate::types::Type;
 
@@ -54,6 +54,12 @@ pub(super) fn specialize(module: &mut Module) -> Result<(), Problem> {
         };
         for i in 0..len {
             let mut global = module.globals[g].clone();
+            global.element = Some(Element {
+                array: g,
+                name: global.name.clone(),
+                index: i,
+                len,
+            });
             global.name = format!("{}_{i}", global.name);
             global.ty = (*ty).clone();
             if let Some(register) = &mut global.register {

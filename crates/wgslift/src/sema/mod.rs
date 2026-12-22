@@ -1203,6 +1203,7 @@ impl Analyzer<'_> {
                 column_major: space == Space::Uniform
                     && self.column_major(&v.modifiers, column_major, &ty),
                 register,
+                vulkan: self.vulkan_binding(&v.attributes),
                 format: self.texture_format(v),
                 ..ir::Global::new(name.clone(), ty.clone(), space, d.span)
             };
@@ -1400,11 +1401,13 @@ impl Analyzer<'_> {
     /// Declares the `uniform` parameter `p` of the entry point as a global.
     fn uniform_param(&mut self, p: &ast::Param, name: &str, ty: &Type) -> Option<usize> {
         let register = self.register(&p.bindings);
+        let vulkan = self.vulkan_binding(&p.attributes);
         let uniform = !is_resource(element(ty));
         let index = self.module.globals.len();
         self.module.globals.push(ir::Global {
             column_major: uniform && self.column_major(&p.modifiers, None, ty),
             register,
+            vulkan,
             ..ir::Global::new(
                 name,
                 ty.clone(),
@@ -1795,18 +1798,24 @@ fn prune(module: ir::Module) -> ir::Module {
                 .for_each(|m| used_globals[m.global] = true);
         }
     }
-    let renumber = |used: &[bool]| {
-        let mut next = 0;
-        used.iter()
-            .map(|&u| {
-                let index = next;
-                next += usize::from(u);
-                u.then_some(index)
-            })
-            .collect::<Vec<_>>()
-    };
-    let global_map = renumber(&used_globals);
-    let function_map = renumber(&used_functions);
+    // The elements of an array of resources take the place of the array.
+    let mut order: Vec<usize> = (0..used_globals.len())
+        .filter(|&g| used_globals[g])
+        .collect();
+    order.sort_by_key(|&g| module.globals[g].element.as_ref().map_or(g, |e| e.array));
+    let mut global_map = vec![None; used_globals.len()];
+    for (new, &old) in order.iter().enumerate() {
+        global_map[old] = Some(new);
+    }
+    let mut next = 0;
+    let function_map: Vec<Option<usize>> = used_functions
+        .iter()
+        .map(|&used| {
+            let index = next;
+            next += usize::from(used);
+            used.then_some(index)
+        })
+        .collect();
     let remap = |e: &mut Expr| match &mut e.kind {
         ExprKind::Var(Root::Global(g)) => *g = global_map[*g].expect("used"),
         ExprKind::Call(callee, _) => *callee = function_map[*callee].expect("used"),
@@ -1828,12 +1837,9 @@ fn prune(module: ir::Module) -> ir::Module {
             new.is_some()
         });
     }
-    let mut new_globals: Vec<ir::Global> = globals
-        .into_iter()
-        .zip(&used_globals)
-        .filter(|(_, u)| **u)
-        .map(|(g, _)| g)
-        .collect();
+    let mut globals: Vec<_> = globals.into_iter().map(Some).collect();
+    let mut new_globals: Vec<ir::Global> =
+        order.iter().filter_map(|&g| globals[g].take()).collect();
     for g in &mut new_globals {
         for value in g.init.iter_mut().chain(g.entry_init.iter_mut()) {
             visit_expr_mut(value, &remap);

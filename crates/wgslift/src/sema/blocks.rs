@@ -17,8 +17,10 @@ impl Analyzer<'_> {
         if !self.dialect.constant_buffers {
             return self.globals_block();
         }
-        let register = self.register(&b.bindings);
-        self.add_block(b.name.name.clone(), BlockKind::Buffer, register)
+        let block = self.add_block(b.name.name.clone(), BlockKind::Buffer);
+        self.module.blocks[block].register = self.register(&b.bindings);
+        self.module.blocks[block].vulkan = self.vulkan_binding(&b.attributes);
+        block
     }
 
     /// The block of the uniforms outside a `cbuffer`.
@@ -31,16 +33,17 @@ impl Analyzer<'_> {
             } else {
                 BlockKind::Merged
             };
-            self.add_block(name.to_string(), kind, None)
+            self.add_block(name.to_string(), kind)
         })
     }
 
-    fn add_block(&mut self, name: String, kind: BlockKind, register: Option<Register>) -> usize {
+    fn add_block(&mut self, name: String, kind: BlockKind) -> usize {
         self.module.blocks.push(UniformBlock {
             name,
             kind,
             members: Vec::new(),
-            register,
+            register: None,
+            vulkan: None,
         });
         self.module.blocks.len() - 1
     }
@@ -80,7 +83,9 @@ impl Analyzer<'_> {
             let Some(index) = self.add_global(global) else {
                 continue;
             };
-            let block = self.add_block(d.name.name.clone(), BlockKind::Object, register);
+            let block = self.add_block(d.name.name.clone(), BlockKind::Object);
+            self.module.blocks[block].register = register;
+            self.module.blocks[block].vulkan = self.vulkan_binding(&v.attributes);
             self.module.blocks[block].members.push(BlockMember {
                 global: index,
                 offset: None,
@@ -161,6 +166,23 @@ impl Analyzer<'_> {
                 span,
                 "16-bit and 64-bit values in buffers are not supported",
             );
+        }
+    }
+
+    /// The group and the binding of a `[[vk::binding(binding, group)]]`.
+    pub fn vulkan_binding(&mut self, attributes: &[ast::Attribute]) -> Option<(u32, u32)> {
+        let attribute = attributes.iter().find(|a| a.name.name == "vk::binding")?;
+        let mut numbers = Vec::new();
+        for arg in &attribute.args {
+            numbers.push(u32::try_from(self.const_int(arg).ok()?).ok()?);
+        }
+        match numbers[..] {
+            [binding] => Some((0, binding)),
+            [binding, group] => Some((group, binding)),
+            _ => {
+                self.error(attribute.span, "`vk::binding` takes a binding and a set");
+                None
+            }
         }
     }
 

@@ -34,6 +34,10 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   besides the defaults.
 - `wgslift`: resources as function parameters and local variables, and arrays of resources
   with constant or computed indexes. The functions are copied for each set of resources.
+- `wgslift`: `Options::bindings` chooses the `@group` and the `@binding` of the resources:
+  packed as before, from `register`, `space` and `[[vk::binding]]`, or from a function.
+  `Binding::array_index` tells the elements of an array of resources apart.
+- `wgslift-cli`: `--bindings` and `--shift`.
 - `wgslift`: Direct3D 9 samplers as function parameters, local variables and arrays.
 - `wgslift`: a struct or an array converts to another one with the same scalars, as in fxc.
 - `wgslift`: `Options::bounds_checks`, on by default: a read outside of a texture or a

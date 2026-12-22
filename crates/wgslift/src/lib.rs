@@ -3,6 +3,7 @@
 //! The front end is the `wgslift-syntax` crate. This crate checks the types, lowers
 //! the program to a typed IR and prints WGSL.
 
+mod bindings;
 mod interface;
 mod ir;
 mod lower;
@@ -16,6 +17,7 @@ mod wgsl;
 
 use std::fmt;
 
+pub use bindings::{Bindings, RegisterShifts};
 pub use reflection::Reflection;
 pub use types::SamplerDim;
 pub use wgslift_syntax as syntax;
@@ -160,8 +162,10 @@ pub struct Options<'a> {
     pub loop_limit: Option<u32>,
     /// Who reads the WGSL.
     pub target: Target,
-    /// The bind group of the uniform buffer, the textures and the samplers.
+    /// The first bind group of the resources.
     pub group: u32,
+    /// How the resources get their bindings.
+    pub bindings: Bindings<'a>,
     /// The `@location` of semantics, for vertex outputs and pixel inputs, such as
     /// `("NORMAL", 3)`. Without one, `TEXCOORD0` takes 0, `COLOR0` takes 8, and each
     /// other semantic takes the first free one, in the order of the declarations.
@@ -188,6 +192,7 @@ impl Default for Options<'_> {
             loop_limit: None,
             target: Target::WebGpu,
             group: 0,
+            bindings: Bindings::Packed,
             locations: Vec::new(),
             bounds_checks: true,
             texture_formats: Vec::new(),
@@ -244,6 +249,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         loop_limit,
         target,
         group,
+        bindings: policy,
         locations,
         bounds_checks,
         texture_formats,
@@ -304,7 +310,14 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         nan_differs: dialect.constant_buffers,
         formats: texture_formats,
     };
-    let (module, bindings) = lower::lower(module, options, &mut diagnostics);
+    let (mut module, mut bindings) = lower::lower(module, options, &mut diagnostics);
+    bindings::assign(
+        &mut module.globals,
+        &mut bindings,
+        group,
+        policy,
+        &mut diagnostics,
+    );
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(failed(diagnostics, files));
     }

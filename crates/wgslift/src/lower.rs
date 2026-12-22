@@ -232,7 +232,10 @@ impl Lower {
             members: reflected,
         };
         let span = globals[block.members[0].global].span;
-        let buffer = Global::new(name, ty.clone(), Space::Uniform, span);
+        let buffer = Global {
+            vulkan: block.vulkan,
+            ..Global::new(name, ty.clone(), Space::Uniform, span)
+        };
         let buffer = self.bind(buffer, block.name.clone(), block.register, kind);
         let buffer = Expr::var(Root::Global(buffer), ty);
         for ((m, g), part) in members.zip(&*parts) {
@@ -262,7 +265,11 @@ impl Lower {
         let sampler = Resource::Sampler { comparison: false };
         let mut part = |suffix: &str, resource, kind| {
             let ty = Type::Resource(Box::new(resource));
-            let global = Global::new(format!("{}_{suffix}", g.name), ty, Space::Resource, g.span);
+            let global = Global {
+                vulkan: g.vulkan,
+                element: g.element.clone(),
+                ..Global::new(format!("{}_{suffix}", g.name), ty, Space::Resource, g.span)
+            };
             self.bind(global, g.name.clone(), g.register, kind)
         };
         New::Combined(
@@ -293,8 +300,10 @@ impl Lower {
     ) -> usize {
         let binding = self.bindings.len() as u32;
         global.binding = Some((self.group, binding));
+        let element = global.element.as_ref();
         self.bindings.push(Binding {
-            name,
+            name: element.map_or(name, |e| e.name.clone()),
+            array_index: element.map(|e| e.index),
             group: self.group,
             binding,
             register,

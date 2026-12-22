@@ -223,7 +223,7 @@ impl Lower {
                     writable,
                 }));
                 let var = g.ty.clone();
-                let span = g.span;
+                let (span, element) = (g.span, g.element.clone());
                 let binding = BindingKind::StorageBuffer {
                     writable,
                     stride,
@@ -233,7 +233,10 @@ impl Lower {
                 if usage.counted {
                     let counter = Type::Atomic(Scalar::Uint);
                     let label = format!("{name}_counter");
-                    let counter = Global::new(label, counter, Space::Resource, span);
+                    let counter = Global {
+                        element,
+                        ..Global::new(label, counter, Space::Resource, span)
+                    };
                     let counter = self.bind(counter, name, None, BindingKind::Counter);
                     self.counters.insert(global, counter);
                 }
@@ -260,7 +263,8 @@ impl Lower {
             (S::Cube, true) => TextureDimension::CubeArray,
         };
         if t.writable() {
-            let named = self.formats.iter().find(|(name, _)| *name == g.name);
+            let hlsl_name = g.element.as_ref().map_or(&g.name, |e| &e.name);
+            let named = self.formats.iter().find(|(name, _)| name == hlsl_name);
             let mut format = named
                 .map(|(_, f)| *f)
                 .or(g.format)

@@ -367,13 +367,10 @@ fn an_array_of_textures_has_a_binding_for_each_element() {
             .contains("case 1i {\n            return textureSample(t_1, s, ")
     );
     let bindings = output.reflection.bindings.iter();
-    let registers: Vec<(String, u32)> = bindings
-        .filter_map(|b| Some((b.name.clone(), b.register?.index)))
+    let registers: Vec<(&str, u32, u32)> = bindings
+        .filter_map(|b| Some((b.name.as_str(), b.array_index?, b.register?.index)))
         .collect();
-    assert_eq!(
-        registers,
-        [("t_0".into(), 4), ("t_1".into(), 5), ("t_2".into(), 6)]
-    );
+    assert_eq!(registers, [("t", 0, 4), ("t", 1, 5), ("t", 2, 6)]);
     // An element that nothing uses has no binding.
     let output = pixel("Texture2D t[3];", "t[2].Sample(s, uv.xy)");
     assert_eq!(output.reflection.bindings.len(), 2);

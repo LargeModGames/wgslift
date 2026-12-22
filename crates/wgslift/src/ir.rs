@@ -63,6 +63,8 @@ pub struct UniformBlock {
     pub members: Vec<BlockMember>,
     /// Its `register(...)`.
     pub register: Option<Register>,
+    /// The group and the binding of its `[[vk::binding(binding, group)]]`.
+    pub vulkan: Option<(u32, u32)>,
 }
 
 impl UniformBlock {
@@ -150,6 +152,10 @@ pub struct Global {
     pub column_major: bool,
     /// Its `register(...)`.
     pub register: Option<Register>,
+    /// The group and the binding of its `[[vk::binding(binding, group)]]`.
+    pub vulkan: Option<(u32, u32)>,
+    /// The array of resources that it is an element of.
+    pub element: Option<Element>,
     /// The format that the source asks for a storage texture.
     pub format: Option<TextureFormat>,
     /// The WGSL group and binding, set by the lowering.
@@ -169,10 +175,25 @@ impl Global {
             span,
             column_major: false,
             register: None,
+            vulkan: None,
+            element: None,
             format: None,
             binding: None,
         }
     }
+}
+
+/// The place of a global in an array of resources.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Element {
+    /// The global that was the array.
+    pub array: usize,
+    /// The HLSL name of the array.
+    pub name: String,
+    /// The index of this element.
+    pub index: u32,
+    /// The number of elements.
+    pub len: u32,
 }
 
 /// How a parameter passes its value.

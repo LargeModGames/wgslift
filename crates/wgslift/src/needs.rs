@@ -109,7 +109,13 @@ pub(crate) fn limits(
         _ => None,
     };
     let largest = bindings.iter().filter_map(uniform).max().unwrap_or(0);
+    let numbers = |number: fn(&Binding) -> u32| {
+        let largest = bindings.iter().map(number).max();
+        largest.map_or(0, |n| n.saturating_add(1))
+    };
     let needed = [
+        ("maxBindGroups", 4, numbers(|b| b.group)),
+        ("maxBindingsPerBindGroup", 1000, numbers(|b| b.binding)),
         (
             "maxUniformBuffersPerShaderStage",
             12,

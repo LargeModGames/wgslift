@@ -1,0 +1,173 @@
+//! Where the WGSL binds each resource.
+
+use std::collections::{HashMap, HashSet};
+
+use wgslift_syntax::Diagnostic;
+
+use crate::ir::{Global, UniformBlock};
+use crate::reflection::{Binding, BindingKind, Register};
+
+/// How the resources get their `@group` and `@binding`. Two resources in one place are
+/// an error.
+#[derive(Default)]
+#[non_exhaustive]
+pub enum Bindings<'a> {
+    /// The numbers 0, 1, 2 and so on, in the group `Options::group`. They change when the
+    /// shader uses another resource.
+    #[default]
+    Packed,
+    /// The places that the source names, so all stages and variants of a shader agree.
+    /// `register(t3, space1)` is binding 3 plus `RegisterShifts::t` in group 1. Without a
+    /// `register`, `[[vk::binding(3, 1)]]` is binding 3 in group 1. A resource without
+    /// both takes the first free register, as in dxc. `Options::group` is added to each
+    /// group.
+    Registers(RegisterShifts),
+    /// The group and the binding that a function gives for each resource. It gets the
+    /// binding with the numbers of `Packed`.
+    Custom(&'a mut dyn FnMut(&Binding) -> (u32, u32)),
+}
+
+/// What to add to the number of a register, because the four classes of registers share
+/// the numbers of a bind group. The defaults leave room for every register of
+/// Direct3D 11.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct RegisterShifts {
+    /// For constant buffers: 0.
+    pub b: u32,
+    /// For textures and read-only buffers: 100.
+    pub t: u32,
+    /// For samplers: 300.
+    pub s: u32,
+    /// For writable textures and buffers: 400.
+    pub u: u32,
+}
+
+impl Default for RegisterShifts {
+    fn default() -> Self {
+        RegisterShifts {
+            b: 0,
+            t: 100,
+            s: 300,
+            u: 400,
+        }
+    }
+}
+
+impl RegisterShifts {
+    fn of(&self, class: char) -> Option<u32> {
+        match class {
+            'b' => Some(self.b),
+            't' => Some(self.t),
+            's' => Some(self.s),
+            'u' => Some(self.u),
+            _ => None,
+        }
+    }
+}
+
+/// Moves the packed `bindings` of `globals` to the places that `policy` gives.
+pub(crate) fn assign(
+    globals: &mut [Global],
+    bindings: &mut [Binding],
+    group: u32,
+    policy: Bindings<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    let mut bound: Vec<&mut Global> = globals.iter_mut().filter(|g| g.binding.is_some()).collect();
+    bound.sort_by_key(|g| g.binding);
+    let places: Vec<Option<(u32, u32)>> = match policy {
+        Bindings::Packed => return,
+        Bindings::Custom(choose) => bindings.iter().map(|b| Some(choose(b))).collect(),
+        Bindings::Registers(shifts) => registers(&bound, bindings, group, shifts),
+    };
+    let mut owners: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, place) in places.into_iter().enumerate() {
+        let Some((group, binding)) = place else {
+            let message = format!("the register of `{}` is too large", bindings[i].name);
+            diagnostics.push(Diagnostic::error(bound[i].span, message));
+            continue;
+        };
+        if let Some(other) = owners.insert((group, binding), i) {
+            let (a, b) = (&bindings[other].name, &bindings[i].name);
+            let message = format!("`{a}` and `{b}` are both @group({group}) @binding({binding})");
+            diagnostics.push(Diagnostic::error(bound[i].span, message));
+        }
+        bound[i].binding = Some((group, binding));
+        (bindings[i].group, bindings[i].binding) = (group, binding);
+    }
+}
+
+/// The place of each binding for `Bindings::Registers`.
+fn registers(
+    globals: &[&mut Global],
+    bindings: &[Binding],
+    group: u32,
+    shifts: RegisterShifts,
+) -> Vec<Option<(u32, u32)>> {
+    let place = |r: Register| {
+        let binding = r.index.checked_add(shifts.of(r.class)?)?;
+        Some((r.space.checked_add(group)?, binding))
+    };
+    let mut places: Vec<Option<(u32, u32)>> = vec![None; bindings.len()];
+    let mut taken = HashSet::new();
+    let (mut counters, mut automatic) = (Vec::new(), Vec::new());
+    for (i, (global, binding)) in globals.iter().zip(bindings).enumerate() {
+        let index = global.element.as_ref().map_or(0, |e| e.index);
+        match (binding.register, global.vulkan) {
+            (Some(mut register), _) => {
+                register.class = class(binding);
+                places[i] = place(register);
+            }
+            (None, Some((set, first))) => {
+                places[i] = set.checked_add(group).zip(first.checked_add(index));
+            }
+            (None, None) if binding.kind == BindingKind::Counter => counters.push(i),
+            (None, None) => automatic.push(i),
+        }
+        taken.extend(places[i]);
+    }
+    automatic.sort_by_key(|&i| bindings[i].name != UniformBlock::GLOBALS);
+    let mut arrays: HashMap<usize, u32> = HashMap::new();
+    for i in automatic {
+        let register = |index: u32| {
+            place(Register {
+                class: class(&bindings[i]),
+                index,
+                space: 0,
+            })
+        };
+        // All elements of an array take a register, also when the shader uses only one.
+        let mut first_free = |len: u32| {
+            let mut start = 0;
+            let used = |index: &u32| register(*index).is_some_and(|p| taken.contains(&p));
+            while let Some(last) = (start..start + len).rev().find(used) {
+                start = last + 1;
+            }
+            taken.extend((start..start + len).filter_map(register));
+            start
+        };
+        places[i] = register(match &globals[i].element {
+            Some(e) => *arrays.entry(e.array).or_insert_with(|| first_free(e.len)) + e.index,
+            None => first_free(1),
+        });
+    }
+    // Direct3D gives a counter no register.
+    for i in counters {
+        let free = |binding: &u32| !places.contains(&Some((group, *binding)));
+        places[i] = (0..).find(free).map(|binding| (group, binding));
+    }
+    places
+}
+
+/// The register class of a resource. The texture of a Direct3D 9 sampler is in `t`.
+fn class(binding: &Binding) -> char {
+    match (&binding.kind, binding.register) {
+        (BindingKind::UniformBuffer { .. }, Some(Register { class: 't', .. })) => 't',
+        (BindingKind::UniformBuffer { .. }, _) => 'b',
+        (BindingKind::Sampler { .. }, _) => 's',
+        (BindingKind::StorageBuffer { writable: true, .. }, _)
+        | (BindingKind::StorageTexture { .. } | BindingKind::Counter, _) => 'u',
+        (BindingKind::Texture { .. } | BindingKind::StorageBuffer { .. }, _) => 't',
+    }
+}
