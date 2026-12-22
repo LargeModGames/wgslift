@@ -14,11 +14,14 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 - **Parses**: the parser reads the source. This alone is not support.
 - **Translates**: the types are checked and WGSL comes out. "Not yet" and "no equivalent"
   are errors with the text that follows; "no equivalent" means that WebGPU has nothing that
-  could stand for the feature. Such code is an error only when the entry point needs it.
+  could stand for the feature. Most such code is an error only when the entry point needs
+  it. A type or a function that wgslift does not know is an error in the whole file.
 - **Validates**: naga accepts the WGSL.
 - **Compared with Direct3D**: cases of [the conformance suite](../conformance/README.md)
   that run the feature through FXC or DXC on Direct3D and through wgslift on a GPU, and
-  compare all results. The suite needs a GPU, so this test checks only that the case exists.
+  compare all results. The cases in `d3d9/` use the `d3d9` dialect. The others use `modern`,
+  and only `modern/any_all` and `modern/no_short_circuit` use `d3d11`. The suite needs a GPU,
+  so this test checks only that the case exists and has a dialect of the row.
 
 [semantics.md](semantics.md) says how exact the translation is.
 

@@ -26,7 +26,7 @@ enum State {
 }
 
 /// A dialect of the shader.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Rules {
     D3d9,
     D3d11,
@@ -808,21 +808,46 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 - **Parses**: the parser reads the source. This alone is not support.
 - **Translates**: the types are checked and WGSL comes out. \"Not yet\" and \"no equivalent\"
   are errors with the text that follows; \"no equivalent\" means that WebGPU has nothing that
-  could stand for the feature. Such code is an error only when the entry point needs it.
+  could stand for the feature. Most such code is an error only when the entry point needs
+  it. A type or a function that wgslift does not know is an error in the whole file.
 - **Validates**: naga accepts the WGSL.
 - **Compared with Direct3D**: cases of [the conformance suite](../conformance/README.md)
   that run the feature through FXC or DXC on Direct3D and through wgslift on a GPU, and
-  compare all results. The suite needs a GPU, so this test checks only that the case exists.
+  compare all results. The cases in `d3d9/` use the `d3d9` dialect. The others use `modern`,
+  and only `modern/any_all` and `modern/no_short_circuit` use `d3d11`. The suite needs a GPU,
+  so this test checks only that the case exists and has a dialect of the row.
 
 [semantics.md](semantics.md) says how exact the translation is.
 ";
+
+/// The text of every file that a shader includes.
+const COMMON: &str = "#pragma once\n#define ONE 1\n";
 
 struct Common;
 
 impl IncludeResolver for Common {
     fn resolve(&mut self, path: &str, _: bool, _: &str) -> Result<(String, String), String> {
-        let text = "#pragma once\n#define ONE 1\n";
-        Ok((path.to_string(), text.to_string()))
+        Ok((path.to_string(), COMMON.to_string()))
+    }
+}
+
+/// The names in the backticks of `row` that its shader does not use.
+fn unused_names(row: &Row) -> Vec<&'static str> {
+    let code = row.feature.split('`').skip(1).step_by(2);
+    let names = code.flat_map(|c| c.split(|c: char| !c.is_alphanumeric() && c != '_'));
+    let used = |name: &str| row.source.contains(name) || COMMON.contains(name);
+    names.filter(|name| name.len() > 1 && !used(name)).collect()
+}
+
+/// The dialect that the conformance suite translates a case with.
+fn dialect_of(case: &str) -> Rules {
+    let has = |directive: &str| case.lines().any(|line| line.trim_end() == directive);
+    if has("//! dialect d3d9") {
+        D3d9
+    } else if has("//! hlsl 2018") {
+        D3d11
+    } else {
+        Modern
     }
 }
 
@@ -939,8 +964,19 @@ fn every_feature_has_its_state() {
         .unwrap();
         for row in *rows {
             assert!(names.insert(row.feature), "{} is there twice", row.feature);
+            let unused = unused_names(row);
+            if !unused.is_empty() {
+                writeln!(wrong, "{}: the shader has no {unused:?}", row.feature).unwrap();
+            }
+            // The first error can hide the others, so it proves the state of one feature.
+            if !matches!(row.state, Translated) && row.feature.contains("`, `") {
+                writeln!(wrong, "{}: needs a row for each name", row.feature).unwrap();
+            }
             let results = row.dialects.iter().map(|&rules| check(row, rules));
             match results.collect::<Result<Vec<_>, _>>() {
+                Ok(messages) if messages.iter().any(|m| *m != messages[0]) => {
+                    writeln!(wrong, "{}: {messages:?} differ", row.feature).unwrap();
+                }
                 Ok(messages) => tables += &line(row, messages[0].as_deref()),
                 Err(problem) => writeln!(wrong, "{}: {problem}", row.feature).unwrap(),
             }
@@ -970,9 +1006,13 @@ fn every_feature_has_its_state() {
     for row in GROUPS.iter().flat_map(|(_, rows)| rows.iter()) {
         for case in row.cases.split_whitespace() {
             let file = root.join(format!("conformance/cases/{case}.hlsl"));
-            assert!(file.exists(), "{}: there is no case {case}", row.feature);
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                panic!("{}: there is no case {case}", row.feature);
+            };
             let fails = known.contains(&format!("\"{case}.hlsl\""));
             assert!(!fails, "{}: {case} is a known failure", row.feature);
+            let tested = row.dialects.contains(&dialect_of(&text));
+            assert!(tested, "{}: {case} has another dialect", row.feature);
         }
     }
     let file = root.join("docs/features.md");
