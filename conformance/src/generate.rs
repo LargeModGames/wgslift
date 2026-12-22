@@ -1648,11 +1648,25 @@ impl Generator {
             if !matches!(e.op, Op::Select | Op::Intrinsic("select")) || !self.known(&e.args[0]) {
                 return;
             }
-            let scalar = |e: &Expr| matches!(e.ty, Type::Num(_, Shape::Scalar));
-            let mut nested = false;
-            e.visit(&mut |e| nested |= e.op == Op::Construct && !e.args.iter().all(scalar));
-            if nested {
+            if self.nests(e) {
                 found.get_or_insert_with(|| e.clone());
+            }
+        });
+        found
+    }
+
+    /// True with a vector in a constructor, also in the value of a constant.
+    fn nests(&self, e: &Expr) -> bool {
+        let scalar = |e: &Expr| matches!(e.ty, Type::Num(_, Shape::Scalar));
+        let mut found = false;
+        e.visit(&mut |e| {
+            found |= match e.op {
+                Op::Construct => !e.args.iter().all(scalar),
+                Op::Var(id) => {
+                    let kind = &self.program.vars[id].kind;
+                    matches!(kind, Kind::Constant(value) if self.nests(value))
+                }
+                _ => false,
             }
         });
         found
@@ -1907,6 +1921,21 @@ mod tests {
             g.cut(violation);
         }
         assert_eq!(rules, [Rule::Rounded, Rule::Special]);
+    }
+
+    /// `true ? 0 : C`, where `C` is `bool3(0, bool2(0, 0))`.
+    #[test]
+    fn a_constant_can_hide_a_nested_vector() {
+        let mut g = Generator::new(0, Target::Hlsl2021, false);
+        let zeros = |n| Expr::literal(&Type::vector(Base::Bool, n), vec![0.0; n]);
+        let ty = Type::vector(Base::Bool, 3);
+        let nested = g.make(&ty, Op::Construct, vec![zeros(1), zeros(2)]);
+        for (value, found) in [(nested, true), (zeros(3), false)] {
+            let id = g.var(ty.clone(), Kind::Constant(value));
+            let args = vec![zeros(1), zeros(3), g.name(id)];
+            let select = g.make(&ty, Op::Select, args);
+            assert_eq!(g.nests(&select), found);
+        }
     }
 
     /// Each read of this array needs three more indexes.
