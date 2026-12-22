@@ -7,6 +7,7 @@ pub mod compare;
 pub mod data;
 pub mod directive;
 pub mod engine;
+pub mod generate;
 pub mod gpu;
 pub mod image;
 pub mod layout;
