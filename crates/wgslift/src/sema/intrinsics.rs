@@ -113,6 +113,11 @@ fn argument_counts(name: &str) -> Option<&'static [usize]> {
     })
 }
 
+/// `name` is an intrinsic that takes `count` arguments.
+pub(crate) fn takes(name: &str, count: usize) -> bool {
+    argument_counts(name).is_some_and(|counts| counts.contains(&count))
+}
+
 /// Why WGSL cannot express an intrinsic.
 fn unsupported(name: &str, arity: usize) -> Option<&'static str> {
     Some(match name {

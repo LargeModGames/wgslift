@@ -312,6 +312,14 @@ pub(crate) struct Signature {
     pub method: bool,
 }
 
+impl Signature {
+    /// The parameters without a default value fit `count` arguments.
+    pub fn takes(&self, count: usize) -> bool {
+        let required = self.params.iter().filter(|p| p.default.is_none()).count();
+        (required..=self.params.len()).contains(&count)
+    }
+}
+
 /// One parameter of a signature.
 #[derive(Debug, Clone)]
 pub(crate) struct SigParam {

@@ -1273,3 +1273,35 @@ fn nested_default_values_have_a_limit() {
     let failed = translate("test.hlsl", &main(18), Options::default()).unwrap_err();
     assert!(failed.to_string().contains("too many default values"));
 }
+
+#[test]
+fn a_function_with_the_name_of_an_intrinsic_leaves_the_other_types_to_it() {
+    let source = "struct Q { float4 v; }; sampler s;
+        float4 mul(Q a, Q b) { return a.v + b.v; }
+        float4 tex2D(float2 a) { return a.xyxy; }
+        float saturate(float x) { return x * 2; }
+        float4 main(float4 p : TEXCOORD0) : COLOR0 {
+            Q q; q.v = p;
+            return mul(q, q) + mul(p.x, p) + tex2D(s, p.xy) + tex2D(p.xy) + saturate(p);
+        }";
+    let output = translate_ok(source, Options::default());
+    let wgsl = &output.wgsl;
+    for text in [
+        "mul(q, q)",
+        "textureSample(s_texture",
+        "tex2D(p.xy)",
+        "saturate_(p.x)",
+    ] {
+        assert!(wgsl.contains(text), "{text}\n{wgsl}");
+    }
+    let warns = |dialect| {
+        let options = Options {
+            dialect,
+            ..Options::default()
+        };
+        let output = translate_ok(source, options);
+        let mut warnings = output.diagnostics.iter();
+        warnings.any(|d| d.message.contains("`saturate` is also an intrinsic"))
+    };
+    assert!(warns(Dialect::modern()) && !warns(Dialect::d3d11()));
+}

@@ -127,6 +127,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   and `pow` with a void argument no longer panic.
 - `wgslift`: `ddx`, `clip`, `discard` and samples without a level are errors only in
   functions that the entry point calls, and also in a compute shader.
+- `wgslift`: a function with the name of an intrinsic no longer hides the intrinsic for
+  other arguments, such as a `mul` of two quaternions next to `mul(vector, matrix)`.
 - `wgslift`: `!=` and conditions on floats are true for a NaN in the Direct3D 11 and
   modern dialects.
 - `wgslift`: the choice between overloads follows fxc. It picked another function for

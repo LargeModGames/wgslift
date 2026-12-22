@@ -2074,7 +2074,15 @@ impl Analyzer<'_> {
                 format!("`{name}` is a variable, not a function"),
             ));
         }
-        if let Some(overloads) = key.and_then(|k| self.functions.get(&k).cloned()) {
+        let intrinsic = intrinsics::takes(name, args.len());
+        let overloads = key.and_then(|k| self.functions.get(&k).cloned());
+        if let Some(overloads) = overloads.filter(|overloads| {
+            let user = |&f: &usize| {
+                let sig = &self.signatures[f];
+                sig.method || sig.takes(args.len())
+            };
+            !intrinsic || overloads.iter().any(user)
+        }) {
             if !overloads.iter().any(|&f| self.signatures[f].method) {
                 return self.user_call(name, &overloads, args, None, span);
             }
@@ -2148,28 +2156,34 @@ impl Analyzer<'_> {
             });
             marks.push(self.pending_len());
         }
-        self.settle(
-            lowered
-                .iter_mut()
-                .zip(marks)
-                .map(|(a, m)| (&mut a.value, m)),
-        );
-        match intrinsics::lower(self, name, lowered, span) {
-            Lowered::Done(e) => {
-                for (target, tmp, arg_span) in write_back {
-                    let value = Expr {
-                        kind: ExprKind::Var(Root::Local(tmp)),
-                        ty: target.value_type(),
-                    };
-                    self.store(&target, value, arg_span);
-                }
-                Ok(e)
-            }
+        let result = self.intrinsic(name, lowered, marks, span)?;
+        for (target, tmp, arg_span) in write_back {
+            let value = Expr {
+                kind: ExprKind::Var(Root::Local(tmp)),
+                ty: target.value_type(),
+            };
+            self.store(&target, value, arg_span);
+        }
+        Ok(result)
+    }
+
+    /// Calls an intrinsic. `marks` tells where each argument ended.
+    fn intrinsic(
+        &mut self,
+        name: &str,
+        mut args: Vec<IntrinsicArg>,
+        marks: Vec<usize>,
+        span: Span,
+    ) -> R<Expr> {
+        self.settle(args.iter_mut().zip(marks).map(|(a, m)| (&mut a.value, m)));
+        let count = args.len();
+        match intrinsics::lower(self, name, args, span) {
+            Lowered::Done(e) => Ok(e),
             Lowered::Failed => Err(Reported),
-            Lowered::NotIntrinsic => Err(self.error(
-                callee.span,
-                format!("unknown function `{name}` with {} arguments", args.len()),
-            )),
+            Lowered::NotIntrinsic => {
+                let message = format!("unknown function `{name}` with {count} arguments");
+                Err(self.error(span, message))
+            }
         }
     }
 
@@ -2376,15 +2390,15 @@ impl Analyzer<'_> {
         receiver: Option<CallArg>,
         span: Span,
     ) -> R<Expr> {
-        let fits = |sig: &super::Signature| {
-            let required = sig.params.iter().filter(|p| p.default.is_none()).count();
-            (required..=sig.params.len()).contains(&args.len())
-        };
         let candidates: Vec<usize> = overloads
             .iter()
             .copied()
-            .filter(|&f| fits(&self.signatures[f]))
+            .filter(|&f| self.signatures[f].takes(args.len()))
             .collect();
+        // The function can have the name of an intrinsic that takes other types.
+        let intrinsic = intrinsics::takes(name, args.len())
+            && intrinsic_out_args(name, args.len()).is_none()
+            && !candidates.iter().any(|&f| self.signatures[f].method);
         // With more than one candidate the arguments are lowered once, before the
         // choice, and what each parameter adds goes in where its argument ended.
         let mut lowered: Vec<Option<(CallArg, usize)>> = receiver
@@ -2395,7 +2409,7 @@ impl Analyzer<'_> {
             [] => {
                 return Err(self.error(span, format!("no `{name}` takes {} arguments", args.len())));
             }
-            [one] => *one,
+            [one] if !intrinsic => *one,
             many => {
                 for (i, a) in args.iter().enumerate().skip(lowered.len()) {
                     let writes = many.iter().any(|&f| {
@@ -2441,8 +2455,34 @@ impl Analyzer<'_> {
                 let best: Vec<usize> = (0..many.len())
                     .filter(|&i| costs[i].is_some() && costs[i].as_ref() == least)
                     .collect();
+                let numeric = |a: &(CallArg, usize)| a.0.ty().scalar().is_some();
+                if intrinsic
+                    && self.dialect.short_circuit
+                    && !best.is_empty()
+                    && lowered.iter().flatten().all(numeric)
+                {
+                    let message = format!(
+                        "`{name}` is also an intrinsic, which dxc calls when it takes these arguments"
+                    );
+                    self.warning(span, message);
+                }
                 match best.as_slice() {
                     [i] => many[*i],
+                    [] if intrinsic => {
+                        let (mut values, mut marks) = (Vec::new(), Vec::new());
+                        for ((arg, mark), a) in lowered.into_iter().flatten().zip(args) {
+                            values.push(IntrinsicArg {
+                                value: match arg {
+                                    CallArg::Value(v) => v,
+                                    CallArg::Place(t) => self.read(&t),
+                                },
+                                place: None,
+                                span: a.span,
+                            });
+                            marks.push(mark);
+                        }
+                        return self.intrinsic(name, values, marks, span);
+                    }
                     [] if costs.iter().all(Option::is_none) => {
                         return Err(
                             self.error(span, format!("no `{name}` takes arguments of these types"))
