@@ -4,6 +4,7 @@
 //! the program to a typed IR and prints WGSL.
 
 mod bindings;
+mod entry;
 mod interface;
 mod ir;
 mod lower;
@@ -18,6 +19,7 @@ mod wgsl;
 use std::fmt;
 
 pub use bindings::{Bindings, RegisterShifts};
+pub use entry::{EntryPoint, entry_points};
 pub use reflection::Reflection;
 pub use wgslift_syntax as syntax;
 use wgslift_syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
