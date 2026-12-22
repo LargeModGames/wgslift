@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "id": "coral",
+  "title": "Coral",
+  "group": "Featured",
+  "summary": "Two substances react on a grid and grow into a colony. Press on it to plant more.",
+  "about": [
+    "The compute shader Step runs 16 times in a frame. It keeps two numbers for each cell: how much food there is, and how much coral eats it. All branches come from these few lines.",
+    "The rest is light: a ray for each pixel meets the relief, and young coral is pale while old coral turns to rust.",
+    "Try: Feed 0.037 and Decay 0.06 give a maze, and 0.03 and 0.062 give dots that divide. Restart shows the growth from the first drops."
+  ],
+  "shows": ["compute", "RWTexture2D", "ping-pong textures", "struct methods", "cbuffer layout"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 16,
+  "files": ["grow.hlsl", "shade.hlsl", "relief.hlsl", "lens.hlsl", "common.hlsli"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "colony": { "texture": "rgba32float", "size": [640, 360], "previous": true },
+    "relief": { "texture": "rgba16float", "size": [640, 360], "mips": 6 },
+    "hdr": { "texture": "rgba16float", "size": "screen", "previous": true }
+  },
+  "samplers": {
+    "linearRepeat": { "filter": "linear", "address": "repeat" },
+    "linearClamp": { "filter": "linear", "address": "clamp-to-edge" }
+  },
+  "passes": [
+    { "file": "grow.hlsl", "compute": "Seed", "once": true, "threads": "colony", "bind": { "after": "colony" } },
+    {
+      "repeat": 16, "simulate": true,
+      "passes": [
+        { "file": "grow.hlsl", "compute": "Step", "threads": "colony", "bind": { "before": "colony.previous", "after": "colony" } }
+      ]
+    },
+    { "file": "relief.hlsl", "compute": "Raise", "threads": "relief" },
+    { "file": "relief.hlsl", "pixel": "Blur", "mips": "relief", "to": "relief.mip", "bind": { "source": "relief.above" } },
+    { "file": "shade.hlsl", "pixel": "main", "to": "hdr", "bind": { "history": "hdr.previous" } },
+    { "file": "lens.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "Look.feed": { "label": "Feed", "min": 0.01, "max": 0.09, "step": 0.0005 },
+    "Look.kill": { "label": "Decay", "min": 0.05, "max": 0.07, "step": 0.0001 },
+    "Look.height": { "label": "Height", "min": 0.02, "max": 0.16 },
+    "Look.sun": { "label": "Height of the sun", "min": 8, "max": 80, "unit": "°" },
+    "Look.focus": { "label": "Blur of the lens", "min": 0, "max": 2 }
+  },
+  "camera": {
+    "start": [44, -14, 2.05], "pitch": [22, 85], "distance": [1.2, 3.2], "fov": 46,
+    "drift": { "pitch": 1.5, "yaw": 5, "seconds": 90 }
+  }
+}

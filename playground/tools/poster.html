@@ -1,0 +1,69 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>wgslift posters</title>
+<body style="margin:0;background:#000"><canvas></canvas>
+<script type="module">
+import init, { translate as run } from "./pkg/wgslift_playground.js";
+import { createProgram, openDevice, Player } from "./web/js/gpu/index.js";
+
+const translate = async (settings, source) => JSON.parse(run(JSON.stringify(settings), source));
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+let gpu;
+
+// Draws an example and gives { image: base64, log }.
+globalThis.poster = async (id, { size, time, values, camera, mouse, type, quality, settle, clip }) => {
+  if (!gpu) {
+    await init();
+    gpu = await openDevice();
+  }
+  const base = `web/examples/${id}/`;
+  const example = await (await fetch(`${base}example.json`)).json();
+  example.text = Object.fromEntries(await Promise.all(example.files.map(async (file) =>
+    [file, (await (await fetch(base + file)).text()).replaceAll("\r\n", "\n")])));
+  if (camera) example.camera = { ...example.camera, start: camera };
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const { program, problems, passes } = await createProgram(gpu, example, { translate, format });
+  const rejected = passes.filter((p) => p.result.naga).map((p) => `${p.entry}: naga: ${p.result.naga}`);
+  if (!program) return { log: [...problems.map((p) => JSON.stringify(p)), ...rejected] };
+  for (const [path, value] of Object.entries(values)) program.set(path, value);
+
+  const canvas = document.querySelector("canvas");
+  [canvas.style.width, canvas.style.height] = size.map((n) => `${n / devicePixelRatio}px`);
+  const log = rejected;
+  let last;
+  const player = new Player(canvas, gpu, {
+    onFrame: (f) => (last = f), onStop: (s) => log.push(`stopped: ${JSON.stringify(s)}`),
+  });
+  try {
+    player.pause();
+    player.scale = 1;
+    player.settled = settle;
+    await sleep(50); // The observer of the size reports once.
+    if (!await player.show(program)) return { log };
+    if (mouse) Object.assign(player.pointer, { at: mouse.slice(0, 2), down: !!mouse[2] });
+    await player.seek(time ?? example.still ?? 0);
+    const picture = async () => {
+      const frames = program.accumulates ? settle : 2;
+      while (player.clock.still < frames && !player.stopped) await sleep(20);
+      const bitmap = await player.snapshot();
+      const copy = new OffscreenCanvas(...size);
+      copy.getContext("2d").drawImage(bitmap, 0, 0);
+      const bytes = new Uint8Array(await (await copy.convertToBlob({ type, quality })).arrayBuffer());
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode(...bytes.subarray(i, i + 4096));
+      return btoa(text);
+    };
+    const images = [await picture()];
+    for (let i = 1; i < clip.frames; i++) {
+      for (let step = 0; step < 60 / clip.fps; step++) player.step();
+      player.changed();
+      images.push(await picture());
+    }
+    const times = last?.passes.map((p) => `${p.name} ${p.milliseconds.toFixed(2)}`).join(", ");
+    log.push(`${last?.width}x${last?.height}, frame ${last?.frameMilliseconds.toFixed(1)} ms, GPU ${last?.gpuMilliseconds?.toFixed(2) ?? "?"} ms: ${times}`);
+    return { images, log };
+  } finally {
+    player.destroy();
+  }
+};
+</script>
