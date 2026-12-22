@@ -337,14 +337,16 @@ pub fn varying_locations(vertex: &Reflection) -> Vec<(String, u32)> {
 }
 
 /// Checks that the vertex stage writes every input of the pixel stage at the same
-/// location, with the same type and interpolation.
+/// location, with the same interpolation and at least as many components. A browser needs
+/// the same number of components, wgpu itself does not.
 pub fn check_varyings(vertex: &Reflection, pixel: &Reflection) -> Result<(), String> {
     for input in pixel.inputs.iter().filter(|i| i.location.is_some()) {
         let mut outputs = vertex.outputs.iter();
         let output = outputs.find(|o| o.location == input.location);
         let matches = output.is_some_and(|o| {
             semantic(&o.semantic) == semantic(&input.semantic)
-                && o.wgsl_type == input.wgsl_type
+                && shape(&o.wgsl_type).0 == shape(&input.wgsl_type).0
+                && shape(&o.wgsl_type).1 >= shape(&input.wgsl_type).1
                 && o.interpolation == input.interpolation
         });
         if !matches {
@@ -354,6 +356,17 @@ pub fn check_varyings(vertex: &Reflection, pixel: &Reflection) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// The scalar and the number of components of a type such as `vec2<f32>`.
+fn shape(wgsl_type: &str) -> (&str, u32) {
+    let vector = wgsl_type
+        .strip_prefix("vec")
+        .and_then(|v| v.split_once('<'));
+    match vector {
+        Some((count, scalar)) => (scalar.trim_end_matches('>'), count.parse().unwrap_or(0)),
+        None => (wgsl_type, 1),
+    }
 }
 
 /// The state of the color targets with these formats. Direct3D keeps a target that the

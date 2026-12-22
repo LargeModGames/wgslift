@@ -1,9 +1,14 @@
 //! The module that an engine copies. The tests without a device need no GPU.
 
+use std::fs;
+use std::path::Path;
+
 use demos::bridge::{
     Element, Interface, Needs, Uniforms, check_varyings, varying_locations, vertex_attributes,
 };
 use demos::gpu::{BACKENDS, Gpu};
+use demos::pass::{Pass, Recipe};
+use demos::shaders::Sources;
 use wgpu::{BindingResource, BufferUsages, ShaderStages, TextureUsages, VertexFormat};
 use wgslift::reflection::TextureFormat;
 use wgslift::{Bindings, Dialect, Options, Output, RegisterShifts, Stage, Target, translate};
@@ -267,5 +272,31 @@ fn direct3d_9_samplers_and_arrays_are_bound() {
         bind(&array, &[("t[0]", view.clone()), ("t[1]", view.clone())]).unwrap();
         let error = bind(&array, &[("t[0]", view)]).unwrap_err();
         assert_eq!(error, "no resource for `t[1]`");
+    }
+}
+
+#[test]
+fn a_pixel_shader_can_read_the_first_components_of_a_varying() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let source = "float4 vs(uint i : SV_VertexID, out TYPE t : TANGENT) : SV_Position { t = i; return t.xyxy; }
+        float4 ps(float4 p : SV_Position, float2 t : TANGENT) : SV_Target { return t.xyxy; }";
+    let recipe = |file| Recipe {
+        file,
+        defines: &[],
+        vertex: "vs",
+        pixel: Some("ps"),
+        formats: vec![wgpu::TextureFormat::Rgba8Unorm],
+        depth: None,
+    };
+    fs::write(root.join("four.hlsl"), source.replace("TYPE", "float4")).unwrap();
+    fs::write(
+        root.join("int.hlsl"),
+        source.replace("TYPE", "nointerpolation int2"),
+    )
+    .unwrap();
+    for gpu in gpus(&Needs::default()) {
+        let pass = |file| Pass::new(&gpu, &mut Sources::new(root), &recipe(file)).map(|_| ());
+        assert_eq!(pass("four.hlsl"), Ok(()));
+        assert!(pass("int.hlsl").unwrap_err().contains("TANGENT"));
     }
 }
