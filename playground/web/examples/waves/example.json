@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "waves",
+  "title": "Waves",
+  "group": "Compute",
+  "summary": "The lanes of a wave keep the values above a limit and move them together.",
+  "about": [
+    "Above are the values, below is what the shader keeps. Each wave takes its places with one atomic addition, so the order of the waves can change.",
+    "Wave intrinsics become the subgroup functions of WGSL. The device needs the feature subgroups.",
+    "Try: move Limit."
+  ],
+  "shows": ["WaveActiveCountBits", "WavePrefixCountBits", "WaveReadLaneFirst", "InterlockedAdd"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 2,
+  "files": ["waves.hlsl", "chart.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "values": { "buffer": 64 },
+    "kept": { "buffer": 64 },
+    "total": { "buffer": 1 }
+  },
+  "passes": [
+    { "file": "chart.hlsl", "compute": "Fill", "threads": "values", "bind": { "written": "values" } },
+    { "file": "waves.hlsl", "compute": "Clear", "threads": [1, 1, 1] },
+    { "file": "waves.hlsl", "compute": "Keep", "threads": "values" },
+    { "file": "chart.hlsl", "pixel": "Chart", "to": "screen" }
+  ],
+  "parameters": {
+    "Input.limit": { "label": "Limit", "min": 0, "max": 1 }
+  }
+}

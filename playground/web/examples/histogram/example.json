@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "histogram",
+  "title": "Histogram",
+  "group": "Compute",
+  "summary": "Atomic counters in a byte address buffer show how bright a picture is.",
+  "about": [
+    "A thread for each pixel adds 1 to three counters. The buffer has no type in HLSL: the shader calculates the address of each counter.",
+    "Try: move Exposure and watch the curves."
+  ],
+  "shows": ["RWByteAddressBuffer", "InterlockedAdd", "Load3 and Store3", "GetDimensions"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 0,
+  "files": ["count.hlsl", "chart.hlsl", "common.hlsli"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "bins": { "buffer": 384 }
+  },
+  "passes": [
+    { "file": "count.hlsl", "compute": "Clear", "threads": [128, 1, 1] },
+    { "file": "count.hlsl", "compute": "Count", "threads": [1024, 576, 1] },
+    { "file": "chart.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "Picture.exposure": { "label": "Exposure", "min": 0.25, "max": 4, "curve": "log" },
+    "Picture.contrast": { "label": "Contrast", "min": 0.2, "max": 3 }
+  }
+}
