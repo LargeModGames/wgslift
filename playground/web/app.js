@@ -160,6 +160,13 @@ const FORMATS = `rgba8unorm rgba8snorm rgba8uint rgba8sint bgra8unorm rgba16floa
 
 const numberKind = (format) => /[us]int$/.exec(format)?.[0] ?? "float";
 
+// The type in nested arrays, and their lengths as in HLSL: the outer one first.
+function elementOf(ty) {
+  const lengths = [];
+  for (; ty.Array; ty = ty.Array.element.ty) lengths.push(ty.Array.len);
+  return [ty, lengths];
+}
+
 function typeName({ ty }) {
   const [kind, type] = Object.entries(ty)[0];
   const scalar = type.scalar?.toLowerCase();
@@ -168,7 +175,9 @@ function typeName({ ty }) {
     const order = type.column_major ? "column_major" : "row_major";
     return `${order} ${scalar}${type.rows}x${type.columns}`;
   }
-  return kind === "Array" ? `${typeName(type.element)}[${type.len}]` : type.name;
+  if (kind === "Struct") return type.name;
+  const [inner, lengths] = elementOf(ty);
+  return typeName({ ty: inner }) + lengths.map((n) => `[${n}]`).join("");
 }
 
 const registerName = (r) =>
@@ -230,9 +239,9 @@ function showReflection(reflection) {
       const path = prefix + m.name;
       members.push([path, owner, base + m.offset, m.layout.size, typeName(m.layout),
         registerName(m.register)]);
-      const inner = m.layout.ty.Struct ?? m.layout.ty.Array?.element.ty.Struct;
+      const [{ Struct: inner }, lengths] = elementOf(m.layout.ty);
       if (!inner) continue;
-      add(owner, `${path}${m.layout.ty.Array ? "[0]" : ""}.`, inner.members, base + m.offset);
+      add(owner, `${path}${"[0]".repeat(lengths.length)}.`, inner.members, base + m.offset);
     }
   };
   for (const binding of reflection.bindings) {
