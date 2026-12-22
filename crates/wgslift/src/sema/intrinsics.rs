@@ -481,6 +481,14 @@ fn cross(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
     call("cross", values, float3)
 }
 
+/// Whether `value` is a float constant without a 0.
+fn never_zero(cx: &dyn Lowerer, value: &Expr) -> bool {
+    cx.constant(value).is_some_and(|parts| {
+        let nonzero = |p: &Literal| matches!(p, Literal::Float(f) if *f != 0.0);
+        parts.iter().all(nonzero)
+    })
+}
+
 /// `pow`. A small whole constant exponent becomes products, which keep the sign of
 /// the base as fxc does. Otherwise the base takes `abs()` under `abs_domain_math`,
 /// like the D3D9 `pow` instruction.
@@ -529,11 +537,24 @@ fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
         }));
     }
     let abs = cx.dialect().abs_domain_math;
-    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
+    let legacy = cx.dialect().legacy_multiply;
+    Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
         if abs {
             abs_first(&mut p);
         }
-        call("pow", p, ty.clone())
+        if !legacy || never_zero(cx, &p[1]) {
+            return call("pow", p, ty.clone());
+        }
+        // `exp2(y * log2(x))`, where a 0 for `y` makes the product 0.
+        let y = repeat(cx, p.pop().unwrap());
+        let none = splat(zero(Scalar::Float), ty);
+        let is_zero = binary(BinaryOp::Eq, y.clone(), none, ty.with_scalar(Scalar::Bool));
+        p.push(y);
+        select(
+            is_zero,
+            splat(Expr::float(1.0), ty),
+            call("pow", p, ty.clone()),
+        )
     }))
 }
 
@@ -550,13 +571,18 @@ fn small_power(cx: &dyn Lowerer, e: &Expr) -> Option<i32> {
     (whole && (-4.0..=8.0).contains(&n) && n != 7.0).then_some(n as i32)
 }
 
-/// `fmod` is the WGSL `%` on floats: `x - y * trunc(x / y)`, with the sign of x.
+/// `fmod(x, y)` is the fraction of `x / y` with its sign, times `y`. The WGSL `%` is
+/// `x - y * trunc(x / y)`, which rounds another way.
 fn fmod(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
     let (shape, scalar) = common(cx, "fmod", &args, Elem::Float, span)?;
     let values = fit(cx, args, shape, scalar);
-    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
-        let y = p.pop().unwrap();
-        binary(BinaryOp::Rem, p.pop().unwrap(), y, ty.clone())
+    Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
+        let y = repeat(cx, p.pop().unwrap());
+        let ratio = quotient(cx, p.pop().unwrap(), y.clone());
+        let ratio = cx.temp(ratio);
+        let whole = call("trunc", vec![ratio.clone()], ty.clone());
+        let fraction = binary(BinaryOp::Sub, ratio, whole, ty.clone());
+        product(cx, fraction, y)
     }))
 }
 

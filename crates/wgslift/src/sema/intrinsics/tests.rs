@@ -202,6 +202,10 @@ fn failed(cx: &mut Mock, name: &str, args: Vec<Expr>) {
     assert!(!cx.errors.is_empty(), "`{name}` failed without an error");
 }
 
+fn zeros(n: u8) -> Expr {
+    splat(Expr::float(0.0), &float(n))
+}
+
 fn abs(e: Expr) -> Expr {
     let ty = e.ty.clone();
     call("abs", vec![e], ty)
@@ -413,7 +417,10 @@ fn abs_domain_math_wraps_the_input_of_pow_log_sqrt_and_rsqrt() {
         assert_eq!(done(&mut cx, hlsl, vec![x.clone()]), expected, "{hlsl}");
     }
     let mut cx = Mock::legacy();
-    let expected = call("pow", vec![abs(x.clone()), y.clone()], float(2));
+    let zero = binary(BinaryOp::Eq, y.clone(), zeros(2), bools(2));
+    let powered = call("pow", vec![abs(x.clone()), y.clone()], float(2));
+    let one = splat(Expr::float(1.0), &float(2));
+    let expected = select(zero, one, powered);
     assert_eq!(done(&mut cx, "pow", vec![x.clone(), y]), expected);
     let factor = splat(Expr::float(std::f32::consts::LOG10_2), &float(2));
     let expected = times(call("log2", vec![abs(x.clone())], float(2)), factor);
@@ -483,16 +490,20 @@ fn sign_returns_int_components() {
 }
 
 #[test]
-fn fmod_is_the_wgsl_remainder() {
-    let mut cx = Mock::legacy();
+fn fmod_is_the_fraction_of_the_quotient() {
+    let mut cx = Mock::modern();
     let (x, y) = (local(0, float(2)), local(1, Type::FLOAT));
-    let expected = binary(
-        BinaryOp::Rem,
-        x.clone(),
-        splat(y.clone(), &float(2)),
-        float(2),
-    );
-    assert_eq!(done(&mut cx, "fmod", vec![x, y]), expected);
+    let y2 = splat(y.clone(), &float(2));
+    let ratio = local(TEMP, float(2));
+    let whole = call("trunc", vec![ratio.clone()], float(2));
+    let fraction = binary(BinaryOp::Sub, ratio, whole, float(2));
+    let expected = times(fraction, y2.clone());
+    assert_eq!(done(&mut cx, "fmod", vec![x.clone(), y]), expected);
+    let stored = Stmt::Local {
+        id: TEMP,
+        init: Some(binary(BinaryOp::Div, x, y2, float(2))),
+    };
+    assert_eq!(cx.stmts, [stored]);
 }
 
 #[test]
