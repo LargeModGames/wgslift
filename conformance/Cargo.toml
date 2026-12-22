@@ -15,7 +15,9 @@ path = "src/main.rs"
 
 [dependencies]
 naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
+pollster = "1"
 serde = { version = "1", features = ["derive"] }
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "vulkan", "wgsl"] }
 wgslift = { path = "../crates/wgslift" }
 
 # wgpu, naga and wgslift run many thousand cases from a dev build.
