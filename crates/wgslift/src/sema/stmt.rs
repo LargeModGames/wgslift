@@ -146,10 +146,12 @@ impl Analyzer<'_> {
                 }
                 out.push(Stmt::Continue);
             }
-            K::Discard if self.stage == crate::Stage::Vertex => {
-                return Err(self.error(s.span, "`discard` works only in a pixel shader"));
+            K::Discard => {
+                if self.stage != crate::Stage::Fragment {
+                    self.stage_error(s.span, "`discard` works only in a pixel shader");
+                }
+                out.push(Stmt::Discard);
             }
-            K::Discard => out.push(Stmt::Discard),
             K::Return(value) => {
                 let ret = self.state().ret.clone();
                 let value = match (value, &ret) {

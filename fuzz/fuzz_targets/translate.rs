@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
         .unwrap_or_else(|e| panic!("{}\n{}", e.emit_to_string(&output.wgsl), output.wgsl));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::default(),
+        naga::valid::Capabilities::default() | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
     )
     .validate(&module)
     .unwrap_or_else(|e| panic!("{}\n{}", e.emit_to_string(&output.wgsl), output.wgsl));

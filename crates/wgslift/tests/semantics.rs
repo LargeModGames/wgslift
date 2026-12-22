@@ -20,7 +20,7 @@ fn run(globals: &str, body: &str, dialect: Dialect) -> Vec<f32> {
         .unwrap_or_else(|e| panic!("{body}\n{}\n{wgsl}", e.emit_to_string(&wgsl)));
     let mut validator = naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::default(),
+        naga::valid::Capabilities::default() | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
     );
     if let Err(e) = validator.validate(&module) {
         panic!("{body}\n{}\n{wgsl}", e.emit_to_string(&wgsl));

@@ -197,9 +197,12 @@ fn constant_buffers_have_the_layout_of_fxc() {
         }
         // The WGSL fields with the names of the variables are at the same offsets.
         let module = naga::front::wgsl::parse_str(&out.wgsl).expect(&out.wgsl);
-        Validator::new(ValidationFlags::all(), Capabilities::default())
-            .validate(&module)
-            .unwrap_or_else(|e| panic!("{members}: {e:?}\n{}", out.wgsl));
+        Validator::new(
+            ValidationFlags::all(),
+            Capabilities::default() | Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{members}: {e:?}\n{}", out.wgsl));
         let (_, buffer) = module.global_variables.iter().next().expect("a buffer");
         let TypeInner::Struct {
             members: fields, ..

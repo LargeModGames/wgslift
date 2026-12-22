@@ -2649,8 +2649,8 @@ impl Lowerer for Analyzer<'_> {
         Analyzer::error(self, span, message);
     }
 
-    fn warn(&mut self, span: Span, message: String) {
-        self.warning(span, message);
+    fn stage_error(&mut self, span: Span, message: String) {
+        Analyzer::stage_error(self, span, message);
     }
 
     fn temp(&mut self, value: Expr) -> Expr {

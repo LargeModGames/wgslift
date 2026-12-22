@@ -236,9 +236,12 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Parses and validates the module the way wgpu would with default features.
 fn validate_with_naga(wgsl: &str) -> Result<(), String> {
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
-    Validator::new(ValidationFlags::all(), Capabilities::default())
-        .validate(&module)
-        .map_err(|e| e.emit_to_string(wgsl))?;
+    Validator::new(
+        ValidationFlags::all(),
+        Capabilities::default() | Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+    )
+    .validate(&module)
+    .map_err(|e| e.emit_to_string(wgsl))?;
     Ok(())
 }
 

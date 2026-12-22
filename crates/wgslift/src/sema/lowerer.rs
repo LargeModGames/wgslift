@@ -49,9 +49,8 @@ pub(crate) trait Lowerer {
     /// Reports an error.
     fn error(&mut self, span: Span, message: String);
 
-    /// Reports a warning.
-    #[allow(dead_code)]
-    fn warn(&mut self, span: Span, message: String);
+    /// Reports an error if the entry point can reach the current function.
+    fn stage_error(&mut self, span: Span, message: String);
 
     /// Stores `value` in a new local before the current statement and returns a
     /// read of that local. Use it for a value that is used more than once.

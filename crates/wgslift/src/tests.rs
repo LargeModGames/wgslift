@@ -16,7 +16,7 @@ fn translate_ok(source: &str, options: Options<'_>) -> Output {
         .unwrap_or_else(|e| panic!("{}\n{}", e.emit_to_string(&output.wgsl), output.wgsl));
     naga::valid::Validator::new(
         naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::default(),
+        naga::valid::Capabilities::default() | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32,
     )
     .validate(&module)
     .unwrap_or_else(|e| panic!("{}\n{}", e.emit_to_string(&output.wgsl), output.wgsl));
@@ -613,11 +613,9 @@ fn every_tex_function_of_shader_model_3_prints_valid_wgsl() {
         }",
         Options::default(),
     );
-    assert!(
-        !output.wgsl.contains("textureSampleLevel(a_texture"),
-        "{}",
-        output.wgsl
-    );
+    let count = |call: &str| output.wgsl.matches(call).count();
+    let calls = ["Level", "Bias", "Grad"].map(|f| count(&format!("textureSample{f}(a_texture")));
+    assert_eq!(calls, [3, 0, 0], "{}", output.wgsl);
 }
 
 #[test]
@@ -701,6 +699,18 @@ fn a_vertex_shader_prints_a_vertex_function() {
         assert!(wgsl.contains(needle), "missing `{needle}` in\n{wgsl}");
     }
     assert!(!wgsl.contains("@interpolate(flat) p"), "{wgsl}");
+}
+
+#[test]
+fn pixel_shader_operations_in_functions_that_a_vertex_shader_does_not_call_are_no_error() {
+    let source = "sampler2D s; sampler1D t;
+        float4 ps(float2 uv : TEXCOORD) : COLOR { clip(uv.x); if (uv.y > ddx(uv.x)) discard; return tex2D(s, uv); }
+        float4 main(float4 p : POSITION) : POSITION { return tex1Dlod(t, p) + tex1Dgrad(t, p.x, 1, 2); }";
+    let wgsl = translate("test.hlsl", source, vertex()).unwrap().wgsl;
+    let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
+    naga::valid::Validator::new(naga::valid::ValidationFlags::all(), Default::default())
+        .validate(&module)
+        .unwrap();
 }
 
 #[test]

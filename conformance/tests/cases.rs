@@ -6,24 +6,9 @@ use conformance::report::{Class, Report};
 
 /// Cases that show a known difference between wgslift and the reference, or that wgslift
 /// cannot translate yet. Remove a line when wgslift gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 17] = [
-    ("compute/atomic_signed.hlsl", Class::Unsupported),
-    ("compute/atomics.hlsl", Class::Unsupported),
-    ("compute/byte_address.hlsl", Class::Unsupported),
+const KNOWN_FAILURES: [(&str, Class); 2] = [
     ("compute/byte_address_types.hlsl", Class::Unsupported),
-    ("compute/control_flow.hlsl", Class::Unsupported),
-    ("compute/float_to_int.hlsl", Class::Unsupported),
-    ("compute/groupshared_sum.hlsl", Class::Unsupported),
-    ("compute/integer_edges.hlsl", Class::Unsupported),
-    ("compute/special_floats.hlsl", Class::Unsupported),
-    ("compute/struct_functions.hlsl", Class::Unsupported),
-    ("compute/structured_float.hlsl", Class::Unsupported),
-    ("compute/structured_matrix.hlsl", Class::Unsupported),
-    ("compute/structured_struct.hlsl", Class::Unsupported),
-    ("compute/texture_reads.hlsl", Class::Unsupported),
-    ("compute/thread_ids.hlsl", Class::Unsupported),
-    ("compute/typed_buffer.hlsl", Class::Unsupported),
-    ("modern/texture_objects.hlsl", Class::Unsupported),
+    ("compute/float_to_int_out_of_range.hlsl", Class::Mismatch),
 ];
 
 fn folder() -> PathBuf {

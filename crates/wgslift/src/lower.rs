@@ -533,9 +533,12 @@ impl Lower {
         let mut args = vec![var(texture), var(sampler), (**coords).clone()];
         let one_d = matches!(coords.ty, Type::Scalar(_));
         let name = match std::mem::replace(kind, Sample::Plain) {
-            // A 1D texture has no mip levels, so a level, a bias or gradients change
-            // nothing.
-            _ if one_d => "textureSample",
+            // A 1D texture has no mip levels, so a bias or gradients change nothing.
+            Sample::Bias(_) if one_d => "textureSample",
+            Sample::Grad(..) if one_d => {
+                args.push(Expr::float(0.0));
+                "textureSampleLevel"
+            }
             Sample::Plain => "textureSample",
             Sample::Level(level) => {
                 args.push(*level);

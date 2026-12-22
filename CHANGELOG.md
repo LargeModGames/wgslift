@@ -23,8 +23,13 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   vertex shader. An input without an equivalent is an error only when code reads it.
 - `wgslift`: offsets of texture functions that become constant when a loop is unrolled or
   a function is copied, as in fxc and dxc, and any offset of `Load`.
-- `wgslift`: files that also have geometry and tessellation shaders. `Options::target`
-  chooses between WGSL for the browsers and for naga, which rejects `enable subgroups;`.
+- `wgslift`: the intrinsics `select`, `and`, `or`, `fma`, `dot2add`, `msad4`,
+  `AddUint64`, `isnormal`, the bit casts and bit counts, `f16tof32`, `f32tof16`, the
+  packed byte functions, and the coarse and fine derivatives. All intrinsics take the
+  scalars and matrices that they take in HLSL.
+- `wgslift`: `Options::target` chooses between WGSL for the browsers and for naga, which
+  rejects `enable subgroups;`.
+- `wgslift`: a file can also hold geometry and tessellation shaders.
 - `wgslift`: `Reflection::features` and `Reflection::limits`: what the WebGPU device needs
   besides the defaults.
 - `wgslift`: resources as function parameters and local variables, and arrays of resources
@@ -105,6 +110,18 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: `pow` with a constant exponent of -4 to 6, or 8, keeps the sign of the
   base as fxc does. `mad` keeps ints, `sign` of a `uint` is 0 or 1, and `frexp` takes
   the exponent from the bits. In the Direct3D 9 dialect `round` rounds halves up.
+- `wgslift`: `isnan`, `isinf` and `isfinite` test the bits, so they are right on Vulkan.
+  In the Direct3D 9 dialect `isnan` is false and `isfinite` is true, as in fxc.
+- `wgslift`: `fmod` rounds as in Direct3D. `pow(0, 0)` is 1 in the Direct3D 9 dialect,
+  and `pow` of two constants keeps the sign of a negative base.
+- `wgslift`: `smoothstep` with equal edges is a step, also on Vulkan, and `clamp` of
+  constants with `low` above `high` gives the value of fxc and dxc.
+- `wgslift`: intrinsics with only bool arguments compute with floats, and globals can use
+  intrinsics that naga cannot evaluate in a constant.
+- `wgslift`: calls in the value of a global run in order. Two calls, a default argument
+  and `pow` with a void argument no longer panic.
+- `wgslift`: `ddx`, `clip`, `discard` and samples without a level are errors only in
+  functions that the entry point calls, and also in a compute shader.
 - `wgslift`: `!=` and conditions on floats are true for a NaN in the Direct3D 11 and
   modern dialects.
 - `wgslift`: the choice between overloads follows fxc. It picked another function for

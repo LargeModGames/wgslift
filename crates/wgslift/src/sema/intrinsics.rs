@@ -37,14 +37,13 @@ pub(crate) fn lower(
         );
         return Lowered::Failed;
     }
-    if cx.stage() == crate::Stage::Vertex {
+    if cx.stage() != crate::Stage::Fragment {
         let fragment_only = matches!(name, "fwidth" | "clip")
             || name.starts_with("dd")
             || texture_function(name, args.len())
                 .is_some_and(|(_, form)| !matches!(form, Form::Level | Form::Grad));
         if fragment_only {
-            cx.error(span, format!("`{name}` works only in a pixel shader"));
-            return Lowered::Failed;
+            cx.stage_error(span, format!("`{name}` works only in a pixel shader"));
         }
     }
     if let Some((dim, form)) = texture_function(name, args.len()) {

@@ -50,6 +50,7 @@ impl Lowerer for Mock {
         crate::Stage::Fragment
     }
 
+    #[allow(clippy::only_used_in_recursion)]
     fn coerce(&mut self, value: Expr, to: &Type, span: Span) -> Expr {
         if &value.ty == to {
             return value;
@@ -64,7 +65,7 @@ impl Lowerer for Mock {
                 splat(v, to)
             }
             (Type::Vector(s, n), _) if to.size().is_some_and(|m| m < n) => {
-                self.warn(span, "truncated".into());
+                self.warnings.push("truncated".into());
                 let m = to.size().unwrap();
                 let v = swizzle(value, (0..m).collect(), Type::vector(s, m));
                 self.coerce(v, to, span)
@@ -75,7 +76,7 @@ impl Lowerer for Mock {
                     rows: r, cols: c, ..
                 },
             ) if *r <= rows && *c <= cols => {
-                self.warn(span, "truncated".into());
+                self.warnings.push("truncated".into());
                 convert(value)
             }
             (from, _) if from.size().is_some() && from.size() == to.size() => convert(value),
@@ -90,8 +91,8 @@ impl Lowerer for Mock {
         self.errors.push(message);
     }
 
-    fn warn(&mut self, _span: Span, message: String) {
-        self.warnings.push(message);
+    fn stage_error(&mut self, _span: Span, message: String) {
+        self.errors.push(message);
     }
 
     fn temp(&mut self, value: Expr) -> Expr {
