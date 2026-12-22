@@ -283,15 +283,24 @@ function setPlaying(value) {
   $("play").textContent = playing ? "Pause" : "Play";
 }
 
-function showValue(x, scalar) {
-  return String(scalar === "Float" ? Number(x.toPrecision(5)) : scalar === "Bool" ? !!x : x);
+// The shortest number that gives the same f32.
+function shortFloat(x) {
+  for (let digits = 1; digits < 9; digits++) {
+    const short = Number(x.toPrecision(digits));
+    if (Math.fround(short) === Math.fround(x)) return short;
+  }
+  return Number(x.toPrecision(9));
 }
 
+const showValue = (x, scalar) =>
+  String(scalar === "Float" ? shortFloat(x) : scalar === "Bool" ? !!x : x);
+
 function numberInput(field, i, label) {
-  const { scalar, key } = field;
+  const float = field.scalar === "Float";
+  const value = (values.get(field.key) ?? field.initial)[i];
   const input = element("input", {
-    type: "number", step: scalar === "Float" ? "any" : 1, ariaLabel: label,
-    value: showValue(+(values.get(key) ?? field.initial)[i], "Float"),
+    type: "number", step: float ? "any" : 1, ariaLabel: label,
+    value: float ? shortFloat(value) : value,
   });
   input.oninput = () => {
     if (!Number.isFinite(input.valueAsNumber)) return;
@@ -317,13 +326,19 @@ function fieldControl(field) {
   }
   if (scalar === "Float" && offsets.length === 1) {
     const number = numberInput(field, 0, path);
-    const range = element("input", { type: "range", min: 0, max: Math.max(1, 2 * field.initial[0]),
-      step: "any", value: now[0], ariaLabel: `${path}, slider` });
+    const range = element("input", { type: "range", step: "any", ariaLabel: `${path}, slider` });
+    const show = (value) => {
+      const ends = [0, 2 * field.initial[0], value];
+      range.min = Math.min(...ends);
+      range.max = Math.max(1, ...ends);
+      range.value = value;
+    };
+    show(now[0]);
     range.addEventListener("input", () => {
-      number.value = showValue(range.valueAsNumber, "Float");
-      setValue(field, 0, range.valueAsNumber);
+      number.value = Number(range.valueAsNumber.toPrecision(3));
+      setValue(field, 0, number.valueAsNumber);
     });
-    number.addEventListener("input", () => (range.value = number.value));
+    number.addEventListener("input", () => show((values.get(field.key) ?? field.initial)[0]));
     return element("div", { className: "slider" }, range, number);
   }
   const component = (i) => (field.matrix

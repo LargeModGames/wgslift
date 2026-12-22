@@ -91,7 +91,9 @@ function uniformField(buffer, member, leaf) {
       { ...leaf, offsets: leaf.offsets.map((at) => at - member.offset) })
     : leaf.matrix ? identity(leaf)
       : leaf.offsets.map((_, i) => (float && i < 3 && !/colou?r|tint/.test(name) ? 0.5 : 1));
-  return { ...leaf, key: `${buffer}.${leaf.path}`, initial, live, liveText, moves };
+  // The type is in the key, so a value of the user goes when the type changes.
+  const key = `${buffer}.${leaf.path}: ${leaf.scalar}${leaf.rows}x${leaf.columns}`;
+  return { ...leaf, key, initial, live, liveText, moves };
 }
 
 const elements = (stride) => Math.min(1024, Math.max(1, Math.floor(65536 / stride)));
