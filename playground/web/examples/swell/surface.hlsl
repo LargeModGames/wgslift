@@ -28,7 +28,7 @@ struct Water
 void Foam(uint3 id : SV_DispatchThreadID)
 {
     static const float Life[PIECES] = { 5, 2.5, 0.8 };
-    float fresh = saturate((0.7 * foamy + 0.05 - Water::load(id).room) * 2.5);
+    float fresh = saturate((lerp(0.6, 0.95, foamy) - Water::load(id).room) * 2.5);
     after[id] = max(before[id].x * exp(-delta / Life[id.z]), fresh);
 }
 
