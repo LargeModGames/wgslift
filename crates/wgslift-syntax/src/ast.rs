@@ -38,6 +38,10 @@ pub enum Item {
     Namespace(Namespace),
     /// `interface Name { methods };`
     Interface(InterfaceDef),
+    /// `using namespace N;` or `using N::x;`
+    Using(Using),
+    /// `_Static_assert(cond, "message");`
+    StaticAssert(StaticAssert),
     /// A `technique` block of an effect file. It chooses entry points and render
     /// states for a host, so only its place is kept.
     Technique(Span),
@@ -52,6 +56,29 @@ pub struct Namespace {
     /// The items in source order.
     pub items: Vec<Item>,
     /// The whole namespace.
+    pub span: Span,
+}
+
+/// `using namespace N;`, which makes all names of `N` visible, or `using N::x;`, which
+/// makes one visible.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Using {
+    /// The form with `namespace`.
+    pub namespace: bool,
+    /// The namespace, or the qualified name.
+    pub name: Ident,
+    /// The whole line.
+    pub span: Span,
+}
+
+/// `_Static_assert(cond, "message");`
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaticAssert {
+    /// The constant that must not be zero.
+    pub cond: Expr,
+    /// The message, a string literal.
+    pub message: Option<Expr>,
+    /// The whole line.
     pub span: Span,
 }
 
@@ -78,6 +105,8 @@ pub enum TypeArg {
     /// A type with modifiers, for example in `RWTexture2D<unorm float4>` or
     /// `Load<row_major float2x2>`.
     Modified(Vec<Modifier>, TypeRef),
+    /// An array type with its sizes, for example in `Load<float[4]>`.
+    Array(TypeRef, Vec<Expr>),
 }
 
 /// A keyword before a declaration that changes its storage, layout or use.
@@ -197,6 +226,8 @@ pub struct Bindings {
     pub registers: Vec<Register>,
     /// A `packoffset(...)` binding.
     pub packoffset: Option<PackOffset>,
+    /// `read(...)` and `write(...)` of a ray payload, with the names of the stages.
+    pub access: Vec<Attribute>,
 }
 
 /// One declaration statement: modifiers, a type and one or more names.
@@ -306,6 +337,10 @@ pub struct Attribute {
 pub struct Function {
     /// The parameters of `template<...>` before the function.
     pub template: Vec<TemplateParam>,
+    /// The arguments of a template specialization, for example `float` in
+    /// `template<> float f<float>(float x)` or `template<> float S<float>::f()`; `None`
+    /// for all else. A function can leave them out.
+    pub specialization: Option<Vec<TypeArg>>,
     /// Attributes before the function.
     pub attributes: Vec<Attribute>,
     /// Keywords before the return type.
@@ -313,7 +348,7 @@ pub struct Function {
     /// The return type.
     pub return_type: TypeRef,
     /// The function's name: `f`, `operator+`, or `S::f` for a method that is defined
-    /// outside of its struct.
+    /// outside of its struct, also for `S<T>::f` of a struct template.
     pub name: Ident,
     /// The parameters.
     pub params: Vec<Param>,
@@ -351,6 +386,9 @@ pub struct Param {
 pub struct StructDef {
     /// The parameters of `template<...>` before the struct.
     pub template: Vec<TemplateParam>,
+    /// The arguments of a template specialization, for example `float` in
+    /// `template<> struct S<float> { ... };`; `None` for all else.
+    pub specialization: Option<Vec<TypeArg>>,
     /// Attributes after `struct`, for example `[raypayload]`.
     pub attributes: Vec<Attribute>,
     /// The struct's name. A struct without one has a name such as `<unnamed struct 1>`,
@@ -368,9 +406,11 @@ pub struct StructDef {
     pub span: Span,
 }
 
-/// `typedef T name;`
+/// `typedef T name;` or `using name = T;`
 #[derive(Debug, Clone, PartialEq)]
 pub struct Typedef {
+    /// The parameters of `template<...>` before `using`.
+    pub template: Vec<TemplateParam>,
     /// Modifiers such as `const`.
     pub modifiers: Vec<Modifier>,
     /// The type that gets the new name.
@@ -532,6 +572,10 @@ pub enum StmtKind {
         /// The variables in `struct S { ... } a, b;`.
         vars: Option<VarDecl>,
     },
+    /// A local `using namespace N;` or `using N::x;`.
+    Using(Using),
+    /// A local `_Static_assert`.
+    StaticAssert(StaticAssert),
     /// A local typedef.
     Typedef(Typedef),
 }

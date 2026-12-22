@@ -176,6 +176,8 @@ impl Analyzer<'_> {
             }
             K::Enum(e) => self.declare_enum(e, ""),
             K::Typedef(t) => self.declare_typedef(t),
+            K::Using(u) => self.using(u),
+            K::StaticAssert(a) => self.static_assert(a),
             K::Struct { def, vars } => {
                 let statics = def
                     .fields

@@ -718,8 +718,15 @@ impl Parser<'_> {
         }
         let ty = self.type_ref()?;
         if self.at(Punct::LBracket) {
-            let here = self.here();
-            return Err(self.error(here, "array types are not supported as template arguments"));
+            let mut deepest = self.tree_depth;
+            let mut sizes = Vec::new();
+            while self.eat(Punct::LBracket) {
+                sizes.push(self.ternary()?);
+                deepest = deepest.max(self.tree_depth);
+                self.expect(Punct::RBracket)?;
+            }
+            self.tree_depth = deepest;
+            return Ok(TypeArg::Array(ty, sizes));
         }
         // `const` changes nothing for a value that is only read.
         modifiers.retain(|m| *m != Modifier::Const);
@@ -777,7 +784,14 @@ impl Parser<'_> {
         }
         let word = |w: &str| self.tokens.get(p).is_some_and(|t| t.is_word(w));
         if [
-            "struct", "class", "enum", "typedef", "using", "unsigned", "signed",
+            "struct",
+            "class",
+            "enum",
+            "typedef",
+            "using",
+            "unsigned",
+            "signed",
+            "_Static_assert",
         ]
         .into_iter()
         .any(word)
@@ -889,6 +903,16 @@ impl Parser<'_> {
         let mut bindings = Bindings::default();
         while self.eat(Punct::Colon) {
             let start = self.here();
+            if (self.at_word("read") || self.at_word("write"))
+                && self.is_at(self.pos + 1, Punct::LParen)
+            {
+                bindings.access.push(Attribute {
+                    name: self.word()?,
+                    args: self.call_args()?,
+                    span: self.since(start),
+                });
+                continue;
+            }
             if self.eat_word("register") {
                 self.expect(Punct::LParen)?;
                 let mut words = Vec::new();
@@ -1065,10 +1089,10 @@ impl Parser<'_> {
         stmts: &mut Vec<Stmt>,
     ) -> PResult<()> {
         let mut items = Vec::new();
-        if self.at_word("typedef") || self.at_word("using") {
+        if self.at_word("typedef") || self.at_word("using") || self.at_word("_Static_assert") {
             self.item(&mut items)?;
         } else {
-            self.declaration(start, Vec::new(), Vec::new(), &mut items)?;
+            self.declaration(start, Vec::new(), None, &mut items)?;
         }
         let span = self.since(start);
         let mut items = items.into_iter().peekable();
@@ -1077,6 +1101,8 @@ impl Parser<'_> {
                 Item::Variable(v) => StmtKind::Var(v),
                 Item::Enum(e) => StmtKind::Enum(e),
                 Item::Typedef(t) => StmtKind::Typedef(t),
+                Item::Using(u) => StmtKind::Using(u),
+                Item::StaticAssert(a) => StmtKind::StaticAssert(a),
                 Item::Struct(def) => StmtKind::Struct {
                     def: Box::new(def),
                     vars: match items.next_if(|i| matches!(i, Item::Variable(_))) {

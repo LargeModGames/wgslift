@@ -36,6 +36,52 @@ fn structs_without_a_name_and_global_names() {
     }
 }
 
+#[test]
+fn declarations_that_only_the_parser_knows_have_their_own_errors() {
+    let main = "float4 main() : SV_Target { return 0; }";
+    for (text, message) in [
+        (
+            "namespace N { } using namespace N;",
+            "`using namespace` is not supported yet",
+        ),
+        (
+            "namespace N { float x; } using N::x;",
+            "`using` of a name is not supported yet",
+        ),
+        (
+            "template<> float f<int>(int a) { return a; }",
+            "function templates are not supported yet",
+        ),
+        (
+            "template<> struct S<int> { int a; };",
+            "struct templates are not supported yet",
+        ),
+        (
+            "template<int N> using V = vector<int, N>;",
+            "alias templates are not supported yet",
+        ),
+        ("struct S { uint a : 3; };", "bit fields are not supported"),
+        (
+            "_Static_assert(1 + 1 == 3, \"no\");",
+            "the static assertion failed: \"no\"",
+        ),
+    ] {
+        let options = Options {
+            dialect: Dialect::modern(),
+            ..Options::default()
+        };
+        let error = translate("t.hlsl", &format!("{text}\n{main}"), options).expect_err(text);
+        assert!(
+            error.diagnostics[0].message.starts_with(message),
+            "{:?}",
+            error.diagnostics
+        );
+    }
+    wgsl(&format!(
+        "static const int N = 2; _Static_assert(N * 2 == 4, \"no\");\n{main}"
+    ));
+}
+
 /// A shader with `body` before the end of its entry point.
 fn shader(body: &str) -> String {
     format!(

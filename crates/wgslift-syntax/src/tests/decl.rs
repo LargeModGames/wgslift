@@ -14,6 +14,10 @@ fn arg(a: &TypeArg) -> String {
         TypeArg::Type(t) => ty(t),
         TypeArg::Expr(e) => sexpr(e),
         TypeArg::Modified(m, t) => format!("{}{}", words(m), ty(t)),
+        TypeArg::Array(t, sizes) => {
+            let sizes: Vec<String> = sizes.iter().map(|e| format!("[{}]", sexpr(e))).collect();
+            ty(t) + &sizes.concat()
+        }
     }
 }
 
@@ -84,6 +88,14 @@ fn template(params: &[TemplateParam]) -> String {
     format!("<{}>", params.join(","))
 }
 
+/// The arguments of a specialization, after its name.
+fn special(args: &Option<Vec<TypeArg>>) -> String {
+    let args = args.as_ref().map(|args| args.iter().map(arg).collect());
+    args.map_or(String::new(), |a: Vec<String>| {
+        format!("!<{}>", a.join(","))
+    })
+}
+
 fn function(f: &Function) -> String {
     let params: Vec<String> = f
         .params
@@ -100,11 +112,12 @@ fn function(f: &Function) -> String {
         })
         .collect();
     format!(
-        "{}{}{} {}({}){}",
+        "{}{}{} {}{}({}){}",
         template(&f.template),
         words(&f.modifiers),
         ty(&f.return_type),
         f.name.name,
+        special(&f.specialization),
         params.join(", "),
         if f.body.is_some() { "{}" } else { "" }
     )
@@ -126,9 +139,10 @@ pub(super) fn show(items: &[Item]) -> String {
                     .filter(|m| !m.is_empty())
                     .collect();
                 format!(
-                    "{}struct {}{}{} {{{}}}",
+                    "{}struct {}{}{}{} {{{}}}",
                     template(&s.template),
                     s.name.name,
+                    special(&s.specialization),
                     if bases.is_empty() { "" } else { ":" },
                     bases.join(","),
                     members.join("; ")
@@ -141,7 +155,8 @@ pub(super) fn show(items: &[Item]) -> String {
                     .map(|(n, d)| format!("{}{}", n.name, dims(d)))
                     .collect();
                 format!(
-                    "typedef {}{} {}",
+                    "{}typedef {}{} {}",
+                    template(&t.template),
                     words(&t.modifiers),
                     ty(&t.ty),
                     names.join(",")
@@ -164,6 +179,9 @@ pub(super) fn show(items: &[Item]) -> String {
                 let methods: Vec<String> = i.methods.iter().map(function).collect();
                 format!("interface {} {{{}}}", i.name.name, methods.join("; "))
             }
+            Item::Using(u) if u.namespace => format!("using namespace {}", u.name.name),
+            Item::Using(u) => format!("using {}", u.name.name),
+            Item::StaticAssert(a) => format!("assert {}", sexpr(&a.cond)),
             Item::Technique(_) => "technique".to_string(),
         })
         .collect();
@@ -387,22 +405,26 @@ fn templates_and_their_arguments() {
             "Texture2D<float4> a; RWTexture2D<unorm float4> b; StructuredBuffer<S> c",
         ),
         ("Unknown<float> a;", "Unknown<float> a"),
+        (
+            "template<> float f<float>(float a) { } template<> float f(int a);",
+            "float f!<float>(float a){}; float f!<>(int a)",
+        ),
+        (
+            "template<typename T> struct S { T a; }; template<typename T> struct S<T[2]> { T a; }; template<> struct S<int>;",
+            "<typename T>struct S {T a}; <typename T>struct S!<T[2]> {T a}",
+        ),
+        (
+            "template<typename T, int N> struct S { T f(); }; template<typename T, int N> T S<T, N>::f() { } template<> int S<int, 1>::f() { }",
+            "<typename T,int N>struct S {T f()}; <typename T,int N>T S::f(){}; int S::f!<int,1>(){}",
+        ),
+        (
+            "template<uint N> using V = vector<float, N>; V<3> v; StructuredBuffer<float[4][2]> b;",
+            "<uint N>typedef vector<float,N> V; V<3> v; StructuredBuffer<float[4][2]> b",
+        ),
     ] {
         assert_eq!(items(text), tree, "{text}");
     }
     for (text, message) in [
-        (
-            "template<> float f<float>(float a) { }",
-            "template specializations are not supported",
-        ),
-        (
-            "template<typename T> struct S { T a; }; template<typename T> struct S<T[2]> { T a; };",
-            "template specializations are not supported",
-        ),
-        (
-            "template<typename T> using A = S<T>;",
-            "alias templates are not supported",
-        ),
         (
             "template<typename T> static const T x = 1;",
             "variable templates are not supported",
@@ -414,6 +436,10 @@ fn templates_and_their_arguments() {
         (
             "struct S { float a; }; S<float> s;",
             "expected a name, found `<`",
+        ),
+        (
+            "template<typename T> T f<T, 1>(T a) { }",
+            "a partial specialization must be a struct",
         ),
         (
             "template<typename T,> T f(T a);",
@@ -574,15 +600,51 @@ fn static_members_of_a_struct_template() {
 }
 
 #[test]
-fn unsupported_declarations_have_their_own_messages() {
-    for (text, message) in [
-        ("_Static_assert(1, \"x\");", "static assertions"),
+fn using_and_static_assertions() {
+    for (text, tree) in [
         (
-            "struct S { _Static_assert(1, \"x\"); };",
-            "static assertions",
+            "namespace N { struct S { }; } using namespace ::N; using typename N::S; S s;",
+            "namespace N {struct S {}}; using namespace ::N; using N::S; S s",
         ),
-        ("struct S { ~S() { } };", "destructors"),
+        (
+            "_Static_assert(1 < 2, \"x\"); struct S { _Static_assert(1); float a; };",
+            "assert (Lt 1 2); struct S {assert 1; float a}",
+        ),
     ] {
-        assert!(errors(text)[0].contains(message), "{text}");
+        assert_eq!(items(text), tree, "{text}");
     }
+    let kinds = |s: &Stmt| match &s.kind {
+        StmtKind::Using(u) => u.name.name.clone(),
+        StmtKind::StaticAssert(a) => sexpr(&a.cond),
+        other => panic!("{other:?}"),
+    };
+    let stmts = body("void f() { using namespace N; using N::x; _Static_assert(1, \"x\"); }");
+    assert_eq!(
+        stmts.iter().map(kinds).collect::<Vec<_>>(),
+        ["N", "N::x", "1"]
+    );
+    let message = "`_Static_assert` takes a condition and a message";
+    assert_eq!(error("_Static_assert(1, \"x\", 2);"), message);
+    assert_eq!(
+        error("struct S { ~S() { } };"),
+        "destructors are not supported"
+    );
+}
+
+#[test]
+fn payload_access() {
+    let source = "struct [raypayload] P { float a : read(caller, anyhit) : write(); float read : TEXCOORD0; };";
+    let Item::Struct(s) = &ok(source).items[0] else {
+        panic!()
+    };
+    let access = |i: usize| -> Vec<String> {
+        let list = s.fields[i].declarators[0].bindings.access.iter();
+        list.map(|a| {
+            let args: Vec<String> = a.args.iter().map(sexpr).collect();
+            format!("{}({})", a.name.name, args.join(","))
+        })
+        .collect()
+    };
+    assert_eq!(access(0), ["read(caller,anyhit)", "write()"]);
+    assert!(access(1).is_empty());
 }

@@ -164,10 +164,12 @@ pub(crate) fn analyze(
     for flat in &flats {
         a.enter(flat);
         match &flat.item {
-            Item::Struct(s) if !s.template.is_empty() => {
+            Item::Struct(s) if !s.template.is_empty() || s.specialization.is_some() => {
                 a.error(s.span, "struct templates are not supported yet");
             }
             Item::Struct(s) => a.declare_struct(s),
+            Item::Using(u) => a.using(u),
+            Item::StaticAssert(s) => a.static_assert(s),
             Item::Typedef(t) => a.declare_typedef(t),
             Item::Enum(e) => a.declare_enum(e, &flat.scope),
             _ => {}
@@ -187,7 +189,7 @@ pub(crate) fn analyze(
                 }
                 continue;
             }
-            if !f.template.is_empty() {
+            if !f.template.is_empty() || f.specialization.is_some() {
                 a.error(f.span, "function templates are not supported yet");
                 continue;
             }
@@ -819,7 +821,30 @@ impl Analyzer<'_> {
         self.declare_type_name(s.name.name.clone(), named, s.name.span);
     }
 
+    fn using(&mut self, u: &ast::Using) {
+        let message = if u.namespace {
+            "`using namespace` is not supported yet; write the namespace before the names"
+        } else {
+            "`using` of a name is not supported yet; write the namespace before the name"
+        };
+        self.error(u.span, message);
+    }
+
+    fn static_assert(&mut self, a: &ast::StaticAssert) {
+        if let Ok(0) = self.const_int(&a.cond) {
+            let message = match a.message.as_ref().map(|m| &m.kind) {
+                Some(ast::ExprKind::Literal(ast::Literal::Str(text))) => format!(": {text}"),
+                _ => String::new(),
+            };
+            self.error(a.span, format!("the static assertion failed{message}"));
+        }
+    }
+
     fn declare_typedef(&mut self, t: &ast::Typedef) {
+        if !t.template.is_empty() {
+            self.error(t.span, "alias templates are not supported yet");
+            return;
+        }
         let Ok(base) = self.resolve(&t.ty) else {
             return;
         };

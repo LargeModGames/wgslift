@@ -25,6 +25,22 @@ const OVERLOADS: [Punct; 19] = [
     Punct::Comma,
 ];
 
+/// `args` are the names of `params`, as in `template<typename T> void S<T>::f() {}`.
+fn are_params(args: &[TypeArg], params: &[TemplateParam]) -> bool {
+    let same = |(arg, param): (&TypeArg, &TemplateParam)| {
+        let name = match arg {
+            TypeArg::Type(t) => &t.name.name,
+            TypeArg::Expr(Expr {
+                kind: ExprKind::Ident(name),
+                ..
+            }) => name,
+            _ => return false,
+        };
+        param.name.as_ref().is_some_and(|p| p.name == *name)
+    };
+    args.len() == params.len() && args.iter().zip(params).all(same)
+}
+
 impl Parser<'_> {
     /// One entry of a file, a namespace, a struct or a buffer. The types that a
     /// declaration defines come before its functions and variables.
@@ -42,7 +58,7 @@ impl Parser<'_> {
             return self.typedef(items);
         }
         if self.at_word("using") {
-            return self.using(items);
+            return self.using(Vec::new(), items);
         }
         if self.at_word("template") {
             self.no_attributes(&attributes)?;
@@ -55,12 +71,31 @@ impl Parser<'_> {
             self.no_attributes(&attributes)?;
             return self.technique(items);
         }
-        let unsupported = match self.peek() {
-            Some(t) if t.is_word("_Static_assert") => "static assertions are not supported",
-            Some(t) if t.is(Punct::Tilde) && self.in_struct => "destructors are not supported",
-            _ => return self.declaration(start, attributes, Vec::new(), items),
+        if self.at_word("_Static_assert") {
+            return self.static_assert(items);
+        }
+        if self.in_struct && self.at(Punct::Tilde) {
+            return Err(self.error(start, "destructors are not supported"));
+        }
+        self.declaration(start, attributes, None, items)
+    }
+
+    fn static_assert(&mut self, items: &mut Vec<Item>) -> PResult<()> {
+        let start = self.here();
+        self.pos += 1;
+        let args = self.call_args()?;
+        self.expect(Punct::Semi)?;
+        let span = self.since(start);
+        let mut args = args.into_iter();
+        let (Some(cond), message, None) = (args.next(), args.next(), args.next()) else {
+            return Err(self.error(span, "`_Static_assert` takes a condition and a message"));
         };
-        Err(self.error(start, unsupported))
+        items.push(Item::StaticAssert(StaticAssert {
+            cond,
+            message,
+            span,
+        }));
+        Ok(())
     }
 
     fn no_attributes(&mut self, attributes: &[Attribute]) -> PResult<()> {
@@ -109,16 +144,17 @@ impl Parser<'_> {
     }
 
     /// Functions and variables, with the type that they define. `S::f` defines a
-    /// method outside of its struct.
+    /// method outside of its struct. `template` has the parameters after `template`.
     pub(super) fn declaration(
         &mut self,
         start: Span,
         attributes: Vec<Attribute>,
-        template: Vec<TemplateParam>,
+        template: Option<Vec<TemplateParam>>,
         items: &mut Vec<Item>,
     ) -> PResult<()> {
         let modifiers = self.modifiers();
         if self.at_word("operator") {
+            let template = template.unwrap_or_default();
             return self.conversion(start, attributes, modifiers, template, items);
         }
         let first = items.len();
@@ -138,7 +174,7 @@ impl Parser<'_> {
     fn declared(
         &mut self,
         mut decl: VarDecl,
-        template: Vec<TemplateParam>,
+        template: Option<Vec<TemplateParam>>,
         defines_type: bool,
         items: &mut Vec<Item>,
     ) -> PResult<()> {
@@ -159,10 +195,10 @@ impl Parser<'_> {
         self.add_layout(&mut decl.modifiers, &decl.ty);
         let before = decl.attributes.len();
         loop {
-            let name = if self.at_bits() {
-                self.unnamed("field", self.here())
+            let (name, specialization) = if self.at_bits() {
+                (self.unnamed("field", self.here()), None)
             } else {
-                self.declared_name()?
+                self.declared_name(template.as_deref())?
             };
             if self.at(Punct::LParen) {
                 if defines_type && !unnamed {
@@ -170,7 +206,8 @@ impl Parser<'_> {
                     return Err(self.error(decl.ty.span, message));
                 }
                 let function = self.function(Function {
-                    template: template.clone(),
+                    template: template.clone().unwrap_or_default(),
+                    specialization,
                     attributes: decl.attributes.clone(),
                     modifiers: decl.modifiers.clone(),
                     return_type: decl.ty.clone(),
@@ -185,7 +222,7 @@ impl Parser<'_> {
                 if ends {
                     break;
                 }
-            } else if !template.is_empty() {
+            } else if template.is_some() {
                 return Err(self.error(name.span, "variable templates are not supported"));
             } else {
                 let variable = self.declarator(name, &mut decl.attributes)?;
@@ -248,6 +285,7 @@ impl Parser<'_> {
         let return_type = self.type_ref()?;
         let function = self.function(Function {
             template,
+            specialization: None,
             attributes,
             modifiers,
             name: Ident {
@@ -264,16 +302,34 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// The name of a function or a variable: `x`, `S::f` or `operator+`.
-    fn declared_name(&mut self) -> PResult<Ident> {
+    /// The name of a function or a variable: `x`, `S::f` or `operator+`. After
+    /// `template<>`, also the arguments in `f<int>` or `S<int>::f`.
+    fn declared_name(
+        &mut self,
+        template: Option<&[TemplateParam]>,
+    ) -> PResult<(Ident, Option<Vec<TypeArg>>)> {
         if self.at_word("operator") {
             let name = self.operator()?;
             if !self.in_struct {
                 return Err(self.error(name.span, "only a struct can overload an operator"));
             }
-            return Ok(name);
+            return Ok((name, None));
         }
         let mut name = self.ident()?;
+        let mut args = None;
+        if let Some(params) = template {
+            let given = if self.at(Punct::Lt) {
+                self.template_args()?.0
+            } else {
+                Vec::new()
+            };
+            if params.is_empty() {
+                args = Some(given);
+            } else if !given.is_empty() && !are_params(&given, params) {
+                let message = "a partial specialization must be a struct";
+                return Err(self.error(name.span, message));
+            }
+        }
         while self.eat(Punct::ColonColon) {
             let part = if self.at_word("operator") {
                 self.operator()?
@@ -282,7 +338,7 @@ impl Parser<'_> {
             };
             name = join(name, part);
         }
-        Ok(name)
+        Ok((name, args))
     }
 
     /// `operator+` and the other operators that a struct can overload.
@@ -391,9 +447,11 @@ impl Parser<'_> {
         if !template.is_empty() {
             self.declare_template(&name.name);
         }
-        if self.at(Punct::Lt) {
-            return Err(self.error(name.span, "template specializations are not supported"));
-        }
+        let specialization = if self.at(Punct::Lt) {
+            Some(self.template_args()?.0)
+        } else {
+            None
+        };
         let mut bases = Vec::new();
         if self.eat(Punct::Colon) {
             bases.push(self.type_ref()?);
@@ -403,6 +461,7 @@ impl Parser<'_> {
         }
         Ok(StructDef {
             template,
+            specialization,
             attributes,
             name,
             bases,
@@ -452,7 +511,9 @@ impl Parser<'_> {
                     def.fields.push(v);
                 }
                 Item::Function(f) => def.methods.push(f),
-                Item::Struct(_) | Item::Enum(_) | Item::Typedef(_) => def.nested.push(item),
+                Item::Struct(_) | Item::Enum(_) | Item::Typedef(_) | Item::StaticAssert(_) => {
+                    def.nested.push(item);
+                }
                 _ => {
                     self.error(start, "a struct can have only fields, methods and types");
                 }
@@ -574,6 +635,7 @@ impl Parser<'_> {
         }
         if !names.is_empty() {
             items.push(Item::Typedef(Typedef {
+                template: Vec::new(),
                 modifiers,
                 ty,
                 names,
@@ -583,12 +645,21 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// `using Name = T;`
-    fn using(&mut self, items: &mut Vec<Item>) -> PResult<()> {
+    /// `using Name = T;`, `using namespace N;` or `using N::x;`
+    fn using(&mut self, template: Vec<TemplateParam>, items: &mut Vec<Item>) -> PResult<()> {
         let start = self.here();
         self.pos += 1;
-        if self.at_word("namespace") || !self.peek_at(1).is_some_and(|t| t.is(Punct::Eq)) {
-            return Err(self.error(start, "only `using Name = Type;` is supported"));
+        if !self.is_at(self.pos + 1, Punct::Eq) {
+            let namespace = self.eat_word("namespace");
+            self.eat_word("typename");
+            let name = self.type_name()?;
+            self.expect(Punct::Semi)?;
+            items.push(Item::Using(Using {
+                namespace,
+                name,
+                span: self.since(start),
+            }));
+            return Ok(());
         }
         let name = self.ident()?;
         self.pos += 1;
@@ -597,7 +668,11 @@ impl Parser<'_> {
         let array = self.array_dims()?;
         self.expect(Punct::Semi)?;
         self.declare_type(&name.name);
+        if !template.is_empty() {
+            self.declare_template(&name.name);
+        }
         items.push(Item::Typedef(Typedef {
+            template,
             modifiers,
             ty,
             names: vec![(name, array)],
@@ -616,12 +691,9 @@ impl Parser<'_> {
             return Err(self.error(start, "explicit instantiations are not supported"));
         }
         self.pos += 1;
-        if self.at(Punct::Gt) {
-            return Err(self.error(start, "template specializations are not supported"));
-        }
         let mark = self.vars.len();
         let mut types = Vec::new();
-        let parsed = self.templated(start, &mut types, items);
+        let parsed = self.templated(&mut types, items);
         for name in types {
             self.types.remove(&name);
         }
@@ -631,30 +703,28 @@ impl Parser<'_> {
 
     /// The parameters after `template<`, and the declaration. The names of the type
     /// parameters go to `types`: they are types only in this declaration.
-    fn templated(
-        &mut self,
-        start: Span,
-        types: &mut Vec<String>,
-        items: &mut Vec<Item>,
-    ) -> PResult<()> {
+    fn templated(&mut self, types: &mut Vec<String>, items: &mut Vec<Item>) -> PResult<()> {
+        let start = self.here();
         let mut params = Vec::new();
-        loop {
-            params.push(self.template_param(types)?);
-            if self.eat_gt().is_some() {
-                break;
+        while self.eat_gt().is_none() {
+            if !params.is_empty() {
+                self.expect(Punct::Comma)?;
             }
-            self.expect(Punct::Comma)?;
+            params.push(self.template_param(types)?);
         }
         if self.at_word("using") {
-            return Err(self.error(start, "alias templates are not supported"));
+            return self.using(params, items);
         }
         if !self.at_word("struct") && !self.at_word("class") {
-            return self.declaration(start, Vec::new(), params, items);
+            return self.declaration(start, Vec::new(), Some(params), items);
         }
         if self.at_type_definition() {
             let mut def = self.struct_head(params)?;
-            self.struct_body(&mut def)?;
-            items.push(Item::Struct(def));
+            // `struct S<int>;` declares a specialization that is defined later.
+            if def.specialization.is_none() || !self.at(Punct::Semi) {
+                self.struct_body(&mut def)?;
+                items.push(Item::Struct(def));
+            }
         } else {
             self.pos += 1;
             let name = self.ident()?;
