@@ -4,7 +4,7 @@ use demos::bridge::{
     Element, Interface, Needs, Uniforms, check_varyings, varying_locations, vertex_attributes,
 };
 use demos::gpu::{BACKENDS, Gpu};
-use wgpu::{ShaderStages, VertexFormat};
+use wgpu::{BindingResource, BufferUsages, ShaderStages, TextureUsages, VertexFormat};
 use wgslift::reflection::TextureFormat;
 use wgslift::{Bindings, Dialect, Options, Output, RegisterShifts, Stage, Target, translate};
 
@@ -188,5 +188,84 @@ fn a_device_can_read_and_write_the_16_bit_formats() {
                 .unwrap_or_else(|e| panic!("{format}: {e}"))
                 .unwrap();
         }
+    }
+}
+
+#[test]
+fn a_buffer_that_differs_between_the_stages_is_bound_by_group() {
+    let vertex = "float4x4 g_wvp; float4 g_offset;
+        float4 main(float4 p : POSITION) : SV_Position { return mul(p, g_wvp) + g_offset; }";
+    let vertex = shader(vertex, Stage::Vertex, "main", |_| ()).reflection;
+    let pixel = "float4 g_color; float4 main() : SV_Target { return g_color; }";
+    let pixel = shader(pixel, Stage::Fragment, "main", |options| options.group = 1).reflection;
+    let stages = [
+        (ShaderStages::VERTEX, &vertex),
+        (ShaderStages::FRAGMENT, &pixel),
+    ];
+    for gpu in gpus(&Needs::default()) {
+        let interface = Interface::new(&gpu.device, &stages).unwrap();
+        let [wvp, color] = [80, 16].map(|n| gpu.buffer(&vec![0; n], BufferUsages::UNIFORM));
+        let [wvp, color] = [&wvp, &color].map(|b| b.as_entire_binding());
+        let same = [("$Globals", wvp.clone()), ("$Globals", color.clone())];
+        let error = interface.bind(&gpu.device, &same).unwrap_err();
+        assert_eq!(error, "no resource for `$Globals@0`");
+        let own = [("$Globals@1", color), ("$Globals@0", wvp)];
+        let groups = gpu.checked(|| interface.bind(&gpu.device, &own)).unwrap();
+        assert_eq!(groups.unwrap().len(), 2);
+    }
+}
+
+#[test]
+fn stages_that_bind_by_register_share_a_group() {
+    let source = "cbuffer A : register(b1) { float4 a; } StructuredBuffer<float4> b : register(t0);
+        float4 vs(uint i : SV_VertexID) : SV_Position { return a + b[i]; }
+        float4 ps() : SV_Target { return a; }";
+    let registers = |options: &mut Options<'_>| {
+        options.bindings = Bindings::Registers(RegisterShifts::default());
+    };
+    let vertex = shader(source, Stage::Vertex, "vs", registers).reflection;
+    let pixel = shader(source, Stage::Fragment, "ps", registers).reflection;
+    let stages = [
+        (ShaderStages::VERTEX, &vertex),
+        (ShaderStages::FRAGMENT, &pixel),
+    ];
+    for gpu in gpus(&Needs::default()) {
+        let interface = Interface::new(&gpu.device, &stages).unwrap();
+        let [a, b] =
+            [BufferUsages::UNIFORM, BufferUsages::STORAGE].map(|u| gpu.buffer(&[0; 16], u));
+        let resources = [("A", a.as_entire_binding()), ("b", b.as_entire_binding())];
+        let groups = gpu
+            .checked(|| interface.bind(&gpu.device, &resources))
+            .unwrap();
+        assert_eq!(groups.unwrap().len(), 1);
+    }
+}
+
+#[test]
+fn direct3d_9_samplers_and_arrays_are_bound() {
+    let source = "sampler2D s; float4 main(float2 uv : TEXCOORD0) : COLOR { return tex2D(s, uv); }";
+    let old = shader(source, Stage::Fragment, "main", |options| {
+        options.dialect = Dialect::d3d9_legacy();
+    });
+    let source = "Texture2D t[2]; float4 main(float4 p : SV_Position) : SV_Target { return t[0][p.xy] + t[1][p.xy]; }";
+    let array = shader(source, Stage::Fragment, "main", |_| ());
+    for gpu in gpus(&Needs::default()) {
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let texture = gpu.texture([1, 1], format, TextureUsages::TEXTURE_BINDING);
+        let view = texture.create_view(&Default::default());
+        let sampler = gpu.device.create_sampler(&Default::default());
+        let (view, sampler) = (
+            BindingResource::TextureView(&view),
+            BindingResource::Sampler(&sampler),
+        );
+        let bind = |output: &Output, resources: &[_]| {
+            let stages = [(ShaderStages::FRAGMENT, &output.reflection)];
+            let interface = Interface::new(&gpu.device, &stages)?;
+            gpu.checked(|| interface.bind(&gpu.device, resources))?
+        };
+        bind(&old, &[("s", view.clone()), ("s", sampler)]).unwrap();
+        bind(&array, &[("t[0]", view.clone()), ("t[1]", view.clone())]).unwrap();
+        let error = bind(&array, &[("t[0]", view)]).unwrap_err();
+        assert_eq!(error, "no resource for `t[1]`");
     }
 }

@@ -1,7 +1,7 @@
 //! Turns the `Reflection` of wgslift into what wgpu needs. This file depends on nothing
 //! else in this crate, so it can be copied into an engine.
 
-use wgpu::ShaderStages;
+use wgpu::{BindingResource, ShaderStages};
 use wgslift::Reflection;
 use wgslift::reflection::{
     Binding, BindingKind, Feature, Layout, LayoutType, Member, SampleType, ScalarType,
@@ -70,8 +70,8 @@ pub struct Interface {
 }
 
 impl Interface {
-    /// Each stage needs its own `Options::group`, because wgslift counts the bindings of
-    /// every shader from 0.
+    /// With `Bindings::Packed` each stage needs its own `Options::group`, because wgslift
+    /// then counts the bindings of every shader from 0.
     pub fn new(
         device: &wgpu::Device,
         stages: &[(ShaderStages, &Reflection)],
@@ -124,22 +124,33 @@ impl Interface {
     }
 
     /// Makes the bind groups, in the order of their indexes. The resources are found by
-    /// their HLSL name, and the counter of a buffer `b` as `b.counter`. One that no stage
-    /// uses is skipped.
+    /// their HLSL name: `a[1]` is an element of an array and `b.counter` the counter of a
+    /// buffer. A texture and a sampler can have the same name, as in Direct3D 9. The name
+    /// `$Globals@1` is only for group 1, which buffers need whose layout is not the same
+    /// in all stages. A resource that no stage uses is skipped.
     pub fn bind(
         &self,
         device: &wgpu::Device,
-        resources: &[(&str, wgpu::BindingResource<'_>)],
+        resources: &[(&str, BindingResource<'_>)],
     ) -> Result<Vec<wgpu::BindGroup>, String> {
         let mut groups = Vec::new();
         for (group, layout) in (0..).zip(&self.groups) {
             let mut entries = Vec::new();
             for (binding, _) in self.bindings.iter().filter(|(b, _)| b.group == group) {
-                let name = match binding.kind {
-                    BindingKind::Counter => format!("{}.counter", binding.name),
-                    _ => binding.name.clone(),
+                let sampler = matches!(binding.kind, BindingKind::Sampler { .. });
+                let find = |name: &str| {
+                    resources.iter().find(|(known, resource)| {
+                        *known == name && matches!(resource, BindingResource::Sampler(_)) == sampler
+                    })
                 };
-                let found = resources.iter().find(|(known, _)| *known == name);
+                let mut name = resource_name(binding);
+                let own = format!("{name}@{group}");
+                let mut found = find(&own);
+                if self.differs(binding) {
+                    name = own;
+                } else {
+                    found = found.or_else(|| find(&name));
+                }
                 let (_, resource) = found.ok_or(format!("no resource for `{name}`"))?;
                 entries.push(wgpu::BindGroupEntry {
                     binding: binding.binding,
@@ -154,6 +165,30 @@ impl Interface {
         }
         Ok(groups)
     }
+
+    /// Another stage has a buffer with the same name and another layout.
+    fn differs(&self, binding: &Binding) -> bool {
+        let buffer = |b: &Binding| {
+            matches!(
+                b.kind,
+                BindingKind::UniformBuffer { .. } | BindingKind::StorageBuffer { .. }
+            )
+        };
+        let mut others = self.bindings.iter().map(|(b, _)| b);
+        buffer(binding)
+            && others.any(|b| b.name == binding.name && buffer(b) && b.kind != binding.kind)
+    }
+}
+
+fn resource_name(binding: &Binding) -> String {
+    let mut name = binding.name.clone();
+    if let Some(i) = binding.array_index {
+        name += &format!("[{i}]");
+    }
+    if binding.kind == BindingKind::Counter {
+        name += ".counter";
+    }
+    name
 }
 
 fn binding_type(kind: &BindingKind) -> Result<wgpu::BindingType, String> {
