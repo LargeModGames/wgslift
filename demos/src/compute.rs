@@ -13,8 +13,8 @@ use crate::shaders::Sources;
 
 /// The shaders of one job, from one translation.
 pub type Variant = Vec<Kernel>;
-/// The median time of each variant.
-type Times = Result<Vec<Duration>, String>;
+/// The 5th percentile, the median and the 95th percentile of the times of each variant.
+type Times = Result<Vec<[Duration; 3]>, String>;
 
 pub struct Job {
     pub name: &'static str,
@@ -161,11 +161,11 @@ fn measure(
             }
         }
     }
-    let median = |mut times: Vec<Duration>| {
+    let percentiles = |mut times: Vec<Duration>| {
         times.sort();
-        times[times.len() / 2]
+        [5, 50, 95].map(|percent| times[times.len() * percent / 100])
     };
-    Ok(times.into_iter().map(median).collect())
+    Ok(times.into_iter().map(percentiles).collect())
 }
 
 /// Numbers from 0 to 2^32: a counter whose bits are mixed with the golden ratio.
@@ -406,12 +406,14 @@ pub fn report(gpu: &Gpu, shaders: &Path, rounds: usize) -> Result<(), String> {
         for &size in job.sizes {
             let times = (job.run)(gpu, &variants[..1], size, 1);
             let times = times.map_err(|e| format!("{} {size:?}: {e}", job.name))?;
-            println!("  {size:?}: {:.3} ms, output correct", ms(times[0]));
+            println!("  {size:?}: {:.3} ms, output correct", ms(times[0][1]));
         }
         let size = job.sizes[job.sizes.len() - 1];
         let times = (job.run)(gpu, &variants, size, rounds)?;
-        for (name, time) in VARIANTS.iter().zip(times) {
-            println!("    {name}, median of {rounds}: {:.3} ms", ms(time));
+        println!("  median of {rounds} runs (5th to 95th percentile):");
+        for (name, times) in VARIANTS.iter().zip(times) {
+            let [low, median, high] = times.map(ms);
+            println!("    {name}: {median:.3} ms ({low:.3} to {high:.3})");
         }
     }
     Ok(())
