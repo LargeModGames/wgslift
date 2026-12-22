@@ -53,6 +53,8 @@ pub enum Rule {
     Rounded,
     /// The value is infinite, not a number or a denormal.
     Special,
+    /// FXC takes `isnan` as false without `-Gis`, and wgslift does the same. DXC keeps it.
+    NotANumber,
     /// The function has no result here, or one that depends on the shader model.
     Domain,
     /// FXC does not keep the sign of a zero, and the bits of a float show it.
@@ -1295,9 +1297,12 @@ impl Run<'_> {
         let math = self.math;
         let base = e.args[0].ty.base();
         let float = base == Base::Float;
-        let quiet = matches!(name, "isnan" | "isinf" | "isfinite");
-        if !quiet && args.iter().flatten().any(|n| n.v.is_nan()) {
-            return Err(Rule::Special);
+        if args.iter().flatten().any(|n| n.v.is_nan()) {
+            match name {
+                "isnan" => return Err(Rule::NotANumber),
+                "isinf" | "isfinite" => {}
+                _ => return Err(Rule::Special),
+            }
         }
         let a = &args[0];
         let each = |f: &dyn Fn(&[Num]) -> Result<Num, Rule>| {
@@ -1749,6 +1754,28 @@ mod tests {
         for (rule, stmt) in cases {
             assert_eq!(broken(Target::Hlsl2018, vec![stmt]), Some(rule));
         }
+    }
+
+    #[test]
+    fn isnan_does_not_see_a_nan() {
+        let isnan = |v| {
+            let mut program = program(Target::Hlsl2018, Vec::new());
+            let kind = Kind::Uniform(vec![v]);
+            program.vars.push(Var {
+                ty: Type::FLOAT,
+                kind,
+            });
+            let value = op(
+                Type::BOOL,
+                Op::Intrinsic("isnan"),
+                vec![name(4, &Type::FLOAT)],
+            );
+            let discard = Stmt::If(value, vec![Stmt::Discard], Vec::new());
+            program.functions[0].body.insert(0, discard);
+            check(&program, false).err().map(|v| v.rule)
+        };
+        assert_eq!(isnan(1.0), None);
+        assert_eq!(isnan(f64::NAN), Some(Rule::NotANumber));
     }
 
     #[test]
