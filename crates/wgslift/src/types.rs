@@ -100,7 +100,7 @@ impl Scalar {
         }
     }
 
-    fn precision(self) -> Precision {
+    pub(crate) fn precision(self) -> Precision {
         use Scalar::*;
         match self {
             Bool | Int | Uint | Float | Enum(_) => Precision::Exact,

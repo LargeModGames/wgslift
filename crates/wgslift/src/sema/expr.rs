@@ -16,14 +16,17 @@ use wgslift_syntax::{Diagnostic, FileId, Span};
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use super::scope::enumerator;
 use super::{
-    Analyzer, R, Reported, fold, has_call, intrinsic_out_args, intrinsics, is_const_expr,
-    visit_block, visit_expr, zero,
+    Analyzer, R, Reported, element, fold, has_call, intrinsic_out_args, intrinsics, is_const_expr,
+    is_resource, visit_block, visit_expr, zero,
 };
 use crate::ir::{
     Access, Arg, BinaryOp, Block, Expr, ExprKind, Global, Literal, Module, ParamDir, Place, Root,
     Space, Stmt, UnaryOp,
 };
-use crate::types::{BufferKind, Resource, SamplerDim, Scalar, TextureShape, Type};
+use crate::lower::layout::{Layout, Rule};
+use crate::types::{
+    BufferKind, Precision, Resource, SamplerDim, Scalar, TextureShape, Type, round_up,
+};
 use crate::{Dialect, Stage};
 
 /// An assignment target with its type. A swizzle of more than one component is
@@ -1384,7 +1387,24 @@ impl Analyzer<'_> {
             }
             K::Cast(t, dims, x) => {
                 let v = self.expr(x)?;
-                self.cast(t, dims, v, e.span)
+                let ty = self.sized_type(t, dims)?;
+                Ok(self.convert(v, &ty, e.span, true))
+            }
+            K::SizeOfType(t, dims) => {
+                let ty = self.sized_type(t, dims)?;
+                self.size_of(&ty, e.span)
+            }
+            K::SizeOf(x) => {
+                let state = self.func.as_ref().map(|s| (s.pre.len(), s.locals.len()));
+                let doubts = self.doubts.len();
+                let ty = self.expr(x)?.ty;
+                // The value is not computed.
+                self.doubts.truncate(doubts);
+                if let Some((pre, locals)) = state {
+                    self.state().pre.truncate(pre);
+                    self.state().locals.truncate(locals);
+                }
+                self.size_of(&ty, e.span)
             }
             K::Member(x, name) if matches!(x.kind, K::Specialize(..)) => {
                 let name = self.static_member(x, name)?;
@@ -1408,11 +1428,29 @@ impl Analyzer<'_> {
         }
     }
 
-    fn cast(&mut self, t: &ast::TypeRef, dims: &[ast::Expr], v: Expr, span: Span) -> R<Expr> {
+    /// The type `t`, or an array of it when there are `dims`.
+    fn sized_type(&mut self, t: &ast::TypeRef, dims: &[ast::Expr]) -> R<Type> {
         let base = self.resolve_type(t)?;
         let dims: Vec<_> = dims.iter().cloned().map(Some).collect();
-        let ty = self.array_type(base, &dims, t.span)?;
-        Ok(self.convert(v, &ty, span, true))
+        self.array_type(base, &dims, t.span)
+    }
+
+    /// The bytes of a value in a structured buffer.
+    fn size_of(&mut self, ty: &Type, span: Span) -> R<Expr> {
+        if *ty == Type::Void || is_resource(element(ty)) {
+            let message = format!("{} has no size", type_name(ty));
+            return Err(self.error(span, message));
+        }
+        let layout = Layout::of(ty, false, Rule::Tight, &self.module.structs);
+        let mut other_size = false;
+        layout.scalars(&mut |s| {
+            other_size |= matches!(s.precision(), Precision::Widened | Precision::Lowered);
+        });
+        if other_size {
+            let message = "`sizeof` of a type with 16-bit or 64-bit values is not supported";
+            return Err(self.unsupported(span, message));
+        }
+        Ok(Expr::uint(round_up(layout.size, layout.align)))
     }
 
     fn logic(&mut self, op: AstBinary, a: &ast::Expr, b: &ast::Expr, span: Span) -> R<Expr> {

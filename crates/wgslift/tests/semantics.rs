@@ -1589,6 +1589,31 @@ fn indexes_conditions_and_endless_loops_run_as_in_both_compilers() {
 }
 
 #[test]
+fn sizeof_counts_the_bytes_in_a_structured_buffer() {
+    check_both(&[
+        (
+            "struct S{float3 a; bool b;}; struct B:S{int2 c; static float d;}; enum E{A}; struct M{float3x4 m; float2 q[3];};",
+            "return float4(sizeof(S),sizeof(B),sizeof(M),sizeof(E));",
+            None,
+            Some([16., 24., 72., 4.]),
+        ),
+        (
+            "struct Z{};",
+            "float3 v[4]; float k; return float4(sizeof(v),sizeof(float2x2),sizeof(k)+sizeof k,sizeof(Z));",
+            None,
+            Some([48., 16., 8., 0.]),
+        ),
+        (
+            "",
+            "int i=1; uint s=sizeof(i++); return float4(s,i,sizeof(float[3]),sizeof(bool4));",
+            None,
+            Some([4., 1., 12., 16.]),
+        ),
+        ("", "return sizeof(1.0f);", None, Some([4., 4., 4., 4.])),
+    ]);
+}
+
+#[test]
 fn modern_warns_when_the_order_of_the_arguments_matters() {
     let cases = [
         ("f(i,1)+f(i,2)", 0),
