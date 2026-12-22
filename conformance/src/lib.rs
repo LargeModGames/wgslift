@@ -10,10 +10,12 @@ pub mod gpu;
 pub mod image;
 pub mod layout;
 pub mod pool;
+pub mod print;
 #[cfg(windows)]
 pub mod reference;
 pub mod report;
 pub mod translate;
+pub mod tree;
 
 /// The folder of `dxcompiler.dll` and `dxil.dll`: `WGSLIFT_DXC_DIR`, or the newest
 /// Windows SDK.
