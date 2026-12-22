@@ -35,6 +35,12 @@ pub(crate) use fold::count as component_count;
 /// The most elements a type can hold, counted through arrays and structs.
 const MAX_ELEMENTS: u64 = 65536;
 
+/// The most dimensions of an array. WGSL compilers read about 127 nested `array<`.
+const MAX_DIMS: usize = 64;
+
+/// The most arrays and structs inside each other in a type. WGSL allows 255.
+const MAX_TYPE_DEPTH: usize = 128;
+
 /// The most structs in the chain of bases of a struct.
 const MAX_BASES: usize = 16;
 
@@ -126,6 +132,7 @@ pub(crate) fn analyze(
         scope: String::new(),
         global_names: HashSet::new(),
         base_of: HashMap::new(),
+        struct_sizes: Vec::new(),
         bases: HashMap::new(),
         copied_fields: 0,
         this_struct: None,
@@ -468,6 +475,8 @@ pub(crate) struct Analyzer<'a> {
     pub global_names: HashSet<String>,
     /// The base of each derived struct, by struct indexes.
     pub base_of: HashMap<usize, usize>,
+    /// The [`Analyzer::size`] of each struct.
+    struct_sizes: Vec<(u64, usize)>,
     /// The base of each global derived struct, by its qualified name, for name
     /// lookup in its scope while its fields are declared.
     pub bases: HashMap<String, usize>,
@@ -634,6 +643,17 @@ impl Analyzer<'_> {
 
     /// Wraps `ty` in the array sizes of a declarator, innermost last.
     pub fn array_type(&mut self, mut ty: Type, dims: &[Option<ast::Expr>], span: Span) -> R<Type> {
+        let (mut count, mut inner) = (dims.len(), &ty);
+        while let Type::Array(e, _) = inner {
+            (count, inner) = (count + 1, e);
+        }
+        if count > MAX_DIMS {
+            let message = format!("an array has more than {MAX_DIMS} dimensions");
+            return Err(self.error(span, message));
+        }
+        if self.size(&ty).1 + dims.len() > MAX_TYPE_DEPTH {
+            return Err(self.too_deep(span));
+        }
         for dim in dims.iter().rev() {
             let Some(dim) = dim else {
                 return Err(match is_resource(element(&ty)) {
@@ -647,23 +667,27 @@ impl Analyzer<'_> {
             }
             ty = Type::Array(Box::new(ty), n as u32);
         }
-        if self.elements(&ty) > MAX_ELEMENTS {
+        if self.size(&ty).0 > MAX_ELEMENTS {
             return Err(self.error(span, "this array is too large"));
         }
         Ok(ty)
     }
 
-    /// The number of elements in a value of `ty`, through arrays and structs.
-    fn elements(&self, ty: &Type) -> u64 {
+    fn too_deep(&mut self, span: Span) -> Reported {
+        let message = format!("more than {MAX_TYPE_DEPTH} arrays and structs inside each other");
+        self.error(span, message)
+    }
+
+    /// The number of elements in a value of `ty`, through arrays and structs, and how
+    /// many arrays and structs are inside each other.
+    fn size(&self, ty: &Type) -> (u64, usize) {
         match ty {
-            Type::Array(e, n) => u64::from(*n).saturating_mul(self.elements(e)),
-            Type::Struct(s) => self.module.structs[*s]
-                .fields
-                .iter()
-                .map(|f| self.elements(&f.ty))
-                .fold(0, u64::saturating_add)
-                .max(1),
-            _ => 1,
+            Type::Array(e, n) => {
+                let (elements, depth) = self.size(e);
+                (elements.saturating_mul(u64::from(*n)), depth + 1)
+            }
+            Type::Struct(s) => self.struct_sizes[*s],
+            _ => (1, 0),
         }
     }
 
@@ -788,7 +812,7 @@ impl Analyzer<'_> {
             return Err(self.error(*span, message));
         }
         let ty = Type::Array(Box::new(element), (scalars.len() / per) as u32);
-        if self.elements(&ty) > MAX_ELEMENTS {
+        if self.size(&ty).0 > MAX_ELEMENTS {
             return Err(self.error(*span, "this array is too large"));
         }
         let value = self.build(&ty, &mut scalars.into_iter(), *span)?;
@@ -898,19 +922,29 @@ impl Analyzer<'_> {
             }
         }
         let index = self.module.structs.len();
+        let (mut elements, mut depth) = (0, 0);
+        for (count, inner) in fields.iter().map(|f| self.size(&f.ty)) {
+            elements = count.saturating_add(elements);
+            depth = inner.max(depth);
+        }
+        let mut size = (elements.max(1), depth + 1);
+        if elements > MAX_ELEMENTS || depth >= MAX_TYPE_DEPTH {
+            if elements > MAX_ELEMENTS {
+                let message = format!("the struct `{}` is too large", s.name.name);
+                self.error(s.name.span, message);
+            } else {
+                self.too_deep(s.name.span);
+            }
+            fields.clear();
+            size = (1, 1);
+        } else if let Some(b) = base_index {
+            self.base_of.insert(index, b);
+        }
+        self.struct_sizes.push(size);
         self.module.structs.push(ir::StructDef {
             name: s.name.name.clone(),
             fields,
         });
-        if self.elements(&Type::Struct(index)) > MAX_ELEMENTS {
-            self.error(
-                s.name.span,
-                format!("the struct `{}` is too large", s.name.name),
-            );
-            self.module.structs[index].fields.clear();
-        } else if let Some(b) = base_index {
-            self.base_of.insert(index, b);
-        }
         let named = Named {
             precision,
             ..Named::from(Type::Struct(index))

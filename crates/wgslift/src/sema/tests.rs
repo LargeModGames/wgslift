@@ -675,6 +675,34 @@ fn a_type_with_too_many_elements_is_an_error() {
 }
 
 #[test]
+fn a_type_with_too_many_levels_is_an_error() {
+    let main = "float4 main() : COLOR { return 0; }";
+    let dims = |n: usize| format!("static float a{};\n{main}", "[1]".repeat(n));
+    let typedefs = |n: usize| {
+        let link = |i| format!("typedef A{} A{i}[1];\n", i - 1);
+        let links: String = (1..n).map(link).collect();
+        format!("typedef float A0[1];\n{links}static A{} a;\n{main}", n - 1)
+    };
+    let structs = |n: usize| {
+        let link = |i| format!("struct S{i} {{ S{} a[1]; }};\n", i - 1);
+        format!(
+            "struct S0 {{ }};\n{}{main}",
+            (1..n).map(link).collect::<String>()
+        )
+    };
+    for source in [dims(64), typedefs(64), structs(64)] {
+        ok(&source);
+    }
+    for n in [65, 5000] {
+        for source in [dims(n), typedefs(n)] {
+            assert_eq!(errors(&source)[0], "an array has more than 64 dimensions");
+        }
+        let e = errors(&structs(n));
+        assert_eq!(e[0], "more than 128 arrays and structs inside each other");
+    }
+}
+
+#[test]
 fn a_prototype_and_its_definition_are_one_function() {
     let m = ok(
         "float f(float x);\nfloat4 main(float2 uv : TEXCOORD0) : COLOR0;\n\
