@@ -46,6 +46,7 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   needs it. Files with functions, types and variables for other stages or for features
   that WebGPU does not have translate now, and so do effect files with state objects.
 - `wgslift`: `NonUniformResourceIndex`.
+- `wgslift`: a local can name an element of a resource array, `Texture2D t = maps[i];`.
 - `wgslift`: `float4(a, b) = value`, and `Matrix`, `Vector`, `Float` and the other names of
   the effect files in any case, as in fxc.
 - `wgslift`: an enum with a value above 2147483647, such as `0xFFFFFFFF`, is a `uint` as in

@@ -396,6 +396,8 @@ pub(crate) struct FnState {
     pub local_names: Vec<scope::LocalName>,
     /// The `const` locals, with their values when these are constant.
     pub consts: HashMap<usize, Option<fold::Value>>,
+    /// The locals that are other names for elements of resource arrays.
+    pub aliases: HashMap<usize, ir::Place>,
     /// It has a part that wgslift cannot translate, so later errors can follow from it.
     pub unsupported: bool,
 }
@@ -1651,6 +1653,7 @@ impl Analyzer<'_> {
             switches: 0,
             local_names: Vec::new(),
             consts: HashMap::new(),
+            aliases: HashMap::new(),
             unsupported: false,
         };
         let mut params = Vec::new();

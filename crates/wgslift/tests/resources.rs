@@ -349,6 +349,25 @@ fn a_local_can_name_a_resource() {
         float4 main(float2 uv : TEXCOORD0) : SV_Target { Texture2D t = a; return t.Sample(s, uv); }";
     let (output, _) = valid(source, options(Stage::Fragment));
     assert!(output.wgsl.contains("textureSample(a, s, uv)"));
+    // An element of an array stays the same when the index changes.
+    let output = compute(
+        "Texture2D<uint> t[2]; RWStructuredBuffer<uint> b[2];",
+        "uint i = g; Texture2D<uint> a = t[i]; RWStructuredBuffer<uint> w = b[i];
+        i++; w[i] = a[id.xy];",
+    );
+    for text in [
+        "let v: u32 = i;\n",
+        "= t_at(v, ",
+        "switch i32(v_1) {",
+        "b_1[i] = ",
+    ] {
+        let wgsl = &output.wgsl;
+        assert!(wgsl.contains(text), "no `{text}` in\n{wgsl}");
+    }
+    let source = "Texture2D a; Texture2D f() { return a; }
+        float4 main() : SV_Target { Texture2D t = f(); return t[uint2(0, 0)]; }";
+    let error = error(source, Stage::Fragment);
+    assert!(error.contains("functions that return a resource are not supported yet"));
 }
 
 #[test]

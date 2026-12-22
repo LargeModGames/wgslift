@@ -1396,9 +1396,15 @@ impl Analyzer<'_> {
         }
         let scoped = self.lookup_scoped(name);
         if let Some(Root::Local(id)) = scoped {
-            let ty = self.func.as_ref().expect("in a function").locals[id]
-                .ty
-                .clone();
+            let state = self.state();
+            let ty = state.locals[id].ty.clone();
+            if let Some(place) = state.aliases.get(&id).cloned() {
+                return Ok(self.read(&Target {
+                    place,
+                    ty,
+                    swizzle: None,
+                }));
+            }
             return Ok(Expr {
                 kind: ExprKind::Var(Root::Local(id)),
                 ty,
@@ -2319,11 +2325,12 @@ impl Analyzer<'_> {
                         return Err(self.error(e.span, format!("`{name}` is `const`")));
                     }
                     state.locals[id].written = true;
+                    let place = state.aliases.get(&id).cloned();
                     Target {
-                        place: Place {
+                        place: place.unwrap_or(Place {
                             root: Root::Local(id),
                             path: Vec::new(),
-                        },
+                        }),
                         ty: state.locals[id].ty.clone(),
                         swizzle: None,
                     }

@@ -371,7 +371,9 @@ impl Analyzer<'_> {
     fn local_decl(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
         let base = self.resolve_type(&v.ty)?;
         if super::is_resource(&base) {
-            return self.local_resource(v);
+            self.local_resource(v)?;
+            out.extend(self.take_pre());
+            return Ok(());
         }
         // A `static` local keeps its value between calls: it is a private global.
         let is_static =
