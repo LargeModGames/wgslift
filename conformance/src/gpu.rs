@@ -77,23 +77,24 @@ impl Gpu {
         })
     }
 
-    /// Runs `create` and turns a wgpu error into a failure of `class`.
+    /// Runs `create` and turns a wgpu error into a failure: of `class` when wgpu does not
+    /// accept the call, and an `ExecutionError` when naga, DXC or the driver then fails.
     fn checked<T>(&self, class: Class, create: impl FnOnce() -> T) -> Result<T, Failure> {
         let scopes = [
-            wgpu::ErrorFilter::OutOfMemory,
-            wgpu::ErrorFilter::Internal,
-            wgpu::ErrorFilter::Validation,
+            (Class::ExecutionError, wgpu::ErrorFilter::OutOfMemory),
+            (Class::ExecutionError, wgpu::ErrorFilter::Internal),
+            (class, wgpu::ErrorFilter::Validation),
         ]
-        .map(|filter| self.device.push_error_scope(filter));
+        .map(|(class, filter)| (class, self.device.push_error_scope(filter)));
         let value = create();
         let mut found = None;
-        for scope in scopes.into_iter().rev() {
+        for (class, scope) in scopes.into_iter().rev() {
             if let Some(error) = pollster::block_on(scope.pop()) {
-                found.get_or_insert(error.to_string());
+                found.get_or_insert((class, error.to_string()));
             }
         }
         match found {
-            Some(error) => Err(self.failure(class, error)),
+            Some((class, error)) => Err(self.failure(class, error)),
             None => Ok(value),
         }
     }
