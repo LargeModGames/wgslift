@@ -137,6 +137,7 @@ pub fn preprocess_files(
         macros: HashMap::new(),
         ids: HashMap::new(),
         recursive: HashMap::new(),
+        in_bodies: HashSet::new(),
         sources: Vec::new(),
         out: Vec::new(),
         diagnostics,
@@ -173,6 +174,8 @@ struct Preprocessor<'a> {
     ids: HashMap<String, u32>,
     /// The answers of `reaches_itself` for the macros as they are defined now.
     recursive: HashMap<String, bool>,
+    /// The names in the bodies of the macros so far, with the rules of FXC.
+    in_bodies: HashSet<String>,
     /// The open files, the innermost last.
     sources: Vec<Source>,
     out: Vec<Token>,
@@ -241,7 +244,9 @@ impl Preprocessor<'_> {
 
     /// `expand` can change the token or the ones after it.
     fn can_expand(&self, t: &Token) -> bool {
-        t.kind == TokenKind::Ident && (t.text == "_Pragma" || self.is_defined(&t.text))
+        let name = t.text.as_str();
+        t.kind == TokenKind::Ident
+            && (name == "_Pragma" || BUILT_IN.contains(&name) || self.macros.contains_key(name))
     }
 
     /// Runs the directives up to the next line of text, adds that line to `out` and
@@ -287,13 +292,25 @@ impl Preprocessor<'_> {
     }
 
     fn directive(&mut self, line: &[Token]) {
+        let active = self.active();
         let Some(name_token) = line.get(1) else {
+            if self.fxc && active {
+                self.error(line[0].span, "a `#` without a directive");
+            }
             return;
         };
         let span = line[0].span.to(line[line.len() - 1].span);
         let name = name_token.text.as_str();
         let rest = &line[2.min(line.len())..];
-        let active = self.active();
+        // The tokens that FXC does not read. Only DXC ignores them.
+        let extra = match name {
+            "ifdef" | "ifndef" | "undef" => rest.get(1),
+            "else" | "endif" => rest.first(),
+            _ => None,
+        };
+        if let Some(t) = extra.filter(|_| self.fxc && active) {
+            self.error(t.span, format!("unexpected token after `#{name}`"));
+        }
         match name {
             "if" | "ifdef" | "ifndef" => {
                 let keep = active && self.branch_condition(name, rest, span);
@@ -305,10 +322,12 @@ impl Preprocessor<'_> {
                     span,
                 });
             }
-            "elif" | "elifdef" | "elifndef" => match self.conds().last_mut() {
+            "elif" => match self.conds().last_mut() {
                 Some(c) if !c.seen_else => {
                     let open = c.parent_active && !c.taken;
-                    let keep = open && self.branch_condition(name, rest, span);
+                    // FXC also reads the condition that ends the kept branch.
+                    let read = open || active && self.fxc;
+                    let keep = read && self.condition(rest, span) && open;
                     let c = self.conds().last_mut().expect("checked above");
                     c.active = keep;
                     c.taken |= keep;
@@ -331,10 +350,11 @@ impl Preprocessor<'_> {
                 }
             }
             _ if !active => {}
+            "warning" if self.fxc => self.error(name_token.span, "FXC has no `#warning`"),
             "define" => self.define(rest, span),
             "undef" => match rest.first() {
                 Some(t) if t.kind == TokenKind::Ident => {
-                    self.recursive.clear();
+                    self.forget_recursion(&t.text);
                     self.macros.remove(&t.text);
                 }
                 _ => self.error(span, "`#undef` needs a macro name"),
@@ -356,7 +376,7 @@ impl Preprocessor<'_> {
             "pragma" => self.pragma(rest, span),
             "line" => self.line(rest, span),
             // `# 5 "name"` is the line marker that preprocessors print.
-            _ if name_token.kind == TokenKind::Int => self.line(&line[1..], span),
+            _ if name_token.kind == TokenKind::Int && !self.fxc => self.line(&line[1..], span),
             _ => self.error(name_token.span, format!("unknown directive `#{name}`")),
         }
     }
@@ -367,18 +387,29 @@ impl Preprocessor<'_> {
                 self.once.insert(file.name.clone());
             }
         } else if rest.first().is_some_and(|t| t.is_word("pack_matrix")) {
-            let tokens = rest[1..].iter().cloned().map(PpToken::new).collect();
-            let tokens = self.expand(tokens, false);
+            let mut tokens = rest[1..].iter().cloned().map(PpToken::new).collect();
+            if !self.fxc {
+                tokens = self.expand(tokens, false);
+            }
             let words: Vec<&str> = tokens.iter().map(|t| t.token.text.as_str()).collect();
             match words[..] {
                 ["(", "row_major", ")"] => self.row_major = Some(true),
                 ["(", "column_major", ")"] => self.row_major = Some(false),
-                _ => self.diagnostics.push(Diagnostic::warning(
+                ["(", ")"] if self.fxc => self.row_major = None,
+                // FXC and DXC ignore the whole pragma here.
+                ["(", "row_major" | "column_major", ")", ..] => self.ignored_layout(span),
+                _ if self.fxc => self.ignored_layout(span),
+                _ => self.error(
                     span,
-                    "this `#pragma pack_matrix` changes nothing: only `(row_major)` and `(column_major)` do",
-                )),
+                    "`#pragma pack_matrix` needs `(row_major)` or `(column_major)`",
+                ),
             }
         }
+    }
+
+    fn ignored_layout(&mut self, span: Span) {
+        let message = "this `#pragma pack_matrix` changes nothing: only `(row_major)` and `(column_major)` do";
+        self.diagnostics.push(Diagnostic::warning(span, message));
     }
 
     /// Runs `_Pragma ( "text" )`, whose name is `word`, if `input` goes on so.
@@ -422,7 +453,7 @@ impl Preprocessor<'_> {
             let message = format!("the built-in macro `{}` is redefined", name.text);
             self.diagnostics.push(Diagnostic::warning(span, message));
         }
-        self.recursive.clear();
+        self.forget_recursion(&name.text);
         let mut body_start = 1;
         let mut params = None;
         let mut variadic = false;
@@ -434,6 +465,10 @@ impl Preprocessor<'_> {
             let mut i = 2;
             loop {
                 match rest.get(i) {
+                    Some(t) if self.fxc && (t.is(Punct::RParen) || t.is(Punct::Ellipsis)) => {
+                        self.error(t.span, "FXC needs a name for each macro parameter");
+                        return;
+                    }
                     Some(t) if t.is(Punct::RParen) && list.is_empty() => {
                         i += 1;
                         break;
@@ -454,7 +489,8 @@ impl Preprocessor<'_> {
                     Some(t) if t.kind == TokenKind::Ident => {
                         list.push(t.text.clone());
                         // `args...` names the variadic parameter.
-                        if rest.get(i + 1).is_some_and(|n| n.is(Punct::Ellipsis))
+                        if !self.fxc
+                            && rest.get(i + 1).is_some_and(|n| n.is(Punct::Ellipsis))
                             && rest.get(i + 2).is_some_and(|n| n.is(Punct::RParen))
                         {
                             variadic = true;
@@ -486,9 +522,8 @@ impl Preprocessor<'_> {
         if let Some(first) = body.first_mut() {
             first.space_before = false;
         }
-        if body.first().is_some_and(|t| t.is(Punct::HashHash))
-            || body.last().is_some_and(|t| t.is(Punct::HashHash))
-        {
+        let is_paste = |t: Option<&Token>| t.is_some_and(|t| t.is(Punct::HashHash));
+        if !self.fxc && (is_paste(body.first()) || is_paste(body.last())) {
             self.error(span, "`##` cannot be at the start or end of a macro");
             return;
         }
@@ -513,12 +548,17 @@ impl Preprocessor<'_> {
             })
             .collect();
         if params.is_some()
+            && !self.fxc
             && body.iter().enumerate().any(|(i, t)| {
                 t.is(Punct::Hash) && body_params.get(i + 1).copied().flatten().is_none()
             })
         {
             self.error(span, "`#` must be followed by a macro parameter");
             return;
+        }
+        if self.fxc {
+            let names = body.iter().filter(|t| t.kind == TokenKind::Ident);
+            self.in_bodies.extend(names.map(|t| t.text.clone()));
         }
         let next_id = self.ids.len() as u32;
         self.ids.entry(name.text.clone()).or_insert(next_id);
@@ -601,9 +641,11 @@ impl Preprocessor<'_> {
 
     /// `#line number "name" flags`: the line after the directive gets `number`.
     fn line(&mut self, rest: &[Token], span: Span) {
-        let tokens = rest.iter().cloned().map(PpToken::new).collect();
-        let tokens = self.expand(tokens, false).into_iter().map(|t| t.token);
-        let tokens: Vec<Token> = tokens.collect();
+        let mut tokens = rest.to_vec();
+        if !self.fxc {
+            let expanded = self.expand(tokens.into_iter().map(PpToken::new).collect(), false);
+            tokens = expanded.into_iter().map(|t| t.token).collect();
+        }
         let number = tokens
             .first()
             .filter(|t| t.kind == TokenKind::Int && t.text.bytes().all(|b| b.is_ascii_digit()))
@@ -615,7 +657,9 @@ impl Preprocessor<'_> {
         let name = match &tokens[1..] {
             [] => None,
             [t, flags @ ..]
-                if t.kind == TokenKind::Str && flags.iter().all(|f| f.kind == TokenKind::Int) =>
+                if t.kind == TokenKind::Str
+                    && (flags.is_empty() || !self.fxc)
+                    && flags.iter().all(|f| f.kind == TokenKind::Int) =>
             {
                 let quoted = t.text.strip_prefix('"').and_then(|s| s.strip_suffix('"'));
                 quoted.map(unescape_name)
@@ -637,18 +681,18 @@ impl Preprocessor<'_> {
         }
     }
 
-    /// The condition of an `#if`, `#elif` or one of their `def` and `ndef` forms holds.
+    /// The condition of an `#if`, `#ifdef` or `#ifndef` holds.
     fn branch_condition(&mut self, directive: &str, rest: &[Token], span: Span) -> bool {
         match directive {
-            "if" | "elif" => self.condition(rest, span),
-            _ => self.defined_name(rest, span) == directive.ends_with("ifdef"),
+            "if" => self.condition(rest, span),
+            _ => self.defined_name(rest, span) == (directive == "ifdef"),
         }
     }
 
     /// The name after `#ifdef` or `#ifndef` is a macro.
     fn defined_name(&mut self, rest: &[Token], span: Span) -> bool {
         match rest.first() {
-            Some(t) if t.kind == TokenKind::Ident => self.is_defined(&t.text),
+            Some(t) if t.kind == TokenKind::Ident => self.is_defined(&t.text, span),
             _ => {
                 self.error(span, "this directive needs a macro name");
                 false
@@ -656,8 +700,13 @@ impl Preprocessor<'_> {
         }
     }
 
-    fn is_defined(&self, name: &str) -> bool {
-        self.macros.contains_key(name) || BUILT_IN.contains(&name)
+    /// For FXC, a macro that reaches itself and a built-in macro are not defined.
+    fn is_defined(&mut self, name: &str, site: Span) -> bool {
+        let defined = self.macros.contains_key(name);
+        match self.fxc {
+            true => defined && !self.reaches_itself(name, site),
+            false => defined || BUILT_IN.contains(&name),
+        }
     }
 
     /// Evaluates `__has_include ( name )` at the start of `rest`. Returns if the
@@ -798,11 +847,22 @@ impl Preprocessor<'_> {
                 self.error(t.site(), "`defined` needs a macro name");
                 return false;
             };
-            tokens.push(number(self.is_defined(&name.text), t));
+            tokens.push(number(self.is_defined(&name.text, t.site()), t));
             i += used;
         }
         if tokens.is_empty() {
             self.error(span, "`#if` needs an expression");
+            return false;
+        }
+        let uncalled = |t: &&Token| {
+            let mac = self.macros.get(&t.text);
+            t.kind == TokenKind::Ident && mac.is_some_and(|m| m.params.is_some())
+        };
+        if let Some(t) = tokens.iter().find(uncalled).filter(|_| self.fxc) {
+            self.error(
+                t.site(),
+                format!("the macro `{}` needs its arguments", t.text),
+            );
             return false;
         }
         let mut eval = Eval::new(&tokens, self.fxc);
@@ -859,7 +919,8 @@ impl Preprocessor<'_> {
                 continue;
             }
             let name = &t.token.text;
-            if self.in_condition && name == "defined" {
+            // In a macro argument, the name after `defined` expands too.
+            if self.in_condition && self.expansion_depth == 0 && name == "defined" {
                 out.push(t);
                 if input.front().is_some_and(|n| n.token.is(Punct::LParen)) {
                     out.extend(input.pop_front());
@@ -873,7 +934,9 @@ impl Preprocessor<'_> {
             let mac = match self.macros.get(name) {
                 Some(mac) => Rc::clone(mac),
                 None => {
-                    if matches!(name.as_str(), "__LINE__" | "__FILE__" | "__COUNTER__") {
+                    if matches!(name.as_str(), "__LINE__" | "__FILE__")
+                        || name == "__COUNTER__" && !self.fxc
+                    {
                         out.push(PpToken {
                             token: self.built_in(&t.token),
                             hide: t.hide,
@@ -954,8 +1017,17 @@ impl Preprocessor<'_> {
         out
     }
 
-    /// The expansion of the macro `name` can reach a macro that contains itself.
-    /// FXC leaves such a macro as it is.
+    /// Drops the answers of `reaches_itself` that a new meaning of `name` can change.
+    fn forget_recursion(&mut self, name: &str) {
+        if self.in_bodies.contains(name) {
+            self.recursive.clear();
+        } else {
+            self.recursive.remove(name);
+        }
+    }
+
+    /// The words in the body of the macro `name`, also its parameters, can reach a macro
+    /// that contains itself. FXC leaves such a macro as it is.
     fn reaches_itself(&mut self, name: &str, site: Span) -> bool {
         if let Some(&known) = self.recursive.get(name) {
             return known;
@@ -967,15 +1039,14 @@ impl Preprocessor<'_> {
         let mut steps = 0;
         while let Some((name, at)) = stack.pop() {
             let mac = &self.macros[name];
-            steps += mac.body.len() - at;
             let next = (at..mac.body.len()).find(|&i| {
                 let t = &mac.body[i];
                 t.kind == TokenKind::Ident
-                    && mac.body_params[i].is_none()
                     && self.recursive.get(&t.text) != Some(&false)
                     && !done.contains(t.text.as_str())
                     && self.macros.contains_key(&t.text)
             });
+            steps += next.map_or(mac.body.len(), |i| i + 1) - at;
             let Some(i) = next else {
                 open.remove(name);
                 done.insert(name);
@@ -1034,6 +1105,91 @@ impl Preprocessor<'_> {
         hide: &[u32],
         site: Span,
     ) -> Vec<PpToken> {
+        let mut out = match self.fxc {
+            true => self.fxc_body(mac, args, site),
+            false => self.cpp_body(mac, args, site),
+        };
+        let entries = out.iter().map(|t| t.hide.len() + hide.len()).sum();
+        if self.spend(entries, site) {
+            for t in &mut out {
+                t.hide = union(&t.hide, hide);
+            }
+        }
+        out
+    }
+
+    /// The string of `arg`, for the `#` in a macro body.
+    fn string(&mut self, arg: &[PpToken], hash: &Token, site: Span) -> Option<PpToken> {
+        let string = stringify(arg, &from_body(hash, site));
+        if !self.spend(string.text.len(), site) {
+            return None;
+        }
+        let inside = &string.text[..string.text.len() - 1];
+        let escapes = inside.len() - inside.trim_end_matches('\\').len();
+        if escapes % 2 == 1 {
+            self.error(site, "`#` makes a string that ends in a stray `\\`");
+        }
+        Some(PpToken::new(string))
+    }
+
+    /// FXC first puts every expanded argument in the body, and then joins the tokens around
+    /// each `##`, also around one that an argument brought. An object-like macro keeps `##`.
+    fn fxc_body(&mut self, mac: &Macro, args: &[Vec<PpToken>], site: Span) -> Vec<PpToken> {
+        let from = |t| PpToken::new(from_body(t, site));
+        if mac.params.is_none() {
+            return mac.body.iter().map(from).collect();
+        }
+        let mut expanded: Vec<Option<Vec<PpToken>>> = vec![None; args.len()];
+        for p in 0..args.len() {
+            let is_empty = self.expanded_arg(args, p, &mut expanded, site).is_empty();
+            if is_empty && !self.over_budget {
+                self.error(site, "FXC needs a token in each macro argument");
+                return Vec::new();
+            }
+        }
+        let arg = |i: usize| expanded[mac.body_params[i]?].as_deref();
+        let mut parts: Vec<PpToken> = Vec::new();
+        let mut i = 0;
+        while let Some(t) = mac.body.get(i) {
+            if t.is(Punct::Hash) {
+                if let Some(next) = mac.body.get(i + 1) {
+                    let word = [from(next)];
+                    parts.extend(self.string(arg(i + 1).unwrap_or(&word), t, site));
+                }
+                i += 2;
+                continue;
+            }
+            match arg(i) {
+                Some(arg) => {
+                    if !self.spend(arg.len(), site) {
+                        return parts;
+                    }
+                    let first = parts.len();
+                    parts.extend(arg.iter().cloned());
+                    parts[first].token.space_before = t.space_before;
+                }
+                None => parts.push(from(t)),
+            }
+            i += 1;
+        }
+        let mut out = Vec::new();
+        let mut parts = parts.into_iter().peekable();
+        while let Some(t) = parts.next() {
+            if !t.token.is(Punct::HashHash) || out.is_empty() {
+                out.push(t);
+                continue;
+            }
+            while parts.next_if(|n| n.token.is(Punct::HashHash)).is_some() {}
+            match parts.next() {
+                Some(right) => self.paste(&mut out, vec![right], site),
+                None => out.push(t),
+            }
+        }
+        out
+    }
+
+    /// The body of `mac` with its parameters replaced, by the rules of C++.
+    fn cpp_body(&mut self, mac: &Macro, args: &[Vec<PpToken>], site: Span) -> Vec<PpToken> {
         let param = |i: usize| mac.body_params.get(i).copied().flatten();
         let raw = |p: usize| args.get(p).map_or(&[][..], Vec::as_slice);
         let mut expanded: Vec<Option<Vec<PpToken>>> = vec![None; args.len()];
@@ -1053,9 +1209,7 @@ impl Preprocessor<'_> {
                     && mac.params.is_some_and(|n| param(i + 1) == Some(n - 1))
                     && body[i - 1].is(Punct::Comma);
                 let rhs: Vec<PpToken> = match param(i + 1) {
-                    Some(p) if rest || self.fxc => {
-                        self.expanded_arg(args, p, &mut expanded, site).to_vec()
-                    }
+                    Some(p) if rest => self.expanded_arg(args, p, &mut expanded, site).to_vec(),
                     Some(p) => raw(p).to_vec(),
                     None => vec![PpToken::new(from_body(rhs, site))],
                 };
@@ -1082,29 +1236,14 @@ impl Preprocessor<'_> {
                 && t.is(Punct::Hash)
                 && let Some(p) = param(i + 1)
             {
-                let arg = if self.fxc {
-                    self.expanded_arg(args, p, &mut expanded, site)
-                } else {
-                    raw(p)
-                };
-                let string = stringify(arg, &from_body(t, site));
-                if self.spend(string.text.len(), site) {
-                    let inside = &string.text[..string.text.len() - 1];
-                    let escapes = inside.len() - inside.trim_end_matches('\\').len();
-                    if escapes % 2 == 1 {
-                        self.error(site, "`#` makes a string that ends in a stray `\\`");
-                    }
-                    out.push(PpToken::new(string));
-                }
+                out.extend(self.string(raw(p), t, site));
                 i += 2;
                 continue;
             }
             let pasted = body.get(i + 1).is_some_and(|n| n.is(Punct::HashHash));
             match param(i) {
                 Some(p) => {
-                    let as_written =
-                        pasted && !self.fxc || self.in_condition && after_defined(&body[..i]);
-                    let arg = if as_written {
+                    let arg = if pasted {
                         raw(p)
                     } else {
                         self.expanded_arg(args, p, &mut expanded, site)
@@ -1115,19 +1254,13 @@ impl Preprocessor<'_> {
                     let first = out.len();
                     out.extend(arg.iter().cloned());
                     empty_left = pasted && arg.is_empty();
-                    if let Some(first) = out.get_mut(first).filter(|_| !as_written) {
+                    if let Some(first) = out.get_mut(first).filter(|_| !pasted) {
                         first.token.space_before = t.space_before;
                     }
                 }
                 None => out.push(PpToken::new(from_body(t, site))),
             }
             i += 1;
-        }
-        let entries = out.iter().map(|t| t.hide.len() + hide.len()).sum();
-        if self.spend(entries, site) {
-            for t in &mut out {
-                t.hide = union(&t.hide, hide);
-            }
         }
         out
     }
@@ -1278,6 +1411,9 @@ fn intersect(a: &[u32], b: &[u32]) -> Vec<u32> {
         .collect()
 }
 
+/// The binary operators that FXC does not have in `#if`.
+const CPP_ONLY: [Punct; 3] = [Punct::Shl, Punct::Shr, Punct::Percent];
+
 /// The deepest nesting of an `#if` expression.
 const MAX_IF_DEPTH: usize = 64;
 
@@ -1393,7 +1529,8 @@ impl Eval<'_> {
             let Some(TokenKind::Punct(op)) = self.tokens.get(self.pos).map(|t| t.kind) else {
                 return lhs;
             };
-            let Some(level) = binary_level(op) else {
+            let Some(level) = binary_level(op).filter(|_| !self.fxc || !CPP_ONLY.contains(&op))
+            else {
                 return lhs;
             };
             if level < min {
@@ -1492,14 +1629,14 @@ impl Eval<'_> {
             }
             TokenKind::Punct(Punct::Plus) => self.unary(),
             TokenKind::Punct(Punct::Bang) => Value::truth(!self.unary().is_true()),
-            TokenKind::Punct(Punct::Tilde) => {
+            TokenKind::Punct(Punct::Tilde) if !self.fxc => {
                 let v = self.unary();
                 Value { bits: !v.bits, ..v }
             }
             TokenKind::Punct(Punct::LParen) => {
                 // As in C++, a comma is an operator inside parentheses only.
                 let mut v = self.ternary();
-                while self.eat(Punct::Comma) {
+                while !self.fxc && self.eat(Punct::Comma) {
                     v = self.ternary();
                 }
                 if self.eat(Punct::RParen) {
@@ -1634,14 +1771,19 @@ mod tests {
         out
     }
 
-    fn run_fxc(text: &str) -> String {
+    fn run_fxc_with(text: &str) -> (String, Vec<Diagnostic>) {
         let mut files = SourceFiles::default();
         let main = files.add("main", text);
         let mut d = Vec::new();
         let tokens = preprocess_files(&mut files, &[main], &[], true, &mut NoIncludes, &mut d);
-        assert!(d.is_empty(), "{d:?}");
         let text: Vec<&str> = tokens.iter().map(|t| t.text.as_str()).collect();
-        text.join(" ")
+        (text.join(" "), d)
+    }
+
+    fn run_fxc(text: &str) -> String {
+        let (out, d) = run_fxc_with(text);
+        assert!(d.is_empty(), "{d:?}");
+        out
     }
 
     fn errors(text: &str) -> Vec<String> {
@@ -2202,9 +2344,16 @@ mod tests {
 
     #[test]
     fn defined_can_come_from_a_macro() {
-        let text = "#define A B\n#define USE defined(A) && !defined C\n#define IS(x) (defined(x) && defined x)\n#if USE\nyes\n#endif\n#if IS(A) && !IS(C)\nyes\n#endif";
+        let text = "#define A 1\n#define B B\n#define USE defined(A) && !defined C\n#define IS(x) (defined(x) && defined x)\n#if USE\nyes\n#endif\n#if !IS(C)\nyes\n#endif";
         assert_eq!(run(text), "yes yes");
         assert_eq!(run_fxc(text), "yes yes");
+        // The argument expands before it is a name.
+        for call in ["IS(A)", "ID(defined(A))"] {
+            let text = format!(
+                "#define A 1\n#define IS(x) defined(x)\n#define ID(x) x\n#if {call}\n#endif"
+            );
+            assert_eq!(errors(&text), ["`defined` needs a macro name"]);
+        }
         assert_eq!(errors("#if defined\n#endif").len(), 1);
         assert_eq!(errors("#define A 1\n#if defined(1)\n#endif").len(), 1);
     }
@@ -2252,7 +2401,8 @@ mod tests {
 
     #[test]
     fn fxc_has_32_unsigned_bits_in_if() {
-        let text = "#if -1 < 0\nsigned\n#endif\n#if 0xFFFFFFFF == -1 && -7 / 2 != -3 && ~0 > 1\nunsigned\n#endif";
+        let text =
+            "#if -1 < 0\nsigned\n#endif\n#if 0xFFFFFFFF == -1 && -7 / 2 != -3\nunsigned\n#endif";
         assert_eq!(run(text), "signed");
         assert_eq!(run_fxc(text), "unsigned");
         assert_eq!(run("#if 0x1FFFFFFFF\nyes\n#endif"), "yes");
@@ -2285,6 +2435,98 @@ mod tests {
     }
 
     #[test]
+    fn fxc_puts_the_arguments_in_the_body_before_it_joins_tokens() {
+        let text = "#define P a##b\n#define F(x) [x]\n#define G(x) x##c\n#define S(x) c###x\n";
+        assert_eq!(
+            run_fxc(&format!("{text}F(P) G(P) F(a ## b) G(a ##) S(1) P")),
+            "[ ab ] abc [ ab ] ac c \"1\" a ## b"
+        );
+        // A `##` without two sides stays, and `#` takes any token.
+        let text = "#define E(x) x##\n#define H(x) #b #x #\n#define N ##\n";
+        assert_eq!(run_fxc(&format!("{text}E(1) H(2)")), "1 ## \"b\" \"2\"");
+        assert_eq!(errors(text).len(), 3);
+    }
+
+    #[test]
+    fn fxc_does_not_define_a_macro_that_reaches_itself() {
+        let test = |name: &str| format!("#ifdef {name}\nyes\n#else\nno\n#endif\n");
+        for (macros, name, defined) in [
+            ("#define F F\n", "F", "no"),
+            ("#define F(p) F(p)\n", "F", "no"),
+            ("#define F G\n#define G F\n", "G", "no"),
+            ("#define G F\n#define F F\n", "G", "no"),
+            // The name of a parameter counts as well.
+            ("#define F(F) F\n", "F", "no"),
+            ("#define F(x) x\n#define x 1\n", "F", "yes"),
+            ("#define F F\n#undef F\n#define F 1\n", "F", "yes"),
+            ("", "__LINE__", "no"),
+        ] {
+            assert_eq!(run_fxc(&format!("{macros}{}", test(name))), defined);
+            let with_if = format!("{macros}#if defined({name})\nyes\n#else\nno\n#endif");
+            assert_eq!(run_fxc(&with_if), defined);
+            assert_eq!(run(&format!("{macros}{}", test(name))), "yes");
+        }
+        assert_eq!(run_fxc("__COUNTER__"), "__COUNTER__");
+    }
+
+    #[test]
+    fn fxc_rejects_forms_that_only_dxc_takes() {
+        let macros = "#define F(a) a\n#define E\n#define N(x)\n";
+        for text in [
+            "F()",
+            "F( /* */ )",
+            "F(E)",
+            "F(N(1))",
+            "#define G() 1",
+            "#define G(...) 1",
+            "#define G(a...) 1",
+            "#if F == 0\n#endif",
+            "#if 1 << 2\n#endif",
+            "#if 4 >> 2\n#endif",
+            "#if 5 % 2\n#endif",
+            "#if ~0\n#endif",
+            "#if (0, 1)\n#endif",
+            "#if 0 && (1 << 2)\n#endif",
+            "#if 1\n#elif 1 << 2\n#endif",
+            "#",
+            "#warning x",
+            "# 5 \"a.h\"",
+            "#line 5 \"a.h\" 1",
+            "#define L 5\n#line L",
+            "#undef F G",
+            "#ifdef F G\n#endif",
+            "#ifndef F G\n#endif",
+            "#if 1\n#else x\n#endif",
+            "#if 1\n#endif x",
+        ] {
+            let text = format!("{macros}{text}");
+            assert_eq!(run_fxc_with(&text).1.len(), 1, "{text}");
+            let (_, d) = run_with(&text, &mut NoIncludes);
+            assert!(
+                d.iter().all(|d| d.severity != crate::Severity::Error),
+                "{text}"
+            );
+        }
+        for text in [
+            "F(E 1)",
+            "#if 0\n#\n#define G() 1\n#warning x\n#ifdef F G\n#endif x\nF()\n#endif x",
+            "#if 0\n#else x\n#endif",
+            "#if 1\n#elif 1\n#elif 1 << 2\n#endif",
+        ] {
+            run_fxc(&format!("{macros}{text}"));
+        }
+    }
+
+    #[test]
+    fn a_macro_that_does_not_change_is_checked_once() {
+        let list: String = (0..500).map(|i| format!("+B{i}")).collect();
+        let parts: String = (0..500).map(|i| format!("#define B{i} {i}\n")).collect();
+        let uses = |i: usize| format!("#define Q{i}\n#ifdef BIG\n#endif\n#undef Q{i}\n");
+        let uses: String = (0..20_000).map(uses).collect();
+        assert_eq!(run_fxc(&format!("#define BIG 0{list}\n{parts}{uses}")), "");
+    }
+
+    #[test]
     fn a_long_chain_of_macros_uses_no_stack_in_fxc() {
         let chain: String = (1..=20_000)
             .map(|i| format!("#define M{i} M{}\n", i - 1))
@@ -2304,11 +2546,30 @@ mod tests {
         let marks: Vec<_> = tokens.iter().map(|t| t.row_major).collect();
         let (row, column) = (Some(true), Some(false));
         assert_eq!(marks, [None, row, row, column, column, column]);
-        for text in ["", " row_major", "(row_major) x", "(ROW_MAJOR)"] {
-            let (_, d) = run_with(&format!("#pragma pack_matrix{text}"), &mut NoIncludes);
+        for text in ["", "()", " row_major", "(row_major) x", "(ROW_MAJOR)"] {
+            let text = format!("#pragma pack_matrix{text}");
+            let (_, d) = run_with(&text, &mut NoIncludes);
             assert_eq!(d.len(), 1, "{text}");
-            assert_eq!(d[0].severity, crate::Severity::Warning);
+            let is_warning = d[0].severity == crate::Severity::Warning;
+            assert_eq!(is_warning, text.ends_with(") x"), "{text}");
+            let (_, d) = run_fxc_with(&text);
+            assert!(d.iter().all(|d| d.severity == crate::Severity::Warning));
         }
+        let marks = |fxc: bool, text: &str| {
+            let mut files = SourceFiles::default();
+            let main = files.add("main", text);
+            let mut d = Vec::new();
+            let sources = &[main];
+            let tokens = preprocess_files(&mut files, sources, &[], fxc, &mut NoIncludes, &mut d);
+            tokens.iter().map(|t| t.row_major).collect::<Vec<_>>()
+        };
+        let text = "#pragma pack_matrix(row_major)\na\n#pragma pack_matrix()\nb";
+        assert_eq!(marks(true, text), [row, None]);
+        let text = "#define ROW row_major\n#pragma pack_matrix(ROW)\na";
+        assert_eq!(
+            (marks(true, text), marks(false, text)),
+            (vec![None], vec![row])
+        );
     }
 
     #[test]
@@ -2343,12 +2604,10 @@ mod tests {
     }
 
     #[test]
-    fn elifdef_and_elifndef_choose_a_branch_like_elif() {
-        let text = "#define B\n#if 0\na\n#elifdef A\nb\n#elifdef B\nc\n#elifndef B\nd\n#endif\n#ifdef B\ne\n#elifndef A\nf\n#endif\n#if 0\n#elifndef A\ng\n#endif\n#if 0\n#if 1\n#elifdef B\nh\n#endif\n#endif";
-        assert_eq!(run(text), "c e g");
-        assert_eq!(errors("#elifdef A").len(), 1);
-        assert_eq!(errors("#if 1\n#else\n#elifndef A\n#endif").len(), 1);
-        assert_eq!(errors("#if 0\n#elifdef\n#endif").len(), 1);
+    fn elifdef_is_no_directive_as_in_fxc_and_dxc() {
+        let text = "#define B\n#if 0\na\n#elifdef B\nb\n#else\nc\n#endif";
+        assert_eq!(run(text), "c");
+        assert_eq!(errors("#if 1\n#elifndef A\n#endif").len(), 1);
     }
 
     #[test]
