@@ -60,6 +60,14 @@ fn check_in(dialects: &[Dialect], cases: &[(&str, [f32; 4])]) {
     }
 }
 
+/// Checks that a body is an error with this message.
+fn check_errors(cases: &[(&str, &str)]) {
+    for (body, message) in cases {
+        let error = shader(body, Dialect::modern()).expect_err(body);
+        assert!(error.contains(message), "{body}\n{error}");
+    }
+}
+
 #[test]
 fn the_types_of_the_arguments_decide_the_type_of_the_result() {
     check(&[
@@ -188,5 +196,74 @@ fn an_out_argument_can_be_shorter_and_of_another_type() {
             "int s; float c; sincos(0.0,s,c); return float4(s,c,0,0);",
             [0., 1., 0., 0.],
         ),
+    ]);
+}
+
+#[test]
+fn a_wrong_call_names_the_intrinsic_and_the_reason() {
+    check_errors(&[
+        ("return sin(1, 2);", "`sin` takes 1 argument, found 2"),
+        ("return lerp(1, 2);", "`lerp` takes 3 arguments, found 2"),
+        ("return isnan();", "`isnan` takes 1 argument, found 0"),
+        (
+            "return cross(float2(1,2), float3(1,2,3)).x;",
+            "`cross` takes float3 here, not float2",
+        ),
+        (
+            "return dst(float3(1,2,3), 1.0);",
+            "`dst` takes float4 here, not float3",
+        ),
+        (
+            "return lit(float2(1,2), 1, 1);",
+            "`lit` takes float here, not float2",
+        ),
+        (
+            "return length(float1x3(1,2,3));",
+            "`length` does not take a matrix",
+        ),
+        (
+            "return max(float1x2(1,2), float2(1,2)).x;",
+            "`max` cannot mix vectors and matrices",
+        ),
+        (
+            "return determinant(float4(1,2,3,4));",
+            "`determinant` takes a matrix, not float4",
+        ),
+        (
+            "float a[2]={1,2}; return max(a, 1);",
+            "`max` takes scalars, vectors and matrices",
+        ),
+        (
+            "float a[2]={1,2}; return refract(0.5, 0.5, a);",
+            "`refract` takes float here, not float[2]",
+        ),
+        (
+            "float3 w; return modf(float2(1,2), w).x;",
+            "the float2 of `modf` does not fill this float3",
+        ),
+    ]);
+}
+
+#[test]
+fn an_intrinsic_that_wgsl_cannot_express_is_an_error_with_the_reason() {
+    check_errors(&[
+        (
+            "uint a,b; asuint(1.0,a,b); return a;",
+            "`asuint` is not supported: with three arguments it splits a double",
+        ),
+        (
+            "return asdouble(1u, 2u);",
+            "`asdouble` is not supported: WGSL has no 64-bit floats",
+        ),
+        ("return noise(1.0);", "`noise` is not supported"),
+        (
+            "abort(); return 1;",
+            "`abort` is not supported: WGSL has no debug messages",
+        ),
+        (
+            "return GetRenderTargetSampleCount();",
+            "`GetRenderTargetSampleCount` is not supported",
+        ),
+        ("return IsHelperLane();", "`IsHelperLane` is not supported"),
     ]);
 }

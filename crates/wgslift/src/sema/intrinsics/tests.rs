@@ -217,19 +217,25 @@ fn times(a: Expr, b: Expr) -> Expr {
 }
 
 #[test]
-fn unknown_names_and_argument_counts_are_not_intrinsics() {
+fn unknown_names_are_not_intrinsics_and_wrong_argument_counts_are_errors() {
     let mut cx = Mock::legacy();
     let x = local(0, Type::FLOAT);
     assert_eq!(
         lowered(&mut cx, "foo", vec![x.clone()]),
         Lowered::NotIntrinsic
     );
+    assert!(cx.errors.is_empty());
     let two = vec![x.clone(), x.clone()];
-    assert_eq!(lowered(&mut cx, "sin", two), Lowered::NotIntrinsic);
+    assert_eq!(lowered(&mut cx, "sin", two), Lowered::Failed);
     let s = sampler(0, SamplerDim::D2);
     let three = vec![s, x.clone(), x];
-    assert_eq!(lowered(&mut cx, "tex2D", three), Lowered::NotIntrinsic);
-    assert!(cx.errors.is_empty() && cx.stmts.is_empty());
+    assert_eq!(lowered(&mut cx, "tex2D", three), Lowered::Failed);
+    let messages = [
+        "`sin` takes 1 argument, found 2",
+        "`tex2D` takes 2 or 4 arguments, found 3",
+    ];
+    assert_eq!(cx.errors, messages);
+    assert!(cx.stmts.is_empty());
 }
 
 #[test]

@@ -19,8 +19,26 @@ pub(crate) fn lower(
     args: Vec<IntrinsicArg>,
     span: Span,
 ) -> Lowered {
+    if let Some(reason) = unsupported(name, args.len()) {
+        cx.error(span, format!("`{name}` is not supported: {reason}"));
+        return Lowered::Failed;
+    }
+    let Some(counts) = argument_counts(name) else {
+        return Lowered::NotIntrinsic;
+    };
+    if !counts.contains(&args.len()) {
+        let counts: Vec<String> = counts.iter().map(usize::to_string).collect();
+        let (takes, found) = (counts.join(" or "), args.len());
+        let s = if takes == "1" { "" } else { "s" };
+        cx.error(
+            span,
+            format!("`{name}` takes {takes} argument{s}, found {found}"),
+        );
+        return Lowered::Failed;
+    }
     if cx.stage() == crate::Stage::Vertex {
-        let fragment_only = matches!(name, "ddx" | "ddy" | "fwidth" | "clip")
+        let fragment_only = matches!(name, "fwidth" | "clip")
+            || matches!(name, "ddx" | "ddy")
             || texture_function(name, args.len())
                 .is_some_and(|(_, form)| !matches!(form, Form::Level | Form::Grad));
         if fragment_only {
@@ -34,39 +52,28 @@ pub(crate) fn lower(
     let result = if let Some((wgsl, elem, abs_input)) = componentwise(name, args.len()) {
         lower_componentwise(cx, name, wgsl, elem, abs_input, args, span)
     } else {
-        match (name, args.len()) {
-            ("mul", 2) => mul(cx, args, span),
-            ("pow", 2) => pow(cx, args, span),
-            ("fmod", 2) => fmod(cx, args, span),
-            ("log10", 1) => log10(cx, args, span),
-            ("sign", 1) => sign(cx, args, span),
-            ("dot", 2) => dot(cx, args, span),
-            ("length", 1) | ("distance", 2) | ("normalize", 1) | ("reflect", 2) => {
-                geometric(cx, name, args, span)
-            }
-            ("cross", 2) => cross(cx, args),
-            ("determinant", 1) | ("transpose", 1) => matrix_function(cx, name, args),
-            ("all", 1) | ("any", 1) => all_any(cx, name, args),
-            ("isnan", 1) | ("isinf", 1) | ("isfinite", 1) | ("isnormal", 1) => {
-                bits::classify(cx, name, args, span)
-            }
-            ("refract", 3) | ("faceforward", 3) => refract_faceforward(cx, name, args, span),
-            ("ldexp", 2) | ("rcp", 1) | ("mad", 3) => arithmetic(cx, name, args, span),
-            ("frexp", 2) => frexp(cx, args, span),
-            ("dst", 2) => dst(cx, args),
-            ("D3DCOLORtoUBYTE4", 1) => color_to_ubyte4(cx, args),
-            ("noise", 1) => {
-                cx.error(
-                    span,
-                    "`noise` exists only in texture shaders (tx_1_0)".to_string(),
-                );
-                None
-            }
-            ("lit", 3) => lit(cx, args),
-            ("modf", 2) => modf(cx, args, span),
-            ("sincos", 3) => sincos(cx, args, span),
-            ("clip", 1) => clip(cx, args, span),
-            _ => return Lowered::NotIntrinsic,
+        match name {
+            "mul" => mul(cx, args, span),
+            "pow" => pow(cx, args, span),
+            "fmod" => fmod(cx, args, span),
+            "log10" => log10(cx, args, span),
+            "sign" => sign(cx, args, span),
+            "dot" => dot(cx, args, span),
+            "length" | "distance" | "normalize" | "reflect" => geometric(cx, name, args, span),
+            "cross" => cross(cx, args),
+            "determinant" | "transpose" => matrix_function(cx, name, args),
+            "all" | "any" => all_any(cx, name, args),
+            "isnan" | "isinf" | "isfinite" | "isnormal" => bits::classify(cx, name, args, span),
+            "refract" | "faceforward" => refract_faceforward(cx, name, args, span),
+            "ldexp" | "rcp" | "mad" => arithmetic(cx, name, args, span),
+            "frexp" => frexp(cx, args, span),
+            "dst" => dst(cx, args),
+            "D3DCOLORtoUBYTE4" => color_to_ubyte4(cx, args),
+            "lit" => lit(cx, args),
+            "modf" => modf(cx, args, span),
+            "sincos" => sincos(cx, args, span),
+            "clip" => clip(cx, args, span),
+            _ => unreachable!("`{name}` has an argument count but no lowering"),
         }
     };
     match result {
@@ -74,6 +81,61 @@ pub(crate) fn lower(
         Some(expr) => Lowered::Done(expr),
         None => Lowered::Failed,
     }
+}
+
+/// How many arguments an intrinsic takes; `None` for a name that is not one.
+fn argument_counts(name: &str) -> Option<&'static [usize]> {
+    Some(match name {
+        "D3DCOLORtoUBYTE4" | "abs" | "acos" | "all" | "any" | "asin" | "atan" | "ceil" | "clip"
+        | "cos" | "cosh" | "ddx" | "ddy" | "degrees" | "determinant" | "exp" | "exp2" | "floor"
+        | "frac" | "fwidth" | "isfinite" | "isinf" | "isnan" | "isnormal" | "length" | "log"
+        | "log10" | "log2" | "normalize" | "radians" | "rcp" | "round" | "rsqrt" | "saturate"
+        | "sign" | "sin" | "sinh" | "sqrt" | "tan" | "tanh" | "transpose" | "trunc" => &[1],
+        "atan2" | "cross" | "distance" | "dot" | "dst" | "fmod" | "frexp" | "ldexp" | "max"
+        | "min" | "modf" | "mul" | "pow" | "reflect" | "step" => &[2],
+        "clamp" | "faceforward" | "lerp" | "lit" | "mad" | "refract" | "sincos" | "smoothstep" => {
+            &[3]
+        }
+        "tex1D" | "tex2D" | "tex3D" | "texCUBE" => &[2, 4],
+        "tex1Dgrad" | "tex2Dgrad" | "tex3Dgrad" | "texCUBEgrad" => &[4],
+        "tex1Dbias" | "tex1Dlod" | "tex1Dproj" | "tex2Dbias" | "tex2Dlod" | "tex2Dproj"
+        | "tex3Dbias" | "tex3Dlod" | "tex3Dproj" | "texCUBEbias" | "texCUBElod" | "texCUBEproj" => {
+            &[2]
+        }
+        _ => return None,
+    })
+}
+
+/// Why WGSL cannot express an intrinsic.
+fn unsupported(name: &str, arity: usize) -> Option<&'static str> {
+    Some(match name {
+        "noise" => "it exists only in texture shaders (tx_1_0)",
+        "asdouble" => "WGSL has no 64-bit floats",
+        "asuint" if arity == 3 => {
+            "with three arguments it splits a double, and WGSL has no 64-bit floats"
+        }
+        "EvaluateAttributeAtCentroid"
+        | "EvaluateAttributeAtSample"
+        | "EvaluateAttributeCentroid"
+        | "EvaluateAttributeSnapped" => "WGSL has the value of an input at one position only",
+        "GetAttributeAtVertex" => "WGSL has no input values of the single vertices",
+        "GetRenderTargetSampleCount" | "GetRenderTargetSamplePosition" => {
+            "WGSL cannot read the samples of the render target"
+        }
+        "IsHelperLane" => "WGSL cannot tell the helper invocations from the others",
+        "abort" | "errorf" | "printf" => "WGSL has no debug messages",
+        "Process2DQuadTessFactorsAvg"
+        | "Process2DQuadTessFactorsMax"
+        | "Process2DQuadTessFactorsMin"
+        | "ProcessIsolineTessFactors"
+        | "ProcessQuadTessFactorsAvg"
+        | "ProcessQuadTessFactorsMax"
+        | "ProcessQuadTessFactorsMin"
+        | "ProcessTriTessFactorsAvg"
+        | "ProcessTriTessFactorsMax"
+        | "ProcessTriTessFactorsMin" => "WGSL has no hull shaders",
+        _ => return None,
+    })
 }
 
 /// HLSL's `clamp(x, low, high)` is `min(max(x, low), high)`, also when `low` is
