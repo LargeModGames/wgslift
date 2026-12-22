@@ -127,9 +127,10 @@ impl ApplicationHandler for App {
                 state.surface.configure(&state.gpu.device, &state.config);
             }
             WindowEvent::RedrawRequested => {
-                if self.drawn.is_multiple_of(15) {
-                    let errors = state.renderer.reload();
-                    errors.iter().for_each(|error| eprintln!("{error}"));
+                if self.drawn.is_multiple_of(15)
+                    && let Err(error) = state.renderer.reload()
+                {
+                    eprintln!("{error}");
                 }
                 self.drawn += 1;
                 self.result = state.draw();

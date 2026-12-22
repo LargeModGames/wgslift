@@ -193,50 +193,86 @@ fn copy_shaders(name: &str) -> PathBuf {
     root
 }
 
+/// Edits of the scene shaders: the file, the old text, the new one, and the error.
+const EDITS: [(&str, &str, &str, &str); 9] = [
+    (
+        "common.hlsli",
+        "return dot(color,",
+        "return dott(color,",
+        "scene/common.hlsli:",
+    ),
+    ("post.hlsl", "white = 6", "white = 60", ""),
+    // The shader no longer uses a constant buffer.
+    ("post.hlsl", " - g_threshold", "", ""),
+    ("post.hlsl", "float2 step =", "return 0; float2 step =", ""),
+    (
+        "mesh.hlsl",
+        "float roughness =",
+        "PixelOut early = { float4(normal, 1), 0 }; return early; float roughness =",
+        "",
+    ),
+    // The host does not have what the shader needs.
+    (
+        "post.hlsl",
+        "g_threshold",
+        "g_limit",
+        "the shader has no `g_threshold` in `Post`",
+    ),
+    (
+        "post.hlsl",
+        "float4 psToneMap(",
+        "Texture2D g_lut; float4 psToneMap(float4 p : SV_Position) : SV_Target { return g_lut[p.xy]; } float4 old(",
+        "no resource for `g_lut`",
+    ),
+    (
+        "post.hlsl",
+        "Texture2D<uint> ",
+        "Texture2D<float> ",
+        "Validation Error",
+    ),
+    (
+        "sky.hlsl",
+        "float4 psSky(",
+        "Texture2D g_more[17]; float4 psSky(float4 p : SV_Position) : SV_Target {
+            float4 sum = 0; for (int i = 0; i < 17; i++) sum += g_more[i][p.xy]; return sum; } float4 old(",
+        "Validation Error",
+    ),
+];
+
 #[test]
-fn a_changed_shader_is_loaded_and_a_broken_one_keeps_the_old_pipeline() {
+fn a_changed_shader_is_loaded_and_after_an_error_the_old_one_stays() {
     each_gpu(|gpu| {
         let root = copy_shaders("reload");
         let mut renderer = renderer(gpu, &root);
         let view = View::new(SIZE, 0.0);
         let first = renderer.capture(&view).unwrap();
-        assert!(renderer.reload().is_empty());
-
-        let include = root.join("scene/common.hlsli");
-        let text = fs::read_to_string(&include).unwrap();
-        fs::write(
-            &include,
-            text.replace("return dot(color,", "return dott(color,"),
-        )
-        .unwrap();
-        let errors = renderer.reload();
-        assert_eq!(errors.len(), 11, "one for each program: {errors:?}");
-        assert!(
-            errors[0].starts_with("scene/common.hlsli:"),
-            "{}",
-            errors[0]
-        );
-        assert!(renderer.reload().is_empty(), "the same error comes twice");
-        assert!(renderer.capture(&view).unwrap().color == first.color);
+        for (file, old, new, error) in EDITS {
+            let path = root.join("scene").join(file);
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(text.contains(old), "{old}");
+            fs::write(&path, text.replace(old, new)).unwrap();
+            let result = renderer.reload();
+            let same = renderer.capture(&view).unwrap().color == first.color;
+            match result {
+                Ok(()) => assert!(error.is_empty() && !same, "`{new}` has no effect"),
+                Err(e) => assert!(
+                    !error.is_empty() && e.contains(error) && same,
+                    "`{new}`: {e}"
+                ),
+            }
+            assert_eq!(renderer.reload(), Ok(()), "the same error comes twice");
+            fs::write(&path, text).unwrap();
+            assert_eq!(renderer.reload(), Ok(()));
+        }
 
         // Without the culling every light is in every tile, which must not change the image.
-        fs::write(&include, text).unwrap();
         let cull = root.join("scene/cull.hlsl");
         let text = fs::read_to_string(&cull).unwrap();
         fs::write(&cull, text.replace("if (visible)", "if (true)")).unwrap();
-        assert_eq!(renderer.reload(), [""; 0]);
+        assert_eq!(renderer.reload(), Ok(()));
         assert!(
             renderer.capture(&view).unwrap().hdr == first.hdr,
             "the culling removes light"
-        );
-
-        let post = root.join("scene/post.hlsl");
-        let text = fs::read_to_string(&post).unwrap();
-        fs::write(&post, text.replace("white = 6", "white = 60")).unwrap();
-        assert_eq!(renderer.reload(), [""; 0]);
-        assert!(
-            renderer.capture(&view).unwrap().color != first.color,
-            "the change has no effect"
         );
     });
 }

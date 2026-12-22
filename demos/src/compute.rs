@@ -228,7 +228,7 @@ fn sort(gpu: &Gpu, variants: &[Variant], [count, ..]: [u32; 3], rounds: usize) -
         gpu.queue.write_buffer(&buffers[0], 0, cast_slice(&pairs));
         for digit in 0..8 {
             for &(kernel, count, level) in &steps {
-                let mut values = kernel.uniforms("Params")?;
+                let mut values = kernel.uniforms("Params");
                 values.set("g_count", &[count])?;
                 values.set("g_shift", &[digit as u32 * 4])?;
                 values.set("g_blocks", &[blocks])?;
@@ -286,7 +286,7 @@ fn filter(gpu: &Gpu, variants: &[Variant], [width, height, _]: [u32; 3], rounds:
         .map(|t| t.create_view(&Default::default()));
     let record = |kernels: &Variant, pass: &mut ComputePass<'_>| {
         for (i, axis) in [[1, 0], [0, 1]].into_iter().enumerate() {
-            let mut values = kernels[0].uniforms("Params")?;
+            let mut values = kernels[0].uniforms("Params");
             values.set("g_axis", &axis)?;
             values.set("g_radius", &[RADIUS as i32])?;
             values.set("g_weights", &weights)?;
@@ -334,7 +334,7 @@ fn multiply(gpu: &Gpu, variants: &[Variant], size: [u32; 3], rounds: usize) -> T
     let usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
     let result = gpu.buffer(&vec![0; expected.len() * 4], usage);
     let record = |kernels: &Variant, pass: &mut ComputePass<'_>| {
-        let mut values = kernels[0].uniforms("Params")?;
+        let mut values = kernels[0].uniforms("Params");
         values.set("g_rows", &[rows])?;
         values.set("g_inner", &[inner])?;
         values.set("g_columns", &[columns])?;
@@ -371,7 +371,7 @@ fn histogram(gpu: &Gpu, variants: &[Variant], [size, ..]: [u32; 3], rounds: usiz
     let bins = gpu.buffer(&[0; 1024], BufferUsages::STORAGE | BufferUsages::COPY_DST);
     let record = |kernels: &Variant, pass: &mut ComputePass<'_>| {
         gpu.queue.write_buffer(&bins, 0, &[0; 1024]);
-        let mut values = kernels[0].uniforms("Params")?;
+        let mut values = kernels[0].uniforms("Params");
         values.set("g_size", &[size])?;
         let values = gpu.buffer(&values.bytes, BufferUsages::UNIFORM);
         let resources = [

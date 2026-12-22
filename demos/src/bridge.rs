@@ -423,30 +423,37 @@ scalar! {
 }
 
 impl Uniforms {
-    /// The buffer with this name, with the initial values of the source or 0.
-    pub fn new(reflection: &Reflection, name: &str) -> Result<Uniforms, String> {
-        let kinds = reflection.bindings.iter().filter(|b| b.name == name);
-        let found = kinds.map(|b| &b.kind).find_map(|kind| match kind {
-            BindingKind::UniformBuffer { size, members } => Some((*size, members.clone())),
-            _ => None,
-        });
-        let (size, members) = found.ok_or(format!("the shader does not use `{name}`"))?;
+    /// The buffer with this name in the first of the shaders that uses it, with the
+    /// initial values of the source or 0. When no shader uses it, it is empty and `set`
+    /// does nothing.
+    pub fn new<'r>(shaders: impl IntoIterator<Item = &'r Reflection>, name: &str) -> Uniforms {
+        let bindings = shaders.into_iter().flat_map(|r| &r.bindings);
+        let mut kinds = bindings.filter(|b| b.name == name).map(|b| &b.kind);
+        let (size, members) = kinds
+            .find_map(|kind| match kind {
+                BindingKind::UniformBuffer { size, members } => Some((*size, members.clone())),
+                _ => None,
+            })
+            .unwrap_or_default();
         let mut bytes = vec![0; size as usize];
         for member in &members {
             if let Some(value) = &member.default {
                 bytes[member.offset as usize..][..value.len()].copy_from_slice(value);
             }
         }
-        Ok(Uniforms {
+        Uniforms {
             buffer: name.to_string(),
             members,
             bytes,
-        })
+        }
     }
 
     /// Writes all components of a variable, such as `g_eye`, `g_lights[2].color` or a
     /// whole array. A matrix takes its values row by row.
     pub fn set<T: Scalar>(&mut self, path: &str, values: &[T]) -> Result<(), String> {
+        if self.members.is_empty() {
+            return Ok(());
+        }
         let at = format!("`{path}` in `{}`", self.buffer);
         let (offset, layout) =
             find(&self.members, path).ok_or(format!("the shader has no {at}"))?;

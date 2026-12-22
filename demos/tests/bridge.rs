@@ -45,7 +45,7 @@ fn uniforms_are_written_by_name_at_their_offsets() {
     let word =
         |u: &Uniforms, at: usize| f32::from_le_bytes(u.bytes[at..at + 4].try_into().unwrap());
 
-    let mut c = Uniforms::new(&reflection, "C").unwrap();
+    let mut c = Uniforms::new([&reflection], "C");
     c.set("first", &[1.5f32, 2.5]).unwrap();
     c.set("on", &[true]).unwrap();
     assert_eq!([word(&c, 24), word(&c, 28)], [1.5, 2.5]);
@@ -65,7 +65,7 @@ fn uniforms_are_written_by_name_at_their_offsets() {
         assert!(error.contains(expected), "{error}");
     }
 
-    let mut d = Uniforms::new(&reflection, "D").unwrap();
+    let mut d = Uniforms::new([&reflection], "D");
     let matrix = [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0];
     d.set("columns", &matrix).unwrap();
     d.set("rows", &matrix).unwrap();
@@ -75,6 +75,10 @@ fn uniforms_are_written_by_name_at_their_offsets() {
     assert_eq!([word(&d, 4), word(&d, 16), word(&d, 36)], [4.0, 2.0, 6.0]);
     assert_eq!([word(&d, 52), word(&d, 64)], [2.0, 4.0]);
     assert_eq!(word(&d, 80 + 48 + 32), 7.0);
+
+    let mut unused = Uniforms::new([&reflection], "E");
+    assert_eq!(unused.set("any", &[1.0f32]), Ok(()));
+    assert!(unused.bytes.is_empty());
 }
 
 #[test]

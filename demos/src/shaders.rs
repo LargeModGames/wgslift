@@ -1,4 +1,4 @@
-//! Translates the HLSL files at run time and again when they change.
+//! Translates the HLSL files at run time.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ pub const FOLDER: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders");
 
 /// Reads shader files below `root` and notes which ones.
 pub struct Sources {
-    root: PathBuf,
+    pub root: PathBuf,
     files: Vec<(PathBuf, Option<SystemTime>)>,
 }
 
@@ -22,6 +22,12 @@ impl Sources {
             root: root.to_path_buf(),
             files: Vec::new(),
         }
+    }
+
+    /// One of the files that were read is not the same any more.
+    pub fn changed(&self) -> bool {
+        let mut files = self.files.iter();
+        files.any(|(path, time)| modified(path) != *time)
     }
 
     fn read(&mut self, name: &str) -> Result<String, String> {
@@ -54,48 +60,6 @@ impl IncludeResolver for Sources {
         let name = folder.join(path).to_string_lossy().replace('\\', "/");
         let text = self.read(&name)?;
         Ok((name, text))
-    }
-}
-
-type Build<T> = dyn Fn(&mut Sources) -> Result<T, String>;
-
-/// Something made from shader files that is made again when one of them changes.
-pub struct Live<T> {
-    pub value: T,
-    build: Box<Build<T>>,
-    root: PathBuf,
-    files: Vec<(PathBuf, Option<SystemTime>)>,
-}
-
-impl<T> Live<T> {
-    pub fn new(
-        root: &Path,
-        build: impl Fn(&mut Sources) -> Result<T, String> + 'static,
-    ) -> Result<Live<T>, String> {
-        let mut sources = Sources::new(root);
-        Ok(Live {
-            value: build(&mut sources)?,
-            build: Box::new(build),
-            root: root.to_path_buf(),
-            files: sources.files,
-        })
-    }
-
-    /// Builds the value again when a file changed. After an error the old value stays.
-    /// `Ok(true)` means that there is a new value.
-    pub fn reload(&mut self) -> Result<bool, String> {
-        if self
-            .files
-            .iter()
-            .all(|(path, time)| modified(path) == *time)
-        {
-            return Ok(false);
-        }
-        let mut sources = Sources::new(&self.root);
-        let result = (self.build)(&mut sources);
-        self.files = sources.files;
-        self.value = result?;
-        Ok(true)
     }
 }
 

@@ -68,7 +68,7 @@ impl Pass {
             (ShaderStages::VERTEX, &vertex),
             (ShaderStages::FRAGMENT, &pixel),
         ];
-        let interface = Interface::new(&gpu.device, &stages)?;
+        let interface = gpu.checked(|| Interface::new(&gpu.device, &stages))??;
         let targets = color_targets(&pixel, &recipe.formats);
         let attributes = vertex_attributes(&vertex, &[VERTEX, INSTANCE])?;
         let buffer = |i: usize, array_stride, step_mode| {

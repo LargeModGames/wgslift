@@ -59,7 +59,8 @@ impl Kernel {
         translation: Duration,
     ) -> Result<Kernel, String> {
         let start = Instant::now();
-        let interface = Interface::new(&gpu.device, &[(ShaderStages::COMPUTE, &reflection)])?;
+        let stages = [(ShaderStages::COMPUTE, &reflection)];
+        let interface = gpu.checked(|| Interface::new(&gpu.device, &stages))??;
         let module = gpu.shader(wgsl)?;
         let pipeline = gpu.checked(|| {
             gpu.device
@@ -81,8 +82,8 @@ impl Kernel {
         })
     }
 
-    pub fn uniforms(&self, name: &str) -> Result<Uniforms, String> {
-        Uniforms::new(&self.reflection, name)
+    pub fn uniforms(&self, name: &str) -> Uniforms {
+        Uniforms::new([&self.reflection], name)
     }
 
     /// Adds a dispatch that covers `size` threads.

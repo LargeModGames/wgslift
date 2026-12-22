@@ -2,6 +2,7 @@
 //! targets, a sky and a post-processing chain.
 
 use std::f32::consts::TAU;
+use std::mem::replace;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -16,7 +17,7 @@ use crate::bridge::{Needs, Uniforms};
 use crate::gpu::Gpu;
 use crate::kernel::Kernel;
 use crate::pass::{Pass, Recipe};
-use crate::shaders::{Live, Sources};
+use crate::shaders::Sources;
 
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
 const IDS: TextureFormat = TextureFormat::R32Uint;
@@ -113,6 +114,28 @@ fn recipes(output: TextureFormat) -> Vec<Recipe> {
 }
 
 const CULL: (&str, &str) = ("scene/cull.hlsl", "csCull");
+
+/// All shaders of the scene, from one state of the files.
+struct Shaders {
+    passes: Vec<Pass>,
+    cull: Kernel,
+}
+
+impl Shaders {
+    fn new(gpu: &Gpu, sources: &mut Sources, output: TextureFormat) -> Result<Shaders, String> {
+        let recipes = recipes(output);
+        let passes = recipes.iter().map(|r| Pass::new(gpu, sources, r));
+        Ok(Shaders {
+            passes: passes.collect::<Result<_, _>>()?,
+            cull: Kernel::new(gpu, sources, CULL.0, CULL.1, true)?,
+        })
+    }
+
+    fn uniforms(&self, name: &str) -> Uniforms {
+        let passes = self.passes.iter().flat_map(|p| [&p.vertex, &p.pixel]);
+        Uniforms::new(passes.chain([&self.cull.reflection]), name)
+    }
+}
 
 /// What a device needs for the shaders of the scene.
 pub fn needs(shaders: &Path) -> Result<Needs, String> {
@@ -239,8 +262,9 @@ pub struct Image {
 
 pub struct Renderer {
     gpu: Rc<Gpu>,
-    cull: Live<Kernel>,
-    passes: Vec<Live<Pass>>,
+    sources: Sources,
+    shaders: Shaders,
+    output: TextureFormat,
     objects: Vec<Object>,
     ring: wgpu::Buffer,
     lights: wgpu::Buffer,
@@ -269,15 +293,11 @@ impl Renderer {
             })
         };
         let clamp = wgpu::AddressMode::ClampToEdge;
-        let shared = gpu.clone();
-        let cull = move |sources: &mut _| Kernel::new(&shared, sources, CULL.0, CULL.1, true);
-        let passes = recipes(output).into_iter().map(|recipe| {
-            let gpu = gpu.clone();
-            Live::new(shaders, move |sources| Pass::new(&gpu, sources, &recipe))
-        });
+        let mut sources = Sources::new(shaders);
         Ok(Renderer {
-            cull: Live::new(shaders, cull)?,
-            passes: passes.collect::<Result<_, _>>()?,
+            shaders: Shaders::new(&gpu, &mut sources, output)?,
+            sources,
+            output,
             objects: objects(&gpu),
             ring: gpu.buffer(cast_slice(&ring()), BufferUsages::VERTEX),
             lights: gpu.buffer(cast_slice(&lights()), BufferUsages::STORAGE),
@@ -293,18 +313,27 @@ impl Renderer {
         })
     }
 
-    /// Translates the shaders again whose files changed, and returns the errors.
-    pub fn reload(&mut self) -> Vec<String> {
-        let mut results: Vec<_> = self.passes.iter_mut().map(Live::reload).collect();
-        results.push(self.cull.reload());
-        results.into_iter().filter_map(Result::err).collect()
+    /// Makes all shaders again when a file changed. After an error the old ones stay, also
+    /// when the error comes from the first frame, because the shaders need something that
+    /// this program does not have.
+    pub fn reload(&mut self) -> Result<(), String> {
+        if !self.sources.changed() {
+            return Ok(());
+        }
+        self.sources = Sources::new(&self.sources.root);
+        let new = Shaders::new(&self.gpu, &mut self.sources, self.output)?;
+        let old = replace(&mut self.shaders, new);
+        let size = [TILE_SIZE; 2];
+        let output = view(&target(&self.gpu, size, self.output));
+        let first = self.draw(&View::new(size, 0.0), &output);
+        first.inspect_err(|_| self.shaders = old)
     }
 
     fn per_frame(&self, frame: &View, tiles: [u32; 2]) -> Result<wgpu::Buffer, String> {
         let sun = SUN.normalize();
         let sun_view = look_at_mat4(sun * 20.0, Vec3::ZERO, Vec3::Y);
         let sun_camera = orthographic(-9.0, 9.0, -9.0, 9.0, 0.1, 40.0) * sun_view;
-        let mut values = Uniforms::new(&self.passes[MESH].value.pixel, "PerFrame")?;
+        let mut values = self.shaders.uniforms("PerFrame");
         values.set("g_viewProj", &rows(frame.camera()))?;
         values.set("g_invViewProj", &rows(frame.camera().inverse()))?;
         values.set("g_sunViewProj", &rows(sun_camera))?;
@@ -333,13 +362,12 @@ impl Renderer {
         first: usize,
         resources: &[(&str, BindingResource<'_>)],
     ) -> Result<(), String> {
-        let shaders = &self.passes[MESH].value;
         for object in &self.objects {
-            let mut values = Uniforms::new(&shaders.vertex, "PerObject")?;
+            let mut values = self.shaders.uniforms("PerObject");
             values.set("g_world", &rows(object.world)[..12])?;
             values.set("g_objectId", &[object.id])?;
             let per_object = self.uniform(&values);
-            let mut values = Uniforms::new(&shaders.pixel, "Material")?;
+            let mut values = self.shaders.uniforms("Material");
             let (tint, roughness, metalness, scale) = MATERIALS[object.layer as usize];
             values.set("g_tint", &tint)?;
             values.set("g_roughness", &[roughness])?;
@@ -352,7 +380,7 @@ impl Renderer {
                 ("PerObject", per_object.as_entire_binding()),
                 ("Material", material.as_entire_binding()),
             ];
-            let shader = &self.passes[first + object.permutation].value;
+            let shader = &self.shaders.passes[first + object.permutation];
             shader.bind(&self.gpu, pass, &[resources, &own].concat())?;
             pass.set_vertex_buffer(0, object.mesh.vertices.slice(..));
             pass.set_vertex_buffer(1, self.ring.slice(..));
@@ -363,6 +391,10 @@ impl Renderer {
     }
 
     pub fn draw(&mut self, frame: &View, output: &wgpu::TextureView) -> Result<(), String> {
+        self.gpu.clone().checked(|| self.record(frame, output))?
+    }
+
+    fn record(&mut self, frame: &View, output: &wgpu::TextureView) -> Result<(), String> {
         if [self.targets[0].width(), self.targets[0].height()] != frame.size {
             self.targets = targets(&self.gpu, frame.size);
         }
@@ -370,7 +402,7 @@ impl Renderer {
         let [hdr, ids, depth, bloom, spare] = &self.targets.each_ref().map(view);
         let tiles = frame.size.map(|s| s.div_ceil(TILE_SIZE));
         let per_frame = self.per_frame(frame, tiles)?;
-        let mut values = Uniforms::new(&self.passes[MESH + SKINNED].value.vertex, "Bones")?;
+        let mut values = self.shaders.uniforms("Bones");
         for (i, bone) in bones(frame.time).iter().enumerate() {
             values.set(&format!("g_bones[{i}]"), &bone[..12])?;
         }
@@ -395,9 +427,8 @@ impl Renderer {
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             let threads = [tiles[0] * MAX_LIGHTS, tiles[1], 1];
-            self.cull
-                .value
-                .dispatch(gpu, &mut pass, &resources, threads)?;
+            let cull = &self.shaders.cull;
+            cull.dispatch(gpu, &mut pass, &resources, threads)?;
         }
         {
             let mut pass = begin(&mut encoder, &[], Some(&self.shadow_map));
@@ -406,7 +437,7 @@ impl Renderer {
         {
             let mut pass = begin(&mut encoder, &[hdr, ids], Some(depth));
             self.draw_objects(&mut pass, MESH, &resources)?;
-            self.passes[SKY].value.bind(gpu, &mut pass, &resources)?;
+            self.shaders.passes[SKY].bind(gpu, &mut pass, &resources)?;
             pass.draw(0..3, 0..1);
         }
         for (shader, step, source, output) in [
@@ -415,8 +446,8 @@ impl Renderer {
             (BLUR, [0.0, 1.0], spare, bloom),
             (TONE_MAP, [0.0, 0.0], hdr, output),
         ] {
-            let shader = &self.passes[shader].value;
-            let mut values = Uniforms::new(&shader.pixel, "Post")?;
+            let shader = &self.shaders.passes[shader];
+            let mut values = self.shaders.uniforms("Post");
             values.set("g_step", &step)?;
             values.set("g_threshold", &[1.0f32])?;
             values.set("g_exposure", &[1.0f32])?;
@@ -442,7 +473,7 @@ impl Renderer {
     pub fn capture(&mut self, frame: &View) -> Result<Image, String> {
         let gpu = self.gpu.clone();
         let output = target(&gpu, frame.size, TextureFormat::Rgba8Unorm);
-        gpu.checked(|| self.draw(frame, &view(&output)))??;
+        self.draw(frame, &view(&output))?;
         Ok(Image {
             color: pod_collect_to_vec(&gpu.read_texture(&output)?),
             hdr: pod_collect_to_vec(&gpu.read_texture(&self.targets[0])?),
