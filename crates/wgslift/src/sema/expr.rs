@@ -14,8 +14,8 @@ use wgslift_syntax::{FileId, Span};
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use super::scope::enumerator;
 use super::{
-    Analyzer, R, Reported, fold, intrinsic_out_args, intrinsics, is_const_expr, visit_block,
-    visit_expr, zero,
+    Analyzer, R, Reported, fold, has_call, intrinsic_out_args, intrinsics, is_const_expr,
+    visit_block, visit_expr, zero,
 };
 use crate::ir::{
     Access, Arg, BinaryOp, Block, Expr, ExprKind, Global, Literal, Module, ParamDir, Place, Root,
@@ -549,6 +549,7 @@ impl Analyzer<'_> {
         }
         let ty = value.ty.clone();
         if !self.in_function() {
+            self.calls_mix |= has_call(&value);
             let constant = is_const_expr(&value, &self.module.globals);
             let (space, init, entry_init) = if constant {
                 (Space::Const, Some(value), None)
@@ -598,6 +599,10 @@ impl Analyzer<'_> {
             }
             let effects = Effects::of_value(value, &self.module, &self.effects);
             if effects.conflicts(&later) {
+                if !self.in_function() {
+                    self.calls_mix = true;
+                    return;
+                }
                 let id = self.new_local("", value.ty.clone());
                 let kept = Expr {
                     kind: ExprKind::Var(Root::Local(id)),
@@ -1123,10 +1128,12 @@ impl Analyzer<'_> {
             _ => key.as_ref().and_then(|k| self.globals.get(k).copied()),
         };
         if let Some(g) = global {
-            return Ok(Expr {
+            let value = Expr {
                 kind: ExprKind::Var(Root::Global(g)),
                 ty: self.module.globals[g].ty.clone(),
-            });
+            };
+            let keep = self.keep_calls && self.is_place(&value);
+            return Ok(if keep { self.snapshot(value) } else { value });
         }
         if let Some(key) = key {
             if let Some(&(v, s)) = self.enumerators.get(&key) {
@@ -2447,15 +2454,19 @@ impl Analyzer<'_> {
                 }
                 let default = p.default.clone().expect("checked by fits()");
                 // Names in the value are the ones of the declaration, not the caller's locals.
-                let scopes = std::mem::replace(&mut self.state().scopes, vec![Default::default()]);
-                let names = std::mem::take(&mut self.state().local_names);
+                let names = self.func.as_mut().map(|s| {
+                    let scopes = std::mem::replace(&mut s.scopes, vec![Default::default()]);
+                    (scopes, std::mem::take(&mut s.local_names))
+                });
                 let outer = std::mem::replace(&mut self.scope, sig.scope.clone());
                 let this_struct = self.this_struct.take();
                 let v = self.expr(&default);
                 self.this_struct = this_struct;
                 self.scope = outer;
-                self.state().scopes = scopes;
-                self.state().local_names = names;
+                if let Some((scopes, names)) = names {
+                    self.state().scopes = scopes;
+                    self.state().local_names = names;
+                }
                 let v = v?;
                 call_args.push(Arg::Value(self.convert(v, &p.ty, span, false)));
                 marks.push(self.pending_len());
@@ -2507,6 +2518,9 @@ impl Analyzer<'_> {
             kind: ExprKind::Call(index, call_args),
             ty: sig.ret.clone(),
         };
+        if self.keep_calls && call.ty != Type::Void {
+            return Ok(self.snapshot(call));
+        }
         if write_back.is_empty() {
             return Ok(call);
         }

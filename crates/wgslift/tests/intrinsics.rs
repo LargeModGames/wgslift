@@ -508,6 +508,28 @@ fn bytes_are_packed_in_a_uint() {
 }
 
 #[test]
+fn the_calls_in_the_value_of_a_global_run_in_order() {
+    for (value, expected) in [
+        ("max(next(), next())", 3.),
+        ("next() * 10 + next() * next()", 32.),
+        ("k * 100 + next() * 10 + k", 122.),
+        ("k * 100 + pow(next(), 2)", 104.),
+        ("next(next()) + next()", 9.),
+    ] {
+        for source in [
+            format!("static float4 g={value}; float4 main() : SV_Target {{ return g; }}"),
+            format!("float4 main() : SV_Target {{ static float4 g={value}; return g; }}"),
+        ] {
+            let source =
+                format!("static float k=1; float next(float by=1) {{ return k+=by; }} {source}");
+            let translation = translate("test.hlsl", &source, Options::default());
+            let wgsl = translation.unwrap_or_else(|e| panic!("{source}\n{e}")).wgsl;
+            assert_eq!(evaluate(&wgsl), [expected; 4], "{source}\n{wgsl}");
+        }
+    }
+}
+
+#[test]
 fn a_global_can_hold_the_result_of_an_intrinsic() {
     // naga cannot evaluate these built-ins in the value of a global.
     for (value, expected) in [

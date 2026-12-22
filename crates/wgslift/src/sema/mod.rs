@@ -121,6 +121,8 @@ pub(crate) fn analyze(
         signatures: Vec::new(),
         effects: Vec::new(),
         func: None,
+        calls_mix: false,
+        keep_calls: false,
         errors: false,
         scope: String::new(),
         global_names: HashSet::new(),
@@ -417,6 +419,10 @@ pub(crate) struct Analyzer<'a> {
     /// The effects of the functions in `module.functions`.
     pub effects: Vec<expr::Effects>,
     pub func: Option<FnState>,
+    /// In the value of a global, a call can change an operand before it.
+    pub calls_mix: bool,
+    /// In the value of a global, each call and each read is kept in its own global.
+    pub keep_calls: bool,
     pub errors: bool,
     /// The namespaces and struct around the code that is being analyzed, for
     /// example `N::M`.
@@ -678,6 +684,23 @@ impl Analyzer<'_> {
         }
         let value = self.build(&ty, &mut scalars.into_iter(), *span)?;
         Ok((ty, Some(value)))
+    }
+
+    /// The value of a global that `lower` gives. When a call in it can change an
+    /// operand before it, `lower` runs again and keeps the operands in their order.
+    fn global_value<T>(&mut self, lower: impl Fn(&mut Self) -> R<T>) -> R<T> {
+        let (globals, messages) = (self.module.globals.len(), self.diagnostics.len());
+        self.calls_mix = false;
+        let value = lower(self);
+        if value.is_err() || !std::mem::take(&mut self.calls_mix) {
+            return value;
+        }
+        self.module.globals.truncate(globals);
+        self.diagnostics.truncate(messages);
+        self.keep_calls = true;
+        let value = lower(self);
+        self.keep_calls = false;
+        value
     }
 
     // Declarations.
@@ -1150,7 +1173,7 @@ impl Analyzer<'_> {
         for d in &v.declarators {
             let unsized_array = matches!(d.array.first(), Some(None)) && d.init.is_some();
             let declared = if unsized_array {
-                self.declared(&base, d)
+                self.global_value(|a| a.declared(&base, d))
             } else {
                 let ty = self.array_type(base.clone(), &d.array, d.span);
                 ty.map(|ty| (ty, None))
@@ -1214,7 +1237,7 @@ impl Analyzer<'_> {
                 (Some(init), _) => {
                     let value = match sized_value {
                         Some(value) => Ok(value),
-                        None => self.initializer(init, &ty, d.span),
+                        None => self.global_value(|a| a.initializer(init, &ty, d.span)),
                     };
                     let Ok(value) = value else {
                         continue;
