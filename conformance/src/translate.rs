@@ -44,6 +44,7 @@ pub fn translate(case: &Case) -> Result<Program, String> {
         entry_point: case.entry.clone(),
         dialect: match case.dialect {
             Dialect::D3d9 => wgslift::Dialect::d3d9_legacy(),
+            Dialect::Modern if case.hlsl_version != "2021" => wgslift::Dialect::d3d11(),
             Dialect::Modern => wgslift::Dialect::modern(),
         },
         defines: case.defines.clone(),

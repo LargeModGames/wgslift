@@ -6,14 +6,7 @@ use conformance::report::{Class, Report};
 
 /// Cases that show a known difference between wgslift and the reference. Remove a
 /// line when wgslift gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 6] = [
-    ("d3d9/derivative_quad.hlsl", Class::Mismatch),
-    ("d3d9/round_half.hlsl", Class::Mismatch),
-    ("d3d9/written_global.hlsl", Class::Mismatch),
-    ("modern/derivative_quad.hlsl", Class::Mismatch),
-    ("modern/short_circuit.hlsl", Class::Mismatch),
-    ("modern/signed_mask_as_uint.hlsl", Class::WgslInvalid),
-];
+const KNOWN_FAILURES: [(&str, Class); 0] = [];
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("cases")
@@ -47,7 +40,7 @@ fn only_the_known_cases_fail() {
         .arg(&json)
         .status()
         .expect("the command starts");
-    assert_eq!(status.code(), Some(1));
+    assert_eq!(status.code(), Some(i32::from(!KNOWN_FAILURES.is_empty())));
     let text = std::fs::read_to_string(json).expect("the reports exist");
     let reports: Vec<Report> = serde_json::from_str(&text).expect("the reports are JSON");
     let mut failures: Vec<(&str, Class)> = reports
