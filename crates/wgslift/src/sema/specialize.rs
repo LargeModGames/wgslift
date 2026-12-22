@@ -39,7 +39,6 @@ struct Specializer<'m> {
 /// Removes the resource parameters and the arrays of resources from the functions that
 /// the entry point reaches.
 pub(super) fn specialize(module: &mut Module) -> Result<(), Problem> {
-    let is_array = |ty: &Type| matches!(ty, Type::Array(..)) && is_resource(element(ty));
     let arrays: Vec<usize> = (0..module.globals.len())
         .filter(|&g| is_array(&module.globals[g].ty))
         .collect();
@@ -86,6 +85,22 @@ pub(super) fn specialize(module: &mut Module) -> Result<(), Problem> {
     Ok(())
 }
 
+/// `ty` is an array of resources.
+fn is_array(ty: &Type) -> bool {
+    matches!(ty, Type::Array(..)) && is_resource(element(ty))
+}
+
+/// The bits of an integer as an `i32`.
+fn to_int(e: Expr) -> Expr {
+    if e.ty == Type::INT {
+        return e;
+    }
+    Expr {
+        kind: ExprKind::Convert(Box::new(e)),
+        ty: Type::INT,
+    }
+}
+
 /// The positions of the resource parameters of `f`.
 fn resource_params(f: &Function) -> Vec<usize> {
     let params = f.params.iter().enumerate();
@@ -99,14 +114,15 @@ impl Specializer<'_> {
     fn function(&mut self, f: usize) -> Result<(), Problem> {
         self.span = self.module.functions[f].span;
         let mut body = std::mem::take(&mut self.module.functions[f].body);
-        let locals = self.module.functions[f].locals.clone();
-        self.block(&mut body, &locals)?;
+        let mut locals = std::mem::take(&mut self.module.functions[f].locals);
+        self.block(&mut body, &mut locals)?;
         visit_block(&body, &mut |e| push_call(e, &mut self.queue), &mut |_| {});
         self.module.functions[f].body = body;
+        self.module.functions[f].locals = locals;
         Ok(())
     }
 
-    fn block(&mut self, block: &mut Block, locals: &[Local]) -> Result<(), Problem> {
+    fn block(&mut self, block: &mut Block, locals: &mut Vec<Local>) -> Result<(), Problem> {
         for stmt in block {
             match stmt {
                 Stmt::Local { init, .. } => {
@@ -115,8 +131,11 @@ impl Specializer<'_> {
                     }
                 }
                 Stmt::Assign(place, value) => {
-                    self.place(place, locals)?;
                     self.expr(value, locals)?;
+                    let array = self.place(place, locals)?;
+                    if let Some(array) = array {
+                        *stmt = self.switch_store(array, place, value, locals);
+                    }
                 }
                 Stmt::Eval(e) | Stmt::Return(Some(e)) => self.expr(e, locals)?,
                 Stmt::If(cond, a, b) => {
@@ -148,7 +167,8 @@ impl Specializer<'_> {
         Ok(())
     }
 
-    fn place(&mut self, place: &mut Place, locals: &[Local]) -> Result<(), Problem> {
+    /// Names the element that `place` is in. Returns the array when its index is computed.
+    fn place(&mut self, place: &mut Place, locals: &[Local]) -> Result<Option<usize>, Problem> {
         for access in &mut place.path {
             if let Access::Index(i) = access {
                 self.expr(i, locals)?;
@@ -160,16 +180,88 @@ impl Specializer<'_> {
             let Some(Access::Index(i)) = place.path.first() else {
                 return Err(self.unsupported(array));
             };
-            place.root = Root::Global(match self.constant(i) {
-                Some(i) => self.element(array, i)?,
-                None => return Err(self.unsupported(array)),
-            });
+            let Some(i) = self.constant(i) else {
+                return Ok(Some(array));
+            };
+            place.root = Root::Global(self.element(array, i)?);
             place.path.remove(0);
         }
-        Ok(())
+        Ok(None)
+    }
+
+    /// The store of `value` to `place`, in the element of `array` with a computed index.
+    fn switch_store(
+        &self,
+        array: usize,
+        place: &Place,
+        value: &Expr,
+        locals: &mut Vec<Local>,
+    ) -> Stmt {
+        let mut block = Vec::new();
+        let mut once = |e: &Expr| {
+            if matches!(e.kind, ExprKind::Var(_) | ExprKind::Literal(_)) {
+                return e.clone();
+            }
+            locals.push(Local {
+                name: "v".to_string(),
+                ty: e.ty.clone(),
+                written: false,
+            });
+            block.push(Stmt::Local {
+                id: locals.len() - 1,
+                init: Some(e.clone()),
+            });
+            Expr::var(Root::Local(locals.len() - 1), e.ty.clone())
+        };
+        let mut path = place.path.iter().map(|access| match access {
+            Access::Index(i) => Access::Index(once(i)),
+            part => part.clone(),
+        });
+        let Some(Access::Index(selector)) = path.next() else {
+            unreachable!("a computed index");
+        };
+        let path: Vec<Access> = path.collect();
+        let value = once(value);
+        let first = self.elements[&array];
+        let cases = (0..self.len(array)).map(|i| {
+            let place = Place {
+                root: Root::Global(first + i as usize),
+                path: path.clone(),
+            };
+            let label = vec![Some(i64::from(i))];
+            (label, vec![Stmt::Assign(place, value.clone())])
+        });
+        let cases = cases.collect();
+        block.push(Stmt::Switch(to_int(selector), cases));
+        Stmt::Block(block)
+    }
+
+    /// Names the element in `e`, a part of a resource that an atomic operation changes.
+    fn address(&mut self, e: &mut Expr, locals: &[Local]) -> Result<(), Problem> {
+        match &mut e.kind {
+            ExprKind::Index(x, i) => {
+                self.expr(i, locals)?;
+                match x.kind {
+                    ExprKind::Var(Root::Global(array)) if self.elements.contains_key(&array) => {
+                        let Some(i) = self.constant(i) else {
+                            return Err(self.unsupported(array));
+                        };
+                        e.kind = ExprKind::Var(Root::Global(self.element(array, i)?));
+                        Ok(())
+                    }
+                    _ => self.address(x, locals),
+                }
+            }
+            ExprKind::Field(x, _) | ExprKind::Swizzle(x, _) => self.address(x, locals),
+            ExprKind::Builtin(_, args) => args.iter_mut().try_for_each(|x| self.address(x, locals)),
+            _ => Ok(()),
+        }
     }
 
     fn expr(&mut self, e: &mut Expr, locals: &[Local]) -> Result<(), Problem> {
+        if let ExprKind::Address(part) = &mut e.kind {
+            return self.address(part, locals);
+        }
         let mut result = Ok(());
         children_mut(e, &mut |x| {
             if result.is_ok() {
@@ -187,16 +279,17 @@ impl Specializer<'_> {
             return Ok(());
         }
         let computed = |x: &Expr| match &x.kind {
-            ExprKind::Index(x, _) if is_resource(&e.ty) || is_resource(element(&x.ty)) => {
-                match x.kind {
-                    ExprKind::Var(Root::Global(array)) => Some(array),
-                    _ => None,
+            ExprKind::Index(x, _) => match x.kind {
+                ExprKind::Var(Root::Global(array)) if self.elements.contains_key(&array) => {
+                    Some(array)
                 }
-            }
+                _ => None,
+            },
             _ => None,
         };
         let args: Vec<&Expr> = match &e.kind {
             ExprKind::Builtin(_, args) => args.iter().collect(),
+            ExprKind::Index(x, _) => vec![&**x],
             ExprKind::Call(_, args) => args
                 .iter()
                 .filter_map(|a| match a {
@@ -320,12 +413,16 @@ impl Specializer<'_> {
             }
         };
         let mut whole = |v: &mut Expr| match &mut v.kind {
-            ExprKind::Index(_, i) if is_resource(&v.ty) => value(i),
+            ExprKind::Index(x, i) if is_array(&x.ty) => value(i),
             _ if is_resource(element(&v.ty)) => {}
             _ => value(v),
         };
         match &mut inner.kind {
             ExprKind::Builtin(_, args) => args.iter_mut().for_each(whole),
+            ExprKind::Index(x, i) => {
+                whole(x);
+                whole(i);
+            }
             ExprKind::Call(_, args) => {
                 for arg in args.iter_mut() {
                     if let Arg::Value(v) = arg {
@@ -339,14 +436,11 @@ impl Specializer<'_> {
                     }
                 }
             }
-            _ => unreachable!("a call"),
+            _ => unreachable!("a call or a texel"),
         }
-        let Type::Array(_, len) = self.module.globals[array].ty else {
-            unreachable!("an array");
-        };
         let mut selector = None;
         let mut cases: Vec<(Vec<Option<i64>>, Block)> = Vec::new();
-        for i in 0..len {
+        for i in 0..self.len(array) {
             let mut call = inner.clone();
             let mut found = false;
             children_mut(&mut call, &mut |x| {
@@ -365,14 +459,8 @@ impl Specializer<'_> {
             };
             cases.push((vec![Some(i64::from(i))], vec![stmt]));
         }
-        let mut selector = selector.expect("a computed index");
-        if selector.ty != Type::INT {
-            selector = Expr {
-                kind: ExprKind::Convert(Box::new(selector)),
-                ty: Type::INT,
-            };
-        }
-        let mut body = vec![Stmt::Switch(selector, cases)];
+        let selector = selector.expect("a computed index");
+        let mut body = vec![Stmt::Switch(to_int(selector), cases)];
         if e.ty != Type::Void {
             body.push(Stmt::Return(Some(super::zero(&e.ty))));
         }
@@ -398,6 +486,14 @@ impl Specializer<'_> {
         Ok(())
     }
 
+    /// The number of elements of an array of resources.
+    fn len(&self, array: usize) -> u32 {
+        match self.module.globals[array].ty {
+            Type::Array(_, len) => len,
+            _ => 0,
+        }
+    }
+
     /// The value of a constant index.
     fn constant(&self, index: &Expr) -> Option<u32> {
         match fold::value(index, self.module, None)?[..] {
@@ -410,19 +506,16 @@ impl Specializer<'_> {
 
     /// The global that is element `index` of `array`.
     fn element(&self, array: usize, index: u32) -> Result<usize, Problem> {
-        let array_type = &self.module.globals[array].ty;
-        match array_type {
-            Type::Array(_, len) if index < *len => Ok(self.elements[&array] + index as usize),
-            _ => {
-                let name = &self.module.globals[array].name;
-                Err((self.span, format!("this index is outside of `{name}`")))
-            }
+        if index < self.len(array) {
+            return Ok(self.elements[&array] + index as usize);
         }
+        let name = &self.module.globals[array].name;
+        Err((self.span, format!("this index is outside of `{name}`")))
     }
 
     fn unsupported(&self, array: usize) -> Problem {
         let name = &self.module.globals[array].name;
-        let message = format!("`{name}` needs a constant index here, as in Direct3D 11");
+        let message = format!("`{name}` needs a constant index here");
         (self.span, message)
     }
 }

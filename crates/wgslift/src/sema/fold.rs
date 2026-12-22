@@ -326,6 +326,23 @@ pub(crate) fn count(ty: &Type, structs: &[StructDef]) -> usize {
     }
 }
 
+/// The types of the scalar components of a type.
+pub(crate) fn scalars(ty: &Type, structs: &[StructDef]) -> Vec<Scalar> {
+    match ty {
+        Type::Array(element, n) => scalars(element, structs).repeat(*n as usize),
+        Type::Struct(s) => {
+            let fields = structs[*s].fields.iter();
+            fields.flat_map(|f| scalars(&f.ty, structs)).collect()
+        }
+        _ => ty
+            .scalar()
+            .into_iter()
+            .cycle()
+            .take(count(ty, structs))
+            .collect(),
+    }
+}
+
 /// The value of type `ty` with these components.
 pub(crate) fn literal(components: &[Literal], ty: &Type, structs: &[StructDef]) -> Expr {
     let mut rest = components;

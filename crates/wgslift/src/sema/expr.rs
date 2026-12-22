@@ -781,10 +781,11 @@ impl Analyzer<'_> {
                 self.rebuild(parts, to, span)
             }
             (from, to_ty)
-                if explicit
-                    && (from.is_aggregate() || to_ty.is_aggregate())
-                    && fold::count(&from, &self.module.structs)
-                        == fold::count(to_ty, &self.module.structs) =>
+                if self.same_scalars(&from, to_ty)
+                    || explicit
+                        && (from.is_aggregate() || to_ty.is_aggregate())
+                        && fold::count(&from, &self.module.structs)
+                            == fold::count(to_ty, &self.module.structs) =>
             {
                 let parts = self.flatten(v, span);
                 self.rebuild(parts, to, span)
@@ -2524,9 +2525,20 @@ impl Analyzer<'_> {
         }
     }
 
-    /// The cost of passing a derived struct for its base.
+    /// The cost of passing a derived struct for its base, or a struct or an array for
+    /// another one with the same scalars.
     fn base_cost(&self, from: &Type, to: &Type) -> Option<Cost> {
-        self.base_struct(from, to).map(|_| [0, 0, 0, 0, 1])
+        let converts = self.base_struct(from, to).is_some() || self.same_scalars(from, to);
+        converts.then_some([0, 0, 0, 0, 1])
+    }
+
+    /// Both are structs or arrays, with the same scalars in the same order.
+    fn same_scalars(&self, a: &Type, b: &Type) -> bool {
+        let structs = &self.module.structs;
+        a.is_aggregate()
+            && b.is_aggregate()
+            && fold::count(a, structs) == fold::count(b, structs)
+            && fold::scalars(a, structs) == fold::scalars(b, structs)
     }
 
     /// The base part of a value of a derived struct, when `to` is its base.

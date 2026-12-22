@@ -374,9 +374,29 @@ fn an_array_of_textures_has_a_binding_for_each_element() {
     // An element that nothing uses has no binding.
     let output = pixel("Texture2D t[3];", "t[2].Sample(s, uv.xy)");
     assert_eq!(output.reflection.bindings.len(), 2);
-    let source = "RWTexture2D<float> t[2]; [numthreads(1, 1, 1)] void main(uint3 id : SV_GroupID) { t[id.x][id.xy] = 1; }";
+}
+
+#[test]
+fn a_computed_index_into_writable_resources_becomes_a_switch() {
+    let output = compute(
+        "RWTexture2D<uint> t[2]; RWStructuredBuffer<float4> b[2]; RWByteAddressBuffer r[2];",
+        "t[id.z][id.xy] += 1; b[id.x][3].yz = id.xy; r[g].Store(id.x, id.y);",
+    );
+    for text in [
+        "case 1i {\n                textureStore(t_1, ",
+        "return select(u32(), textureLoad(t_0, p_1).x, all(p_1 < textureDimensions(t_0)));",
+        "b_1[3i].y = ",
+        "r_0[v_",
+    ] {
+        assert!(
+            output.wgsl.contains(text),
+            "no `{text}` in\n{}",
+            output.wgsl
+        );
+    }
+    let source = "RWBuffer<uint> b[2]; [numthreads(1, 1, 1)] void main(uint3 id : SV_GroupID) { InterlockedAdd(b[id.x][0], 1); }";
     let error = error(source, Stage::Compute);
-    assert!(error.contains("`t` needs a constant index here"), "{error}");
+    assert!(error.contains("`b` needs a constant index here"), "{error}");
 }
 
 /// Element types of a structured buffer, and the strides that FXC reports.
@@ -736,4 +756,18 @@ fn uniform_and_resource_parameters_of_the_entry_point_are_globals() {
         .collect();
     assert_eq!(names, ["$Globals", "t", "s"]);
     assert_eq!(output.reflection.inputs.len(), 1);
+}
+
+#[test]
+fn a_struct_converts_to_one_with_the_same_scalars() {
+    let source = "struct A { float4 p : SV_Position; float2 uv : TEXCOORD; };
+        struct B { float4 q : SV_Position; float x : X; float y : Y; };
+        float get(B b) { return b.y; }
+        B main(A a) { B b = a; b.x = get(a); return a; }";
+    valid(source, options(Stage::Vertex));
+    let error = error(
+        "struct A { float4 a; }; struct B { int4 b; }; float4 main(A a : A) : SV_Target { B b = a; return b.b; }",
+        Stage::Fragment,
+    );
+    assert!(error.contains("cannot convert"), "{error}");
 }

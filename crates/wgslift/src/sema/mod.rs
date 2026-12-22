@@ -2166,7 +2166,7 @@ pub(crate) fn used_structs(module: &ir::Module) -> Vec<bool> {
     let mut used = vec![false; module.structs.len()];
     while let Some(ty) = types.pop() {
         match ty {
-            Type::Array(elem, _) => types.push(*elem),
+            Type::Array(..) | Type::Resource(_) => types.extend(ty.element()),
             Type::Struct(s) if !used[s] => {
                 used[s] = true;
                 types.extend(module.structs[s].fields.iter().map(|f| f.ty.clone()));

@@ -18,8 +18,9 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   names the format of an `RWTexture`.
 - `wgslift`: compute shaders (`Stage::Compute`): `[numthreads]`, `groupshared`, the
   barriers and the `Interlocked` functions.
-- `wgslift`: resources as function parameters and local variables, and arrays of textures
+- `wgslift`: resources as function parameters and local variables, and arrays of resources
   with constant or computed indexes. The functions are copied for each set of resources.
+- `wgslift`: a struct or an array converts to another one with the same scalars, as in fxc.
 - `wgslift`: `Options::bounds_checks`, on by default: a read outside of a texture or a
   buffer gives 0 and a write there does nothing, as in Direct3D.
 - `wgslift`: `cbuffer` and `ConstantBuffer` as uniform buffers of their own with the

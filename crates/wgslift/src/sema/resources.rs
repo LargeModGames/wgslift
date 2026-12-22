@@ -894,14 +894,7 @@ impl Analyzer<'_> {
                 value = self.transpose(value);
             }
             let address = self.reuse_simple(address);
-            let ExprKind::Var(root) = object.kind else {
-                unreachable!("a buffer variable");
-            };
-            let place = Place {
-                root,
-                path: vec![Access::Index(address)],
-            };
-            self.emit_stmt(Stmt::Assign(place, value), span);
+            self.emit_stmt(Stmt::Assign(element_of(&object, address), value), span);
             return Ok(Some(void()));
         }
         if name.starts_with("Interlocked") {
@@ -950,9 +943,6 @@ impl Analyzer<'_> {
         args: &[ast::Expr],
         span: Span,
     ) -> R<Expr> {
-        let ExprKind::Var(root) = object.kind else {
-            unreachable!("a buffer variable");
-        };
         let counter = Expr {
             kind: ExprKind::Builtin("counter", vec![object.clone()]),
             ty: Type::UINT,
@@ -985,11 +975,7 @@ impl Analyzer<'_> {
         }
         Ok(match (name, value) {
             (_, Some(value)) => {
-                let place = Place {
-                    root,
-                    path: vec![Access::Index(index)],
-                };
-                self.emit_stmt(Stmt::Assign(place, value), span);
+                self.emit_stmt(Stmt::Assign(element_of(&object, index), value), span);
                 void()
             }
             ("Consume", _) => self.snapshot(object.at(index)),
@@ -1157,6 +1143,20 @@ fn to(e: Expr, scalar: Scalar) -> Expr {
         ty: e.ty.with_scalar(scalar),
         kind: ExprKind::Convert(Box::new(e)),
     }
+}
+
+/// The element `index` of `buffer`, which is a variable or an element of an array.
+fn element_of(buffer: &Expr, index: Expr) -> Place {
+    let (root, mut path) = match &buffer.kind {
+        ExprKind::Var(root) => (*root, Vec::new()),
+        ExprKind::Index(x, i) => match x.kind {
+            ExprKind::Var(root) => (root, vec![Access::Index((**i).clone())]),
+            _ => unreachable!("an array variable"),
+        },
+        _ => unreachable!("a buffer variable"),
+    };
+    path.push(Access::Index(index));
+    Place { root, path }
 }
 
 /// `&e`
