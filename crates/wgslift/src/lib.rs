@@ -339,6 +339,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         policy,
         &mut diagnostics,
     );
+    wgsl::check_nesting(&module, &mut diagnostics);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(failed(diagnostics, files));
     }

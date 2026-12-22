@@ -13,9 +13,13 @@ use crate::types::Type;
 use super::Printer;
 use super::names::Namer;
 
-/// Expressions nested deeper than this are moved into `let` temporaries. naga's
-/// WGSL parser stops at a recursion depth of 200.
-const MAX_DEPTH: usize = 64;
+/// Expressions nested deeper than this are moved into `let` temporaries. Tint reads 126
+/// parentheses and blocks inside each other, and a level here can take two.
+const MAX_DEPTH: usize = 60;
+
+/// The highest [`nesting`]. WGSL allows 127, with the body of the function and the
+/// innermost statement.
+pub(super) const MAX_NESTING: usize = 125;
 
 /// The printer for one scope: a function, the entry wrapper or module scope.
 pub(super) struct Body<'p, 'm> {
@@ -34,6 +38,8 @@ pub(super) struct Body<'p, 'm> {
     lets: Vec<String>,
     /// The keyword of those lines: module scope holds `const` lines instead.
     hoist: &'static str,
+    /// The blocks around the statement being printed.
+    indent: usize,
     out: String,
 }
 
@@ -61,6 +67,7 @@ impl<'p, 'm> Body<'p, 'm> {
             namer: Namer::inside(Rc::clone(&p.names.module)),
             lets: Vec::new(),
             hoist: "let",
+            indent: 0,
             out: String::new(),
         }
     }
@@ -162,8 +169,10 @@ impl<'p, 'm> Body<'p, 'm> {
 
     fn block(&mut self, block: &Block, indent: usize) {
         for stmt in block {
+            self.indent = indent;
             self.stmt(stmt, indent);
         }
+        self.indent = indent;
     }
 
     fn stmt(&mut self, stmt: &Stmt, indent: usize) {
@@ -346,7 +355,7 @@ impl<'p, 'm> Body<'p, 'm> {
     /// The text of an expression, and whether it is a primary expression.
     fn expr(&mut self, e: &Expr, depth: usize) -> (String, bool) {
         let leaf = matches!(e.kind, ExprKind::Literal(_) | ExprKind::Var(_));
-        if depth > MAX_DEPTH && !leaf {
+        if depth > MAX_DEPTH.saturating_sub(self.indent / 2) && !leaf {
             let text = self.top(e);
             let name = self.namer.name("t");
             self.lets.push(format!("{} {name} = {text};", self.hoist));
@@ -445,6 +454,21 @@ impl<'p, 'm> Body<'p, 'm> {
             ExprKind::Sample { .. } => unreachable!("lowered to a built-in function"),
         }
     }
+}
+
+/// How deep the statements of `block` nest, as Tint counts: an `if` or `loop` with its
+/// block is two levels, a `switch` with a case three. A loop holds the `if` of its budget.
+pub(super) fn nesting(block: &Block) -> usize {
+    let levels = |stmt: &Stmt| match stmt {
+        Stmt::Block(b) => 1 + nesting(b),
+        Stmt::If(_, a, b) => 2 + nesting(a).max(nesting(b)),
+        Stmt::Loop {
+            body, continuing, ..
+        } => 2 + nesting(body).max(1 + nesting(continuing)).max(2),
+        Stmt::Switch(_, cases) => 3 + cases.iter().map(|(_, b)| nesting(b)).max().unwrap_or(0),
+        _ => 0,
+    };
+    block.iter().map(levels).max().unwrap_or(0)
 }
 
 /// The ids of the locals that a `Stmt::Local` in `block` declares.

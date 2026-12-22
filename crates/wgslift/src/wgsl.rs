@@ -9,6 +9,8 @@ mod tests;
 use std::fmt::Write;
 use std::rc::Rc;
 
+use wgslift_syntax::Diagnostic;
+
 use crate::ir::{self, ExprKind, Literal, Space};
 use crate::reflection::{Feature, IoBinding};
 use crate::types::{Resource, Type};
@@ -48,6 +50,16 @@ pub(crate) struct Printed {
     pub entry_point: String,
     pub inputs: Vec<IoBinding>,
     pub outputs: Vec<IoBinding>,
+}
+
+/// Reports the functions whose statements nest deeper than WGSL allows.
+pub(crate) fn check_nesting(module: &ir::Module, diagnostics: &mut Vec<Diagnostic>) {
+    for f in &module.functions {
+        if body::nesting(&f.body) > body::MAX_NESTING {
+            let message = format!("the statements of `{}` nest too deep for WGSL", f.name);
+            diagnostics.push(Diagnostic::error(f.span, message));
+        }
+    }
 }
 
 /// Prints `module` as WGSL.

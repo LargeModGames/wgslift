@@ -98,6 +98,7 @@ fn translate_on_thread(texts: Vec<String>) -> Vec<String> {
             };
             match translate("t.hlsl", text, options) {
                 Ok(output) => output.wgsl,
+                Err(e) if e.diagnostics[0].message.contains("for WGSL") => String::new(),
                 Err(e) => panic!("{text:.600}\n{:?}", e.diagnostics[0]),
             }
         })
@@ -138,6 +139,37 @@ fn the_deepest_nesting_fits_the_stack_of_a_thread() {
         blocks("for (; x < 1; x++) ", "", 120),
         blocks("switch (int(x)) { case 0: ", " break; }", 120),
     ]);
+}
+
+#[test]
+fn statements_nest_as_deep_as_wgsl_allows() {
+    let blocks = |before: &str, after: &str, n: usize| {
+        shader(&format!("{}x = 1;{}", before.repeat(n), after.repeat(n)))
+    };
+    for (before, after, most) in [
+        ("{", "}", 120),
+        ("if (x > 1) ", "", 62),
+        ("while (x > 1) ", "", 61),
+        ("switch (int(x)) { case 0: ", " break; }", 41),
+    ] {
+        let texts = translate_on_thread(vec![blocks(before, after, most)]);
+        for text in &texts {
+            naga::front::wgsl::parse_str(text).expect("WGSL");
+        }
+        if most < 120 {
+            let texts = translate_on_thread(vec![blocks(before, after, most + 1)]);
+            assert_eq!(texts, ["", ""], "{before}");
+        }
+    }
+    // An expression has fewer levels inside deep statements.
+    let deep = |n: usize| format!("{}x = {}x;", "if (x > 1) ".repeat(n), "- ".repeat(60));
+    for text in translate_on_thread(vec![shader(&deep(0)), shader(&deep(60))]) {
+        let depth = text.lines().map(|line| {
+            let open = line.bytes().filter(|b| *b == b'(').count();
+            line.bytes().take_while(|b| *b == b' ').count() / 4 + 2 * open
+        });
+        assert!(depth.max().unwrap() <= 126, "{text}");
+    }
 }
 
 #[test]
