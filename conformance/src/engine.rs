@@ -172,6 +172,13 @@ impl Engine {
     pub fn run(&mut self, case: &Case) -> Report {
         let start = Instant::now();
         let outputs = self.outputs(case);
+        Report {
+            milliseconds: start.elapsed().as_millis() as u64,
+            ..self.report(case, outputs)
+        }
+    }
+
+    pub(crate) fn report(&self, case: &Case, outputs: Outputs) -> Report {
         let mut pairs = Vec::new();
         for (i, (left, a)) in outputs.runs.iter().enumerate() {
             let Target::Reference(_) = left else { break };
@@ -193,7 +200,7 @@ impl Engine {
         Report {
             name: case.name.clone(),
             pairs,
-            milliseconds: start.elapsed().as_millis() as u64,
+            milliseconds: 0,
             wgsl: wgsl.and_then(|p| Some(p.ok()?.wgsl)),
         }
     }
@@ -204,17 +211,21 @@ impl Engine {
         (left, a): (Target, &Result<Vec<Tensor>, Failure>),
         (right, b): (Target, &Result<Vec<Tensor>, Failure>),
     ) -> Pair {
-        let end = |class, detail: &str| Pair {
+        let end = |class, detail: &str, failed| Pair {
             left,
             right,
             class,
             detail: detail.to_string(),
+            failed,
             comparison: None,
         };
         let (a, b) = match (a, b) {
             // WGSL that does not validate is a fault for every input.
-            (_, Err(e)) if e.class == Class::WgslInvalid => return end(e.class, &e.detail),
-            (Err(e), _) | (_, Err(e)) => return end(e.class, &e.detail),
+            (_, Err(e)) if e.class == Class::WgslInvalid => {
+                return end(e.class, &e.detail, Some(right));
+            }
+            (Err(e), _) => return end(e.class, &e.detail, Some(left)),
+            (_, Err(e)) => return end(e.class, &e.detail, Some(right)),
             (Ok(a), Ok(b)) => (a, b),
         };
         if let Some(folder) = &self.options.images {
@@ -225,7 +236,7 @@ impl Engine {
             }
         }
         match compare(a, b, |name| case.tolerance_of(name), self.options.keep) {
-            Err(e) => end(Class::ExecutionError, &e),
+            Err(e) => end(Class::ExecutionError, &e, None),
             Ok(comparison) => Pair {
                 class: if comparison.failed == 0 {
                     Class::Match
@@ -233,7 +244,7 @@ impl Engine {
                     Class::Mismatch
                 },
                 comparison: Some(comparison),
-                ..end(Class::Match, "")
+                ..end(Class::Match, "", None)
             },
         }
     }

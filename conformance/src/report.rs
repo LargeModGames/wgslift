@@ -8,14 +8,14 @@ use crate::case::Reference;
 use crate::compare::Comparison;
 
 /// Where a run came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Target {
     Reference(Reference),
     /// The WGSL through wgpu.
     Wgpu(Backend),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Backend {
     Vulkan,
     Dx12,
@@ -113,6 +113,8 @@ pub struct Pair {
     pub class: Class,
     /// The compiler message or the error.
     pub detail: String,
+    /// The side that the error comes from, when it has one.
+    pub failed: Option<Target>,
     /// The numbers, when both sides have an output.
     pub comparison: Option<Comparison>,
 }
@@ -141,6 +143,7 @@ impl Report {
                 right,
                 class,
                 detail: detail.into(),
+                failed: None,
                 comparison: None,
             }],
             milliseconds: 0,
