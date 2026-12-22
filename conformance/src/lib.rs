@@ -13,6 +13,7 @@ pub mod image;
 pub mod layout;
 pub mod pool;
 pub mod print;
+pub mod reduce;
 #[cfg(windows)]
 pub mod reference;
 pub mod report;
