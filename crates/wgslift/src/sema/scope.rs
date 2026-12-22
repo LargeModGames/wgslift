@@ -202,9 +202,11 @@ pub(crate) fn mangle(module: &mut crate::ir::Module) {
         .map(|s| &mut s.name)
         .chain(module.globals.iter_mut().map(|g| &mut g.name))
         .chain(module.functions.iter_mut().map(|f| &mut f.name));
+    let special = |c: char| !c.is_alphanumeric() && c != '_';
     for name in names {
-        if name.contains("::") {
-            *name = name.replace("::", "_");
+        if name.contains(special) {
+            let parts: Vec<&str> = name.split(special).filter(|p| !p.is_empty()).collect();
+            *name = parts.join("_");
         }
     }
 }
@@ -226,6 +228,9 @@ impl Analyzer<'_> {
     /// the one in the innermost enclosing scope that `known` accepts. A struct's
     /// scope includes the ones of its bases.
     pub fn resolve_name(&self, name: &str, known: impl Fn(&str) -> bool) -> Option<String> {
+        if let Some(global) = name.strip_prefix("::") {
+            return known(global).then(|| global.to_string());
+        }
         let mut prefix = self.scope.as_str();
         while !prefix.is_empty() {
             let mut class = Some(prefix);
