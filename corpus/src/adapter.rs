@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use naga::valid::{Capabilities, ValidationFlags, Validator};
+use naga::valid::{Capabilities, ShaderStages, SubgroupOperationSet, ValidationFlags, Validator};
 use serde::Serialize;
 use wgslift::syntax::{
     self, Diagnostic, FileId, IncludeResolver, Severity, SourceFiles, TokenKind,
@@ -143,6 +143,7 @@ pub fn translate(input: &Input) -> Attempt {
         prelude: input.prelude.map(str::to_string),
         predeclare: input.predeclare.to_vec(),
         includes: Some(&mut includes),
+        target: wgslift::Target::Naga,
         ..Default::default()
     };
     match wgslift::translate(&name, &input.text, options) {
@@ -178,7 +179,8 @@ fn errors(diagnostics: &[Diagnostic], files: &SourceFiles) -> Vec<Error> {
     errors
 }
 
-/// Parses and validates the module the way wgpu would with default features.
+/// Parses and validates the module the way wgpu would on a device with the optional
+/// features that wgslift uses.
 pub fn validate(wgsl: &str) -> Result<(), String> {
     let first_line = |report: String| {
         let line = report.lines().find(|l| !l.trim().is_empty());
@@ -186,7 +188,13 @@ pub fn validate(wgsl: &str) -> Result<(), String> {
     };
     let module =
         naga::front::wgsl::parse_str(wgsl).map_err(|e| first_line(e.emit_to_string(wgsl)))?;
-    Validator::new(ValidationFlags::all(), Capabilities::default())
+    let features = Capabilities::SUBGROUP
+        | Capabilities::PRIMITIVE_INDEX
+        | Capabilities::SHADER_FLOAT16_IN_FLOAT32
+        | Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS;
+    Validator::new(ValidationFlags::all(), Capabilities::default() | features)
+        .subgroup_stages(ShaderStages::COMPUTE | ShaderStages::FRAGMENT)
+        .subgroup_operations(SubgroupOperationSet::all())
         .validate(&module)
         .map_err(|e| first_line(e.emit_to_string(wgsl)))?;
     Ok(())
