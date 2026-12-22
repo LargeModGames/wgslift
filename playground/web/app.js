@@ -759,12 +759,18 @@ $("again").addEventListener("click", update);
 $("image").addEventListener("change", () => (dirty = true));
 addEventListener("hashchange", openLink);
 
-const copyButton = (button, text) => button.addEventListener("click", async () => {
+function copyButton(button, text) {
   const label = button.textContent;
-  await navigator.clipboard.writeText(await text());
-  button.textContent = "Copied";
-  setTimeout(() => (button.textContent = label), 1200);
-});
+  button.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(await text());
+      button.textContent = "Copied";
+    } catch {
+      button.textContent = "Not copied";
+    }
+    setTimeout(() => (button.textContent = label), 1200);
+  });
+}
 copyButton($("copy"), () => output);
 copyButton($("share"), async () => new URL(await link(), location.href).href);
 
