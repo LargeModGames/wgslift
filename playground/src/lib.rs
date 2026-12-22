@@ -149,6 +149,7 @@ fn validate(wgsl: &str) -> Result<(), String> {
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
     let features = Capabilities::SUBGROUP
         | Capabilities::PRIMITIVE_INDEX
+        | Capabilities::CLIP_DISTANCES
         | Capabilities::SHADER_FLOAT16_IN_FLOAT32
         | Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS;
     Validator::new(ValidationFlags::all(), Capabilities::default() | features)
@@ -328,6 +329,17 @@ mod tests {
         }));
         assert!(!changed.contains("enable") && changed.contains("rgba8unorm"));
         assert!(!changed.contains("arrayLength") && changed.contains("loop_budget = 50u"));
+    }
+
+    #[test]
+    fn naga_checks_clip_distances() {
+        let wgsl = "enable clip_distances;
+            struct Output {
+                @builtin(position) position: vec4<f32>,
+                @builtin(clip_distances) clip: array<f32, 1>,
+            }
+            @vertex fn main() -> Output { return Output(); }";
+        assert_eq!(super::validate(wgsl), Ok(()));
     }
 
     #[test]
