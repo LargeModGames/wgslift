@@ -287,6 +287,20 @@ impl Generator {
         self.make(ty, Op::Literal(values), Vec::new())
     }
 
+    fn constant(&mut self, ty: &Type) -> Expr {
+        if ty.num().is_none() {
+            return self.literal(ty);
+        }
+        let constant = |id: &Id| matches!(self.program.vars[*id].kind, Kind::Constant(_));
+        let constants = self.scope.iter().copied().filter(constant).collect();
+        let scope = std::mem::replace(&mut self.scope, constants);
+        self.pure = true;
+        let value = self.expr(ty, 2);
+        self.pure = false;
+        self.scope = scope;
+        value
+    }
+
     fn globals(&mut self) {
         for _ in 0..self.below(3) {
             let count = self.below(3) + 2;
@@ -313,11 +327,10 @@ impl Generator {
         }
         for _ in 0..self.below(3) {
             let ty = self.any_type();
-            let values = self.values(&ty);
-            let kind = if self.chance(30) {
-                Kind::Constant(values)
+            let kind = if self.chance(50) {
+                Kind::Constant(self.constant(&ty))
             } else {
-                Kind::Static(values)
+                Kind::Static(self.values(&ty))
             };
             let id = self.var(ty, kind);
             self.scope.push(id);
@@ -564,8 +577,8 @@ impl Generator {
             Some(e) if self.chance(90) => e,
             _ if !skips("cast of 0 to a struct") && self.chance(50) => self.literal(ty),
             _ => {
-                let values = self.values(ty);
-                let id = self.var(ty.clone(), Kind::Constant(values));
+                let value = self.literal(ty);
+                let id = self.var(ty.clone(), Kind::Constant(value));
                 self.name(id)
             }
         }

@@ -312,8 +312,8 @@ pub enum Mode {
 pub enum Kind {
     Uniform(Vec<f64>),
     Static(Vec<f64>),
-    /// `static const`.
-    Constant(Vec<f64>),
+    /// `static const`. The value reads only constants and macros with a smaller id.
+    Constant(Expr),
     /// A number behind a `#define`.
     Macro(f64),
     Texture(Texture),
@@ -420,6 +420,11 @@ impl Program {
 
     /// Calls `f` for every expression, an expression before its arguments.
     pub fn visit(&self, f: &mut dyn FnMut(&Expr)) {
+        for var in &self.vars {
+            if let Kind::Constant(e) = &var.kind {
+                e.visit(f);
+            }
+        }
         for function in &self.functions {
             visit(&function.body, &mut |s| {
                 if let Some(e) = s.expr() {
@@ -430,6 +435,11 @@ impl Program {
     }
 
     pub fn visit_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+        for var in &mut self.vars {
+            if let Kind::Constant(e) = &mut var.kind {
+                e.visit_mut(f);
+            }
+        }
         for function in &mut self.functions {
             visit_exprs_mut(&mut function.body, f);
         }
@@ -466,6 +476,17 @@ impl Program {
                     });
                 }
             });
+        }
+        for (id, var) in self.vars.iter().enumerate().rev() {
+            if vars[id]
+                && let Kind::Constant(e) = &var.kind
+            {
+                e.visit(&mut |e| {
+                    if let Op::Var(id) = e.op {
+                        vars[id] = true;
+                    }
+                });
+            }
         }
         (functions, vars)
     }

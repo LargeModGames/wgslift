@@ -177,9 +177,9 @@ impl Printer<'_> {
         }
         for id in of_kind(|k| !matches!(k, Kind::Uniform(_))) {
             let var = &program.vars[id];
-            let (word, values) = match &var.kind {
+            let line = self.declaration(id);
+            let (word, value) = match &var.kind {
                 Kind::Texture(_) => {
-                    let line = self.declaration(id);
                     writeln!(self.out, "{line};")?;
                     continue;
                 }
@@ -188,12 +188,16 @@ impl Printer<'_> {
                     writeln!(self.out, "#define {} {value}", self.vars[id])?;
                     continue;
                 }
-                Kind::Static(values) => ("static", values),
-                Kind::Constant(values) => ("static const", values),
+                Kind::Static(values) => ("static", self.values(&var.ty, values)),
+                Kind::Constant(e) => {
+                    let value = match &e.op {
+                        Op::Literal(values) => self.values(&var.ty, values),
+                        _ => self.expr(e, 0),
+                    };
+                    ("static const", value)
+                }
                 _ => continue,
             };
-            let line = self.declaration(id);
-            let value = self.values(&var.ty, values);
             writeln!(self.out, "{word} {line} = {value};")?;
         }
         for (i, function) in program.functions.iter().enumerate() {

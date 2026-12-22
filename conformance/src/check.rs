@@ -450,6 +450,17 @@ impl Outline<'_> {
             nesting: Vec::new(),
             discards: Vec::new(),
         };
+        let mut result = Ok(());
+        for var in &program.vars {
+            if let Kind::Constant(e) = &var.kind {
+                e.visit(&mut |e| {
+                    if result.is_ok() {
+                        result = outline.order(e);
+                    }
+                });
+            }
+        }
+        result?;
         for function in &program.functions {
             outline.scopes(&function.body, &mut function.params.clone())?;
             outline.function(function)?;
@@ -862,7 +873,7 @@ impl Run<'_> {
         self.calls = 0;
         let program = self.program;
         let initial = |var: &crate::tree::Var| match &var.kind {
-            Kind::Uniform(v) | Kind::Static(v) | Kind::Constant(v) => {
+            Kind::Uniform(v) | Kind::Static(v) => {
                 let values = v.iter().zip(program.bases(&var.ty));
                 values.map(|(v, base)| Num::literal(*v, base)).collect()
             }
@@ -872,6 +883,11 @@ impl Run<'_> {
             _ => Vec::new(),
         };
         self.vars = program.vars.iter().map(initial).collect();
+        for (id, var) in program.vars.iter().enumerate() {
+            if let Kind::Constant(e) = &var.kind {
+                self.vars[id] = self.eval(e)?;
+            }
+        }
         match self.block(&program.main().body)? {
             Flow::Return => Ok(()),
             _ => Err(Stop::Broken(rule(Rule::Missing, 0))),

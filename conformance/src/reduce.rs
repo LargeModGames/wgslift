@@ -94,9 +94,15 @@ impl Reducer<'_> {
     /// Keeps `program` when it is valid and still fails.
     fn attempt(&mut self, mut program: Program) -> bool {
         drop_idle(&mut program);
-        let used = program.used().0;
-        for (function, _) in program.functions.iter_mut().zip(used).filter(|f| !f.1) {
+        let (functions, vars) = program.used();
+        let unused = program.functions.iter_mut().zip(functions);
+        for (function, _) in unused.filter(|f| !f.1) {
             function.body.clear();
+        }
+        for (var, _) in program.vars.iter_mut().zip(vars).filter(|v| !v.1) {
+            if let Kind::Constant(_) = var.kind {
+                var.kind = Kind::Local;
+            }
         }
         if self.left == 0 || program == self.program {
             return false;
@@ -245,7 +251,15 @@ impl Reducer<'_> {
                 continue;
             }
             let Var { ty, kind } = self.program.vars[id].clone();
-            if let Kind::Uniform(values) | Kind::Static(values) | Kind::Constant(values) = &kind {
+            let values = match &kind {
+                Kind::Uniform(values) | Kind::Static(values) => Some(values),
+                Kind::Constant(e) => match &e.op {
+                    Op::Literal(values) => Some(values),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(values) = values {
                 any |= [0.0, 1.0].into_iter().any(|v| {
                     let simple = vec![v; values.len()];
                     let done = values.iter().all(|v| *v == 0.0 || *v == 1.0);
@@ -254,7 +268,7 @@ impl Reducer<'_> {
                             p.vars[id].kind = match kind {
                                 Kind::Uniform(_) => Kind::Uniform(simple),
                                 Kind::Static(_) => Kind::Static(simple),
-                                _ => Kind::Constant(simple),
+                                _ => Kind::Constant(Expr::literal(&ty, simple)),
                             };
                         })
                 });
