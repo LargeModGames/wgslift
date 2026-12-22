@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "shadow",
+  "title": "Shadow map",
+  "group": "Getting started",
+  "summary": "The light draws the depth that it sees, and the camera compares with it.",
+  "about": [
+    "The first pass has only a vertex shader and writes a depth texture. The second pass reads it with a comparison sampler.",
+    "Try: set Softness to 0 and look at the edge of a shadow."
+  ],
+  "shows": ["SamplerComparisonState", "SampleCmpLevelZero", "depth", "inout", "SV_InstanceID"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 4,
+  "files": ["shadow.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "shadowMap": { "texture": "depth32float", "size": [2048, 2048] },
+    "depth": { "texture": "depth32float", "size": "screen" }
+  },
+  "passes": [
+    { "file": "shadow.hlsl", "vertex": "Depth", "depth": "shadowMap", "draw": { "instances": 10 } },
+    { "file": "shadow.hlsl", "vertex": "Vertex", "pixel": "Pixel", "to": "screen", "depth": "depth", "clear": [0.262, 0.287, 0.337, 1], "draw": { "instances": 10 } }
+  ],
+  "parameters": {
+    "Light.softness": { "label": "Softness", "min": 0, "max": 1 },
+    "Light.height": { "label": "Height of the light", "min": 15, "max": 85, "unit": "°" }
+  },
+  "camera": {
+    "start": [24, 20, 6.4], "pitch": [4, 80], "distance": [3, 12], "target": [0, 0.7, 0], "fov": 44
+  }
+}

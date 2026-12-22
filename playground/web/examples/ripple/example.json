@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "ripple",
+  "title": "Ripple",
+  "group": "Getting started",
+  "summary": "Waves around the pointer bend a picture. A Direct3D 9 pixel shader.",
+  "about": [
+    "The page makes the picture, because the example gives no texture for scene.",
+    "Try: change 50 to 90 for shorter waves."
+  ],
+  "shows": ["Direct3D 9", "sampler2D", "tex2D", "globals as uniforms"],
+  "dialect": "d3d9",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 1.2,
+  "files": ["ripple.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "passes": [
+    { "file": "ripple.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "strength": { "label": "Strength", "value": 0.5, "min": 0, "max": 1 },
+    "tint": { "label": "Tint", "value": [1, 1, 1], "min": 0, "max": 1 }
+  }
+}

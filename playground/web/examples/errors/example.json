@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "errors",
+  "title": "Error messages",
+  "group": "Getting started",
+  "summary": "A shader with mistakes. Select a message to go to its place.",
+  "about": [
+    "wgslift reports all mistakes at once, with the place of each.",
+    "Try: correct stp to step and watch the messages change."
+  ],
+  "shows": ["diagnostics"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 0,
+  "files": ["errors.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "passes": [
+    { "file": "errors.hlsl", "pixel": "main", "to": "screen" }
+  ]
+}
