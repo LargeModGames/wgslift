@@ -38,6 +38,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
   Direct3D 9. It used to become the largest number or 0.
 - `wgslift`: an integer division by a constant 0 and a constant index out of bounds
   are errors.
+- `wgslift`: `ddx`, `ddy` and `fwidth` use the `Coarse` functions of WGSL, because
+  Direct3D takes one derivative for each 2x2 quad.
 - `wgslift`: `Type::Matrix` has a `scalar` field. `Type::matrix(rows, cols)` makes a
   float matrix.
 
