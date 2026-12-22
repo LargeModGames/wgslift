@@ -7,6 +7,7 @@ use crate::case::{
     Sampler, Scalar, Stage, Texture, Tolerance, Uniform, Wgsl,
 };
 use crate::data::{Rng, special, special_count};
+use crate::report::Target;
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -443,12 +444,95 @@ fn tolerance(text: &str) -> Result<Tolerance> {
     Ok(tolerance)
 }
 
+/// The text of a case file. It has the directives that a generated program needs.
+pub fn write(case: &Case) -> String {
+    let mut lines = Vec::new();
+    match case.dialect {
+        Dialect::D3d9 => lines.push("dialect d3d9".to_string()),
+        Dialect::Modern => lines.push(format!("hlsl {}", case.hlsl_version)),
+    }
+    lines.push(match case.stage {
+        Stage::Pixel { width, height, .. } => format!("pixel {width}x{height}"),
+        Stage::Compute { groups: [x, y, z] } => format!("compute {x} {y} {z}"),
+    });
+    let references = case.references.iter().map(|r| Target::Reference(*r));
+    let references: Vec<String> = references.map(|r| r.to_string()).collect();
+    lines.push(format!("reference {}", references.join(" ")));
+    for u in &case.uniforms {
+        let ty = match u.scalar {
+            Scalar::F32 => "float",
+            Scalar::I32 => "int",
+            Scalar::U32 => "uint",
+            Scalar::Bool => "bool",
+        };
+        let values: Vec<String> = u.words.iter().map(|w| value(u.scalar, *w)).collect();
+        let (n, values) = (values.len(), values.join(" "));
+        lines.push(format!("uniform {}: {ty}[{n}] = {values}", u.name));
+    }
+    for b in case.buffers.iter().filter(|b| b.output) {
+        let (size, n) = (b.element.len(), b.words.len() / b.element.len());
+        lines.push(format!("output {}: float{size}[{n}] = 0", b.name));
+    }
+    for t in &case.textures {
+        let ([w, h, _], mips) = (t.size, t.mips);
+        let content = match t.content {
+            Content::Checker => "checker",
+            _ => "gradient",
+        };
+        let name = &t.name;
+        lines.push(format!(
+            "texture {name}: 2d {w}x{h} rgba32f mips={mips} = {content}"
+        ));
+    }
+    for s in &case.samplers {
+        lines.push(format!("sampler {}: point wrap", s.name));
+    }
+    for input in &case.inputs {
+        let ramps = input.value.map(|ramp| match ramp {
+            Ramp::Const(v) => format!("{v}"),
+            Ramp::U(a, b) => format!("u({a},{b})"),
+            Ramp::V(a, b) => format!("v({a},{b})"),
+        });
+        lines.push(format!("input {}: {}", input.semantic, ramps.join(" ")));
+    }
+    if case.tolerance != Tolerance::EXACT {
+        let ulp = case.tolerance.ulp.map(|v| format!(" ulp={v}"));
+        let abs = case.tolerance.abs.map(|v| format!(" abs={v}"));
+        let words = [ulp, abs].map(Option::unwrap_or_default).concat();
+        lines.push(format!("tolerance{words}"));
+    }
+    let header = lines.iter().map(|line| format!("//! {line}\n"));
+    header.collect::<String>() + &case.hlsl
+}
+
+/// A literal that `literal` reads.
+fn value(scalar: Scalar, word: u32) -> String {
+    match scalar {
+        Scalar::F32 if f32::from_bits(word).is_finite() => format!("{}", f32::from_bits(word)),
+        Scalar::F32 => format!("0x{word:08x}"),
+        Scalar::I32 => word.cast_signed().to_string(),
+        Scalar::U32 | Scalar::Bool => word.to_string(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn case(text: &str) -> Result<Case> {
         parse("test", text, &|file| Ok(format!("// {file}")))
+    }
+
+    #[test]
+    fn a_generated_case_keeps_its_meaning_in_a_file() {
+        use crate::tree::Target::{Compute, D3d9, Hlsl2018, Hlsl2021};
+        for seed in 0..80 {
+            let target = [D3d9, Hlsl2018, Hlsl2021, Compute][seed as usize % 4];
+            let program = crate::generate::generate(seed, target, seed % 8 > 3);
+            let mut expected = crate::print::case(&program, "test");
+            expected.hlsl = write(&expected);
+            assert_eq!(case(&expected.hlsl), Ok(expected));
+        }
     }
 
     fn error(text: &str) -> String {
