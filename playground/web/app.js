@@ -24,14 +24,14 @@ async function loadTranslator() {
 let formats = {};
 
 function settings() {
-  const limit = Math.trunc($("loop-limit").valueAsNumber);
+  const limit = $("loop-limit").valueAsNumber;
   return {
     stage: $("stage").value,
     dialect: $("dialect").value,
     entry: $("entry").value.trim(),
     target: $("target").value,
     bounds_checks: $("bounds-checks").checked,
-    loop_limit: limit >= 1 ? Math.min(limit, 2 ** 32 - 1) : null,
+    loop_limit: Number.isNaN(limit) ? null : Math.min(Math.max(Math.trunc(limit), 1), 2 ** 32 - 1),
     texture_formats: formats,
   };
 }
@@ -753,6 +753,10 @@ $("settings").addEventListener("submit", (e) => e.preventDefault());
 $("settings").addEventListener("input", (e) => {
   if (e.target.id === "example") openExample(e.target.value);
   else updateSoon();
+});
+// The field shows the limit that is used.
+$("loop-limit").addEventListener("change", () => {
+  $("loop-limit").value = settings().loop_limit ?? "";
 });
 $("play").addEventListener("click", () => setPlaying(!playing));
 $("again").addEventListener("click", update);
