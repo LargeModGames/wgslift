@@ -69,10 +69,7 @@ pub fn translate(case: &Case) -> Result<Program, String> {
     if let Some(buffer) = &reflection.uniform_buffer {
         let mut leaves = Vec::new();
         for member in &buffer.members {
-            // The reflection does not say that a matrix is stored transposed.
-            let transposed = output
-                .wgsl
-                .contains(&format!("transpose(uniforms.{}", member.name));
+            let transposed = is_column_major(&case.hlsl, &member.name);
             flatten(member, &member.name, 0, transposed, &mut leaves)?;
         }
         uniforms.push(UniformBuffer {
@@ -98,6 +95,17 @@ pub fn translate(case: &Case) -> Result<Program, String> {
             .filter_map(|i| Some((i.location?, i.semantic.clone())))
             .collect(),
         wgsl: output.wgsl,
+    })
+}
+
+/// True when the source declares `name` with `column_major`. wgslift stores such a
+/// matrix transposed, and its reflection does not say so.
+fn is_column_major(hlsl: &str, name: &str) -> bool {
+    hlsl.split([';', '{', '}']).any(|declaration| {
+        let mut words = declaration
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .skip_while(|word| *word != "column_major");
+        words.next().is_some() && words.any(|word| word == name)
     })
 }
 
@@ -283,8 +291,9 @@ mod tests {
         let case = Case::pixel(
             "t",
             "struct S { float3 d; float w; }; S s[2]; column_major float2x3 m; float a[3];
+             float2x2 r;
              float4 main(float2 uv : TEXCOORD3) : SV_Target {
-                 return float4(mul(m, s[1].d), a[1], s[0].w) + uv.xyxy;
+                 return float4(mul(m, s[1].d), a[1], s[0].w) + mul(transpose(r), uv).xyxy;
              }",
             Dialect::Modern,
             4,
@@ -306,6 +315,7 @@ mod tests {
         assert_eq!(find("s[0].w").offset - find("s[0].d").offset, 12);
         let m = find("m");
         assert_eq!((m.rows, m.columns, m.column_major), (2, 3, true));
+        assert!(!find("r").column_major);
         assert_eq!((find("a").count, find("a").array_stride), (3, 16));
     }
 
