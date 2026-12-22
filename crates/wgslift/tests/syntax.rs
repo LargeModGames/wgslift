@@ -186,6 +186,12 @@ fn long_flat_code_translates() {
             .map(|i| format!("struct S{i} {{ float a; }}; float f(S{i} s) {{ return s.a; }}\n"))
             .collect::<String>()
             + "float4 main() : SV_Target { S7 s; s.a = 1; return f(s); }",
+        format!(
+            "struct S {{ {} }}; float4 main() : SV_Target {{ S s = (S)0; return s.a1; }}",
+            (0..50_000)
+                .map(|i| format!("float a{i}; "))
+                .collect::<String>()
+        ),
     ]);
     let arms = |then: &str, n: usize| -> String {
         let arm = |i| format!("if (t.y > {i}) {then} else ");

@@ -871,7 +871,10 @@ impl Analyzer<'_> {
                 Err(_) => {}
             }
         }
-        let inherited: HashSet<String> = fields.iter().map(|f| f.name.clone()).collect();
+        let inherited = fields.iter().map(|f: &ir::Field| f.name.clone());
+        let mut names: HashMap<String, &str> = inherited
+            .map(|n| (n, "is also in the base struct"))
+            .collect();
         for decl in &s.fields {
             let Ok(base) = self.resolve(&decl.ty) else {
                 continue;
@@ -889,16 +892,8 @@ impl Analyzer<'_> {
                     self.unsupported(d.span, "resources in structs are not supported yet");
                     continue;
                 }
-                if fields[inherited.len()..]
-                    .iter()
-                    .any(|f| f.name == d.name.name)
-                {
-                    let message = format!("the field `{}` is declared twice", d.name.name);
-                    self.error(d.name.span, message);
-                    continue;
-                }
-                if inherited.contains(&d.name.name) {
-                    let message = format!("the field `{}` is also in the base struct", d.name.name);
+                if let Some(problem) = names.insert(d.name.name.clone(), "is declared twice") {
+                    let message = format!("the field `{}` {problem}", d.name.name);
                     self.error(d.name.span, message);
                     continue;
                 }
