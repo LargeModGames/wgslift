@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::ir::{
     Access, Arg, BinaryOp, Block, Expr, ExprKind, Literal, ParamDir, Place, Root, Stmt, UnaryOp,
 };
+use crate::sema::read_locals;
 use crate::types::Type;
 
 use super::Printer;
@@ -113,10 +114,13 @@ impl<'p, 'm> Body<'p, 'm> {
         let mut declared = HashSet::new();
         declared_locals(&func.body, &mut declared);
         declared.extend(func.params.iter().map(|p| p.local));
+        let mut used = HashSet::new();
+        if (0..func.locals.len()).any(|id| !declared.contains(&id)) {
+            read_locals(&func.body, &mut used);
+            used.extend(body.written.iter().flatten());
+        }
         for id in 0..func.locals.len() {
-            // A resource that a parameter named is a global now.
-            let is_resource = matches!(func.locals[id].ty, Type::Resource(_) | Type::Sampler(_));
-            if !declared.contains(&id) && !is_resource {
+            if !declared.contains(&id) && used.contains(&id) {
                 let line = format!("var {}: {};", body.locals[id], p.ty(&func.locals[id].ty));
                 body.line(1, &line);
             }
@@ -432,6 +436,7 @@ impl<'p, 'm> Body<'p, 'm> {
                 };
                 (format!("{name}({}){field}", self.list(args, d)), true)
             }
+            ExprKind::Constant(..) => unreachable!("replaced by its value"),
             ExprKind::Address(x) => (format!("&{}", self.operand(x, d)), true),
             ExprKind::Sample { .. } => unreachable!("lowered to a built-in function"),
         }

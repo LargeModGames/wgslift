@@ -21,6 +21,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - `wgslift`: the wave and quad functions of shader model 6.0 (and `QuadAny`, `QuadAll`)
   as subgroup functions, `SV_PrimitiveID` in a pixel shader and `SV_ClipDistance` in a
   vertex shader. An input without an equivalent is an error only when code reads it.
+- `wgslift`: offsets of texture functions that become constant when a loop is unrolled or
+  a function is copied, as in fxc and dxc, and any offset of `Load`.
 - `wgslift`: files that also have geometry and tessellation shaders. `Options::target`
   chooses between WGSL for the browsers and for naga, which rejects `enable subgroups;`.
 - `wgslift`: `Reflection::features` and `Reflection::limits`: what the WebGPU device needs

@@ -139,7 +139,7 @@ fn loops_become_wgsl_loops_with_the_condition_inside() {
 fn globals_are_uniform_private_or_const_by_their_use() {
     let m = ok(
         "float a;\nfloat b;\nfloat c = 2;\nstatic const float d = 3;\nstatic float e = a * 2;\nuniform float4 t;\n\
-                float main() : COLOR { b = 1; return a + b + c + d + e + t.x; }",
+                static float f = 4;\nfloat main() : COLOR { b = 1; f++; return a + b + c + d + e + f + t.x; }",
     );
     let space = |name: &str| {
         m.globals
@@ -149,9 +149,10 @@ fn globals_are_uniform_private_or_const_by_their_use() {
     };
     assert_eq!(space("a"), Some((Space::Uniform, false, false)));
     assert_eq!(space("b"), Some((Space::Private, false, false)));
-    assert_eq!(space("c"), Some((Space::Private, true, false)));
+    assert_eq!(space("c"), Some((Space::Const, true, false)));
     assert_eq!(space("d"), Some((Space::Const, true, false)));
     assert_eq!(space("e"), Some((Space::Private, false, true)));
+    assert_eq!(space("f"), Some((Space::Private, true, false)));
     assert_eq!(space("t"), Some((Space::Uniform, false, false)));
 }
 

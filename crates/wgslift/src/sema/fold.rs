@@ -39,6 +39,13 @@ impl Value {
         })
     }
 
+    /// The value with another component `i`.
+    pub fn with(&self, i: usize, component: Literal) -> Value {
+        let mut components = self.to_vec();
+        components[i] = component;
+        Value::new(components)
+    }
+
     /// Component `i`; a scalar stands for all components.
     fn at(&self, i: usize) -> Option<Literal> {
         self.get(if self.len() == 1 { 0 } else { i }).copied()
@@ -210,6 +217,7 @@ impl Folder<'_> {
                 }
                 all
             }
+            ExprKind::Constant(x, _) => return part(self, x),
             ExprKind::Convert(x) => {
                 let to = e.ty.scalar()?;
                 let x = part(self, x)?;

@@ -17,6 +17,7 @@ mod specialize;
 mod stmt;
 #[cfg(test)]
 mod tests;
+mod unroll;
 mod waves;
 
 use std::collections::{HashMap, HashSet};
@@ -250,6 +251,13 @@ pub(crate) fn analyze(
         a.error(f.span, message);
     }
     if a.errors {
+        return None;
+    }
+    find_constants(&mut a.module);
+    if let Err(problems) = unroll::unroll(&mut a.module) {
+        for (span, message) in problems {
+            a.error(span, message);
+        }
         return None;
     }
     a.drop_overwritten_values();
@@ -1638,6 +1646,19 @@ fn placeholder(sig: &Signature, span: Span) -> ir::Function {
     }
 }
 
+/// Adds the locals that `block` reads to `out`.
+pub(crate) fn read_locals(block: &[Stmt], out: &mut HashSet<usize>) {
+    let mut find = |e: &Expr| match &e.kind {
+        ExprKind::Var(Root::Local(id)) => drop(out.insert(*id)),
+        ExprKind::Call(_, args) => out.extend(args.iter().filter_map(|a| match a {
+            ir::Arg::Ref(id) => Some(*id),
+            ir::Arg::Value(_) => None,
+        })),
+        _ => {}
+    };
+    visit_block(block, &mut find, &mut |_| {});
+}
+
 /// The expression is a WGSL const-expression: it uses only literals, constants
 /// and operations that WGSL can evaluate when it creates the shader.
 pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
@@ -1651,7 +1672,8 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
         | ExprKind::Unary(_, x)
         | ExprKind::Convert(x)
         | ExprKind::Bitcast(x)
-        | ExprKind::Splat(x) => is_const_expr(x, globals),
+        | ExprKind::Splat(x)
+        | ExprKind::Constant(x, _) => is_const_expr(x, globals),
         ExprKind::Address(_) => false,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             is_const_expr(a, globals) && is_const_expr(b, globals)
@@ -1809,6 +1831,7 @@ pub(crate) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
         | ExprKind::Convert(x)
         | ExprKind::Bitcast(x)
         | ExprKind::Splat(x)
+        | ExprKind::Constant(x, _)
         | ExprKind::Address(x) => f(x),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             f(a);
@@ -1861,6 +1884,7 @@ pub(crate) fn children_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
         | ExprKind::Convert(x)
         | ExprKind::Bitcast(x)
         | ExprKind::Splat(x)
+        | ExprKind::Constant(x, _)
         | ExprKind::Address(x) => f(x),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             f(a);
@@ -2187,6 +2211,43 @@ pub(crate) fn used_structs(module: &ir::Module) -> Vec<bool> {
         }
     }
     used
+}
+
+/// Makes a constant of each private global that nothing writes and that has a constant
+/// value.
+fn find_constants(module: &mut ir::Module) {
+    let mut written = vec![false; module.globals.len()];
+    for f in &module.functions {
+        let mut roots = Vec::new();
+        let mut address = |e: &Expr| {
+            if let ExprKind::Address(x) = &e.kind {
+                visit_expr(x, &mut |x| {
+                    if let ExprKind::Var(root) = x.kind {
+                        roots.push(root);
+                    }
+                });
+            }
+        };
+        visit_block(&f.body, &mut address, &mut |_| {});
+        visit_block(&f.body, &mut |_| {}, &mut |root| roots.push(root));
+        for root in roots {
+            if let Root::Global(g) = root {
+                written[g] = true;
+            }
+        }
+    }
+    for g in 0..module.globals.len() {
+        let global = &module.globals[g];
+        if global.space != Space::Private || global.builtin.is_some() || written[g] {
+            continue;
+        }
+        let value = global.init.as_ref().or(global.entry_init.as_ref());
+        if value.is_some_and(|v| is_const_expr(v, &module.globals)) {
+            let global = &mut module.globals[g];
+            global.space = Space::Const;
+            global.init = global.init.take().or(global.entry_init.take());
+        }
+    }
 }
 
 /// Removes the stores to private globals that nothing reads, so `prune` drops

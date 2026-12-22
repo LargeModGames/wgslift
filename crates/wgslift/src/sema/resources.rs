@@ -573,8 +573,19 @@ impl Analyzer<'_> {
             let fits = |l: &Literal| matches!(l, Literal::Int(i) if (-8..8).contains(i));
             v.iter().all(fits)
         });
-        if constant.is_none() && !dynamic {
-            return Err(self.error(span, "an offset must be a constant from -8 to 7"));
+        if constant.is_none() && !dynamic && (t.shape != TextureShape::D1 || t.array) {
+            // The value can become constant when a loop or a function is copied.
+            let ty = offset.ty.clone();
+            let mut offset = Expr {
+                kind: ExprKind::Constant(Box::new(offset), span),
+                ty,
+            };
+            if t.is_line_array() {
+                let ty = Type::Vector(Scalar::Int, 2);
+                offset = Expr::construct(vec![offset, Expr::int(0)], ty);
+            }
+            call.offset = Some(offset);
+            return Ok(());
         }
         if let Some(values) = constant
             && (t.shape != TextureShape::D1 || t.array)
@@ -712,9 +723,6 @@ impl Analyzer<'_> {
             let at = args[fixed].span;
             let ty = Type::vector(Scalar::Int, t.coordinates());
             let mut offset = self.convert(offset, &ty, at, false);
-            if self.value_of(&offset).is_none() {
-                return Err(self.error(at, "an offset must be a constant"));
-            }
             if t.array {
                 let parts = vec![offset, Expr::int(0)];
                 offset = Expr::construct(parts, Type::vector(Scalar::Int, size));

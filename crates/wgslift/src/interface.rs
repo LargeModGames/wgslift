@@ -3,8 +3,8 @@
 use std::collections::HashSet;
 
 use crate::Stage;
-use crate::ir::{Arg, Expr, ExprKind, Global, Module, ParamDir, Root, Space, StructDef};
-use crate::sema::visit_block;
+use crate::ir::{Expr, ExprKind, Global, Module, ParamDir, Space, StructDef};
+use crate::sema::{read_locals, visit_block};
 use crate::types::{BufferKind, Resource, Scalar, Type};
 
 /// The problem of a semantic that HLSL allows here.
@@ -418,20 +418,8 @@ pub(crate) fn resolve(
         interpolation: None,
         is_read: true,
     };
-    let mut read_locals = HashSet::new();
-    let mut read = |e: &Expr| match &e.kind {
-        ExprKind::Var(Root::Local(id)) => {
-            read_locals.insert(*id);
-        }
-        ExprKind::Call(_, args) => {
-            read_locals.extend(args.iter().filter_map(|arg| match arg {
-                Arg::Ref(id) => Some(*id),
-                Arg::Value(_) => None,
-            }));
-        }
-        _ => {}
-    };
-    visit_block(&f.body, &mut read, &mut |_| {});
+    let mut read = HashSet::new();
+    read_locals(&f.body, &mut read);
     let params = f.params.iter().map(|p| {
         let local = &f.locals[p.local];
         let value = Value {
@@ -440,7 +428,7 @@ pub(crate) fn resolve(
             semantic: p.semantic.as_deref(),
             column_major: p.column_major,
             interpolation: p.interpolation,
-            is_read: p.dir == ParamDir::InOut || read_locals.contains(&p.local),
+            is_read: p.dir == ParamDir::InOut || read.contains(&p.local),
         };
         (value, p.dir)
     });

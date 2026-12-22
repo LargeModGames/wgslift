@@ -433,6 +433,9 @@ pub enum ExprKind {
     Bitcast(Box<Expr>),
     /// A scalar repeated into the vector `ty`.
     Splat(Box<Expr>),
+    /// The offset of a texture function, from the place in the source. `sema::unroll`
+    /// replaces it by its value.
+    Constant(Box<Expr>, Span),
     /// A vector, matrix, array or struct built from parts, as WGSL constructors take them.
     Construct(Vec<Expr>),
     /// `select(reject, accept, cond)`: both values are computed.
