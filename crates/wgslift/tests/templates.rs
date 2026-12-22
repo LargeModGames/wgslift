@@ -815,3 +815,15 @@ fn a_template_that_nothing_uses_is_not_checked() {
     let error = wgsl(globals, "S<float> s = { 3 }; return s.bad();").unwrap_err();
     assert!(error.contains(", in `S<float>`"), "{error}");
 }
+
+#[test]
+fn a_struct_can_have_a_template_as_its_base() {
+    let globals = "template<typename T> struct B { T a; }; struct S : B<float> { float b; };";
+    assert_eq!(
+        run(
+            globals,
+            "S s = (S)0; s.a = 2; s.b = 3; return float4(s.a, s.b, 0, 1);"
+        ),
+        [2., 3., 0., 1.]
+    );
+}

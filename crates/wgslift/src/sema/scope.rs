@@ -272,12 +272,17 @@ fn qualify_declarators(v: &mut ast::VarDecl, scope: &str) {
     }
 }
 
-/// Replaces the `::` in the names of structs, globals and functions.
+/// Replaces the `::` in the names of structs, globals and functions, and the `<>` in the
+/// ones of fields.
 pub(crate) fn mangle(module: &mut crate::ir::Module) {
-    let names = module
-        .structs
-        .iter_mut()
-        .map(|s| &mut s.name)
+    let structs = module.structs.iter_mut();
+    let names = structs
+        .flat_map(|s| {
+            s.fields
+                .iter_mut()
+                .map(|f| &mut f.name)
+                .chain([&mut s.name])
+        })
         .chain(module.globals.iter_mut().map(|g| &mut g.name))
         .chain(module.functions.iter_mut().map(|f| &mut f.name));
     let special = |c: char| !c.is_alphanumeric() && c != '_';
