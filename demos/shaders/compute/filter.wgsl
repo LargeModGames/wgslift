@@ -11,9 +11,6 @@ struct Params {
 @compute @workgroup_size(8, 8)
 fn csFilter(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(source);
-    if any(id.xy >= size) {
-        return;
-    }
     let pixel = vec2<i32>(id.xy);
     let last = vec2<i32>(size) - 1;
     var sum = textureLoad(source, pixel, 0) * params.weights[0].x;
