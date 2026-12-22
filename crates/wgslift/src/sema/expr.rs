@@ -829,7 +829,14 @@ impl Analyzer<'_> {
         match v.ty.clone() {
             Type::Scalar(_) => vec![v],
             Type::Vector(s, n) => {
-                let v = self.reuse(v);
+                let v = match v.kind {
+                    ExprKind::Construct(parts)
+                        if parts.iter().all(|p| matches!(p.ty, Type::Scalar(_))) =>
+                    {
+                        return parts;
+                    }
+                    _ => self.reuse(v),
+                };
                 (0..n)
                     .map(|i| Expr {
                         kind: ExprKind::Swizzle(Box::new(v.clone()), vec![i]),
