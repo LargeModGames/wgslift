@@ -6,10 +6,8 @@ use conformance::report::{Class, Report};
 
 /// Cases that show a known difference between wgslift and the reference, or that wgslift
 /// cannot translate yet. Remove a line when wgslift gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 2] = [
-    ("compute/byte_address_types.hlsl", Class::Unsupported),
-    ("compute/float_to_int_out_of_range.hlsl", Class::Mismatch),
-];
+const KNOWN_FAILURES: [(&str, Class); 1] =
+    [("compute/float_to_int_out_of_range.hlsl", Class::Mismatch)];
 
 fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("cases")
