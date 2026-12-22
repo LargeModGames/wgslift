@@ -80,8 +80,10 @@ impl App {
 
 impl State {
     fn draw(&mut self) -> Result<(), String> {
-        let texture = match self.surface.get_current_texture() {
-            CurrentSurfaceTexture::Success(texture) => texture,
+        let current = self.surface.get_current_texture();
+        let suboptimal = matches!(current, CurrentSurfaceTexture::Suboptimal(_));
+        let texture = match current {
+            CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => t,
             CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => return Ok(()),
             _ => {
                 self.surface.configure(&self.gpu.device, &self.config);
@@ -96,6 +98,11 @@ impl State {
         let target = texture.texture.create_view(&Default::default());
         self.renderer.draw(&view, &target)?;
         self.gpu.queue.present(texture);
+        // DirectX 12 cannot configure a surface that still has a view.
+        drop(target);
+        if suboptimal {
+            self.surface.configure(&self.gpu.device, &self.config);
+        }
         Ok(())
     }
 }
