@@ -196,6 +196,20 @@ impl Lower {
                 *offset = placer.place(layout);
             }
         }
+        if block.name != UniformBlock::GLOBALS {
+            let mut order: Vec<_> = members.clone().map(|(_, g)| g).zip(&placed).collect();
+            order.sort_by_key(|(_, (_, offset, _))| *offset);
+            for pair in order.windows(2) {
+                let [(_, (first, start, layout)), (global, (second, offset, _))] = pair else {
+                    unreachable!("two members");
+                };
+                if *offset < start + layout.size {
+                    let message = format!("`{first}` and `{second}` overlap in `{}`", block.name);
+                    self.diagnostics
+                        .push(Diagnostic::error(global.span, message));
+                }
+            }
+        }
         let size = round_up(placer.end.max(1), 16);
         let reflected = members.clone().zip(&placed);
         let mut reflected: Vec<Member> = reflected
@@ -234,6 +248,7 @@ impl Lower {
         let span = globals[block.members[0].global].span;
         let buffer = Global {
             vulkan: block.vulkan,
+            automatic: block.automatic,
             ..Global::new(name, ty.clone(), Space::Uniform, span)
         };
         let buffer = self.bind(buffer, block.name.clone(), block.register, kind);
@@ -267,6 +282,7 @@ impl Lower {
             let ty = Type::Resource(Box::new(resource));
             let global = Global {
                 vulkan: g.vulkan,
+                automatic: g.automatic,
                 element: g.element.clone(),
                 ..Global::new(format!("{}_{suffix}", g.name), ty, Space::Resource, g.span)
             };

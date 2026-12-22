@@ -1563,8 +1563,12 @@ impl Analyzer<'_> {
             } else {
                 Space::Uniform
             };
-            let register = self.register(&d.bindings);
+            let register = self.register(&d.bindings, register_classes(&ty));
             let mut global = ir::Global {
+                automatic: ir::Automatic {
+                    texture_buffer: false,
+                    space: self.register_space(&d.bindings),
+                },
                 column_major: space == Space::Uniform
                     && self.column_major(&v.modifiers, column_major, &ty),
                 register,
@@ -1816,7 +1820,7 @@ impl Analyzer<'_> {
 
     /// Declares the `uniform` parameter `p` of the entry point as a global.
     fn uniform_param(&mut self, p: &ast::Param, name: &str, ty: &Type) -> Option<usize> {
-        let register = self.register(&p.bindings);
+        let register = self.register(&p.bindings, register_classes(ty));
         let vulkan = self.vulkan_binding(&p.attributes);
         let uniform = !is_resource(element(ty));
         let index = self.module.globals.len();
@@ -2065,6 +2069,17 @@ fn interpolation(modifiers: &[Modifier], semantic: Option<&str>) -> Option<&'sta
 /// A texture, a sampler or a buffer object.
 fn is_resource(ty: &Type) -> bool {
     matches!(ty, Type::Sampler(_) | Type::Resource(_))
+}
+
+/// The register types that a variable of the type `ty` can have; empty for all.
+fn register_classes(ty: &Type) -> &'static str {
+    match element(ty).resource() {
+        Some(Resource::Texture(t)) if !t.writable() => "ts",
+        Some(Resource::Sampler { .. }) => "st",
+        Some(Resource::Texture(_) | Resource::Buffer { writable: true, .. }) => "u",
+        Some(Resource::Buffer { .. }) => "t",
+        _ => "",
+    }
 }
 
 /// The element type of an array, through every dimension.

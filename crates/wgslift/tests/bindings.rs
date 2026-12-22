@@ -88,6 +88,55 @@ fn a_function_chooses_the_bindings() {
 }
 
 #[test]
+fn the_elements_of_an_array_keep_their_registers() {
+    let globals = "Buffer<float4> a[2] : register(t0); Texture2D r[5] : register(t4);
+        StructuredBuffer<float4> b; StructuredBuffer<float4> c; StructuredBuffer<float4> d;";
+    let output = run(
+        globals,
+        "return a[0][0] + b[0] + c[0] + d[0];",
+        0,
+        Bindings::Registers(SHIFTS),
+    );
+    assert_eq!(
+        places(&output.unwrap()),
+        ["a[0] 0.10", "b 0.12", "c 0.13", "d 0.14"]
+    );
+}
+
+#[test]
+fn an_automatic_register_has_the_class_and_the_space_of_the_declaration() {
+    let globals = "tbuffer A { float4 a; } TextureBuffer<float4x4> none; struct S { float4 x; };
+        TextureBuffer<S> b; Texture2D t; Texture2D far : register(space2);";
+    let output = run(
+        &globals.replace("TextureBuffer<float4x4> none; ", ""),
+        "return a + b.x + t[uint2(0, 0)] + far[uint2(0, 0)];",
+        0,
+        Bindings::Registers(SHIFTS),
+    );
+    let mut found = places(&output.unwrap());
+    found.sort();
+    assert_eq!(found, ["A 0.10", "b 0.11", "far 2.10", "t 0.12"]);
+}
+
+#[test]
+fn a_register_of_another_class_is_an_error() {
+    for (globals, value, class) in [
+        ("cbuffer A : register(t0) { float4 a; }", "a", "`b` or `c`"),
+        (
+            "Texture2D a : register(u0);",
+            "a[uint2(0, 0)]",
+            "`t` or `s`",
+        ),
+        ("RWBuffer<float4> a : register(t0);", "a[0]", "`u`"),
+        ("StructuredBuffer<float4> a : register(b0);", "a[0]", "`t`"),
+    ] {
+        let error = run(globals, &format!("return {value};"), 0, Bindings::Packed).unwrap_err();
+        let message = format!("this needs a register of the type {class}");
+        assert!(error.contains(&message), "{error}");
+    }
+}
+
+#[test]
 fn two_resources_in_one_place_are_an_error() {
     let globals = "Texture2D a : register(t0); SamplerState s : register(s0);";
     let value = "return a.Sample(s, p.xy);";

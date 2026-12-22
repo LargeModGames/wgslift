@@ -7,7 +7,7 @@ use wgslift_syntax::ast::{self, Modifier};
 use super::expr::type_name;
 use super::{Analyzer, element};
 use crate::Stage;
-use crate::ir::{BlockKind, BlockMember, Global, Space, UniformBlock};
+use crate::ir::{Automatic, BlockKind, BlockMember, Global, Space, UniformBlock};
 use crate::reflection::Register;
 use crate::types::{Precision, Type};
 
@@ -18,7 +18,13 @@ impl Analyzer<'_> {
             return self.globals_block();
         }
         let block = self.add_block(b.name.name.clone(), BlockKind::Buffer);
-        self.module.blocks[block].register = self.register(&b.bindings);
+        let texture_buffer = b.kind == ast::BufferKind::Texture;
+        let classes = if texture_buffer { "t" } else { "bc" };
+        self.module.blocks[block].register = self.register(&b.bindings, classes);
+        self.module.blocks[block].automatic = Automatic {
+            texture_buffer,
+            space: self.register_space(&b.bindings),
+        };
         self.module.blocks[block].vulkan = self.vulkan_binding(&b.attributes);
         block
     }
@@ -43,6 +49,7 @@ impl Analyzer<'_> {
             kind,
             members: Vec::new(),
             register: None,
+            automatic: Automatic::default(),
             vulkan: None,
         });
         self.module.blocks.len() - 1
@@ -73,7 +80,12 @@ impl Analyzer<'_> {
                 self.unsupported(d.span, "arrays of constant buffers are not supported yet");
                 continue;
             }
-            let register = self.register(&d.bindings);
+            let texture_buffer = v.ty.name.name == "TextureBuffer";
+            let register = self.register(&d.bindings, if texture_buffer { "t" } else { "b" });
+            let automatic = Automatic {
+                texture_buffer,
+                space: self.register_space(&d.bindings),
+            };
             let global = Global::new(
                 d.name.name.clone(),
                 named.ty.clone(),
@@ -85,6 +97,7 @@ impl Analyzer<'_> {
             };
             let block = self.add_block(d.name.name.clone(), BlockKind::Object);
             self.module.blocks[block].register = register;
+            self.module.blocks[block].automatic = automatic;
             self.module.blocks[block].vulkan = self.vulkan_binding(&v.attributes);
             self.module.blocks[block].members.push(BlockMember {
                 global: index,
@@ -186,8 +199,15 @@ impl Analyzer<'_> {
         }
     }
 
-    /// The slot of the first `register(...)` for every profile or for one of the stage.
-    pub fn register(&mut self, bindings: &ast::Bindings) -> Option<Register> {
+    /// The number in `register(space2)`, which leaves the register open, or 0.
+    pub fn register_space(&self, bindings: &ast::Bindings) -> u32 {
+        let registers = bindings.registers.iter();
+        registers.filter_map(open_space).next().unwrap_or(0)
+    }
+
+    /// The slot of the first `register(...)` for every profile or for one of the stage. Its
+    /// register type must be in `classes`, unless that is empty.
+    pub fn register(&mut self, bindings: &ast::Bindings, classes: &str) -> Option<Register> {
         let stage = match self.stage {
             Stage::Fragment => "ps",
             Stage::Vertex => "vs",
@@ -198,6 +218,9 @@ impl Analyzer<'_> {
                 .as_ref()
                 .is_none_or(|p| p.name.to_ascii_lowercase().starts_with(stage))
         })?;
+        if !self.dialect.fxc && open_space(register).is_some() {
+            return None;
+        }
         let slot = register.slot.name.to_ascii_lowercase();
         let mut digits = slot.chars();
         let class = digits.next().filter(char::is_ascii_alphabetic);
@@ -218,6 +241,12 @@ impl Analyzer<'_> {
         };
         let index = number.zip(offset).and_then(|(n, o)| n.checked_add(o));
         match (class, index, space) {
+            (Some(class), Some(_), Some(_)) if !classes.is_empty() && !classes.contains(class) => {
+                let names: Vec<String> = classes.chars().map(|c| format!("`{c}`")).collect();
+                let message = format!("this needs a register of the type {}", names.join(" or "));
+                self.error(register.span, message);
+                None
+            }
             (Some(class), Some(index), Some(space)) => Some(Register {
                 class,
                 index,
@@ -229,6 +258,12 @@ impl Analyzer<'_> {
             }
         }
     }
+}
+
+/// The space in `register(space2)`.
+fn open_space(register: &ast::Register) -> Option<u32> {
+    let number = register.slot.name.strip_prefix("space")?;
+    number.parse().ok()
 }
 
 /// The order of matrices that the last `row_major` or `column_major` sets.

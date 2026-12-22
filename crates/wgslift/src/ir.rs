@@ -63,8 +63,19 @@ pub struct UniformBlock {
     pub members: Vec<BlockMember>,
     /// Its `register(...)`.
     pub register: Option<Register>,
+    /// Where it goes without a register.
+    pub automatic: Automatic,
     /// The group and the binding of its `[[vk::binding(binding, group)]]`.
     pub vulkan: Option<(u32, u32)>,
+}
+
+/// What the source says about the register of a resource without giving its number.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Automatic {
+    /// It is a `tbuffer`, whose register is a `t`.
+    pub texture_buffer: bool,
+    /// The space in `register(space2)`.
+    pub space: u32,
 }
 
 impl UniformBlock {
@@ -152,6 +163,8 @@ pub struct Global {
     pub column_major: bool,
     /// Its `register(...)`.
     pub register: Option<Register>,
+    /// Where it goes without a register.
+    pub automatic: Automatic,
     /// The group and the binding of its `[[vk::binding(binding, group)]]`.
     pub vulkan: Option<(u32, u32)>,
     /// The array of resources that it is an element of.
@@ -175,6 +188,7 @@ impl Global {
             span,
             column_major: false,
             register: None,
+            automatic: Automatic::default(),
             vulkan: None,
             element: None,
             format: None,

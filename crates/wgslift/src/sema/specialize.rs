@@ -63,7 +63,7 @@ pub(super) fn specialize(module: &mut Module) -> Result<(), Problem> {
             global.name = format!("{}_{i}", global.name);
             global.ty = (*ty).clone();
             if let Some(register) = &mut global.register {
-                register.index += i;
+                register.index = register.index.saturating_add(i);
             }
             module.globals.push(global);
         }

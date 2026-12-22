@@ -43,6 +43,7 @@ fn print_with(module: &Module, uniformity: Uniformity) -> (String, Reflection) {
             })
             .collect(),
         register: None,
+        automatic: Default::default(),
         vulkan: None,
     });
     let (interface, ..) = crate::interface::resolve(&module, Stage::Fragment, true, &[]);

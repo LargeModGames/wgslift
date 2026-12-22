@@ -114,11 +114,11 @@ fn registers(
     let mut taken = HashSet::new();
     let (mut counters, mut automatic) = (Vec::new(), Vec::new());
     for (i, (global, binding)) in globals.iter().zip(bindings).enumerate() {
-        let index = global.element.as_ref().map_or(0, |e| e.index);
+        let (index, len) = global.element.as_ref().map_or((0, 1), |e| (e.index, e.len));
         match (binding.register, global.vulkan) {
-            (Some(mut register), _) => {
-                register.class = class(binding);
-                places[i] = place(register);
+            (Some(register), _) => {
+                let class = class(global, binding);
+                places[i] = place(Register { class, ..register });
             }
             (None, Some((set, first))) => {
                 places[i] = set.checked_add(group).zip(first.checked_add(index));
@@ -126,19 +126,22 @@ fn registers(
             (None, None) if binding.kind == BindingKind::Counter => counters.push(i),
             (None, None) => automatic.push(i),
         }
-        taken.extend(places[i]);
+        // All elements of an array take a register, also when the shader uses only one.
+        if let Some((group, binding)) = places[i] {
+            let first = binding - index;
+            taken.extend((first..first.saturating_add(len)).map(|b| (group, b)));
+        }
     }
     automatic.sort_by_key(|&i| bindings[i].name != UniformBlock::GLOBALS);
     let mut arrays: HashMap<usize, u32> = HashMap::new();
     for i in automatic {
         let register = |index: u32| {
             place(Register {
-                class: class(&bindings[i]),
+                class: class(globals[i], &bindings[i]),
                 index,
-                space: 0,
+                space: globals[i].automatic.space,
             })
         };
-        // All elements of an array take a register, also when the shader uses only one.
         let mut first_free = |len: u32| {
             let mut start = 0;
             let used = |index: &u32| register(*index).is_some_and(|p| taken.contains(&p));
@@ -162,13 +165,14 @@ fn registers(
 }
 
 /// The register class of a resource. The texture of a Direct3D 9 sampler is in `t`.
-fn class(binding: &Binding) -> char {
-    match (&binding.kind, binding.register) {
-        (BindingKind::UniformBuffer { .. }, Some(Register { class: 't', .. })) => 't',
-        (BindingKind::UniformBuffer { .. }, _) => 'b',
-        (BindingKind::Sampler { .. }, _) => 's',
-        (BindingKind::StorageBuffer { writable: true, .. }, _)
-        | (BindingKind::StorageTexture { .. } | BindingKind::Counter, _) => 'u',
-        (BindingKind::Texture { .. } | BindingKind::StorageBuffer { .. }, _) => 't',
+fn class(global: &Global, binding: &Binding) -> char {
+    match &binding.kind {
+        BindingKind::UniformBuffer { .. } if global.automatic.texture_buffer => 't',
+        BindingKind::UniformBuffer { .. } => 'b',
+        BindingKind::Sampler { .. } => 's',
+        BindingKind::StorageBuffer { writable: true, .. }
+        | BindingKind::StorageTexture { .. }
+        | BindingKind::Counter => 'u',
+        BindingKind::Texture { .. } | BindingKind::StorageBuffer { .. } => 't',
     }
 }
