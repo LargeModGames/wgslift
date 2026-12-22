@@ -2,6 +2,8 @@
 
 #[allow(dead_code, reason = "the next commands use the rest")]
 mod adapter;
+#[allow(dead_code, reason = "the next commands use the rest")]
+mod demand;
 mod fetch;
 mod milkdrop;
 #[allow(dead_code, reason = "the next commands use the rest")]
@@ -25,6 +27,7 @@ const USAGE: &str = "\
 usage: corpus fetch  [--source <name>]...
        corpus list   [--source <name>]... [--files]
        corpus check  [--source <name>]... [--jobs <n>]
+       corpus demand [--source <name>]... [--top <n>] [--jobs <n>]
 
 The files go into the folder WGSLIFT_CORPUS_DIR, default corpus/cache.";
 
@@ -33,6 +36,7 @@ struct Args {
     command: String,
     only: Vec<String>,
     jobs: Option<usize>,
+    top: Option<usize>,
     files: bool,
 }
 
@@ -50,6 +54,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
         match arg.as_str() {
             "--source" => args.only.push(value()?),
             "--jobs" => args.jobs = Some(number(value()?)?),
+            "--top" => args.top = Some(number(value()?)?),
             "--files" => args.files = true,
             _ => return Err(format!("unknown argument `{arg}`\n{USAGE}")),
         }
@@ -80,6 +85,7 @@ fn run(args: &Args) -> Result<(), String> {
         "fetch" => fetch::fetch(&sources, &cache)?,
         "list" => list(&sources, &cache, jobs, args.files),
         "check" => check(&sources, &cache, jobs)?,
+        "demand" => demand::run(sources, &cache, jobs, args.top.unwrap_or(usize::MAX)),
         _ => return Err(USAGE.to_string()),
     }
     Ok(())
