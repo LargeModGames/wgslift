@@ -153,7 +153,8 @@ the declarations. Between a vertex and a pixel shader, `TEXCOORDn` has `@locatio
 `COLORn` has `@location(n + 8)`, so two shaders that are translated on their own fit
 together. Every other semantic takes the first free location, in the order of the
 declarations, and so does the second one of a pair such as `TEXCOORD8` and `COLOR0`. When
-the two stages declare those in another order, set `Options::locations` in both.
+the two stages declare those in another order, set `Options::locations` in both. In a
+vertex shader an entry sets the attribute and the output with that semantic.
 
 ### Compute
 
