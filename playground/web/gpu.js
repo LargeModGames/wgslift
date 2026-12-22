@@ -236,7 +236,7 @@ let current = null;
 // The error for a browser that cannot do the check. It says nothing about the shader.
 const unable = (message) => Object.assign(new Error(message), { unable: true });
 
-// A device with the features and limits that the reflection names, and nothing more.
+// A device with these features and limits, and nothing more.
 async function deviceFor({ features, limits }, onLost) {
   const key = JSON.stringify([features, limits]);
   if (current?.key === key) return current.device;
@@ -338,6 +338,13 @@ function targetFormat(output) {
   return { f32: "rgba8unorm", u32: "rgba8uint", i32: "rgba8sint" }[scalar];
 }
 
+// The limit that the targets of the preview need when it is above the default of 32.
+function targetLimits(outputs) {
+  const bytes = outputs.filter((o) => o.location !== null)
+    .reduce((sum, o) => sum + (targetFormat(o) === "rgba8unorm" ? 8 : 4), 0);
+  return bytes > 32 ? [{ name: "maxColorAttachmentBytesPerSample", value: bytes }] : [];
+}
+
 function createPipeline(device, module, layout, reflection, stage) {
   const entryPoint = reflection.entry_point;
   if (stage === "compute") {
@@ -378,7 +385,10 @@ function createPipeline(device, module, layout, reflection, stage) {
 // for the preview. Gives the messages of the browser with the error of the pipeline, or
 // with a program to run, or with the reason that `runWgsl` cannot run.
 export async function compile({ wgsl, runWgsl, reflection, stage, onLost }) {
-  const device = await deviceFor(reflection, onLost);
+  const { features, limits, outputs } = reflection;
+  const device = await deviceFor({
+    features, limits: [...limits, ...(stage === "pixel" ? targetLimits(outputs) : [])],
+  }, onLost);
   const visibility = {
     pixel: GPUShaderStage.FRAGMENT, vertex: GPUShaderStage.VERTEX, compute: GPUShaderStage.COMPUTE,
   }[stage];
