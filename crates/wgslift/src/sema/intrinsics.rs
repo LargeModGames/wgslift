@@ -10,6 +10,8 @@ use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
 use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt};
 use crate::types::{SamplerDim, Scalar, Type};
 
+mod bits;
+
 /// Lowers a call of `name` with `args`, or answers that it is not an intrinsic.
 pub(crate) fn lower(
     cx: &mut dyn Lowerer,
@@ -53,7 +55,9 @@ pub(crate) fn lower(
             ("cross", 2) => Some(cross(cx, args)),
             ("determinant", 1) | ("transpose", 1) => matrix_function(cx, name, args),
             ("all", 1) | ("any", 1) => all_any(cx, name, args),
-            ("isnan", 1) | ("isinf", 1) | ("isfinite", 1) => isnan_isinf(cx, name, args, span),
+            ("isnan", 1) | ("isinf", 1) | ("isfinite", 1) | ("isnormal", 1) => {
+                bits::classify(cx, name, args, span)
+            }
             ("refract", 3) | ("faceforward", 3) => refract_faceforward(cx, name, args, span),
             ("ldexp", 2) | ("rcp", 1) | ("mad", 3) => arithmetic(cx, name, args, span),
             ("frexp", 2) => frexp(cx, args, span),
@@ -716,34 +720,6 @@ fn reduce(
     } else {
         test
     }
-}
-
-/// WGSL has no `isnan` or `isinf`: `x != x` and `abs(x) > f32::MAX`. Under the
-/// WGSL finite-math assumption both may always be false.
-fn isnan_isinf(
-    cx: &mut dyn Lowerer,
-    name: &str,
-    args: Vec<IntrinsicArg>,
-    span: Span,
-) -> Option<Expr> {
-    let (size, _, mut values) = vectors(cx, name, args, Elem::Float, true, span)?;
-    cx.warn(
-        span,
-        format!("`{name}` may always be false: WGSL may assume that no value is NaN or infinite"),
-    );
-    let ty = Type::vector(Scalar::Float, size);
-    let bools = Type::vector(Scalar::Bool, size);
-    let x = values.pop().unwrap();
-    Some(if name == "isnan" {
-        let x = share(cx, x);
-        binary(BinaryOp::Ne, x.clone(), x, bools)
-    } else if name == "isfinite" {
-        let max = splat(Expr::float(f32::MAX), &ty);
-        binary(BinaryOp::Le, call("abs", vec![x], ty), max, bools)
-    } else {
-        let max = splat(Expr::float(f32::MAX), &ty);
-        binary(BinaryOp::Gt, call("abs", vec![x], ty), max, bools)
-    })
 }
 
 /// `lit(n_dot_l, n_dot_h, m)`: (1, diffuse, specular, 1) from the HLSL page. The

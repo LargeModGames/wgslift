@@ -50,6 +50,7 @@ pub(crate) trait Lowerer {
     fn error(&mut self, span: Span, message: String);
 
     /// Reports a warning.
+    #[allow(dead_code)]
     fn warn(&mut self, span: Span, message: String);
 
     /// Stores `value` in a new local before the current statement and returns a
