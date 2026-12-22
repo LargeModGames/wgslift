@@ -6,12 +6,34 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::wasm_bindgen;
 use wgslift::reflection::{Feature, TextureFormat};
-use wgslift::syntax::{Diagnostic, Severity, SourceFiles};
+use wgslift::syntax::{self, Diagnostic, IncludeResolver, Severity, SourceFiles};
 
-const FILE: &str = "shader.hlsl";
+/// The files that `#include` finds: name and text.
+#[derive(Deserialize, Default)]
+struct Includes(BTreeMap<String, String>);
+
+impl IncludeResolver for &Includes {
+    fn resolve(&mut self, path: &str, _: bool, _: &str) -> Result<(String, String), String> {
+        let name = path.trim_start_matches("./");
+        let text = self.0.get(name);
+        text.map(|text| (name.to_string(), text.clone()))
+            .ok_or_else(|| format!("there is no file `{name}`"))
+    }
+}
 
 #[derive(Deserialize)]
 struct Settings {
+    /// The name of the source in the messages.
+    #[serde(default = "default_file")]
+    file: String,
+    #[serde(default)]
+    files: Includes,
+    #[serde(default)]
+    defines: Vec<(String, String)>,
+    #[serde(default)]
+    group: u32,
+    #[serde(default)]
+    locations: Vec<(String, u32)>,
     stage: Stage,
     dialect: Dialect,
     entry: String,
@@ -20,6 +42,10 @@ struct Settings {
     loop_limit: Option<u32>,
     #[serde(default)]
     texture_formats: BTreeMap<String, TextureFormat>,
+}
+
+fn default_file() -> String {
+    "shader.hlsl".to_string()
 }
 
 #[derive(Deserialize)]
@@ -46,7 +72,7 @@ enum Target {
 }
 
 impl Settings {
-    fn options(&self, target: Target) -> wgslift::Options<'static> {
+    fn options<'a>(&self, target: Target, files: &'a mut &Includes) -> wgslift::Options<'a> {
         wgslift::Options {
             stage: match self.stage {
                 Stage::Pixel => wgslift::Stage::Fragment,
@@ -54,11 +80,11 @@ impl Settings {
                 Stage::Compute => wgslift::Stage::Compute,
             },
             entry_point: self.entry.clone(),
-            dialect: match self.dialect {
-                Dialect::D3d9 => wgslift::Dialect::d3d9_legacy(),
-                Dialect::D3d11 => wgslift::Dialect::d3d11(),
-                Dialect::Modern => wgslift::Dialect::modern(),
-            },
+            dialect: self.dialect(),
+            defines: self.defines.clone(),
+            includes: Some(files),
+            group: self.group,
+            locations: self.locations.clone(),
             target: match target {
                 Target::WebGpu => wgslift::Target::WebGpu,
                 Target::Naga => wgslift::Target::Naga,
@@ -69,6 +95,36 @@ impl Settings {
             ..Default::default()
         }
     }
+
+    fn dialect(&self) -> wgslift::Dialect {
+        match self.dialect {
+            Dialect::D3d9 => wgslift::Dialect::d3d9_legacy(),
+            Dialect::D3d11 => wgslift::Dialect::d3d11(),
+            Dialect::Modern => wgslift::Dialect::modern(),
+        }
+    }
+}
+
+/// The entry points that `source` names, as a JSON array of `name` and `stage`.
+#[wasm_bindgen]
+pub fn entry_points(settings: &str, source: &str) -> Result<String, String> {
+    let settings: Settings = serde_json::from_str(settings).map_err(|e| e.to_string())?;
+    let options = syntax::Options {
+        defines: settings.defines.clone(),
+        includes: Some(&mut &settings.files),
+        fxc: settings.dialect().fxc,
+        ..Default::default()
+    };
+    let parsed = syntax::parse(&settings.file, source, options);
+    let list = wgslift::entry_points(&parsed.unit).into_iter().map(|e| {
+        let stage = match e.stage {
+            wgslift::Stage::Vertex => "vertex",
+            wgslift::Stage::Compute => "compute",
+            _ => "pixel",
+        };
+        json!({ "name": e.name, "stage": stage })
+    });
+    Ok(Value::from_iter(list).to_string())
 }
 
 /// Translates `source` with the JSON object `settings` and returns JSON: `wgsl` and
@@ -77,7 +133,10 @@ impl Settings {
 #[wasm_bindgen]
 pub fn translate(settings: &str, source: &str) -> Result<String, String> {
     let settings: Settings = serde_json::from_str(settings).map_err(|e| e.to_string())?;
-    let run = |target| wgslift::translate(FILE, source, settings.options(target));
+    let run = |target| {
+        let mut files = &settings.files;
+        wgslift::translate(&settings.file, source, settings.options(target, &mut files))
+    };
     let start = now();
     let result = run(settings.target);
     let milliseconds = now() - start;
@@ -114,7 +173,7 @@ pub fn translate(settings: &str, source: &str) -> Result<String, String> {
 /// units, as JavaScript does.
 fn diagnostics(list: &[Diagnostic], files: &SourceFiles) -> Vec<Value> {
     let one = |d: &Diagnostic| {
-        let file = files.get(d.span.file).filter(|f| f.name == FILE);
+        let file = files.get(d.span.file).filter(|f| !f.name.starts_with('<'));
         let (line, column) = file.map(|f| f.line_column(d.span.start)).unzip();
         let before = file.and_then(|f| f.text.get(..d.span.start as usize));
         json!({
@@ -122,6 +181,7 @@ fn diagnostics(list: &[Diagnostic], files: &SourceFiles) -> Vec<Value> {
                 Severity::Warning => "warning",
                 _ => "error",
             },
+            "file": file.map(|f| &f.name),
             "line": line,
             "column": column,
             "start": before.map(|text| text.encode_utf16().count()),
@@ -329,6 +389,40 @@ mod tests {
         }));
         assert!(!changed.contains("enable") && changed.contains("rgba8unorm"));
         assert!(!changed.contains("arrayLength") && changed.contains("loop_budget = 50u"));
+    }
+
+    #[test]
+    fn a_message_names_the_file_that_it_is_in() {
+        let change = |value| {
+            json!({
+                "file": "main.hlsl", "defines": [["VALUE", value]], "group": 2,
+                "files": { "common.hlsli": "Texture2D t;\nfloat f() { return VALUE; }" },
+            })
+        };
+        let source = "#include \"common.hlsli\"
+            float4 main(float2 u : UV) : SV_Target { return t[u] * f(); }";
+        let result = run("pixel", "modern", change("1"), source);
+        assert!(result["wgsl"].as_str().unwrap().contains("@group(2)"));
+        let error = &run("pixel", "modern", change("nope"), source)["diagnostics"][0];
+        assert_eq!(
+            (&error["file"], &error["line"]),
+            (&json!("common.hlsli"), &json!(2))
+        );
+    }
+
+    #[test]
+    fn the_entry_points_are_listed() {
+        let settings = json!({
+            "stage": "pixel", "dialect": "modern", "entry": "main", "target": "webgpu",
+            "bounds_checks": true,
+        });
+        let source = "[numthreads(1, 1, 1)] void a() {} float4 b() : SV_Target { return 1; }";
+        let list = super::entry_points(&settings.to_string(), source).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        let expected = json!([
+            { "name": "a", "stage": "compute" }, { "name": "b", "stage": "pixel" },
+        ]);
+        assert_eq!(list, expected);
     }
 
     #[test]
