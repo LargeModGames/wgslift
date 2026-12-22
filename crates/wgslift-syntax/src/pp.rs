@@ -228,14 +228,25 @@ impl Preprocessor<'_> {
 
     fn run_file(&mut self, file: FileId) {
         self.open(file);
-        while let Some(line) = self.next_line() {
-            let expanded = self.expand(line, true);
-            self.out.extend(expanded.into_iter().map(|t| t.token));
+        while let Some(start) = self.next_line() {
+            // Only what comes from the first macro name on needs a copy.
+            let line = &self.out[start..];
+            if let Some(first) = line.iter().position(|t| self.can_expand(t)) {
+                let rest = self.out.split_off(start + first);
+                let expanded = self.expand(rest.into_iter().map(PpToken::new).collect(), true);
+                self.out.extend(expanded.into_iter().map(|t| t.token));
+            }
         }
     }
 
-    /// Runs the directives up to the next line of text and returns that line.
-    fn next_line(&mut self) -> Option<Vec<PpToken>> {
+    /// `expand` can change the token or the ones after it.
+    fn can_expand(&self, t: &Token) -> bool {
+        t.kind == TokenKind::Ident && (t.text == "_Pragma" || self.is_defined(&t.text))
+    }
+
+    /// Runs the directives up to the next line of text, adds that line to `out` and
+    /// returns where it starts there.
+    fn next_line(&mut self) -> Option<usize> {
         loop {
             let source = self.sources.last_mut()?;
             let Some(first) = source.tokens.next() else {
@@ -244,19 +255,24 @@ impl Preprocessor<'_> {
                 }
                 continue;
             };
-            let mut line = vec![first];
-            while let Some(t) = source.tokens.next_if(|t| !t.line_start) {
-                line.push(t);
-            }
-            if line[0].is(Punct::Hash) {
+            let start = self.out.len();
+            let directive = first.is(Punct::Hash);
+            let rest = std::iter::from_fn(|| source.tokens.next_if(|t| !t.line_start));
+            self.out.extend(std::iter::once(first).chain(rest));
+            if directive {
+                let line = self.out.split_off(start);
                 self.directive(&line);
-            } else if self.active() {
-                if let Some(t) = line.iter().find(|t| t.is_word(VA_ARGS)) {
-                    self.error(t.span, VA_ARGS_ERROR);
+            } else if !self.active() {
+                self.out.truncate(start);
+            } else {
+                for t in &mut self.out[start..] {
+                    t.row_major = self.row_major;
+                    if t.is_word(VA_ARGS) {
+                        self.diagnostics
+                            .push(Diagnostic::error(t.span, VA_ARGS_ERROR));
+                    }
                 }
-                let row_major = self.row_major;
-                let stamp = |t| PpToken::new(Token { row_major, ..t });
-                return Some(line.into_iter().map(stamp).collect());
+                return Some(start);
             }
         }
     }
@@ -817,8 +833,11 @@ impl Preprocessor<'_> {
     /// Reads the next line of text into an empty `input` if the text is `open`.
     /// Returns if `input` has a token.
     fn refill(&mut self, input: &mut VecDeque<PpToken>, open: bool) -> bool {
-        if input.is_empty() && open {
-            input.extend(self.next_line().into_iter().flatten());
+        if input.is_empty()
+            && open
+            && let Some(start) = self.next_line()
+        {
+            input.extend(self.out.drain(start..).map(PpToken::new));
         }
         !input.is_empty()
     }
