@@ -21,13 +21,11 @@ impl Needs {
         for feature in &reflection.features {
             self.features |= match feature {
                 Feature::PrimitiveIndex => wgpu::Features::PRIMITIVE_INDEX,
+                Feature::ClipDistances => wgpu::Features::CLIP_DISTANCES,
                 Feature::Subgroups => wgpu::Features::SUBGROUP,
-                Feature::TextureFormatsTier1 => {
+                Feature::TextureFormatsTier1 | Feature::TextureFormatsTier2 => {
                     wgpu::Features::TEXTURE_FORMAT_16BIT_NORM
                         | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
-                }
-                Feature::TextureFormatsTier2 => {
-                    wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
                 }
                 Feature::Bgra8UnormStorage => wgpu::Features::BGRA8UNORM_STORAGE,
                 other => return Err(format!("unknown feature `{}`", other.name())),
@@ -41,6 +39,8 @@ impl Needs {
                     l.max_uniform_buffer_binding_size = size;
                     continue;
                 }
+                "maxBindGroups" => &mut l.max_bind_groups,
+                "maxBindingsPerBindGroup" => &mut l.max_bindings_per_bind_group,
                 "maxUniformBuffersPerShaderStage" => &mut l.max_uniform_buffers_per_shader_stage,
                 "maxStorageBuffersPerShaderStage" => &mut l.max_storage_buffers_per_shader_stage,
                 "maxSampledTexturesPerShaderStage" => &mut l.max_sampled_textures_per_shader_stage,
