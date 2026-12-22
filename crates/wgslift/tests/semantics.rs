@@ -562,3 +562,44 @@ fn a_loop_variable_belongs_to_the_scope_of_the_dialect() {
     check_in(Dialect::d3d11(), "", &[(body, [3.; 4])]);
     check_in(Dialect::modern(), "", &[(body, [5.; 4])]);
 }
+
+#[test]
+fn a_long_row_gives_the_result_of_a_short_one() {
+    let row = |start: &str, link: &str, n: usize, end: &str| {
+        let after = if start.starts_with("int") { "i" } else { "x" };
+        format!(
+            "{start} float v = {}{end}; return float4(v, {after}, 0, 0);",
+            link.repeat(n)
+        )
+    };
+    let compare = (0..40).map(|i| format!("x == {i} ? {i} * 2 : "));
+    let pure = row("float x = 35;", &compare.collect::<String>(), 1, "-1");
+    let test = row("int i = 0;", "i++ >= 30 ? i * 2 : ", 40, "(i = 7)");
+    let value = row("int i = 0;", "i == 30 ? i++ : ", 40, "(i += 5)");
+    for (dialect, after_test, after_value) in [
+        (Dialect::d3d11(), [62., 7., 0., 0.], [30., 45., 0., 0.]),
+        (Dialect::modern(), [62., 31., 0., 0.], [5., 5., 0., 0.]),
+    ] {
+        check_in(
+            dialect,
+            "",
+            &[
+                (&pure, [70., 35., 0., 0.]),
+                (&test, after_test),
+                (&value, after_value),
+            ],
+        );
+    }
+    let stores = format!(
+        "float a[2] = {{ 1, 2 }}; float x = {}4; return float4(a[0], a[1], x, 0);",
+        "a[0] += a[1] = ".repeat(10)
+    );
+    let steps = format!(
+        "float a[3] = {{ 1, 2, 3 }}; int i = 0; float x = {}1; return float4(a[0], a[1], a[2], i);",
+        "a[i++ % 3] += ".repeat(20)
+    );
+    check(&[
+        (&stores, [2560., 1280., 2560., 0.]),
+        (&steps, [4429., 3022., 2062., 20.]),
+    ]);
+}

@@ -1240,6 +1240,18 @@ impl Analyzer<'_> {
                     self.scan_expr(x, out);
                 }
             }
+            K::TernaryChain(arms, last) => {
+                for x in arms.iter().flat_map(|(c, a)| [c, a]).chain([&**last]) {
+                    self.scan_expr(x, out);
+                }
+            }
+            K::AssignChain(targets, value) => {
+                for (target, _) in targets {
+                    self.mark_written(target, out);
+                    self.scan_expr(target, out);
+                }
+                self.scan_expr(value, out);
+            }
             K::Comma(list) | K::Construct(_, list) => {
                 list.iter().for_each(|x| self.scan_expr(x, out))
             }

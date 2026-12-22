@@ -65,6 +65,20 @@ fn sexpr(e: &Expr) -> String {
         }
         ExprKind::Assign(op, a, b) => format!("(= {op:?} {} {})", sexpr(a), sexpr(b)),
         ExprKind::Ternary(c, a, b) => format!("(? {} {} {})", sexpr(c), sexpr(a), sexpr(b)),
+        ExprKind::TernaryChain(arms, last) => {
+            let arms: Vec<String> = arms
+                .iter()
+                .map(|(c, a)| format!("{} {}", sexpr(c), sexpr(a)))
+                .collect();
+            format!("[? {} {}]", arms.join(" "), sexpr(last))
+        }
+        ExprKind::AssignChain(targets, value) => {
+            let targets: Vec<String> = targets
+                .iter()
+                .map(|(t, op)| format!("{op:?} {}", sexpr(t)))
+                .collect();
+            format!("[= {} {}]", targets.join(" "), sexpr(value))
+        }
         ExprKind::Comma(items) => format!("(, {})", list(items)),
         ExprKind::Call(f, args) => format!("(call {} {})", sexpr(f), list(args)),
         ExprKind::Construct(ty, args) => format!("(new {} {})", ty.name.name, list(args)),

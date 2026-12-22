@@ -21,8 +21,6 @@ fn nested(n: usize) -> Vec<String> {
         around("float4(", ")"),
         around("f<int>(", ")"),
         around("a ? ", " : 2"),
-        around("a ? 1 : ", ""),
-        around("a = ", ""),
         around("- ", ""),
         around("(float)", ""),
         around("sizeof ", ""),
@@ -129,6 +127,7 @@ fn long_flat_code_has_no_limit() {
                 "if (a) x = 1;{} else x = 3;",
                 " else if (b) x = 2;".repeat(n)
             ),
+            format!("x = {}a;", "a ? b * 2 : ".repeat(n)),
             format!("x = (1{});", ", 1".repeat(n)),
             format!("f(1{});", ", 1".repeat(n)),
             format!("float a[] = {{ 1{} }};", ", 1".repeat(n)),
@@ -149,6 +148,18 @@ fn a_long_row_is_a_list() {
     let row = |n: usize| expr(&format!("a{}", " - b * c".repeat(n)));
     assert!(row(16).starts_with("(Sub (Sub"));
     assert_eq!(row(17), format!("[a {}]", ["Sub (Mul b c)"; 17].join(" ")));
+    let values = |n: usize| expr(&format!("{}c", "a ? b : ".repeat(n)));
+    assert!(values(16).starts_with("(? a b (? a b"));
+    assert_eq!(values(17), format!("[? {}c]", "a b ".repeat(17)));
+    let stores = |n: usize| expr(&format!("{}c", "a = b += ".repeat(n)));
+    assert!(stores(8).starts_with("(= None a (= Some(Add) b (= None a"));
+    assert_eq!(
+        stores(9),
+        format!("[= {}c]", "None a Some(Add) b ".repeat(9))
+    );
+    ok(&function(&format!("{}1;", "a = ".repeat(4096))));
+    let e = errors(&function(&format!("{}1;", "a = ".repeat(4097))));
+    assert!(e.len() == 1 && e[0].contains("more than 4096 assignments"));
     let tests = |n: usize| {
         let text = format!("if (a) x = 1;{}", " else if (b) x = 2;".repeat(n - 1));
         body(&function(&text)).remove(0)

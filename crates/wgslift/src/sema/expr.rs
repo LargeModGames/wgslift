@@ -1175,7 +1175,9 @@ impl Analyzer<'_> {
             }
             K::Chain(first, rest) => self.chain(first, rest),
             K::Assign(op, target, value) => self.assign(*op, target, value, e.span, true),
+            K::AssignChain(targets, value) => self.assign_chain(targets, value, e.span),
             K::Ternary(c, a, b) => self.ternary(c, a, b, e.span),
+            K::TernaryChain(arms, last) => self.ternary_chain(arms, last, e.span),
             K::Comma(list) => {
                 let (last, rest) = list.split_last().expect("a comma has two parts");
                 for x in rest {
@@ -1717,9 +1719,40 @@ impl Analyzer<'_> {
         span: Span,
         want_value: bool,
     ) -> R<Expr> {
-        let mut place = self.place(target)?;
+        let place = self.place(target)?;
         let mark = self.pending_len();
-        let mut v = self.expr(value)?;
+        let v = (self.expr(value)?, self.literal_type(value));
+        self.assign_value(op, (place, mark), v, span, want_value)
+    }
+
+    /// `target op= value` for each target, the last one first.
+    fn assign_chain(
+        &mut self,
+        targets: &[(ast::Expr, Option<AstBinary>)],
+        value: &ast::Expr,
+        span: Span,
+    ) -> R<Expr> {
+        let mut places = Vec::new();
+        for (target, op) in targets {
+            places.push((*op, (self.place(target)?, self.pending_len())));
+        }
+        let mut v = (self.expr(value)?, self.literal_type(value));
+        for (op, place) in places.into_iter().rev() {
+            v = (self.assign_value(op, place, v, span, true)?, None);
+        }
+        Ok(v.0)
+    }
+
+    /// Stores `v`, with its type as a plain number, in a place whose indexes were computed
+    /// at a mark.
+    fn assign_value(
+        &mut self,
+        op: Option<AstBinary>,
+        (mut place, mark): (Target, usize),
+        (mut v, literal): (Expr, Option<Scalar>),
+        span: Span,
+        want_value: bool,
+    ) -> R<Expr> {
         self.settle_place(&mut place, mark);
         if let Some(op) = op {
             let current = self.read(&place);
@@ -1727,7 +1760,7 @@ impl Analyzer<'_> {
             if current.ty.scalar() == Some(Scalar::Bool) && !bitwise {
                 return Err(self.error(span, "a bool cannot be the target of this operator"));
             }
-            self.adapt(value, &mut v, &current.ty);
+            self.adapt_number(literal, &mut v, &current.ty);
             v = self.binary(op, current, v, span)?;
         }
         let ty = place.value_type();
@@ -1853,6 +1886,78 @@ impl Analyzer<'_> {
             self.adapt(b, y, &x.ty);
         }
         self.select(values.try_into().expect("three operands"), span)
+    }
+
+    /// A long row of `cond ? a : ...`, which nests neither here nor in WGSL.
+    fn ternary_chain(
+        &mut self,
+        arms: &[(ast::Expr, ast::Expr)],
+        last: &ast::Expr,
+        span: Span,
+    ) -> R<Expr> {
+        let all: Vec<&ast::Expr> = arms
+            .iter()
+            .flat_map(|(c, a)| [c, a])
+            .chain([last])
+            .collect();
+        let mut values = if self.dialect.short_circuit && self.in_function() {
+            let branches = all.into_iter().map(|e| self.branch(e));
+            let branches = branches.collect::<R<Vec<Branch>>>()?;
+            if branches[1..].iter().any(|b| b.effects) {
+                return self.first_of(branches, span);
+            }
+            let mut values = Vec::new();
+            for mut b in branches {
+                self.state().pre.append(&mut b.pre);
+                values.push((b.value, self.pending_len()));
+            }
+            self.settle(values.iter_mut().map(|(v, mark)| (v, *mark)));
+            values.into_iter().map(|(v, _)| v).collect()
+        } else {
+            self.operands(&all)?
+        };
+        let mut value = values.pop().expect("the last value");
+        for i in 1.. {
+            let (Some(a), Some(cond)) = (values.pop(), values.pop()) else {
+                break;
+            };
+            value = self.select([cond, a, value], span)?;
+            if i % CHAIN_PART == 0 {
+                value = self.snapshot(value);
+            }
+        }
+        Ok(value)
+    }
+
+    /// The value after the first true condition, and nothing after that value runs.
+    /// `branches` has each condition with its value, and the last value.
+    fn first_of(&mut self, mut branches: Vec<Branch>, span: Span) -> R<Expr> {
+        let last = branches.pop().expect("the last value");
+        let mut ty = last.value.ty.clone();
+        for a in branches.iter().skip(1).step_by(2).rev() {
+            ty = self.common_type(&a.value.ty, &ty, span)?;
+        }
+        let id = self.new_local("", ty.clone());
+        self.state().locals[id].written = true;
+        self.emit_stmt(Stmt::Local { id, init: None }, span);
+        let mut tests = Vec::new();
+        let mut branches = branches.into_iter();
+        while let (Some(cond), Some(a)) = (branches.next(), branches.next()) {
+            if components(&cond.value.ty) != Some(1) {
+                let message = "a condition of `?:` must be a scalar when a value has effects";
+                return Err(self.error(span, message));
+            }
+            let outer = std::mem::replace(&mut self.state().pre, cond.pre);
+            let cond = self.truth(cond.value, span);
+            let cond = self.convert(cond, &Type::BOOL, span, true);
+            let pre = std::mem::replace(&mut self.state().pre, outer);
+            tests.push((pre, cond, self.store_branch(id, a, span)));
+        }
+        let otherwise = self.store_branch(id, last, span);
+        let mut statements = Vec::new();
+        self.tests(tests, otherwise, &mut statements);
+        self.state().pre.append(&mut statements);
+        Ok(Expr::var(Root::Local(id), ty))
     }
 
     /// `cond ? a : b`, where only one value is computed when they have effects. `mark` is

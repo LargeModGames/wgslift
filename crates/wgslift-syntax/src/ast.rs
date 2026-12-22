@@ -672,8 +672,14 @@ pub enum ExprKind {
     Chain(Box<Expr>, Vec<(BinaryOp, Expr)>),
     /// `target = value`, or a compound form such as `+=` with its operator.
     Assign(Option<BinaryOp>, Box<Expr>, Box<Expr>),
+    /// More than 16 assignments in a row, `a = b += c ... = value`: each target with its
+    /// operator, then the value.
+    AssignChain(Vec<(Expr, Option<BinaryOp>)>, Box<Expr>),
     /// `cond ? a : b`
     Ternary(Box<Expr>, Box<Expr>, Box<Expr>),
+    /// More than 16 conditions in a row, `a ? x : b ? y ... : z`: each condition with its
+    /// value, then the last value.
+    TernaryChain(Vec<(Expr, Expr)>, Box<Expr>),
     /// `a, b`
     Comma(Vec<Expr>),
     /// A call of a function or method: `f(x)` or `tex.Sample(s, uv)`.

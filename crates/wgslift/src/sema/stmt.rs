@@ -199,14 +199,31 @@ impl Analyzer<'_> {
         Ok(())
     }
 
-    /// A long row of tests. WGSL compilers limit how deep `else` blocks nest, so each
-    /// part of the row is a statement of its own: it runs when no test before it passed.
     fn if_chain(
         &mut self,
         arms: &[(ast::Expr, ast::Stmt)],
         otherwise: Option<&ast::Stmt>,
         out: &mut Block,
     ) -> R<()> {
+        let mut tests = Vec::new();
+        for (cond, then) in arms {
+            let cond = self.condition(cond)?;
+            tests.push((self.take_pre(), cond, self.sub_block(then)));
+        }
+        let otherwise = otherwise.map(|o| self.sub_block(o)).unwrap_or_default();
+        self.tests(tests, otherwise, out);
+        Ok(())
+    }
+
+    /// A long row of tests, each with the statements before it and its block. WGSL
+    /// compilers limit how deep `else` blocks nest, so each part of the row is a statement
+    /// of its own: it runs when no test before it passed.
+    pub fn tests(
+        &mut self,
+        tests: Vec<(Block, Expr, Block)>,
+        mut otherwise: Block,
+        out: &mut Block,
+    ) {
         // The local that is true when a part that can go on found no true test.
         let mut open: Option<usize> = None;
         let set = |id: usize, value: bool| {
@@ -221,28 +238,22 @@ impl Analyzer<'_> {
             };
             Stmt::Assign(place, value)
         };
-        let mut parts = arms.chunks(CHAIN_PART).peekable();
-        while let Some(part) = parts.next() {
+        let mut tests = tests.into_iter().peekable();
+        while tests.peek().is_some() {
             let guard = open;
-            let mut tests = Vec::new();
-            for (cond, then) in part {
-                let cond = self.condition(cond)?;
-                tests.push((self.take_pre(), cond, self.sub_block(then)));
-            }
-            let mut block = match otherwise {
-                _ if parts.peek().is_some() => {
-                    if open.is_none() && tests.iter().any(|(_, _, b)| b.iter().all(completes)) {
-                        let id = self.new_local("", Type::BOOL);
-                        self.state().locals[id].written = true;
-                        out.push(Stmt::Local { id, init: None });
-                        open = Some(id);
-                    }
-                    open.iter().map(|&id| set(id, true)).collect()
+            let part: Vec<_> = tests.by_ref().take(CHAIN_PART).collect();
+            let mut block = if tests.peek().is_some() {
+                if open.is_none() && part.iter().any(|(_, _, b)| b.iter().all(completes)) {
+                    let id = self.new_local("", Type::BOOL);
+                    self.state().locals[id].written = true;
+                    out.push(Stmt::Local { id, init: None });
+                    open = Some(id);
                 }
-                Some(o) => self.sub_block(o),
-                None => Vec::new(),
+                open.iter().map(|&id| set(id, true)).collect()
+            } else {
+                std::mem::take(&mut otherwise)
             };
-            for (mut pre, cond, then) in tests.into_iter().rev() {
+            for (mut pre, cond, then) in part.into_iter().rev() {
                 pre.push(Stmt::If(cond, then, block));
                 block = pre;
             }
@@ -258,7 +269,6 @@ impl Analyzer<'_> {
                 None => out.append(&mut block),
             }
         }
-        Ok(())
     }
 
     /// A loop: the condition, with its own statements, runs at the top of each
@@ -450,6 +460,16 @@ impl Analyzer<'_> {
                 .chain(rest.iter().map(|(_, x)| x))
                 .find_map(|x| self.local_in_expr(x)),
             E::Ternary(c, a, b) => find(&[c, a, b]),
+            E::TernaryChain(arms, last) => arms
+                .iter()
+                .flat_map(|(c, a)| [c, a])
+                .chain([&**last])
+                .find_map(|x| self.local_in_expr(x)),
+            E::AssignChain(targets, value) => targets
+                .iter()
+                .map(|(target, _)| target)
+                .chain([&**value])
+                .find_map(|x| self.local_in_expr(x)),
             E::Comma(list) | E::Construct(_, list) => {
                 list.iter().find_map(|x| self.local_in_expr(x))
             }

@@ -129,10 +129,8 @@ fn the_deepest_nesting_fits_the_stack_of_a_thread() {
         around("tex2D(tex, ", ").xy", 60).replace("x = tex", "t.xy = tex"),
         around("v[", "]", 120),
         around("v[++x + ", "]", 60),
-        around("x > 1 ? 2 : ", "", 120),
         around("x > 1 ? ", " : 2", 120),
         around("x > 1 ? (x += ", ") : 2", 60),
-        around("x = ", "", 120),
         shader(&format!("x = s{}.a;", ".f()".repeat(120))),
         shader(&format!("x = t{}.x;", ".xyzw".repeat(120))),
         blocks("{", "}", 120),
@@ -149,6 +147,9 @@ fn long_flat_code_translates() {
     translate_on_thread(vec![
         shader(&format!("x = x{long};")),
         shader(&format!("{tests} x = 7;")),
+        shader(&format!("x = {}x;", "t.y > x ? 1 : ".repeat(5000))),
+        shader(&format!("x = {}x;", "t.y > x++ ? 1 : ".repeat(5000))),
+        shader(&format!("x = {}x;", "s.a += s.a = ".repeat(2000))),
     ]);
     let arms = |then: &str, n: usize| -> String {
         let arm = |i| format!("if (t.y > {i}) {then} else ");
@@ -158,6 +159,9 @@ fn long_flat_code_translates() {
         shader(&format!("x = x{};", " + t.y * 2 - x".repeat(200))),
         shader(&format!("x = x{};", " && t.y > 2 || x++ > 1".repeat(200))),
         shader(&format!("x = (x{});", ", x += 1".repeat(200))),
+        shader(&format!("x = {}x;", "t.y > x ? 1 : ".repeat(200))),
+        shader(&format!("x = {}x;", "t.y > x++ ? 1 : ".repeat(200))),
+        shader(&format!("x = {}x;", "s.a += s.a = ".repeat(200))),
         shader(&arms("x += 1;", 100)),
         shader(&arms("return x;", 100)),
         shader(&arms("{ if (x++ > 3) return 1; }", 100)),

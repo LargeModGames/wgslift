@@ -29,6 +29,9 @@ const ELABORATED: [&str; 4] = ["struct", "class", "enum", "typename"];
 /// lists.
 const MAX_ROW: usize = 16;
 
+/// The most `=` and compound assignments in one row. FXC stops at fewer than 5000.
+const MAX_ASSIGNMENTS: usize = 4096;
+
 /// Parsing stops after this many errors.
 const MAX_ERRORS: usize = 100;
 
@@ -1405,6 +1408,20 @@ impl Parser<'_> {
             targets.push((value, op, self.tree_depth));
             value = self.ternary()?;
         }
+        if targets.len() > MAX_ROW {
+            let span = targets[0].0.span.to(value.span);
+            if targets.len() > MAX_ASSIGNMENTS {
+                let message = format!("more than {MAX_ASSIGNMENTS} assignments in one expression");
+                return Err(self.error(span, message));
+            }
+            let deepest = targets
+                .iter()
+                .map(|t| t.2)
+                .fold(self.tree_depth, usize::max);
+            let targets = targets.into_iter().map(|(t, op, _)| (t, op)).collect();
+            let kind = ExprKind::AssignChain(targets, Box::new(value));
+            return self.node(kind, span, deepest);
+        }
         while let Some((target, op, target_depth)) = targets.pop() {
             let span = target.span.to(value.span);
             let deepest = target_depth.max(self.tree_depth);
@@ -1435,6 +1452,17 @@ impl Parser<'_> {
         }
         if self.peek().and_then(|t| assign_op(t.kind)).is_some() {
             value = self.assign_to(value)?;
+        }
+        if links.len() > MAX_ROW {
+            let span = links[0].0.span.to(value.span);
+            let deepest = links.iter().map(|l| l.2).fold(self.tree_depth, usize::max);
+            let levels = row_levels(links.len());
+            let links = links
+                .into_iter()
+                .map(|(cond, then, _)| (cond, then))
+                .collect();
+            let kind = ExprKind::TernaryChain(links, Box::new(value));
+            return self.node(kind, span, deepest + levels);
         }
         while let Some((cond, then, depth)) = links.pop() {
             let span = cond.span.to(value.span);
@@ -1497,9 +1525,7 @@ impl Parser<'_> {
         } = row;
         if rest.len() > MAX_ROW {
             let deepest = rest.iter().map(|r| r.2).fold(depth, usize::max);
-            // The code for a long row keeps up to 64 operators in one expression, which is
-            // cheaper than as many levels of the tree.
-            let levels = rest.len().min(64) / 8;
+            let levels = row_levels(rest.len());
             let last = rest.last().map_or(first.span, |r| r.1.span);
             let span = first.span.to(last);
             let rest = rest.into_iter().map(|(op, e, _)| (op, e)).collect();
@@ -1821,6 +1847,12 @@ impl Parser<'_> {
             Ok(name)
         }
     }
+}
+
+/// The levels that a long row counts for. The code for it keeps up to 64 operators in one
+/// expression, which is cheaper than as many levels of the tree.
+fn row_levels(len: usize) -> usize {
+    len.min(64) / 8
 }
 
 /// Each test in the `else` of the one before.
