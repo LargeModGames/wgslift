@@ -7,7 +7,8 @@ use super::{
     Elem, apply, binary, bitcast, call, common, convert, fit, param, repeat, select, splat, uint,
     vectors, zero,
 };
-use crate::ir::{BinaryOp, Expr};
+use crate::ir::{BinaryOp, Expr, ExprKind, Literal};
+use crate::sema::has_call;
 use crate::sema::lowerer::{IntrinsicArg, Lowerer};
 use crate::types::{Scalar, Type};
 
@@ -35,7 +36,7 @@ pub(super) fn lower(
 /// The class of a float from its bits, without the sign. A comparison such as `x != x`
 /// is not enough: WGSL may assume that no value is NaN, and Vulkan drivers do. The sign
 /// is shifted out: NVIDIA drivers join two masked tests (`bits & 0x7f800000`) into a
-/// wrong one.
+/// wrong one. For shader model 3 fxc has no `isnan` and `isfinite`: they are constants.
 pub(super) fn classify(
     cx: &mut dyn Lowerer,
     name: &str,
@@ -52,10 +53,22 @@ pub(super) fn classify(
     };
     let (shape, scalar) = common(cx, name, &args, Elem::Float, span)?;
     let values = fit(cx, args, shape, scalar);
-    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
+    let constant = cx.dialect().legacy_intrinsics && matches!(name, "isnan" | "isfinite");
+    Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
+        let x = p.pop().unwrap();
+        if constant {
+            if has_call(&x) {
+                cx.temp(x);
+            }
+            let answer = Expr {
+                kind: ExprKind::Literal(Literal::Bool(name == "isfinite")),
+                ty: Type::BOOL,
+            };
+            return splat(answer, &ty.with_scalar(Scalar::Bool));
+        }
         let uints = ty.with_scalar(Scalar::Uint);
         let all = |bits| splat(uint(bits), &uints);
-        let bits = bitcast(p.pop().unwrap(), Scalar::Uint);
+        let bits = bitcast(x, Scalar::Uint);
         let mut bits = binary(BinaryOp::Shl, bits, all(1), uints.clone());
         if name == "isnormal" {
             // A zero or a denormal wraps to a large number.

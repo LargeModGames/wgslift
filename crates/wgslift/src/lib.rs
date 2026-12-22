@@ -68,8 +68,8 @@ pub struct Dialect {
     /// `dot`, `normalize` and `mul`, as Direct3D 9 hardware multiplies. A quotient
     /// is `a * rcp(b)`, as fxc compiles it.
     pub legacy_multiply: bool,
-    /// `round` rounds halves up, and `lit` and `frexp` work as fxc compiles them for
-    /// shader model 3.
+    /// `round` rounds halves up, `isnan` is false, `isfinite` is true, and `lit` and
+    /// `frexp` work as fxc compiles them for shader model 3.
     pub legacy_intrinsics: bool,
     /// `&&`, `||` and `?:` evaluate only the operands that the result needs, as in
     /// HLSL 2021. Earlier versions evaluate all of them.

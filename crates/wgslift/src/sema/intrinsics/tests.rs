@@ -648,6 +648,26 @@ fn the_classes_of_floats_test_the_bits() {
 }
 
 #[test]
+fn fxc_for_shader_model_3_has_no_isnan_and_isfinite() {
+    let mut cx = Mock::legacy();
+    for (name, answer) in [("isnan", false), ("isfinite", true)] {
+        let bool = Expr {
+            kind: ExprKind::Literal(Literal::Bool(answer)),
+            ty: Type::BOOL,
+        };
+        let x = local(0, float(2));
+        assert_eq!(done(&mut cx, name, vec![x]), splat(bool, &bools(2)));
+    }
+    assert!(cx.stmts.is_empty());
+    let call = Expr {
+        kind: ExprKind::Call(0, Vec::new()),
+        ty: Type::FLOAT,
+    };
+    done(&mut cx, "isnan", vec![call]);
+    assert_eq!(cx.stmts.len(), 1, "the call stays");
+}
+
+#[test]
 fn lit_builds_the_lighting_vector() {
     let mut cx = Mock::legacy();
     let (l, h, m) = (
