@@ -41,7 +41,7 @@ const translate = (options) =>
 
 // ---- Code ----
 
-const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|(@?\b[a-z_]\w*|^[ \t]*#[ \t]*\w+)|(\b0x[\da-f]+\w*|(?:\b\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\w*)/gim;
+const TOKEN = /(\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S])))|(@?\b[a-z_]\w*|^[ \t]*#[ \t]*\w+)|(\b0x[\da-f]+\w*|(?:\b\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\w*)/gim;
 const KEYWORD = /^(@\w+|\s*#.*|if|else|for|while|do|switch|case|default|break|continue|return|discard|struct|class|enum|namespace|typedef|using|template|static|const|uniform|groupshared|inout|in|out|cbuffer|tbuffer|register|packoffset|row_major|column_major|nointerpolation|noperspective|linear|centroid|precise|true|false|this|fn|let|var|loop|continuing|enable|diagnostic|alias)$/;
 const TYPE = /^(void|dword|[iuf]32|f16|vec[234]|mat\dx\d|array|atomic|vector|matrix|(bool|int|uint|half|float|double|min\d\d\w+)([1-4](x[1-4])?)?|(RW|Append|Consume)?(Texture|Structured|ByteAddress)\w+|(RW)?Buffer|ConstantBuffer|Sampler\w+|sampler\w*|texture_\w+)$/;
 
