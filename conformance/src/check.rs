@@ -544,10 +544,10 @@ impl Outline<'_> {
             {
                 result = Err(rule(Rule::LoopCount, 0));
             }
-            if let Stmt::If(e, ..) = stmt
+            if matches!(stmt, Stmt::If(..) | Stmt::Loop(_))
                 && self.program.target == Target::Hlsl2018
+                && let Some(mut e) = stmt.expr()
             {
-                let mut e = e;
                 while e.op == Op::Not {
                     e = &e.args[0];
                 }
@@ -1004,7 +1004,19 @@ impl Run<'_> {
     }
 
     fn repeat(&mut self, l: &Loop) -> Result<Flow> {
-        for trip in 0..l.count {
+        for trip in 0..=l.count {
+            let more = trip < l.count;
+            if let Some(also) = &l.also
+                && (trip > 0 || l.style != Style::DoWhile)
+                // Both sides of `&&` run in HLSL 2018.
+                && (more || self.program.target != Target::Hlsl2021)
+                && self.eval(also)?[0].v == 0.0
+            {
+                break;
+            }
+            if !more {
+                break;
+            }
             let i = match l.style {
                 Style::ForDown => l.count - 1 - trip,
                 _ => trip,
@@ -1762,6 +1774,7 @@ mod tests {
             style: Style::For,
             counter: 1,
             count,
+            also: None,
             body,
         })
     }
@@ -1787,6 +1800,7 @@ mod tests {
                 owner: None,
                 params: Vec::new(),
                 result: Some(float4),
+                statics: Vec::new(),
                 body,
             }],
             tolerance: Tolerance::ulp(0),
@@ -1984,6 +1998,47 @@ mod tests {
             op(Type::FLOAT, Op::Intrinsic("smoothstep"), args)
         };
         assert_eq!(with_uniform(Type::FLOAT, 1.0, edges), Some(Rule::Known));
+    }
+
+    #[test]
+    fn a_loop_ends_at_its_second_condition() {
+        let counted = |target, style, limit| {
+            // `x` starts at 1, and each test of the condition adds 1.
+            let step = Op::Step {
+                add: true,
+                prefix: true,
+            };
+            let write = op(Type::INT, step, vec![name(0, &Type::INT)]);
+            let also = op(
+                Type::BOOL,
+                Op::Binary(Binary::Less),
+                vec![write, int(limit)],
+            );
+            let stmt = Stmt::Loop(Loop {
+                style,
+                counter: 1,
+                count: 4,
+                also: Some(also),
+                body: Vec::new(),
+            });
+            let mut program = program(target, vec![stmt]);
+            let x = name(0, &Type::INT);
+            let x = op(Type::FLOAT, Op::Convert { explicit: true }, vec![x]);
+            let float4 = Type::vector(Base::Float, 4);
+            let zero = float(0.0);
+            let value = op(
+                float4,
+                Op::Construct,
+                vec![x, zero.clone(), zero.clone(), zero],
+            );
+            *program.functions[0].body.last_mut().unwrap() = Stmt::Return(Some(value));
+            check(&program, false).unwrap()[0].as_ref().unwrap()[0].v
+        };
+        assert_eq!(counted(Target::Hlsl2021, Style::For, 3), 3.0);
+        assert_eq!(counted(Target::Hlsl2021, Style::For, 100), 5.0);
+        // Both sides of `&&` run.
+        assert_eq!(counted(Target::Hlsl2018, Style::For, 100), 6.0);
+        assert_eq!(counted(Target::Hlsl2018, Style::DoWhile, 100), 5.0);
     }
 
     #[test]

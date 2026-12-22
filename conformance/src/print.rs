@@ -92,6 +92,7 @@ struct Printer<'a> {
     program: &'a Program,
     vars: Vec<String>,
     functions: Vec<bool>,
+    used: Vec<bool>,
     out: String,
 }
 
@@ -129,6 +130,7 @@ pub fn hlsl(program: &Program) -> String {
         program,
         vars: names(program, &used),
         functions,
+        used: used.clone(),
         out: String::new(),
     };
     printer
@@ -186,7 +188,16 @@ impl Printer<'_> {
         if block && !uniforms.is_empty() {
             writeln!(self.out, "}};")?;
         }
+        let inner: Vec<Id> = program
+            .functions
+            .iter()
+            .flat_map(|f| &f.statics)
+            .copied()
+            .collect();
         for id in of_kind(|k| !matches!(k, Kind::Uniform(_))) {
+            if inner.contains(&id) {
+                continue;
+            }
             let var = &program.vars[id];
             let line = self.declaration(id);
             let (word, value) = match &var.kind {
@@ -260,6 +271,15 @@ impl Printer<'_> {
             });
             let params = params.collect::<Vec<_>>().join(", ");
             writeln!(self.out, "{result} f{}({params}) {{", function.name)?;
+        }
+        for &id in &function.statics {
+            let var = &program.vars[id];
+            if let Kind::Static(values) = &var.kind
+                && self.used[id]
+            {
+                let (line, value) = (self.declaration(id), self.values(&var.ty, values));
+                writeln!(self.out, "    static {line} = {value};")?;
+            }
         }
         self.block(&function.body, 1)?;
         writeln!(self.out, "}}")
@@ -361,14 +381,30 @@ void main(uint3 id : SV_DispatchThreadID) {
 
     fn repeat(&mut self, l: &Loop, pad: &str, depth: usize) -> fmt::Result {
         let (i, n) = (self.vars[l.counter].clone(), l.count);
+        // The parentheses keep the bound of the loop.
+        let also = l.also.as_ref();
+        let also = also.map_or(String::new(), |e| {
+            format!(" && ({})", self.condition(e, COMMA))
+        });
         match l.style {
-            Style::For => writeln!(self.out, "{pad}for (int {i} = 0; {i} < {n}; {i}++) {{")?,
+            Style::For => {
+                writeln!(
+                    self.out,
+                    "{pad}for (int {i} = 0; {i} < {n}{also}; {i}++) {{"
+                )?;
+            }
             Style::ForDown => {
                 let last = n.saturating_sub(1);
-                writeln!(self.out, "{pad}for (int {i} = {last}; {i} >= 0; --{i}) {{")?;
+                writeln!(
+                    self.out,
+                    "{pad}for (int {i} = {last}; {i} >= 0{also}; --{i}) {{"
+                )?;
             }
             Style::While => {
-                writeln!(self.out, "{pad}int {i} = -1;\n{pad}while (++{i} < {n}) {{")?;
+                writeln!(
+                    self.out,
+                    "{pad}int {i} = -1;\n{pad}while (++{i} < {n}{also}) {{"
+                )?;
             }
             Style::DoWhile => {
                 writeln!(self.out, "{pad}int {i} = -1;\n{pad}do {{\n{pad}    {i}++;")?;
@@ -376,7 +412,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         }
         self.block(&l.body, depth + 1)?;
         match l.style {
-            Style::DoWhile => writeln!(self.out, "{pad}}} while ({i} < {});", n - 1),
+            Style::DoWhile => writeln!(self.out, "{pad}}} while ({i} < {}{also});", n - 1),
             _ => writeln!(self.out, "{pad}}}"),
         }
     }

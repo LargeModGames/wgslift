@@ -1366,6 +1366,11 @@ impl Generator {
             0 => self.below(most as usize) as u32 + 1,
             _ => self.below(4) as u32 + 1,
         };
+        // FXC for shader model 3 needs a loop that it can unroll or that has no side effects.
+        let also = self.chance(20).then(|| match self.d3d9() {
+            true => self.quiet(&Type::BOOL),
+            false => self.condition(1),
+        });
         let counter = self.var(Type::INT, Kind::Counter);
         self.counts.push((counter, count));
         self.scope.push(counter);
@@ -1391,6 +1396,7 @@ impl Generator {
             style,
             counter,
             count,
+            also,
             body,
         })
     }
@@ -1455,6 +1461,10 @@ impl Generator {
             }
             _ => Some(self.numeric()),
         };
+        let statics = match self.owner {
+            None => self.statics(),
+            _ => Vec::new(),
+        };
         let is_out = |id: &Id| matches!(self.program.vars[*id].kind, Kind::Param(Mode::Out, _));
         let (outs, ins): (Vec<Id>, Vec<Id>) = params.iter().partition(|id| is_out(id));
         self.scope.extend(ins);
@@ -1486,8 +1496,21 @@ impl Generator {
             owner: self.owner.take(),
             params,
             result: self.result.take(),
+            statics,
             body,
         });
+    }
+
+    /// The `static` variables of a function, now in the scope.
+    fn statics(&mut self) -> Vec<Id> {
+        if !self.chance(10) {
+            return Vec::new();
+        }
+        let ty = self.any_type();
+        let values = self.values(&ty);
+        let id = self.var(ty, Kind::Static(values));
+        self.scope.push(id);
+        vec![id]
     }
 
     fn main(&mut self) {
@@ -1521,6 +1544,7 @@ impl Generator {
         self.function = usize::MAX;
         self.in_main = true;
         self.result = Some(vector.clone());
+        let statics = self.statics();
         for _ in 0..self.below(6) + 4 {
             self.statement(&mut body, 3);
         }
@@ -1532,6 +1556,7 @@ impl Generator {
             owner: None,
             params: Vec::new(),
             result: Some(vector),
+            statics,
             body,
         });
     }
@@ -1765,6 +1790,32 @@ mod tests {
         }
     }
 
+    /// The condition in the first or the last line of a loop.
+    fn loop_condition(line: &str) -> Option<&str> {
+        if line.starts_with("for (") {
+            return line.split("; ").nth(1);
+        }
+        let between = |start, end| line.strip_prefix(start)?.strip_suffix(end);
+        between("while (", ") {").or(between("} while (", ");"))
+    }
+
+    /// True for `i1 < 4`, alone or in front of `&&` and one group in parentheses.
+    fn is_bound(condition: &str) -> bool {
+        let (bound, rest) = condition.split_once(" && ").unwrap_or((condition, "()"));
+        let words: Vec<&str> = bound.split(' ').collect();
+        let counter = words[0].trim_start_matches("++");
+        let mut depth = 0;
+        let closes = rest.bytes().enumerate().find(|(_, c)| {
+            depth += i32::from(*c == b'(') - i32::from(*c == b')');
+            depth == 0
+        });
+        words.len() == 3
+            && counter.starts_with('i')
+            && (words[1] == "<" && words[2].parse().is_ok_and(|n: u32| n <= MAX_TRIPS)
+                || words[1..] == [">=", "0"])
+            && closes.map(|c| c.0 + 1) == Some(rest.len())
+    }
+
     /// An endless loop hangs the display of the machine, so the text itself is checked.
     #[test]
     fn every_loop_in_the_text_ends() {
@@ -1784,7 +1835,12 @@ mod tests {
             }
             loops += expected;
             assert!(heads <= expected, "seed {seed}: another loop\n{text}");
+            let mut bounds = text.matches("do {").count();
             for line in text.lines().map(str::trim) {
+                if let Some(condition) = loop_condition(line) {
+                    assert!(is_bound(condition), "seed {seed}: {line}");
+                    bounds += 1;
+                }
                 let counter = |word: &str| {
                     let digits = word.strip_prefix('i');
                     digits.is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
@@ -1798,8 +1854,12 @@ mod tests {
                 let head = line.starts_with("for (int i") || line.starts_with("int i");
                 assert!(!writes || head, "seed {seed}: {line}");
             }
+            assert_eq!(bounds, heads, "seed {seed}: a loop without a bound\n{text}");
         }
         assert!(loops > 40, "only {loops} loops");
+        assert!(is_bound("++i1 < 4 && ((x || y) && z)"));
+        assert!(!is_bound("i1 < 4 && x || y"));
+        assert!(!is_bound("i1 < 4 && (x) || (y)"));
     }
 
     /// `return float4(p.x > 4.0 ? k : p.x, 0, 0, 0);` where `k` is not a number. The first
@@ -1826,6 +1886,7 @@ mod tests {
             owner: None,
             params: Vec::new(),
             result: Some(vector),
+            statics: Vec::new(),
             body: vec![Stmt::Return(Some(value))],
         });
         let mut rules = Vec::new();

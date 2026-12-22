@@ -207,12 +207,14 @@ pub enum Style {
 }
 
 /// A loop that ends in the HLSL itself: the body runs `count` times at most and
-/// cannot write to `counter`, which goes from 0 to `count - 1` or back.
+/// cannot write to `counter`, which goes from 0 to `count - 1` or back. `also` is a second
+/// condition behind the one of the counter, and can only end the loop earlier.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Loop {
     pub style: Style,
     pub counter: Id,
     pub count: u32,
+    pub also: Option<Expr>,
     pub body: Vec<Stmt>,
 }
 
@@ -253,6 +255,7 @@ impl Stmt {
         match self {
             Stmt::Declare(_, e) | Stmt::Return(e) => e.as_ref(),
             Stmt::Expr(e) | Stmt::If(e, ..) | Stmt::Switch(e, _) => Some(e),
+            Stmt::Loop(l) => l.also.as_ref(),
             _ => None,
         }
     }
@@ -261,6 +264,7 @@ impl Stmt {
         match self {
             Stmt::Declare(_, e) | Stmt::Return(e) => e.as_mut(),
             Stmt::Expr(e) | Stmt::If(e, ..) | Stmt::Switch(e, _) => Some(e),
+            Stmt::Loop(l) => l.also.as_mut(),
             _ => None,
         }
     }
@@ -352,6 +356,8 @@ pub struct Function {
     /// The first parameter of a method is its object.
     pub params: Vec<Id>,
     pub result: Option<Type>,
+    /// The `static` variables inside the function.
+    pub statics: Vec<Id>,
     pub body: Vec<Stmt>,
 }
 
