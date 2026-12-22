@@ -1112,7 +1112,9 @@ fn float_literals_keep_their_value_and_type() {
     assert_eq!(show(0.1), "0.1f");
     assert_eq!(show(-2.5), "-2.5f");
     assert_eq!(show(1e-7), "1e-7f");
-    assert_eq!(show(f32::INFINITY), "3.4028235e38f");
+    assert_eq!(show(f32::INFINITY), "3.4028234e38f");
+    assert_eq!(show(f32::MIN), "-3.4028234e38f");
+    assert_eq!("3.4028234e38".parse(), Ok(f32::MAX));
     assert_eq!(show(f32::NAN), "0.0f");
     assert_eq!(
         body::literal_text(Literal::Int(-4)),

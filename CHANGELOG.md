@@ -6,6 +6,12 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ## [Unreleased]
 
+### Fixed
+
+- `wgslift`: the largest `float` prints as `3.4028234e38f`. Tint rejected the earlier
+  `3.4028235e38f`, so shaders with a `legacy_multiply` product of large values failed
+  in Chrome.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

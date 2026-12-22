@@ -579,7 +579,12 @@ pub(super) fn literal_text(literal: Literal) -> (String, bool) {
             } else {
                 f
             };
-            let text = format!("{f:?}f");
+            // Rust prints 3.4028235e38, which is above the maximum as a decimal.
+            let text = if f.abs() == f32::MAX {
+                format!("{}3.4028234e38f", if f < 0.0 { "-" } else { "" })
+            } else {
+                format!("{f:?}f")
+            };
             let primary = !text.starts_with('-');
             (text, primary)
         }
