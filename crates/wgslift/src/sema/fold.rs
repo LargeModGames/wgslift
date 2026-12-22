@@ -433,6 +433,15 @@ impl Folder<'_> {
                         **b = literal(&masked, &b.ty, self.structs);
                     }
                 }
+                if let (BinaryOp::Shl | BinaryOp::Shr, None, ExprKind::Construct(parts)) =
+                    (*op, &right, &mut b.kind)
+                {
+                    for part in parts {
+                        if let ExprKind::Literal(Literal::Uint(count)) = &mut part.kind {
+                            *count %= 32;
+                        }
+                    }
+                }
                 if let (BinaryOp::Div | BinaryOp::Rem, Some(by)) = (*op, &right)
                     && by.contains(&Literal::Int(0)) | by.contains(&Literal::Uint(0))
                 {

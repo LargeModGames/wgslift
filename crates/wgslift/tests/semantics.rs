@@ -466,6 +466,14 @@ fn rounding_and_exponents_follow_the_dialect() {
 }
 
 #[test]
+fn a_shift_count_uses_its_low_5_bits() {
+    let globals = "static uint n; void set(uint v) { n = v; }";
+    let body = "set(33); int2 a = 1 << int2(35, n); uint2 b = 32u >> uint2(n, 34);
+        return float4(a, b);";
+    check_with(globals, &[(body, [8., 2., 16., 8.])]);
+}
+
+#[test]
 fn infinity_and_nan_are_values() {
     let globals = "static const int N = 0; static const float X = 1.0 / N; static const float T[2] = { X, 3 };";
     for dialect in [Dialect::d3d11(), Dialect::modern()] {
