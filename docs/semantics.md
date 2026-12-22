@@ -147,7 +147,8 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `VPOS` | `d3d9` | `position.xy - 0.5`: Direct3D 9 counts pixels, WebGPU gives their centers |
 | `VFACE` | `d3d9` | `1.0` or `-1.0` from `front_facing` |
 | A pixel output with fewer than 4 components | all | 4 components. The missing ones are 0, 0 and 1; Direct3D leaves them undefined |
-| Matrices, arrays and structs as inputs and outputs | all | one `@location` for each vector |
+| Arrays and structs as inputs and outputs | all | one `@location` for each vector |
+| Matrices as inputs and outputs | all | one `@location` for each column in `d3d11` and `modern`, as FXC and DXC do. In `d3d9` one for each row, but FXC takes the columns there too |
 | `linear`, `centroid`, `sample`, `noperspective`, `nointerpolation` | `d3d11`, `modern` | `@interpolate` |
 
 The attributes of a vertex shader take the locations 0, 1, 2 and so on, in the order of
@@ -157,6 +158,10 @@ together. Every other semantic takes the first free location, in the order of th
 declarations, and so does the second one of a pair such as `TEXCOORD8` and `COLOR0`. When
 the two stages declare those in another order, set `Options::locations` in both. In a
 vertex shader an entry sets the attribute and the output with that semantic.
+
+WebGPU promises the locations 0 to 15. `TEXCOORD16` has location 16, and
+`Reflection::limits` then asks for more `maxInterStageShaderVariables`. Where the adapter
+does not have that, set a lower number in `Options::locations`.
 
 ### Compute
 
