@@ -30,7 +30,7 @@ impl Diagnostic {
     pub fn error(span: Span, message: impl Into<String>) -> Diagnostic {
         Diagnostic {
             severity: Severity::Error,
-            message: message.into(),
+            message: shorten(message.into()),
             span,
         }
     }
@@ -100,6 +100,38 @@ struct Rendered<'a> {
     files: &'a SourceFiles,
 }
 
+/// The start of the character that holds the byte `i`.
+fn char_start(text: &str, mut i: usize) -> usize {
+    while !text.is_char_boundary(i) {
+        i -= 1;
+    }
+    i
+}
+
+/// Cuts the middle out of a message that quotes a very long name.
+fn shorten(mut message: String) -> String {
+    const HALF: usize = 300;
+    if message.len() > 3 * HALF {
+        let from = char_start(&message, HALF);
+        let to = char_start(&message, message.len() - HALF);
+        message.replace_range(from..to, " ... ");
+    }
+    message
+}
+
+/// The part of a long line around `at`, and where it starts.
+fn part_of_line(line: &str, start: u32, at: u32) -> (&str, u32) {
+    const BEFORE: usize = 80;
+    const AFTER: usize = 160;
+    if line.len() <= BEFORE + AFTER {
+        return (line, start);
+    }
+    let at = (at - start) as usize;
+    let from = char_start(line, at.saturating_sub(BEFORE));
+    let to = char_start(line, line.len().min(at + AFTER));
+    (&line[from..to], start + from as u32)
+}
+
 impl fmt::Display for Rendered<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let d = self.diagnostic;
@@ -108,6 +140,7 @@ impl fmt::Display for Rendered<'_> {
             return Ok(());
         };
         let (line, line_start) = file.line_text(d.span.start);
+        let (line, line_start) = part_of_line(line, line_start, d.span.start);
         let before = line
             .get(..(d.span.start - line_start) as usize)
             .unwrap_or(line);

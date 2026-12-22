@@ -184,3 +184,27 @@ fn errors_stop_after_a_hundred() {
     let e = errors(&"}".repeat(5000));
     assert!(e[100].ends_with("there are too many errors"), "{e:?}");
 }
+
+#[test]
+fn a_long_line_is_cut_around_the_error() {
+    for text in [
+        format!("{} ] {}", "float a; ".repeat(500), "x ".repeat(500)),
+        format!("/*{}*/ ] // {}", "\u{e9}".repeat(301), "\u{e9}".repeat(301)),
+    ] {
+        let parsed = parse("t.hlsl", &text, Options::default());
+        let shown = parsed.diagnostics[0].render(&parsed.files).to_string();
+        assert!(shown.len() < 700, "{shown}");
+        let lines: Vec<&str> = shown.lines().collect();
+        let caret = lines[2].chars().position(|c| c == '^');
+        assert_eq!(lines[1].chars().position(|c| c == ']'), caret, "{shown}");
+    }
+}
+
+#[test]
+fn a_message_cuts_a_long_name() {
+    let e = errors(&format!("float a {};", "\u{e9}b".repeat(5000)));
+    assert!(e[0].len() < 700, "{}", e[0]);
+    let e = errors(&format!("float a {};", "b".repeat(5000)));
+    assert!(e[0].contains("expected `;`, found `bb"), "{}", e[0]);
+    assert!(e[0].ends_with("bb`") && e[0].len() < 700, "{}", e[0]);
+}
