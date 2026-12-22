@@ -1510,3 +1510,29 @@ fn position_without_sv_is_a_plain_value_after_direct3d_9() {
         assert_eq!(places, [None, Some(0)]);
     }
 }
+
+#[test]
+fn modern_defines_the_stage_and_the_shader_model_as_dxc_does() {
+    let source = "
+        #if __SHADER_TARGET_STAGE == __SHADER_STAGE_COMPUTE && __SHADER_TARGET_MAJOR == 6
+        RWStructuredBuffer<int> b;
+        [numthreads(1, 1, 1)] void main() { b[0] = STAGE; }
+        #else
+        float4 main() : SV_Target { return STAGE; }
+        #endif";
+    let run = |stage, extra: Option<(&str, &str)>| {
+        let given = extra.map(|(name, value)| (name.to_string(), value.to_string()));
+        let stage_name = ("STAGE".to_string(), "__SHADER_TARGET_STAGE".to_string());
+        let options = Options {
+            stage,
+            dialect: Dialect::modern(),
+            defines: given.into_iter().chain([stage_name]).collect(),
+            ..Options::default()
+        };
+        translate_ok(source, options).wgsl
+    };
+    assert!(run(Stage::Compute, None).contains("= 5i;"));
+    assert!(run(Stage::Fragment, None).contains("vec4<f32>(0.0f)"));
+    let given = run(Stage::Fragment, Some(("__SHADER_TARGET_STAGE", "9")));
+    assert!(given.contains("vec4<f32>(9.0f)"));
+}

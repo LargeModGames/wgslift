@@ -250,6 +250,35 @@ impl fmt::Display for Failed {
 
 impl std::error::Error for Failed {}
 
+/// Adds the macros that dxc defines for the stage and the shader model, here 6.0, where
+/// the host does not define them.
+fn define_stages(stage: Stage, defines: &mut Vec<(String, String)>) {
+    let target = match stage {
+        Stage::Fragment => "0",
+        Stage::Vertex => "1",
+        Stage::Compute => "5",
+    };
+    let macros = [
+        ("__SHADER_STAGE_PIXEL", "0"),
+        ("__SHADER_STAGE_VERTEX", "1"),
+        ("__SHADER_STAGE_GEOMETRY", "2"),
+        ("__SHADER_STAGE_HULL", "3"),
+        ("__SHADER_STAGE_DOMAIN", "4"),
+        ("__SHADER_STAGE_COMPUTE", "5"),
+        ("__SHADER_STAGE_LIBRARY", "6"),
+        ("__SHADER_STAGE_MESH", "13"),
+        ("__SHADER_STAGE_AMPLIFICATION", "14"),
+        ("__SHADER_TARGET_STAGE", target),
+        ("__SHADER_TARGET_MAJOR", "6"),
+        ("__SHADER_TARGET_MINOR", "0"),
+    ];
+    for (name, value) in macros {
+        if defines.iter().all(|(n, _)| n != name) {
+            defines.push((name.to_string(), value.to_string()));
+        }
+    }
+}
+
 /// Translates the HLSL source `text` to WGSL. `name` is the file name in
 /// diagnostics.
 pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output, Failed> {
@@ -257,7 +286,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         stage,
         entry_point,
         dialect,
-        defines,
+        mut defines,
         prelude,
         predeclare,
         includes,
@@ -270,6 +299,9 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         input_limit,
         texture_formats,
     } = options;
+    if !dialect.fxc {
+        define_stages(stage, &mut defines);
+    }
     let parsed = wgslift_syntax::parse(
         name,
         text,
