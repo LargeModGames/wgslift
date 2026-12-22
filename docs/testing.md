@@ -1,0 +1,78 @@
+# How it is tested
+
+A translator can print valid WGSL that computes the wrong thing. So there are several tests, and
+each one can fail for another reason.
+
+| Test | What it checks | Needs | In CI |
+| --- | --- | --- | --- |
+| `cargo test --workspace` | messages, the text of the WGSL, the reflection. naga validates the output | nothing | yes |
+| [The feature list](features.md) | a minimal shader for each row, against its state | nothing | yes |
+| [The guides](#how-the-guides-are-checked) | the code blocks | nothing | yes |
+| [Conformance](../conformance/README.md) | the values that a shader computes, against Direct3D | Windows, a GPU | no |
+| [Corpus](../corpus/README.md) | how many shaders of open-source projects translate | a download | no |
+| [Demos](../demos/README.md) | a renderer, against the same formulas on the CPU | a GPU | it builds |
+| [Fuzzing](../fuzz) | no panic, and each translation is valid WGSL | nightly Rust | each week |
+
+## Compared with Direct3D
+
+The conformance tool takes one HLSL file and runs it two times with the same inputs: compiled
+with FXC or DXC on Direct3D, and translated by wgslift on wgpu. It compares every value of the
+outputs. A case that is not exact names its tolerance.
+
+What this does not show:
+
+- The cases are small, and somebody chose them.
+- So far they ran on one computer with Windows.
+- Most cases use the dialects `d3d9` and `modern`. Few use `d3d11`.
+
+<!-- number: conformance-cases -->
+
+## Shaders of other projects
+
+The corpus tool downloads shaders of open-source projects at fixed commits and translates each
+entry point. Shaders that FXC and DXC also reject do not count. About a quarter of the shaders
+are held out: nobody looks at their errors, so they show what happens with a shader that wgslift
+has not seen.
+
+A shader that translates here is valid WGSL. Nobody compared its picture.
+
+<!-- number: corpus-development -->
+<!-- number: corpus-holdout -->
+<!-- number: milkdrop -->
+
+## Run it yourself
+
+```sh
+cargo test --workspace
+cd conformance
+cargo run -- run cases
+```
+
+To check a shader of your own, add the inputs as comments. This case is
+[`round_half.hlsl`](../conformance/cases/d3d9/round_half.hlsl):
+
+<!-- from: conformance/cases/d3d9/round_half.hlsl -->
+```hlsl
+//! dialect d3d9
+//! # FXC compiles round for shader model 3 to floor(x + 0.5), not to the even
+//! # number: 0.5 gives 1 and 2.5 gives 3.
+//! pixel 32x1
+//! input TEXCOORD0: u(-7.75,8.25)
+//! tolerance ulp=0
+float4 main(float p : TEXCOORD0) : COLOR0 {
+    return round(p);
+}
+```
+
+`cargo run -- show cases/d3d9/round_half.hlsl` prints the WGSL and both results.
+
+## How the guides are checked
+
+`crates/wgslift-cli/tests/docs.rs` reads the README files and every page in `docs/`. It writes the
+shaders on a page into a folder, runs the commands that start with `wgslift`, and compares what
+they print with the page. Code in Rust, CMake, C++, C# and JavaScript is compared with a file in
+the repository that CI builds or runs. A comment in the Markdown says where a block comes from,
+and a block without one fails the test. The test also follows the links between the pages.
+
+A few blocks cannot be checked, such as code for an older version. Their comment says
+`unchecked`, with the reason.
