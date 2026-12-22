@@ -860,8 +860,8 @@ fn an_enum_rejects_a_bad_type_and_a_value_out_of_range() {
             "the value -1 of `A` does not fit in `uint`",
         ),
         (
-            "enum E { A = 2147483647, B };",
-            "the value 2147483648 of `B` does not fit in `int`",
+            "enum E { A = 2147483648, B = -1 };",
+            "the value 2147483648 of `A` does not fit in `int`",
         ),
     ] {
         let source = format!("{source} float4 main() : COLOR0 {{ return 0; }}");
@@ -869,6 +869,40 @@ fn an_enum_rejects_a_bad_type_and_a_value_out_of_range() {
             .expect_err("an error")
             .to_string();
         assert!(error.contains(message), "{error}");
+    }
+}
+
+/// As DXC: such an enum is an `int` next to an `int` or a plain number, else a `uint`.
+#[test]
+fn an_enum_can_have_the_values_of_uint() {
+    for (value, wgsl) in [
+        ("(float)v", "f32(m.v)"),
+        ("(float)-v", "f32(u32() - m.v)"),
+        ("v / 3", "i32(m.v) / 3i"),
+        ("v < i", "i32(m.v) < m.i"),
+        ("v < u", "m.v < m.u"),
+        ("v < B", "m.v < 4294967295u"),
+        ("w % 7u", "m.w % 7u"),
+        ("w % 7", "i32(m.w) % 7i"),
+        ("(float)B", "4294967300.0f"),
+        ("(float)Max", "-1.0f"),
+    ] {
+        let source = format!(
+            "enum E {{ A, B = 0xFFFFFFFF, C = B }}; enum U : uint {{ W }}; enum I {{ Max = -1 }};
+            cbuffer m {{ E v; U w; int i; uint u; }}
+            float4 main() : SV_Target {{ return {value}; }}"
+        );
+        let options = Options {
+            dialect: Dialect::modern(),
+            ..Default::default()
+        };
+        let output = translate("test.hlsl", &source, options)
+            .unwrap_or_else(|e| panic!("{value}: {e}"))
+            .wgsl;
+        assert!(
+            output.contains(wgsl),
+            "{value} has no `{wgsl}` in\n{output}"
+        );
     }
 }
 

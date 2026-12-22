@@ -26,6 +26,8 @@ pub enum Scalar {
     Min16Uint,
     Uint16,
     Uint64,
+    /// An enum with the values of `uint`. Next to an `int` it is an `int`.
+    UintEnum,
 }
 
 impl Scalar {
@@ -58,6 +60,7 @@ impl Scalar {
             Scalar::Min16Uint => "min16uint",
             Scalar::Uint16 => "uint16_t",
             Scalar::Uint64 => "uint64_t",
+            Scalar::UintEnum => "uint",
         }
     }
 
@@ -67,7 +70,7 @@ impl Scalar {
         match self {
             Bool => Bool,
             Int | Min16Int | Min12Int | Int16 | Int64 => Int,
-            Uint | Min16Uint | Uint16 | Uint64 => Uint,
+            Uint | Min16Uint | Uint16 | Uint64 | UintEnum => Uint,
             Float | Half | Double | Min16Float | Min10Float | Float16 => Float,
         }
     }
@@ -77,7 +80,7 @@ impl Scalar {
         use Scalar::*;
         match self {
             Bool => 0,
-            Min10Float | Min12Int => 1,
+            Min10Float | Min12Int | UintEnum => 1,
             Min16Float | Min16Int | Min16Uint => 2,
             Half | Float16 | Int16 | Uint16 => 3,
             Float | Int | Uint => 4,
@@ -88,7 +91,7 @@ impl Scalar {
     fn precision(self) -> Precision {
         use Scalar::*;
         match self {
-            Bool | Int | Uint | Float => Precision::Exact,
+            Bool | Int | Uint | Float | UintEnum => Precision::Exact,
             Half => Precision::Raised,
             Min16Float | Min10Float | Min16Int | Min12Int | Min16Uint => Precision::Minimum,
             Float16 | Int16 | Uint16 => Precision::Widened,

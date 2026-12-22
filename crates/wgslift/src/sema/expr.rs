@@ -598,6 +598,8 @@ fn common_scalar(a: Scalar, b: Scalar) -> Scalar {
     let (low, high) = if a.rank() <= b.rank() { (a, b) } else { (b, a) };
     match (a.base(), b.base()) {
         _ if a == b || low == Bool => high,
+        (Int | Uint, Int | Uint) if a == UintEnum => b,
+        (Int | Uint, Int | Uint) if b == UintEnum => a,
         // `half` with a type of less precision, and with any integer.
         (Float, Float) if high == Half && low != Float16 => Float,
         (Float, Float) => high,
@@ -1159,7 +1161,8 @@ impl Analyzer<'_> {
     /// Gives `value`, when `e` is a plain number, the type of the `other` operand. Only
     /// the types that WGSL does not have need this: the others give the same result.
     fn adapt(&mut self, e: &ast::Expr, value: &mut Expr, other: &Type) {
-        let Some(scalar) = other.scalar().filter(|s| *s != s.base()) else {
+        let is_enum = other.scalar() == Some(Scalar::UintEnum);
+        let Some(scalar) = other.scalar().filter(|s| *s != s.base() && !is_enum) else {
             return;
         };
         let fits = |ty| ty == Scalar::Int || scalar.base() == Scalar::Float;

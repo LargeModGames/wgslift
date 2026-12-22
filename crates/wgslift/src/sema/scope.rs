@@ -5,6 +5,8 @@
 //! and a name is looked up from the innermost enclosing scope out, as in C++.
 //! The printer gets `N_M_x`, because WGSL names cannot hold `::`.
 
+use std::ops::RangeInclusive;
+
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Item, Modifier};
 
@@ -213,7 +215,7 @@ pub(crate) fn mangle(module: &mut crate::ir::Module) {
 
 /// The value of an enumerator.
 pub(crate) fn enumerator(value: i64, scalar: Scalar) -> Expr {
-    let literal = match scalar {
+    let literal = match scalar.base() {
         Scalar::Uint => Literal::Uint(value as u32),
         _ => Literal::Int(value as i32),
     };
@@ -323,26 +325,15 @@ impl Analyzer<'_> {
     /// each enumerator as an integer constant. A missing value is the one before
     /// plus 1, or 0 for the first, as in C++.
     pub fn declare_enum(&mut self, e: &ast::EnumDef, outer: &str) {
-        let scalar = match &e.base {
-            None => Scalar::Int,
-            Some(t) => match self.resolve_type(t) {
-                Ok(Type::Scalar(s)) if matches!(s.base(), Scalar::Int | Scalar::Uint) => s.base(),
-                Ok(_) => {
-                    self.error(t.span, "the type of an enum must be `int` or `uint`");
-                    Scalar::Int
-                }
-                Err(_) => Scalar::Int,
-            },
-        };
-        let ty = Type::Scalar(scalar);
-        let enum_name = e.name.as_ref().map(|n| qualify(outer, &n.name));
-        if let Some(name) = &enum_name {
-            self.declare_type_name(name.clone(), ty.clone().into(), e.span);
-        }
-        let range = match scalar {
-            Scalar::Uint => 0..=i64::from(u32::MAX),
-            _ => i64::from(i32::MIN)..=i64::from(i32::MAX),
-        };
+        let base = e.base.as_ref().map(|t| match self.resolve_type(t) {
+            Ok(Type::Scalar(s)) if s.base() == Scalar::Uint => Scalar::UintEnum,
+            Ok(Type::Scalar(s)) if s.base() == Scalar::Int => Scalar::Int,
+            Ok(_) => {
+                self.error(t.span, "the type of an enum must be `int` or `uint`");
+                Scalar::Int
+            }
+            Err(_) => Scalar::Int,
+        });
         let mut next = 0i64;
         self.open_enum.clear();
         for en in &e.enumerators {
@@ -350,6 +341,28 @@ impl Analyzer<'_> {
                 Some(v) => self.const_int(v).unwrap_or(next),
                 None => next,
             };
+            self.open_enum.push((en.name.name.clone(), value));
+            next = value.saturating_add(1);
+        }
+        let values = std::mem::take(&mut self.open_enum);
+        let int = i64::from(i32::MIN)..=i64::from(i32::MAX);
+        let uint = 0..=i64::from(u32::MAX);
+        let scalar = base.unwrap_or_else(|| {
+            let all_in =
+                |range: &RangeInclusive<i64>| values.iter().all(|(_, v)| range.contains(v));
+            if !all_in(&int) && all_in(&uint) {
+                Scalar::UintEnum
+            } else {
+                Scalar::Int
+            }
+        });
+        let ty = Type::Scalar(scalar);
+        let enum_name = e.name.as_ref().map(|n| qualify(outer, &n.name));
+        if let Some(name) = &enum_name {
+            self.declare_type_name(name.clone(), ty.clone().into(), e.span);
+        }
+        let range = if scalar == Scalar::Int { int } else { uint };
+        for (en, (_, value)) in e.enumerators.iter().zip(values) {
             if !range.contains(&value) {
                 self.error(
                     en.span,
@@ -360,8 +373,6 @@ impl Analyzer<'_> {
                     ),
                 );
             }
-            self.open_enum.push((en.name.name.clone(), value));
-            next = value.saturating_add(1);
             let mut keys = Vec::new();
             if !e.scoped {
                 keys.push(qualify(outer, &en.name.name));
@@ -377,6 +388,5 @@ impl Analyzer<'_> {
                 }
             }
         }
-        self.open_enum.clear();
     }
 }
