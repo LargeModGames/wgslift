@@ -192,7 +192,9 @@ fn matrix_rows_index_and_elements_read() {
 
 #[test]
 fn a_function_without_a_return_at_the_end_gets_one() {
-    let m = ok("float f(float x) { if (x > 0) return 1; }\nfloat main() : COLOR { return f(2); }");
+    let m = ok(
+        "float f(float x) { while (true) { if (x > 0) return 1; x++; } }\nfloat main() : COLOR { return f(2); }",
+    );
     let f = m.functions.iter().find(|f| f.name == "f").unwrap();
     assert!(matches!(f.body.last(), Some(Stmt::Return(Some(_)))));
 }

@@ -1429,6 +1429,10 @@ impl Analyzer<'_> {
                 self.size_of(&ty, e.span)
             }
             K::SizeOf(x) => {
+                if self.literal_type(x).is_some_and(|t| t != Scalar::Bool) {
+                    let message = "a number without a suffix has no size";
+                    return Err(self.error(x.span, message));
+                }
                 let ty = self.type_of(x)?;
                 self.size_of(&ty, e.span)
             }

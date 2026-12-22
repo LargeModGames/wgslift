@@ -1795,6 +1795,10 @@ impl Analyzer<'_> {
         let mut stmts = self.block_stmts(&body.stmts);
         let state = self.func.take().expect("set above");
         if sig.ret != Type::Void && !matches!(stmts.last(), Some(Stmt::Return(_))) {
+            if !self.errors && !state.unsupported && stmts.iter().all(stmt::completes) {
+                let message = format!("not every path through `{}` returns a value", sig.name);
+                self.stage_error(f.name.span, message);
+            }
             stmts.push(Stmt::Return(Some(zero(&sig.ret))));
         }
         self.effects[index] = expr::Effects::of_body(&stmts, &self.module, &self.effects);

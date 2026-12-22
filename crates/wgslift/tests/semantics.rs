@@ -1643,6 +1643,89 @@ fn sizeof_counts_the_bytes_in_a_structured_buffer() {
     ]);
 }
 
+/// The first error for a pixel shader with this body.
+fn error(globals: &str, body: &str, dialect: Dialect) -> String {
+    let source = format!("{globals}\nfloat4 main() : SV_Target {{ {body} }}");
+    let options = Options {
+        dialect,
+        ..Options::default()
+    };
+    match translate("test.hlsl", &source, options) {
+        Ok(output) => panic!("{globals} {body}\n{}", output.wgsl),
+        Err(failed) => failed.diagnostics[0].message.clone(),
+    }
+}
+
+#[test]
+fn both_compilers_reject_these() {
+    let no_return = "not every path through `f` returns a value";
+    let cases = [
+        (
+            "float4 k; float f(float x){if(x>0) return 1;}",
+            "return f(k.x);",
+            no_return,
+        ),
+        (
+            "float4 k; float f(float x){for(int i=0;i<4;i++) if(i==x) return i;}",
+            "return f(k.x);",
+            no_return,
+        ),
+        (
+            "float4 k; float f(float x){switch((int)x){case 1: return 4;}}",
+            "return f(k.x);",
+            no_return,
+        ),
+        (
+            "float4 k; float f(float x){if(x>0) return 1; discard;}",
+            "return f(k.x);",
+            no_return,
+        ),
+        (
+            "",
+            "float t=0; while(true){t++;} return t;",
+            "this loop never ends",
+        ),
+        (
+            "",
+            "float t=0; do{t++;}while(true); return t;",
+            "this loop never ends",
+        ),
+        (
+            "",
+            "float2x2 m={1,2,3,4}; return float4(m._11_m11,0,0);",
+            "`._11_m11` is not a matrix element",
+        ),
+        (
+            "",
+            "float4 u=0; return u._x;",
+            "`._x` is not a swizzle of float4",
+        ),
+        (
+            "static const float a[2]={1,2};",
+            "return a[2];",
+            "the index 2 is out of bounds for float[2]",
+        ),
+        (
+            "struct V{float x; float operator-(){return -x;}};",
+            "V a={3}; return -a;",
+            "cannot negate a struct",
+        ),
+    ];
+    for (globals, body, message) in cases {
+        for dialect in [Dialect::d3d11(), Dialect::modern()] {
+            assert_eq!(error(globals, body, dialect), message, "{globals} {body}");
+        }
+    }
+    let length = error(
+        "static const float a[3]={1,2,3};",
+        "return a.Length;",
+        Dialect::modern(),
+    );
+    assert_eq!(length, "float[3] has no members");
+    let size = error("", "return sizeof(1);", Dialect::modern());
+    assert_eq!(size, "a number without a suffix has no size");
+}
+
 #[test]
 fn modern_warns_when_the_order_of_the_arguments_matters() {
     let cases = [

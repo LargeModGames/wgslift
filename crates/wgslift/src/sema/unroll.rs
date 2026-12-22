@@ -266,7 +266,7 @@ fn assigned(block: &[Stmt]) -> std::vec::IntoIter<usize> {
 }
 
 /// `block` has a `continue`, or with `breaks` a `break`, for the loop around it.
-fn has_jump(block: &[Stmt], breaks: bool) -> bool {
+pub(super) fn has_jump(block: &[Stmt], breaks: bool) -> bool {
     block.iter().any(|s| match s {
         Stmt::Break => breaks,
         Stmt::Continue => true,

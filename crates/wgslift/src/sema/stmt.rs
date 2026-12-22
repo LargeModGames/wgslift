@@ -6,6 +6,7 @@ use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Modifier, StmtKind as K};
 
 use super::expr::from_scalars;
+use super::unroll::has_jump;
 use super::{Analyzer, R, is_const_expr};
 use crate::ir::{self, Block, Expr, ExprKind, Root, Space, Stmt, UnaryOp};
 use crate::types::Type;
@@ -624,7 +625,7 @@ fn not(c: Expr) -> Expr {
 }
 
 /// Control can reach the statement after `s`.
-fn completes(s: &Stmt) -> bool {
+pub(super) fn completes(s: &Stmt) -> bool {
     match s {
         Stmt::Break | Stmt::Continue | Stmt::Return(_) => false,
         Stmt::If(_, a, b) => a.iter().all(completes) || b.iter().all(completes),
@@ -633,7 +634,10 @@ fn completes(s: &Stmt) -> bool {
             !cases.iter().any(|(labels, _)| labels.contains(&None))
                 || (cases.iter()).any(|(_, b)| b.iter().all(completes) || leaves(b, false))
         }
-        Stmt::Loop { body, break_if, .. } => break_if.is_some() || leaves(body, false),
+        Stmt::Loop { body, break_if, .. } => {
+            let passes = || body.iter().all(completes) || has_jump(body, false);
+            leaves(body, false) || break_if.is_some() && passes()
+        }
         _ => true,
     }
 }
