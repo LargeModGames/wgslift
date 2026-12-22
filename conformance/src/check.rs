@@ -73,6 +73,9 @@ pub enum Rule {
     MatrixWriteValue,
     /// DXC evaluates one side of `true ? a : b` and `false && b` in HLSL 2018 too.
     ConstantCondition,
+    /// DXC evaluates one side of `if (c ? a : b)` in HLSL 2018, and both sides of any other
+    /// `?:`. FXC evaluates both.
+    ConditionSelect,
     /// DXC does not cut the distance of a shift that it folds: `4 >> 33` is 0, and 2 for
     /// FXC and at run time.
     LiteralWidth,
@@ -223,10 +226,11 @@ impl Math {
         self.float(a.v * b.v, spread(&[a, b], &|x| x[0] * x[1]), 0.0)
     }
 
-    fn sum(self, a: &[Num], b: &[Num]) -> Result<Num, Rule> {
+    fn dot(self, base: Base, a: &[Num], b: &[Num]) -> Result<Num, Rule> {
         let mut sum = Num::exact(0.0);
         for (a, b) in a.iter().zip(b) {
-            sum = self.add(sum, self.mul(*a, *b)?)?;
+            let product = self.binary(Binary::Mul, base, *a, *b)?;
+            sum = self.binary(Binary::Add, base, sum, product)?;
         }
         Ok(sum)
     }
@@ -527,6 +531,18 @@ impl Outline<'_> {
                 && !(1..=MAX_TRIPS).contains(&l.count)
             {
                 result = Err(rule(Rule::LoopCount, 0));
+            }
+            if let Stmt::If(e, ..) = stmt
+                && self.program.target == Target::Hlsl2018
+            {
+                let mut e = e;
+                while e.op == Op::Not {
+                    e = &e.args[0];
+                }
+                let writes = |e: &Expr| !self.effects(e).writes.is_empty();
+                if e.op == Op::Select && e.args[1..].iter().any(writes) {
+                    result = Err(rule(Rule::ConditionSelect, e.id));
+                }
             }
             if let Stmt::Declare(_, Some(e)) | Stmt::Return(Some(e)) = stmt
                 && self.program.target != Target::D3d9
@@ -1412,15 +1428,15 @@ impl Run<'_> {
                     false => Err(Rule::Special),
                 }
             }),
-            "dot" => one(math.sum(a, &args[1])?),
-            "length" => one(math.approximate("sqrt", &[math.sum(a, a)?])?),
+            "dot" => one(math.dot(base, a, &args[1])?),
+            "length" => one(math.approximate("sqrt", &[math.dot(base, a, a)?])?),
             "distance" => {
                 let delta = a.iter().zip(&args[1]).map(|(a, b)| math.sub(*a, *b));
                 let delta = delta.collect::<Result<Vec<_>, _>>()?;
-                one(math.approximate("sqrt", &[math.sum(&delta, &delta)?])?)
+                one(math.approximate("sqrt", &[math.dot(base, &delta, &delta)?])?)
             }
             "normalize" => {
-                let scale = math.approximate("rsqrt", &[math.sum(a, a)?])?;
+                let scale = math.approximate("rsqrt", &[math.dot(base, a, a)?])?;
                 each(&|x| math.mul(x[0], scale))
             }
             "cross" => (0..3)
@@ -1431,7 +1447,7 @@ impl Run<'_> {
                 })
                 .collect(),
             "reflect" => {
-                let twice = math.mul(Num::exact(2.0), math.sum(a, &args[1])?)?;
+                let twice = math.mul(Num::exact(2.0), math.dot(base, a, &args[1])?)?;
                 each(&|x| math.sub(x[0], math.mul(twice, x[1])?))
             }
             "transpose" => {
@@ -1452,7 +1468,7 @@ impl Run<'_> {
                     .map(|i| {
                         let row = &a[i / columns * inner..][..inner];
                         let column = args[1].iter().skip(i % columns).step_by(columns);
-                        math.sum(row, &column.copied().collect::<Vec<_>>())
+                        math.dot(base, row, &column.copied().collect::<Vec<_>>())
                     })
                     .collect()
             }
@@ -1754,6 +1770,38 @@ mod tests {
         for (rule, stmt) in cases {
             assert_eq!(broken(Target::Hlsl2018, vec![stmt]), Some(rule));
         }
+    }
+
+    #[test]
+    fn a_dot_of_integers_can_overflow() {
+        let half = Expr::literal(&Type::vector(Base::Int, 2), vec![f64::from(1 << 30), 1.0]);
+        let two = Expr::literal(&Type::vector(Base::Int, 2), vec![2.0, 1.0]);
+        let stmt = set(0, op(Type::INT, Op::Intrinsic("dot"), vec![half, two]));
+        let program = program(Target::Hlsl2018, vec![stmt]);
+        let rule = check(&program, true).err().map(|v| v.rule);
+        assert_eq!(rule, Some(Rule::SignedOverflow));
+    }
+
+    #[test]
+    fn a_choice_in_an_if_has_no_side_effect() {
+        let choose = |target| {
+            let condition = op(
+                Type::BOOL,
+                Op::Binary(Binary::Greater),
+                vec![name(0, &Type::INT), int(0)],
+            );
+            let step = Op::Step {
+                add: true,
+                prefix: false,
+            };
+            let write = op(Type::INT, step, vec![name(0, &Type::INT)]);
+            let write = op(Type::BOOL, Op::Convert { explicit: true }, vec![write]);
+            let no = Expr::literal(&Type::BOOL, vec![0.0]);
+            let select = op(Type::BOOL, Op::Select, vec![condition, no, write]);
+            broken(target, vec![Stmt::If(select, Vec::new(), Vec::new())])
+        };
+        assert_eq!(choose(Target::Hlsl2018), Some(Rule::ConditionSelect));
+        assert_eq!(choose(Target::D3d9), None);
     }
 
     #[test]
