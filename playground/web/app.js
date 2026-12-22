@@ -624,7 +624,10 @@ function update() {
   document.body.classList.remove("stale");
   check("translation", "ok", `${result.milliseconds < 0.1 ? "less than 0.1"
     : result.milliseconds.toFixed(1)} ms${warnings}`);
-  check("naga", result.naga ? "error" : "ok", result.naga ? "rejects the WGSL" : "accepts the WGSL");
+  // The translator gives naga another text for the wave functions.
+  const other = options.target === "webgpu" && result.reflection.features.includes("subgroups");
+  check("naga", result.naga ? "error" : "ok",
+    `${result.naga ? "rejects" : "accepts"} the WGSL${other ? " for naga" : ""}`);
   outputMessages = result.naga ? [{ rendered: result.naga }] : [];
   showCode($("output"), result.wgsl);
   output = result.wgsl;
