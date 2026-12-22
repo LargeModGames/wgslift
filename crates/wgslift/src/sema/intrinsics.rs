@@ -108,7 +108,7 @@ fn clamp_as_min_max(e: Expr) -> Expr {
 enum Elem {
     /// Float only: other inputs convert to float.
     Float,
-    /// Int, uint or float; bool becomes int.
+    /// Int, uint or float. Bools alone become floats.
     Number,
 }
 
@@ -276,8 +276,8 @@ fn common(
     };
     let widest = args.iter().filter_map(|a| a.value.ty.scalar()).max();
     let scalar = match (elem, widest) {
-        (Elem::Float, _) | (_, None) => Scalar::Float,
-        (Elem::Number, Some(s)) => s.max(Scalar::Int),
+        (Elem::Number, Some(s)) if s != Scalar::Bool => s,
+        _ => Scalar::Float,
     };
     Some((shape, scalar))
 }
@@ -382,8 +382,10 @@ fn mul(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     if let (Shape::Vector(_), Shape::Vector(_)) = (a, b) {
         return dot(cx, args, span);
     }
-    let number = |a: &IntrinsicArg| a.value.ty.scalar().unwrap_or(Scalar::Float);
-    let scalar = args.iter().map(number).fold(Scalar::Int, Scalar::max);
+    let widest = args.iter().filter_map(|a| a.value.ty.scalar()).max();
+    let scalar = widest
+        .filter(|s| *s != Scalar::Bool)
+        .unwrap_or(Scalar::Float);
     let mut args = args.into_iter();
     let (x, y) = (args.next().unwrap(), args.next().unwrap());
     // The operands with their common inner size `k`, and the type of the result.
@@ -620,10 +622,7 @@ fn sign(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Exp
         if scalar == Scalar::Int {
             return result;
         }
-        Expr {
-            kind: ExprKind::Convert(Box::new(result)),
-            ty: ty.with_scalar(Scalar::Int),
-        }
+        convert(result, Scalar::Int)
     }))
 }
 
@@ -1117,6 +1116,14 @@ fn bitcast(value: Expr, scalar: Scalar) -> Expr {
     Expr {
         ty: value.ty.with_scalar(scalar),
         kind: ExprKind::Bitcast(Box::new(value)),
+    }
+}
+
+/// `value` converted to another component type.
+fn convert(value: Expr, scalar: Scalar) -> Expr {
+    Expr {
+        ty: value.ty.with_scalar(scalar),
+        kind: ExprKind::Convert(Box::new(value)),
     }
 }
 

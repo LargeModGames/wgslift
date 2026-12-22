@@ -335,7 +335,7 @@ fn int_arguments_stay_int_where_wgsl_takes_ints() {
     let expected = call("max", vec![a.clone(), splat(b.clone(), &int(2))], int(2));
     assert_eq!(done(&mut cx, "max", vec![a, b]), expected);
     let flag = local(2, Type::BOOL);
-    let expected = call("abs", vec![convert(flag.clone(), Type::INT)], Type::INT);
+    let expected = call("abs", vec![convert(flag.clone(), Type::FLOAT)], Type::FLOAT);
     assert_eq!(done(&mut cx, "abs", vec![flag]), expected);
 }
 
