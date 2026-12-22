@@ -85,6 +85,15 @@ pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
     names
 }
 
+/// The parameter types of geometry and tessellation shaders.
+const PRIMITIVES: [&str; 5] = [
+    "InputPatch",
+    "OutputPatch",
+    "PointStream",
+    "LineStream",
+    "TriangleStream",
+];
+
 /// Checks `units` (the source first, then predeclared units) and lowers them to
 /// the IR. Returns `None` after errors.
 pub(crate) fn analyze(
@@ -163,6 +172,15 @@ pub(crate) fn analyze(
     for flat in &flats {
         if let Item::Function(f) = &flat.item {
             a.enter(flat);
+            // Only geometry and tessellation shaders can call such a function.
+            let mut types = f.params.iter().map(|p| p.ty.name.name.as_str());
+            if types.any(|ty| PRIMITIVES.contains(&ty)) {
+                if f.name.name == settings.entry_point {
+                    let message = "WebGPU has no geometry and tessellation shaders";
+                    a.error(f.name.span, message);
+                }
+                continue;
+            }
             if !f.template.is_empty() {
                 a.error(f.span, "function templates are not supported yet");
                 continue;

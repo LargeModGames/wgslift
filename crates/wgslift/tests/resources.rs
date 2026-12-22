@@ -785,3 +785,21 @@ fn an_unsigned_division_by_zero_gives_all_ones() {
         assert_eq!(wgsl_text.contains("4294967295u"), value != "g / 7");
     }
 }
+
+#[test]
+fn functions_of_the_other_stages_do_not_matter() {
+    let geometry = "struct V { float4 p : SV_Position; };
+        [maxvertexcount(3)] void gs(triangle V v[3], inout TriangleStream<V> o) { o.Append(v[0]); }
+        float corner(InputPatch<V, 3> patch) { return patch[0].p.x; }
+        V main(uint i : SV_VertexID) { V v; v.p = i; return v; }";
+    valid(geometry, options(Stage::Vertex));
+    let message = error(
+        "struct V { float4 p : SV_Position; };
+        [maxvertexcount(3)] void main(triangle V v[3], inout TriangleStream<V> o) {}",
+        Stage::Vertex,
+    );
+    assert!(
+        message.contains("no geometry and tessellation shaders"),
+        "{message}"
+    );
+}
