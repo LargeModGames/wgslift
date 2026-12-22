@@ -1,1 +1,305 @@
-fn main() {}
+//! The `conformance` command: runs case files, or shows one case in detail.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use conformance::case::Case;
+use conformance::compare::{Difference, Tensor};
+use conformance::directive::{self, parse_references};
+use conformance::engine::{Engine, Options};
+use conformance::pool::{Pool, run_worker};
+use conformance::report::{Backend, Class, Pair, Report, Target};
+
+const USAGE: &str = "\
+usage: conformance run <file or folder>... [options]
+       conformance show <file> [options]
+
+options:
+  --reference <list>  d3d9, d3d11, d3d12 in place of the references in the case
+  --backend <list>    vulkan, dx12, metal, or none; the default is vulkan,dx12
+  --filter <text>     only cases with this text in the name
+  --json <file>       write every report as JSON
+  --jobs <n>          worker processes; the default is 4
+  --timeout <s>       seconds for one case; the default is 30
+  --images <folder>   write PNG images and error heatmaps of the pixel cases
+  --warp              the software adapter of Windows in place of the GPU; the
+                      default backend is dx12 then
+  --verbose           print the matches too
+
+exit code: 1 after a Mismatch or WgslInvalid, 3 after an ExecutionError or a
+Timeout, 2 for wrong arguments, else 0. Unsupported is not a success: see the table.";
+
+struct Args {
+    show: bool,
+    paths: Vec<PathBuf>,
+    options: Options,
+    filter: String,
+    json: Option<PathBuf>,
+    jobs: usize,
+    timeout: Duration,
+    verbose: bool,
+}
+
+fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut args = Args {
+        show: match it.next().as_deref() {
+            Some("run") => false,
+            Some("show") => true,
+            _ => return Err("the first argument is `run` or `show`".to_string()),
+        },
+        paths: Vec::new(),
+        options: Options::default(),
+        filter: String::new(),
+        json: None,
+        jobs: 4,
+        timeout: Duration::from_secs(30),
+        verbose: false,
+    };
+    let mut backends = None;
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().ok_or(format!("`{arg}` needs a value"));
+        let number = |text: String| {
+            text.parse::<u32>()
+                .map_err(|_| format!("`{text}` is not a number"))
+        };
+        match arg.as_str() {
+            "--reference" => args.options.references = Some(parse_references(&value()?)?),
+            "--backend" => {
+                let list = value()?
+                    .split(',')
+                    .filter(|name| *name != "none")
+                    .map(|name| match name {
+                        "vulkan" => Ok(Backend::Vulkan),
+                        "dx12" => Ok(Backend::Dx12),
+                        "metal" => Ok(Backend::Metal),
+                        _ => Err(format!("unknown backend `{name}`")),
+                    })
+                    .collect::<Result<_, _>>()?;
+                backends = Some(list);
+            }
+            "--filter" => args.filter = value()?,
+            "--json" => args.json = Some(value()?.into()),
+            "--jobs" => args.jobs = number(value()?)?.max(1) as usize,
+            "--timeout" => args.timeout = Duration::from_secs(number(value()?)?.max(1).into()),
+            "--images" => args.options.images = Some(value()?.into()),
+            "--warp" => args.options.warp = true,
+            "--verbose" => args.verbose = true,
+            _ if arg.starts_with('-') => return Err(format!("unknown argument `{arg}`")),
+            _ => args.paths.push(arg.into()),
+        }
+    }
+    if args.paths.is_empty() {
+        return Err("no case".to_string());
+    }
+    if let Some(backends) = backends {
+        args.options.backends = backends;
+    } else if args.options.warp {
+        // Windows has no software adapter for Vulkan.
+        args.options.backends = vec![Backend::Dx12];
+    }
+    Ok(args)
+}
+
+/// Adds the `.hlsl` files below `path`, with names relative to `root`.
+fn collect(path: &Path, root: &Path, files: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
+    if !path.is_dir() {
+        let name = path.strip_prefix(root).unwrap_or(path);
+        let name = name.display().to_string().replace('\\', "/");
+        files.push((name, path.to_path_buf()));
+        return Ok(());
+    }
+    let error = |e| format!("cannot read {}: {e}", path.display());
+    let mut entries: Vec<_> = std::fs::read_dir(path)
+        .map_err(error)?
+        .map(|entry| Ok(entry.map_err(error)?.path()))
+        .collect::<Result<_, String>>()?;
+    entries.sort();
+    for entry in entries {
+        if entry.is_dir() || entry.extension().is_some_and(|e| e == "hlsl") {
+            collect(&entry, root, files)?;
+        }
+    }
+    Ok(())
+}
+
+fn difference(d: &Difference) -> String {
+    let ulp = d.ulp.map_or(String::new(), |n| format!(", {n} ulp"));
+    format!(
+        "{}: {} and {} (0x{:08x}, 0x{:08x}{ulp})",
+        d.place, d.left, d.right, d.left_bits, d.right_bits
+    )
+}
+
+fn print_pair(name: &str, pair: &Pair) {
+    println!("{} {name}: {} and {}", pair.class, pair.left, pair.right);
+    if let Some(c) = &pair.comparison {
+        println!(
+            "    {} of {} values outside the tolerance, {} with other bits, \
+             max {} ulp, max error {:e}, mean error {:e}, {} finite on one side only",
+            c.failed, c.compared, c.different, c.max_ulp, c.max_abs, c.mean_abs, c.non_finite
+        );
+        for d in &c.first {
+            println!("    {}", difference(d));
+        }
+    }
+    for line in pair.detail.lines() {
+        println!("    {line}");
+    }
+}
+
+/// Prints one row for each pair of targets and one column for each class.
+fn print_table(counts: &BTreeMap<String, BTreeMap<Class, usize>>) {
+    print!("{:24}", "");
+    for class in Class::ALL {
+        print!(" {:>16}", class.to_string());
+    }
+    println!();
+    for (pair, classes) in counts {
+        print!("{pair:24}");
+        for class in Class::ALL {
+            print!(" {:>16}", classes.get(&class).copied().unwrap_or(0));
+        }
+        println!();
+    }
+}
+
+fn run(args: &Args) -> Result<ExitCode, String> {
+    let mut files = Vec::new();
+    for path in &args.paths {
+        let root = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        collect(path, root, &mut files)?;
+    }
+    files.retain(|(name, _)| name.contains(&args.filter));
+    if files.is_empty() {
+        return Err("no case has this name".to_string());
+    }
+    let start = Instant::now();
+    let mut reports: Vec<Report> = Vec::new();
+    let mut cases = Vec::new();
+    for (name, path) in &files {
+        match directive::load(path, name) {
+            Ok(case) => cases.push(case),
+            Err(e) => {
+                let targets = [Target::Wgpu(Backend::Vulkan)];
+                reports.push(Report::failed(name, Class::ExecutionError, e, &targets));
+            }
+        }
+    }
+    for report in &reports {
+        report
+            .pairs
+            .iter()
+            .for_each(|pair| print_pair(&report.name, pair));
+    }
+    let pool = Pool {
+        jobs: args.jobs.min(cases.len().max(1)),
+        timeout: args.timeout,
+        options: args.options.clone(),
+    };
+    pool.run(cases.into_iter(), |report| {
+        for pair in &report.pairs {
+            if args.verbose || pair.class != Class::Match {
+                print_pair(&report.name, pair);
+            }
+        }
+        reports.push(report);
+    });
+    reports.sort_by(|a, b| a.name.cmp(&b.name));
+
+    let mut counts: BTreeMap<String, BTreeMap<Class, usize>> = BTreeMap::new();
+    for pair in reports.iter().flat_map(|r| &r.pairs) {
+        let row = counts
+            .entry(format!("{} - {}", pair.left, pair.right))
+            .or_default();
+        *row.entry(pair.class).or_default() += 1;
+    }
+    println!();
+    print_table(&counts);
+    let seconds = start.elapsed().as_secs_f64();
+    println!(
+        "{} cases in {seconds:.1} s ({:.1} cases/s)",
+        reports.len(),
+        reports.len() as f64 / seconds
+    );
+    if let Some(file) = &args.json {
+        let text = serde_json::to_string_pretty(&reports).expect("a report is JSON");
+        std::fs::write(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+    }
+    let any = |classes: &[Class]| reports.iter().any(|r| r.has(classes));
+    Ok(if any(&[Class::Mismatch, Class::WgslInvalid]) {
+        ExitCode::from(1)
+    } else if any(&[Class::ExecutionError, Class::Timeout]) {
+        ExitCode::from(3)
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+fn print_tensor(tensor: &Tensor) {
+    let size = tensor.element.len();
+    let elements = tensor.words.chunks(size);
+    println!("{} ({} elements)", tensor.name, elements.len());
+    for (i, element) in elements.enumerate().take(16) {
+        let words = element.iter().zip(&tensor.element);
+        let words: Vec<String> = words.map(|(w, s)| s.show(*w)).collect();
+        let place = tensor.place(i * size);
+        let place = place.split('.').next().unwrap_or_default();
+        println!("  {place}: {}", words.join(" "));
+    }
+}
+
+fn show(args: &Args) -> Result<ExitCode, String> {
+    let mut failed = false;
+    let mut engine = Engine::new(args.options.clone());
+    for path in &args.paths {
+        let name = path.file_name().map(|n| n.to_string_lossy());
+        let case: Case = directive::load(path, &name.unwrap_or_default())?;
+        let outputs = engine.outputs(&case);
+        match &outputs.program {
+            Ok(program) => {
+                println!("== WGSL\n{}", program.wgsl);
+                if !program.diagnostics.is_empty() {
+                    println!("== diagnostics\n{}", program.diagnostics);
+                }
+            }
+            Err(e) => println!("== {}\n{}", e.class, e.detail),
+        }
+        for (target, run) in &outputs.runs {
+            println!("== {target}");
+            match run {
+                Ok(tensors) => tensors.iter().for_each(print_tensor),
+                Err(e) => println!("{}: {}", e.class, e.detail),
+            }
+        }
+        println!("== comparison");
+        let report = engine.run(&case);
+        report
+            .pairs
+            .iter()
+            .for_each(|pair| print_pair(&report.name, pair));
+        failed |= report.is_failure();
+    }
+    Ok(ExitCode::from(u8::from(failed)))
+}
+
+fn main() -> ExitCode {
+    run_worker();
+    let args = match parse_args(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("conformance: {message}\n{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = if args.show { show(&args) } else { run(&args) };
+    result.unwrap_or_else(|message| {
+        eprintln!("conformance: {message}");
+        ExitCode::from(2)
+    })
+}

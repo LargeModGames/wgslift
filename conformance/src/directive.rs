@@ -182,7 +182,12 @@ fn call(text: &str) -> Result<(&str, Vec<&str>)> {
     }
 }
 
-pub(crate) fn reference(text: &str) -> Result<Reference> {
+/// The references in a list with commas.
+pub fn parse_references(text: &str) -> Result<Vec<Reference>> {
+    text.split(',').map(reference).collect()
+}
+
+fn reference(text: &str) -> Result<Reference> {
     match text {
         "d3d9" => Ok(Reference::D3d9),
         "d3d11" => Ok(Reference::D3d11),

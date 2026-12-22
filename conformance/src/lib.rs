@@ -9,6 +9,7 @@ pub mod engine;
 pub mod gpu;
 pub mod image;
 pub mod layout;
+pub mod pool;
 #[cfg(windows)]
 pub mod reference;
 pub mod report;
