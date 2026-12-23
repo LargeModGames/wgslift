@@ -165,7 +165,7 @@ export function createSeam(box, left, right) {
     update() {
       pairs = link(blocks(left.text), blocks(right.text));
       anchors = null;
-      lit = null;
+      light(null);
       choose();
       drawSoon();
     },
