@@ -2,7 +2,9 @@
 //! compute 1
 //! hlsl 2021
 //! reference d3d12
-//! output result: uint[16] = 0
+//! texture image: 2d 16x16 rgba8 = noise(1)
+//! output result: uint[20] = 0
+Texture2D image : register(t0);
 RWStructuredBuffer<uint> result : register(u0);
 
 #define ROW(i) i, i * 3 + 1, i * 7 + 2, i ^ 21
@@ -14,11 +16,11 @@ static const uint large[2112] = { ROWS_256(0), ROWS_256(256), ROWS_16(512) };
 
 uint in_function(uint i)
 {
-    static const uint table[4] = { 3, 1, 4, 1 };
+    static const uint table[6] = { 3, 1, 4, 1, 5, 9 };
     const uint2 pairs[2] = { { 5, 9 }, { 2, 6 } };
     uint changed[4] = { 3, 1, 4, 1 };
     changed[i & 3] += 10;
-    return table[i & 3] + pairs[i & 1].y * 100 + changed[(i + 1) & 3] * 10000 + changed[i & 3] * 1000000;
+    return table[i % 6] + pairs[i & 1].y * 100 + changed[(i + 1) & 3] * 10000 + changed[i & 3] * 1000000;
 }
 
 [numthreads(1, 1, 1)]
@@ -31,5 +33,13 @@ void main(uint i : SV_DispatchThreadID)
         result[k + 4] = large[i + k * 690 + 23];
         result[k + 8] = large[large[i + k * 511] % 2112];
         result[k + 12] = inside[i + k * 21];
+        uint sum = 0;
+        [unroll]
+        for (int pass = 0; pass < 3; pass++)
+        {
+            uint own[5] = { pass, 5, 6, 7, pass * 2 };
+            sum = sum * 256 + (uint)(image.Load(int3(k, 1, 0), int2(pass, 0)).x * 255) * own[(i + k) * 4 % 5];
+        }
+        result[k + 16] = sum;
     }
 }

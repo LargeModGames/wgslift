@@ -1912,6 +1912,23 @@ fn constant_tables_are_at_module_scope() {
     let output = translate("test.hlsl", &structs, Options::default()).expect("a translation");
     assert!(output.wgsl.contains("T: array<S, 1024>") && output.wgsl.contains("array<S, 476>"));
 
+    // Each pass of an unrolled loop has a table of its own, and 0 is not -0.
+    let source = "Texture2D t; SamplerState s; uint k;
+        static const float zeros[5] = { 0.0, 1, 2, 3, 4 };
+        float4 main() : SV_Target {
+            float r = 0;
+            [unroll] for (int i = 0; i < 2; i++) {
+                int w[5] = { i, 5, 6, 7, 8 };
+                r += t.SampleLevel(s, 0, 0, int2(i, 0)).x * w[k];
+            }
+            const float minus[5] = { -0.0, 1, 2, 3, 4 };
+            return float4(r, 1 / zeros[k], 1 / minus[k], 1);
+        }";
+    let output = translate("test.hlsl", source, Options::default()).expect("a translation");
+    let count = |text: &str| output.wgsl.matches(text).count();
+    assert_eq!(count("let w: array<i32, 5>"), 2, "{}", output.wgsl);
+    assert_eq!(count("\nconst "), 2, "{}", output.wgsl);
+
     let whole = format!(
         "static const int G[2500] = {{ {large} }}; int at(int t[2500], int i) {{ return t[i]; }}
          float4 main(float4 p : SV_Position) : SV_Target {{ return at(G, p.x); }}"

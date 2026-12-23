@@ -1,10 +1,12 @@
 //! Constant tables at module scope, with at most as many values as WGSL takes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use wgslift_syntax::Diagnostic;
 
-use super::{read_locals, retain_stmts, visit_block, visit_expr, visit_module_mut};
+use super::{
+    read_locals, retain_stmts, visit_block, visit_block_mut, visit_expr, visit_module_mut,
+};
 use crate::ir::{
     Arg, BinaryOp, Expr, ExprKind, Function, Global, Literal, Local, Module, Param, Root, Space,
     Stmt,
@@ -19,60 +21,91 @@ const MAX_VALUES: u32 = 2047;
 /// The most bytes of a constant that Tint reads with an index.
 const MAX_BYTES: u32 = 1 << 15;
 
-/// Moves the constant arrays that a function reads out of it. The HLSL that naga writes for an
-/// array in a function builds it again in each call.
+/// Moves the constant arrays that a function reads out of it. FXC, which wgpu uses for
+/// Direct3D 12, fills an array in a function again in each call.
 pub(super) fn move_tables(module: &mut Module) {
     let Module {
         functions, globals, ..
     } = module;
     for f in functions {
-        if !f.locals.iter().any(|l| matches!(l.ty, Type::Array(..))) {
+        let is_table = |ty: &Type| matches!(ty, Type::Array(..));
+        if !f.locals.iter().any(|l| is_table(&l.ty)) {
             continue;
         }
         let (mut read, mut written) = (HashSet::new(), HashSet::new());
         read_locals(&f.body, &mut read);
         written_locals(&f.body, &mut written);
-        let mut moved = HashMap::new();
+        // An unrolled loop declares a local once for each pass, with values of its own.
+        let mut values: BTreeMap<usize, Option<Expr>> = BTreeMap::new();
         retain_stmts(&mut f.body, &mut |s| {
-            let Stmt::Local {
-                id,
-                init: Some(value),
-            } = s
-            else {
-                return true;
+            if let Stmt::Local { id, init } = s {
+                let value = init.as_ref().filter(|value| {
+                    is_table(&value.ty)
+                        && read.contains(id)
+                        && !written.contains(id)
+                        && is_constant(value)
+                });
+                values
+                    .entry(*id)
+                    .and_modify(|first| {
+                        if !matches!((&*first, value), (Some(a), Some(b)) if same(a, b)) {
+                            *first = None;
+                        }
+                    })
+                    .or_insert_with(|| value.cloned());
+            }
+            true
+        });
+        let mut moved = HashMap::new();
+        for (id, value) in values {
+            let Some(value) = value else { continue };
+            let is_same = |g: &Global| {
+                g.space == Space::Const && g.init.as_ref().is_some_and(|init| same(init, &value))
             };
-            if !matches!(value.ty, Type::Array(..)) || written.contains(id) || !is_constant(value) {
-                return true;
-            }
-            if !read.contains(id) {
-                return false;
-            }
-            let same = |g: &Global| g.space == Space::Const && g.init.as_ref() == Some(value);
-            let g = globals.iter().position(same).unwrap_or_else(|| {
-                let name = f.locals[*id].name.as_str();
+            let g = globals.iter().position(is_same).unwrap_or_else(|| {
+                let name = f.locals[id].name.as_str();
                 let mut global = Global::new(name, value.ty.clone(), Space::Const, f.span);
-                global.init = Some(value.clone());
+                global.init = Some(value);
                 globals.push(global);
                 globals.len() - 1
             });
-            moved.insert(*id, g);
-            false
-        });
-        if !moved.is_empty() {
-            super::visit_block_mut(
-                &mut f.body,
-                &|e| {
-                    if let ExprKind::Var(root @ Root::Local(_)) = &mut e.kind
-                        && let Root::Local(id) = root
-                        && let Some(g) = moved.get(id)
-                    {
-                        *root = Root::Global(*g);
-                    }
-                },
-                &|_| {},
-            );
+            moved.insert(id, g);
         }
+        if moved.is_empty() {
+            continue;
+        }
+        retain_stmts(
+            &mut f.body,
+            &mut |s| !matches!(s, Stmt::Local { id, .. } if moved.contains_key(id)),
+        );
+        visit_block_mut(
+            &mut f.body,
+            &|e| {
+                if let ExprKind::Var(root) = &mut e.kind
+                    && let Root::Local(id) = root
+                    && let Some(g) = moved.get(id)
+                {
+                    *root = Root::Global(*g);
+                }
+            },
+            &|_| {},
+        );
     }
+}
+
+/// `a` and `b` are the same constant, also in the sign of each zero.
+fn same(a: &Expr, b: &Expr) -> bool {
+    let kinds = match (&a.kind, &b.kind) {
+        (ExprKind::Literal(Literal::Float(a)), ExprKind::Literal(Literal::Float(b))) => {
+            a.to_bits() == b.to_bits()
+        }
+        (ExprKind::Construct(a), ExprKind::Construct(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+        }
+        (ExprKind::Splat(a), ExprKind::Splat(b)) => same(a, b),
+        (a, b) => a == b,
+    };
+    kinds && a.ty == b.ty
 }
 
 /// `e` has only numbers that WGSL can write in a constant.
