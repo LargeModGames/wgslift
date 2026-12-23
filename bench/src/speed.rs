@@ -5,20 +5,18 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Barrier;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-use serde::{Deserialize, Serialize};
-use windows::Win32::Foundation::FILETIME;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetSystemTimes};
 
 use crate::coverage::{LIMIT, Row};
 use crate::inproc::{Compiler, Job, Kind};
 use crate::log::{Lines, Run, today};
+use crate::quiet::Quiet;
 use crate::shaders::{self, Listed, Shader};
 use crate::stats::{Random, SEED};
 use crate::tools::{Command, End, Files, Finished, Pipeline, Tools};
 use crate::totals::{common, modern};
+use serde::{Deserialize, Serialize};
 
 /// Rounds that are not recorded, at the start of the table `process`.
 const WARM_UP: usize = 5;
@@ -30,10 +28,6 @@ pub const THREADS: [usize; 3] = [1, 4, 8];
 const STARTS: usize = 10;
 /// The shortest sample of the table `batch`: the set runs as often as this needs.
 const BATCH: Duration = Duration::from_secs(1);
-/// The part of the processor time that others may use.
-const BUSY: f64 = 0.05;
-const PATIENCE: Duration = Duration::from_secs(600);
-const TOO_BUSY: &str = "the computer is busy: close other programs and start again";
 const STACK: usize = 64 << 20;
 
 pub struct Options {
@@ -138,8 +132,7 @@ struct Bench<'a> {
     /// The size of the strict output of each program, by pipeline and shader.
     sizes: HashMap<(String, String), usize>,
     log: Lines,
-    /// The processor time of the programs that this one started, in units of 100 ns.
-    children: AtomicU64,
+    quiet: Quiet,
 }
 
 pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
@@ -208,7 +201,10 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
             .map(|r| ((r.tool, r.id), r.steps[0].wgsl_bytes))
             .collect(),
         log: Lines::open(file)?,
-        children: AtomicU64::new(0),
+        quiet: Quiet {
+            busy: options.busy,
+            ..Quiet::default()
+        },
     };
     let wants = |t: &str| options.tables.is_empty() || options.tables.iter().any(|x| x == t);
     if wants("process") {
@@ -282,7 +278,7 @@ impl Bench<'_> {
                 _ => None,
             };
             for round in 0..READY {
-                let quiet = library.is_none() || self.quiet()?;
+                let quiet = library.is_none() || self.quiet.wait()?;
                 let start = Instant::now();
                 let compiler = Compiler::new(self.tools, kind)?;
                 let time = start.elapsed();
@@ -470,7 +466,9 @@ impl Bench<'_> {
         files: &Files,
     ) -> Result<Finished, String> {
         let done = self.tools.run(command, shader, more, files, LIMIT)?;
-        self.children.fetch_add(done.processor, Ordering::Relaxed);
+        self.quiet
+            .children
+            .fetch_add(done.processor, Ordering::Relaxed);
         Ok(done)
     }
 
@@ -512,77 +510,23 @@ impl Bench<'_> {
         Ok(())
     }
 
-    /// Measures one round of `open` samples on a quiet machine. When other programs were busy
-    /// during the round, all of it is thrown away and measured again.
+    /// Records one round of `open` samples from a quiet machine.
     fn round(
         &self,
         open: usize,
-        mut measure: impl FnMut() -> Result<Vec<Sample>, String>,
+        measure: impl FnMut() -> Result<Vec<Sample>, String>,
     ) -> Result<(), String> {
-        let start = Instant::now();
         if open == 0 {
             return Ok(());
         }
-        loop {
-            let before = self.quiet()?;
-            self.children.store(0, Ordering::Relaxed);
-            let (load, own) = (processor_times(), own_time());
-            let samples = measure()?;
-            let after = processor_times();
-            let (idle, all) = (after.0 - load.0, (after.1 - load.1).max(1));
-            let own = own_time() - own + self.children.load(Ordering::Relaxed);
-            let others = all.saturating_sub(idle + own) as f64 / all as f64;
-            let quiet = before && others <= BUSY;
-            if quiet || self.options.busy {
-                for sample in samples {
-                    self.log.add(&Sample {
-                        others,
-                        quiet,
-                        ..sample
-                    })?;
-                }
-                return Ok(());
-            }
-            eprintln!("others used {:.0} %: again", 100.0 * others);
-            if start.elapsed() > PATIENCE {
-                return Err(TOO_BUSY.to_string());
-            }
+        let (samples, load) = self.quiet.round(measure)?;
+        for sample in samples {
+            self.log.add(&Sample {
+                others: load.others,
+                quiet: load.quiet,
+                ..sample
+            })?;
         }
+        Ok(())
     }
-
-    /// Waits until the other programs of the computer are idle for a second.
-    fn quiet(&self) -> Result<bool, String> {
-        let start = Instant::now();
-        loop {
-            let before = processor_times();
-            std::thread::sleep(Duration::from_secs(1));
-            let after = processor_times();
-            let (idle, all) = (after.0 - before.0, after.1 - before.1);
-            if 1.0 - idle as f64 / all.max(1) as f64 <= BUSY {
-                return Ok(true);
-            }
-            if self.options.busy {
-                return Ok(false);
-            }
-            if start.elapsed() > PATIENCE {
-                return Err(TOO_BUSY.to_string());
-            }
-        }
-    }
-}
-
-/// The idle time and the whole time of all processors since the start of the system.
-fn processor_times() -> (u64, u64) {
-    let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
-    // SAFETY: the call fills the three values.
-    let _ = unsafe { GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) };
-    let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
-    // The kernel time holds the idle time.
-    (ticks(idle), ticks(kernel) + ticks(user))
-}
-
-/// The processor time of this process.
-fn own_time() -> u64 {
-    // SAFETY: the handle of the own process is always valid.
-    crate::tools::processor_time(unsafe { GetCurrentProcess() })
 }

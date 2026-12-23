@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::coverage::{LIMIT, Row};
 use crate::log::{Run, today};
+use crate::quiet::Quiet;
 use crate::shaders::{self, Listed, Shader};
 use crate::stats::{Random, SEED};
 use crate::tools::{End, Files, Pipeline, Tools};
@@ -40,6 +41,8 @@ pub struct Options {
     pub table: String,
     pub backend: String,
     pub warp: bool,
+    /// Measures `create` on a busy machine too, only to try the program.
+    pub busy: bool,
     pub limit: usize,
     pub rounds: Option<usize>,
 }
@@ -69,6 +72,9 @@ pub struct Card {
     pub failed: Vec<(String, String, String)>,
     /// The shaders that `SLOW` leaves out.
     pub slow: Vec<String>,
+    /// The largest part of the processor time that other programs used in a round of `create`,
+    /// and whether each round was quiet. `run` has the clock of the card.
+    pub load: Option<(f64, bool)>,
 }
 
 struct Gpu {
@@ -92,9 +98,9 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
     }
     Run::open(&options.results, tools, "")?;
     let files = Files::new(options.work.join("gpu"))?;
-    let mut slow = Vec::new();
+    let (mut slow, mut load) = (Vec::new(), None);
     let (samples, failed, info) = match options.table.as_str() {
-        "create" => create(tools, options, &files, &mut slow)?,
+        "create" => create(tools, options, &files, &mut slow, &mut load)?,
         "run" => run_own(tools, options, &files)?,
         other => return Err(format!("`{other}` is not a table: create or run")),
     };
@@ -111,6 +117,7 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
         samples,
         failed,
         slow,
+        load,
     };
     let name = format!("gpu-{}-{}.json", options.table, options.backend);
     crate::log::write(&options.results.join(name), &card)
@@ -130,6 +137,7 @@ fn create(
     options: &Options,
     files: &Files,
     slow: &mut Vec<String>,
+    load: &mut Option<(f64, bool)>,
 ) -> Result<Measured, String> {
     let file = options.results.join("shaders.jsonl");
     let listed: Vec<Listed> = shaders::listed(&file, &tools.manifest.family)?;
@@ -159,41 +167,55 @@ fn create(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |t| t.as_secs());
     let (mut samples, mut failed) = (Vec::new(), Vec::new());
-    let mut info = None;
-    let start = Instant::now();
-    'rounds: for round in 0..WARM_UP + options.rounds.unwrap_or(8) {
-        let gpu = Gpu::new(tools, options)?;
-        info = Some(gpu.info.clone());
+    let (mut info, mut number) = (None, 0);
+    let quiet = Quiet {
+        busy: options.busy,
+        ..Quiet::default()
+    };
+    // Without the time to wait for a quiet machine, which does not use the card.
+    let mut used = Duration::ZERO;
+    for round in 0..WARM_UP + options.rounds.unwrap_or(8) {
         Random(SEED + round as u64).shuffle(&mut texts);
-        let mut new = Vec::new();
-        for (n, text) in texts.iter().enumerate() {
-            let known = |(tool, shader, _): &(String, String, String)| {
-                (tool, shader) == (&text.tool, &text.shader)
-            };
-            if slow.contains(&text.shader) || failed.iter().any(known) {
-                continue;
+        let (new, now) = quiet.round(|| {
+            let start = Instant::now();
+            let gpu = Gpu::new(tools, options)?;
+            info = Some(gpu.info.clone());
+            let mut new = Vec::new();
+            for text in &texts {
+                let known = |(tool, shader, _): &(String, String, String)| {
+                    (tool, shader) == (&text.tool, &text.shader)
+                };
+                if slow.contains(&text.shader) || failed.iter().any(known) {
+                    continue;
+                }
+                if used + start.elapsed() > LONGEST {
+                    return Ok(None);
+                }
+                number += 1;
+                let entry = format!("main_{salt}_{number}");
+                let old = format!("fn {}(", text.entry);
+                let wgsl = text.wgsl.replacen(&old, &format!("fn {entry}("), 1);
+                match gpu.pipeline(&wgsl, &entry) {
+                    Ok((_, [_, pipeline])) if pipeline > SLOW => slow.push(text.shader.clone()),
+                    Ok((_, [module, pipeline])) => new.push((text, module, pipeline)),
+                    Err(message) => failed.push((text.tool.clone(), text.shader.clone(), message)),
+                }
             }
-            if start.elapsed() > LONGEST {
-                eprintln!("stopped in round {} after {LONGEST:?}", round + 1);
-                break 'rounds;
-            }
-            let entry = format!("main_{salt}_{round}_{n}");
-            let old = format!("fn {}(", text.entry);
-            let wgsl = text.wgsl.replacen(&old, &format!("fn {entry}("), 1);
-            match gpu.pipeline(&wgsl, &entry) {
-                Ok((_, [_, pipeline])) if pipeline > SLOW => slow.push(text.shader.clone()),
-                Ok((_, [module, pipeline])) => new.push((text, module, pipeline)),
-                Err(message) => failed.push((text.tool.clone(), text.shader.clone(), message)),
-            }
-        }
+            used += start.elapsed();
+            Ok(Some(new))
+        })?;
         // Only complete rounds count.
+        let Some(new) = new else {
+            eprintln!("stopped in round {} after {LONGEST:?}", round + 1);
+            break;
+        };
         if round >= WARM_UP {
-            samples.extend(
-                new.iter()
-                    .map(|(t, m, p)| t.sample(round - WARM_UP, *m, *p)),
-            );
+            let new = new.iter();
+            samples.extend(new.map(|(t, m, p)| t.sample(round - WARM_UP, *m, *p)));
+            let (others, all_quiet) = load.unwrap_or((0.0, true));
+            *load = Some((others.max(now.others), all_quiet && now.quiet));
         }
-        eprintln!("round {} done after {:.0?}", round + 1, start.elapsed());
+        eprintln!("round {} done after {:.0?}", round + 1, used);
     }
     samples.retain(|s: &Sample| !slow.contains(&s.shader));
     if samples.is_empty() {

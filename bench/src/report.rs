@@ -516,8 +516,15 @@ fn creation(tools: &Tools, card: &Card) -> String {
             " without {slow} that needed more than {limit} s for an object"
         );
     }
+    let load = match card.load {
+        Some((others, true)) => format!(
+            "Other programs used at most {:.1} % of the processors in a round.",
+            100.0 * others
+        ),
+        _ => "**A trial and no measurement: the machine was busy.**".to_string(),
+    };
     format!(
-        "{} {count}, {rounds} rounds.\n\n{}",
+        "{} {count}, {rounds} rounds. {load}\n\n{}",
         about(tools, card),
         table.0
     )

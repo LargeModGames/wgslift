@@ -6,6 +6,7 @@ mod execute;
 mod gpu;
 mod inproc;
 mod log;
+mod quiet;
 mod report;
 mod shaders;
 mod speed;
@@ -26,7 +27,7 @@ usage: bench check
                       [--rounds <n>] [--seed <n>] [--busy]
        bench execute  --results <folder> [--cases <folder>] [--backend dx12|vulkan] [--warp]
        bench gpu      --results <folder> --table create|run [--shaders <file>] [--limit <n>]
-                      [--rounds <n>] [--backend dx12-dxc|dx12-fxc|vulkan] [--warp]
+                      [--rounds <n>] [--backend dx12-dxc|dx12-fxc|vulkan] [--warp] [--busy]
        bench report   --results <folder> [--document <file>]
 
   --shaders <file>    shaders.jsonl of `corpus export`; a held-out set prints totals only
@@ -179,6 +180,7 @@ fn run(args: Args) -> Result<(), String> {
                 table: args.tables.first().cloned().unwrap_or_default(),
                 backend: args.backend.unwrap_or("dx12-dxc".to_string()),
                 warp: args.warp,
+                busy: args.busy,
                 limit: args.limit.unwrap_or(20),
                 rounds: args.rounds,
             },

@@ -210,8 +210,9 @@ Not run yet.
 The time that wgpu needs for the WGSL: to read and validate it (`create_shader_module`), and to
 make a compute pipeline with an automatic layout. For Vulkan, wgpu turns the WGSL into SPIR-V. For
 Direct3D 12 it turns the WGSL into HLSL, and FXC or DXC compiles that. The driver compiles the
-result. Each round has a new device, and each object has its own name for the entry point. So neither
-wgpu nor the driver finds an old result in a cache. A shader is left out for every pipeline when one
+result. Most of this is processor time, so a round counts only on a quiet machine, as for the speed.
+Each round has a new device, and each object has its own name for the entry point. So neither wgpu
+nor the driver finds an old result in a cache. A shader is left out for every pipeline when one
 object needs more than a second.
 Only compute shaders that every pipeline translates are here, and only the ones that wgpu accepts
 from all of them count for the time.
