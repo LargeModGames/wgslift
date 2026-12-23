@@ -39,7 +39,7 @@ count.hlsl:4:20: error: WGSL has no atomic operations on textures; use a buffer
 | WebGPU has no resource arrays without a size | Give the array a size. Each element takes a binding |
 | WGSL has no atomic operations on textures | Use an `RWStructuredBuffer<uint>` with `y * width + x` as the index |
 | a struct with a resource is supported only as a local variable, a parameter or a result | Declare the texture and the sampler as globals, and put them in a local struct |
-| `a` is not the same resource on every path to this place | Sample each texture in its own branch and keep the color. Or declare a global array of textures and compute the index |
+| `a` is not the same resource on every path to this place, or its index is not known here | After an `if`: sample each texture in its own branch and keep the color, or declare a global array of textures and compute the index. For an index: keep it in a variable of the block that uses the texture, and write `textures[index]` there |
 | 16-bit and 64-bit values in buffers are not supported | Store a `uint` and unpack it with `f16tof32` or shifts. For 64 bits, store a `uint2` |
 | a vertex shader must write a float4 with the semantic SV_Position | The shader feeds a geometry or hull shader, or it is for Direct3D 9: `--dialect d3d9` |
 | ... with the semantic SV_RenderTargetArrayIndex has no equivalent in WebGPU | Draw each layer in a pass of its own |
