@@ -16,7 +16,7 @@ use crate::ir::{
     Access, Arg, Block, Expr, ExprKind, Function, Literal, Local, Module, Param, ParamDir, Place,
     Root, Space, Stmt, StructDef,
 };
-use crate::types::{Resource, Scalar, Type};
+use crate::types::{Resource, Type};
 
 /// The most resources in one struct.
 const MAX_RESOURCES: usize = 256;
@@ -85,8 +85,8 @@ struct Flow<'m> {
     // The current function.
     span: Span,
     locals: Vec<Local>,
-    /// The integers that do not change.
-    integers: HashMap<usize, Expr>,
+    /// The numbers and bools that do not change.
+    scalars: HashMap<usize, Expr>,
     /// The locals of the blocks around the current statement.
     open: Vec<usize>,
     state: State,
@@ -132,7 +132,7 @@ pub(super) fn follow(module: &mut Module, effects: &[Effects]) -> Result<(), Dia
         holds,
         done: HashMap::new(),
         locals: Vec::new(),
-        integers: HashMap::new(),
+        scalars: HashMap::new(),
         open: Vec::new(),
         state: State::new(),
         reached: true,
@@ -286,7 +286,7 @@ impl Flow<'_> {
             }
             ExprKind::Var(Root::Local(id)) if seen(*id) => return Some(e.clone()),
             ExprKind::Var(Root::Local(id)) => {
-                return self.fixed(self.integers.get(id)?, seen, left);
+                return self.fixed(self.scalars.get(id)?, seen, left);
             }
             ExprKind::Var(Root::Global(g)) => {
                 let space = self.module.globals[*g].space;
@@ -324,7 +324,7 @@ impl Flow<'_> {
         let ret = function.ret.clone();
         self.locals = std::mem::take(&mut function.locals);
         self.state.clear();
-        self.integers.clear();
+        self.scalars.clear();
         self.open = params.iter().map(|p| p.local).collect();
         self.used.clear();
         self.reached = true;
@@ -479,10 +479,10 @@ impl Flow<'_> {
                 self.open.push(id);
                 let local = &self.locals[id];
                 if let Some(value) = init
-                    && matches!(local.ty.scalar(), Some(Scalar::Int | Scalar::Uint))
+                    && matches!(local.ty, Type::Scalar(_) | Type::Vector(..))
                     && !local.written
                 {
-                    self.integers.insert(id, value.clone());
+                    self.scalars.insert(id, value.clone());
                 }
                 if self.held(&self.locals[id].ty) == Holds::Resources {
                     return init
@@ -512,7 +512,8 @@ impl Flow<'_> {
                 self.data(cond)?;
                 let (before, reached) = (self.state.clone(), self.reached);
                 self.block(a)?;
-                let known = fold::value(cond, self.module, None);
+                let fixed = self.fixed(cond, &|_| false, &mut { MAX_INDEX });
+                let known = fixed.and_then(|c| fold::value(&c, self.module, None));
                 let runs = |b: bool| known.as_deref() != Some(&[Literal::Bool(!b)]);
                 let mut after = None;
                 if runs(true) {

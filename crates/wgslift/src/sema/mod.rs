@@ -230,12 +230,12 @@ pub(crate) fn analyze(
     if a.errors {
         return None;
     }
+    find_constants(&mut a.module);
     if let Err(problem) = flow::follow(&mut a.module, &a.effects) {
         a.report(problem);
         return None;
     }
     erase_types(&mut a.module);
-    find_constants(&mut a.module);
     if let Err(problems) = unroll::unroll(&mut a.module) {
         for (span, message) in problems {
             a.error(span, message);

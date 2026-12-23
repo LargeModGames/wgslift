@@ -2572,6 +2572,14 @@ impl Analyzer<'_> {
     }
 
     fn select(&mut self, [cond, a, b]: [Expr; 3], span: Span) -> R<Expr> {
+        // The value of a global has no branches.
+        if !self.in_function()
+            && is_resource(&a.ty)
+            && a.ty == b.ty
+            && let Some([Literal::Bool(first)]) = self.value_of(&cond).as_deref()
+        {
+            return Ok(if *first { a } else { b });
+        }
         let ty = self.common_type(&a.ty, &b.ty, span)?;
         // A matrix condition selects per component, as a vector condition does.
         if let Some(cond_shape @ Shape::Matrix(..)) = shape(&cond.ty) {

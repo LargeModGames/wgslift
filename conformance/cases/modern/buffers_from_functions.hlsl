@@ -13,6 +13,7 @@ struct Pair { RWByteAddressBuffer raw; uint at; };
 
 RWByteAddressBuffer raw() { return words; }
 RWStructuredBuffer<uint> list() { return items; }
+RWStructuredBuffer<uint> same(RWStructuredBuffer<uint> b) { return b; }
 Pair pair(uint at) { Pair p; p.raw = words; p.at = at; return p; }
 
 uint bump(out uint old) { raw().InterlockedAdd(0, 5, old); return 0; }
@@ -42,4 +43,9 @@ void main(uint i : SV_DispatchThreadID)
     result[6] = never ? list()[5]++ : 9;
     result[7] = never && (list()[6] = 50) > 0;
     result[8] = never || (list()[7] = 88) > 0;
+
+    const uint two = 2;
+    (two == 2 ? items : result)[5] = 61;
+    InterlockedAdd((two > 2 ? result : items)[6], 1, old);
+    result[9] = same(items)[5] + same(list())[6] + old;
 }

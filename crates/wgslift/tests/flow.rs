@@ -172,6 +172,17 @@ fn a_variable_can_name_another_resource_later() {
             &["textureSample(b, r, uv)", "textureSample(a, s, uv)"],
         ),
         (
+            "static bool first = true; static const bool K = true; static Texture2D start = K ? a : b;",
+            "const int2 n = int2(1, 3); bool q = n.x == 1; static const float x = 0.5; Texture2D t = n.y > 2 ? b : a;
+             float4 c = t.Sample(s, uv); if (q && x < 1 && first) t = many[1];
+             return c + t.Sample(s, uv) + start.Sample(r, uv);",
+            &[
+                "textureSample(b, s, uv)",
+                "textureSample(many_1, s, uv)",
+                "textureSample(a, r, uv)",
+            ],
+        ),
+        (
             "",
             "float4 x = 0; for (int i = 0; i < 2; i++) { Tex y = { a, s, c }; y.size += i;
              x += y.t.SampleLevel(y.s, uv, 0) * y.size; } return x;",

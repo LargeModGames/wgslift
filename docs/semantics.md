@@ -241,9 +241,10 @@ code too.
 WGSL has no variables for textures, samplers and buffers, so wgslift has to know which global
 resource each use names:
 
-- An `if` or a `?:` that chooses between two resources needs a constant condition: only numbers,
-  `true`, `false` and `static const` globals, not a `const` local or a constant argument.
-  `switch`, and `?:` in the value of a global variable, cannot choose between two resources, also
+- An `if` or a `?:` that chooses between two resources needs a constant condition: numbers,
+  `true`, `false`, `static const` globals, and locals that get no second value. An argument is
+  not a constant here, also not in `get(true)`. In the value of a global variable, only numbers
+  and `static const` globals are constants. `switch` cannot choose between two resources, also
   not with a constant.
 - A local array of resources needs a constant index. This can also be a variable with a constant
   value that gets no second one, such as a `const` local.
