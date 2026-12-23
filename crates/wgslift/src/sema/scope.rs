@@ -327,6 +327,10 @@ impl Analyzer<'_> {
         let later = |n: &str| self.declared_at.get(n).is_some_and(|&at| !self.sees(at));
         if self.find_name(name, later).is_some() {
             message += ", which is declared after this place";
+        } else if matches!(name, "ResourceDescriptorHeap" | "SamplerDescriptorHeap")
+            || name.starts_with("RAY_FLAG_")
+        {
+            return self.unsupported(span, format!("`{name}` has no equivalent in WGSL"));
         }
         self.error(span, message)
     }

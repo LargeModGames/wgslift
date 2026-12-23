@@ -19,7 +19,7 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 /// Declarations that the shader needs with the first body, and not with the second.
-const PARTS: [(&str, &str, &str); 11] = [
+const PARTS: [(&str, &str, &str); 19] = [
     (
         "struct S { Texture2D a; };",
         "S s = (S)0;",
@@ -65,6 +65,42 @@ const PARTS: [(&str, &str, &str); 11] = [
         "void deep() { printf(\"a\"); } void f() { deep(); }",
         "f();",
         "strings",
+    ),
+    (
+        "Texture2D t;",
+        "uint s; x = t.Load(int3(0, 0, 0), 0, s).x;",
+        "status",
+    ),
+    ("Buffer<float> t;", "uint s; x = t.Load(0, s);", "status"),
+    (
+        "Texture2DMS<float4> t;",
+        "x = t.GetSamplePosition(0).x;",
+        "`GetSamplePosition` has no equivalent",
+    ),
+    (
+        "",
+        "Texture2D t = ResourceDescriptorHeap[0]; x = t[uint2(0, 0)].x;",
+        "`ResourceDescriptorHeap` has no equivalent",
+    ),
+    (
+        "",
+        "RayDesc r = (RayDesc)0; x = r.TMin;",
+        "`RayDesc` has no equivalent",
+    ),
+    (
+        "",
+        "RayQuery<RAY_FLAG_NONE> r; r.Proceed();",
+        "`RayQuery` has no equivalent",
+    ),
+    (
+        "Texture2D one;",
+        "Texture2D t; t = one; x = t[uint2(0, 0)].x;",
+        "without a value",
+    ),
+    (
+        "Texture2D one; static Texture2D t = one;",
+        "x = t[uint2(0, 0)].x;",
+        "`static` resource",
     ),
     (
         "cbuffer B { float a; float16_t b; float c; };",

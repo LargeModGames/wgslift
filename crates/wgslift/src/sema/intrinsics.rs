@@ -209,7 +209,15 @@ fn unsupported(name: &str, arity: usize) -> Option<&'static str> {
         | "ProcessTriTessFactorsMin" => "WGSL has no hull shaders",
         "CheckAccessFullyMapped" => "WGSL has no status of a texture access",
         "DispatchMesh" | "SetMeshOutputCounts" => "WGSL has no mesh shaders",
+        "WaveMatch"
+        | "WaveMultiPrefixBitAnd"
+        | "WaveMultiPrefixBitOr"
+        | "WaveMultiPrefixBitXor"
+        | "WaveMultiPrefixCountBits"
+        | "WaveMultiPrefixProduct"
+        | "WaveMultiPrefixSum" => "WGSL has no operations for a mask of lanes",
         "AcceptHitAndEndSearch"
+        | "AllocateRayQuery"
         | "CallShader"
         | "DispatchRaysDimensions"
         | "DispatchRaysIndex"

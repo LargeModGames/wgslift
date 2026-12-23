@@ -220,7 +220,8 @@ impl Analyzer<'_> {
     pub fn local_resource(&mut self, v: &ast::VarDecl) -> R<()> {
         for d in &v.declarators {
             let Some(ast::Initializer::Expr(value)) = &d.init else {
-                return Err(self.error(d.span, "a local resource needs a value"));
+                let message = "a local resource without a value is not supported yet";
+                return Err(self.unsupported(d.span, message));
             };
             let object = self.expr(value)?;
             let ty = object.ty.clone();
@@ -405,6 +406,7 @@ impl Analyzer<'_> {
                         Some(self.give(args, sizes, span)?)
                     }
                     _ if raw => self.raw_method(object, name, template, args, writable, span)?,
+                    "Load" if args.len() == 2 => return Err(self.status(span)),
                     "Load" => {
                         let [index] = self.converted(args, [&Type::INT], span)?;
                         Some(object.at(index))
@@ -418,6 +420,13 @@ impl Analyzer<'_> {
             Resource::Sampler { .. } => None,
         };
         value.ok_or_else(|| {
+            if matches!(name, "GetSamplePosition" | "GatherRaw")
+                || name.starts_with("WriteSamplerFeedback")
+                || name.starts_with("Interlocked") && name.ends_with("64")
+            {
+                let message = format!("`{name}` has no equivalent in WGSL");
+                return self.unsupported(method.span, message);
+            }
             let message = format!("this object has no method `{name}`");
             self.error(method.span, message)
         })
@@ -439,6 +448,11 @@ impl Analyzer<'_> {
             .map(|((v, ty), a)| self.convert(v, ty, a.span, false))
             .collect();
         Ok(values.try_into().expect("the same length"))
+    }
+
+    /// A `Load` has an argument for the status.
+    fn status(&mut self, span: Span) -> super::Reported {
+        self.unsupported(span, "WGSL has no status of a texture or buffer access")
     }
 
     fn count_error(&mut self, count: usize, span: Span) -> super::Reported {
@@ -744,7 +758,11 @@ impl Analyzer<'_> {
         }
         let size = t.coordinates() + u8::from(t.array);
         let fixed = 1 + usize::from(t.multisampled);
-        if args.len() < fixed || args.len() > fixed + usize::from(!t.writable()) {
+        let most = fixed + usize::from(!t.writable());
+        if args.len() == most + 1 {
+            return Err(self.status(span));
+        }
+        if args.len() < fixed || args.len() > most {
             return Err(self.error(
                 span,
                 format!("`Load` does not take {} arguments here", args.len()),

@@ -60,7 +60,7 @@ const SCALARS: [&str; 21] = [
 ];
 
 /// Types that take arguments in `<>`.
-const TEMPLATE_TYPES: [&str; 40] = [
+const TEMPLATE_TYPES: [&str; 43] = [
     "vector",
     "matrix",
     "Texture1D",
@@ -101,9 +101,12 @@ const TEMPLATE_TYPES: [&str; 40] = [
     "TriangleStream",
     "InputPatch",
     "OutputPatch",
+    "RayQuery",
+    "SubpassInput",
+    "SubpassInputMS",
 ];
 
-const OTHER_TYPES: [&str; 15] = [
+const OTHER_TYPES: [&str; 18] = [
     "void",
     "string",
     "sampler",
@@ -119,6 +122,9 @@ const OTHER_TYPES: [&str; 15] = [
     "texture3D",
     "textureCUBE",
     "ByteAddressBuffer",
+    "BuiltInTriangleIntersectionAttributes",
+    "RayDesc",
+    "RaytracingAccelerationStructure",
 ];
 
 /// `word` is reserved, so it cannot be a name. FXC and DXC both reject these. Words

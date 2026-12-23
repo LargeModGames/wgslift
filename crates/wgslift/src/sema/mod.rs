@@ -1599,6 +1599,10 @@ impl Analyzer<'_> {
             let mut default = None;
             match (&d.init, space) {
                 (Some(ast::Initializer::SamplerState(..)), Space::Resource) | (None, _) => {}
+                (Some(_), Space::Resource) if is_static => {
+                    let message = "a `static` resource that names another one is not supported yet";
+                    self.unsupported(d.span, message);
+                }
                 (Some(_), Space::Resource) => {
                     self.error(d.span, "a resource cannot have a value");
                 }
