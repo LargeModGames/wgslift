@@ -259,7 +259,8 @@ mod tests {
     #[test]
     fn an_error_comes_before_100_warnings() {
         let mut source: String = (0..110).map(|i| format!("float u{i} = {i};\n")).collect();
-        source += "float4 main() : SV_Target { return u1 + nope; }";
+        let used: String = (0..110).map(|i| format!("u{i} + ")).collect();
+        source += &format!("float4 main() : SV_Target {{ return {used}nope; }}");
         let result = run("pixel", "d3d11", json!({}), &source);
         assert_eq!(
             (&result["errors"], &result["warnings"]),
