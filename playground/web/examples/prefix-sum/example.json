@@ -6,7 +6,7 @@
   "summary": "64 threads add up 64 values in 6 steps. Orange are the values, blue are the totals.",
   "about": [
     "The threads of a group share two rows of memory. A barrier between the steps makes sure that all have written before one reads.",
-    "Select the buffer totals to see its numbers.",
+    "Open Numbers at the buffer totals in Bindings.",
     "Try: remove the barrier. The result can become wrong, and it is wrong on some devices only."
   ],
   "shows": ["groupshared", "GroupMemoryBarrierWithGroupSync", "RWStructuredBuffer", "SV_GroupIndex"],
