@@ -204,6 +204,7 @@ fn wgslift(shader: &Shader) -> Result<String, String> {
             t: 100,
             s: 300,
             u: 500,
+            counter: 700,
         }),
         ..Default::default()
     };

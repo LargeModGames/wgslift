@@ -57,6 +57,7 @@ fn options(includes: &mut Includes) -> Options<'_> {
         t: 0,
         s: 0,
         u: 0,
+        ..Default::default()
     };
     let location = |(semantic, location): (&str, u32)| (semantic.to_string(), location);
     Options {

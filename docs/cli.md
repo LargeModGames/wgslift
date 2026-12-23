@@ -37,7 +37,7 @@ Bindings
   --group <n>                The first bind group (default: 0)
   --bindings <policy>        packed: 0, 1, 2 and so on (default)
                              registers: from register(...), with the shifts below
-  --shift <class>=<n>        Add n to the registers b, t, s or u
+  --shift <class>=<n>        Add n to the registers b, t, s or u, or to a counter
   --location <semantic>=<n>  The @location of a semantic between stages
   --format <texture>=<fmt>   The format of an RWTexture, such as rgba8unorm
 

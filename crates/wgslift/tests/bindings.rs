@@ -7,6 +7,7 @@ const SHIFTS: RegisterShifts = RegisterShifts {
     t: 10,
     s: 20,
     u: 30,
+    counter: 40,
 };
 
 fn run(globals: &str, value: &str, group: u32, bindings: Bindings<'_>) -> Result<Output, String> {
@@ -119,6 +120,34 @@ fn an_automatic_register_has_the_class_and_the_space_of_the_declaration() {
 }
 
 #[test]
+fn a_counter_has_the_place_of_its_buffer() {
+    let globals =
+        "cbuffer Frame : register(b0) { float a; } RWStructuredBuffer<float> r[2] : register(u4);
+        AppendStructuredBuffer<float> far : register(u1, space1); RWStructuredBuffer<float> free;
+        [[vk::binding(3, 2)]] AppendStructuredBuffer<float> vulkan;";
+    let count =
+        "far.Append(1); vulkan.Append(1); free.IncrementCounter(); r[1].IncrementCounter();";
+    for (value, frame) in [("return 1;", false), ("return a;", true)] {
+        let body = format!("{count} {value}");
+        let output = run(globals, &body, 0, Bindings::Registers(SHIFTS)).unwrap();
+        let mut found = places(&output);
+        assert_eq!(found.first().is_some_and(|p| p == "Frame 0.0"), frame);
+        found.retain(|p| p != "Frame 0.0");
+        let expected = [
+            "free 0.30",
+            "r[1] 0.35",
+            "free 0.40",
+            "r[1] 0.45",
+            "far 1.31",
+            "far 1.41",
+            "vulkan 2.3",
+            "vulkan 2.43",
+        ];
+        assert_eq!(found, expected);
+    }
+}
+
+#[test]
 fn a_register_of_another_class_is_an_error() {
     for (globals, value, class) in [
         ("cbuffer A : register(t0) { float4 a; }", "a", "`b` or `c`"),
@@ -145,6 +174,7 @@ fn two_resources_in_one_place_are_an_error() {
         t: 0,
         s: 0,
         u: 0,
+        counter: 0,
     };
     let error = run(globals, value, 0, Bindings::Registers(none)).unwrap_err();
     assert!(

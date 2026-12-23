@@ -28,6 +28,7 @@ of registers starts at another number, and `space1` is group 1:
 | `t` | textures and read-only buffers | 100 |
 | `s` | samplers | 300 |
 | `u` | writable textures and buffers | 400 |
+| `counter` | the counters of `AppendStructuredBuffer` and the others, with the number of the buffer | 500 |
 
 <!-- file: places.hlsl -->
 ```hlsl

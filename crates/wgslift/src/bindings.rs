@@ -19,8 +19,8 @@ pub enum Bindings<'a> {
     /// The places that the source names, so all stages and variants of a shader agree.
     /// `register(t3, space1)` is binding 3 plus `RegisterShifts::t` in group 1. Without a
     /// `register`, `[[vk::binding(3, 1)]]` is binding 3 in group 1. A resource without
-    /// both takes the first free register, as in dxc. `Options::group` is added to each
-    /// group.
+    /// both takes the first free register, as in dxc. The counter of a buffer follows the
+    /// buffer, see `RegisterShifts::counter`. `Options::group` is added to each group.
     Registers(RegisterShifts),
     /// The group and the binding that a function gives for each resource. It gets the
     /// binding with the numbers of `Packed`.
@@ -41,6 +41,9 @@ pub struct RegisterShifts {
     pub s: u32,
     /// For writable textures and buffers: 400.
     pub u: u32,
+    /// For the counters of writable buffers: 500. A counter has the group and the number
+    /// of its buffer. Direct3D gives it no register.
+    pub counter: u32,
 }
 
 impl Default for RegisterShifts {
@@ -50,6 +53,7 @@ impl Default for RegisterShifts {
             t: 100,
             s: 300,
             u: 400,
+            counter: 500,
         }
     }
 }
@@ -156,10 +160,14 @@ fn registers(
             None => first_free(1),
         });
     }
-    // Direct3D gives a counter no register.
+    // A counter comes directly after its buffer.
     for i in counters {
-        let free = |binding: &u32| !places.contains(&Some((group, *binding)));
-        places[i] = (0..).find(free).map(|binding| (group, binding));
+        let buffer = i - 1;
+        let has_register = bindings[buffer].register.is_some() || globals[buffer].vulkan.is_none();
+        let shift = if has_register { shifts.u } else { 0 };
+        places[i] = places[buffer].and_then(|(group, binding)| {
+            Some((group, (binding - shift).checked_add(shifts.counter)?))
+        });
     }
     places
 }
