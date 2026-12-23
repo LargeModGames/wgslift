@@ -15,7 +15,8 @@ result. There is no framework, no server and no request to another host.
 - `web/js/gpu/`: the engine. An example can have several passes, and everything binds by
   its HLSL name from the reflection.
 - `web/examples/`: the gallery. `example.json` names the files, the passes and the
-  controls.
+  controls. `tests/examples.rs` translates all of them.
+- `tools/poster.mjs`: draws the recorded pictures of the gallery.
 - `editor/`: makes `web/vendor/codemirror.js` and `web/fonts/` from npm packages with
   fixed versions. Both are in Git, so the page needs no Node.js to build.
 
