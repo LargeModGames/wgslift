@@ -66,8 +66,8 @@ Not run yet.
 - The numbers in brackets are a 95 % interval. It comes from drawing whole projects again, because
   the shaders of one project are alike. It is missing when all projects have the same rate, and for
   fewer than 5 projects.
-- The last two columns are for the adapted flags. In the mean of the projects each project counts
-  the same. In the mean of the entry points all macro variants of one entry point count once.
+- The last column is for the adapted flags. In the mean of the projects each project counts the
+  same. It is left out for fewer than 5 projects.
 - "Out of its scope" means that the documentation of the program does not claim such shaders. Slang
   has generics in place of the templates of HLSL 2021. glslang lists the textures of Direct3D 9 and
   most of shader model 6 as not implemented.
@@ -91,9 +91,10 @@ Not run yet.
 <!-- /bench:steps -->
 
 The layout is a property of the flags. A shader that needs another step than the Direct3D layout can
-need other bytes in its buffers. A valid shader of the step "Direct3D layout" can need them too: Tint
-moves a `float3` from byte 4 of a constant buffer to byte 16 and gives no message (the case
-`cbuffer_packing`). The tables do not count how often that happens.
+need other bytes in its buffers. Most of the shaders that Slang (SPIR-V) + Tint translates only in
+its last three steps are of this kind. A valid shader of the step "Direct3D layout" can need them
+too: Tint moves a `float3` from byte 4 of a constant buffer to byte 16 and gives no message (the
+case `cbuffer_packing`). The tables do not count how often that happens.
 
 ### By project
 
@@ -111,20 +112,28 @@ Not run yet.
 <!-- /bench:without -->
 
 Wicked Engine uses arrays of resources without a size, and templates. `.fx` files are effect files:
-they hold techniques and states next to the shaders. Two reasons for the low rate of Slang, which
-we repeated with files of a few lines:
+they hold techniques and states next to the shaders. The low rate of Slang has five large reasons:
 
 - It reports a cyclic include for Wicked Engine, whose file has an include guard. This is not the
-  only reason: with all includes in one file, 40 of 40 such shaders failed because of the syntax.
+  only reason there: with all includes in one file, 40 of 40 such shaders failed because of the
+  syntax.
+- It does not read the syntax of effect files.
 - It does not accept `SV_Position` as an input of a vertex shader. DirectXTK does this in many of
   its vertex shaders.
+- Its WGSL output does not support an `out` parameter of the entry point. For a structure, Slang
+  writes a pointer into the signature of the WGSL function. For a single value with `SV_Target` it
+  gives the error E55202. The way over SPIR-V and Tint does not have this problem.
+- It finds a call of `asfloat16` ambiguous in the shaders of FidelityFX with 16-bit types.
+
+We repeated the first, the third and the fourth one with files of a few lines.
 
 ### Checks that are off
 
-HLSL allows a derivative in non-uniform control flow, and WGSL does not. A directive in the WGSL
-turns that check off. wgslift writes `diagnostic(off, derivative_uniformity);` into every module.
-Tint writes the same line and the one for subgroups, because we give it the two flags for SPIR-V
-with such code. Slang and naga write none.
+HLSL allows a derivative and a subgroup operation in non-uniform control flow, and WGSL does not. A
+directive in the WGSL turns such a check off. wgslift writes
+`diagnostic(off, derivative_uniformity);` into every module, and
+`diagnostic(off, subgroup_uniformity);` into every module with subgroups. Tint writes both lines,
+because we give it the two flags for SPIR-V with such code. Slang and naga write none.
 
 <!-- bench:checks -->
 Not run yet.
@@ -284,23 +293,36 @@ The corpus is the one of [`corpus/`](../corpus/README.md): open source projects 
 A shader is in the benchmark when FXC or DXC accepts it, both from the Windows SDK 10.0.26100.0 (DXC
 1.9.2602.17). Shaders with the same tokens after the preprocessor count once.
 
-Projects also copy files from each other and change them. DirectXTK is in the corpus three times.
-So shaders with the same file name, entry point and stage in more than one project count once, in
-every number, interval and set of this page. The one with the lowest hash counts: no result has an
-influence on this choice. Entry points with the name `main` are left out of this rule, because they
-say too little about the shader. The three versions of DirectXTK are one project in the intervals
-and in the mean of the projects. The result files also have the numbers with all repeats.
+Two more rules hold for every number, interval and set of this page:
+
+- An entry point of a file counts once, also when the corpus has it with several sets of macros.
+- Projects copy files from each other and change them. DirectXTK is in the corpus three times. So
+  shaders with the same file name, entry point and stage in more than one project count once.
+  Entry points with the name `main` are left out of this rule, because they say too little about
+  the shader.
+
+The one with the lowest hash counts: no result has an influence on this choice. The three versions
+of DirectXTK are one project in the intervals and in the mean of the projects.
+
+The first rule takes out 99 shaders of FidelityFX, which are there with and without 16-bit types,
+and 33 shaders of Urho3D for Direct3D 9. It is the same rule for every group, but not the same
+effect. In "HLSL that DXC accepts" the rates of all pipelines go up, and the one of wgslift the
+least. In Direct3D 9 the rate of glslang + Tint goes down the most, and the one of wgslift stays the
+same. `coverage.csv` has every shader, also the repeats, so both can be counted again.
 
 The parts of the corpus are never added up into one number:
 
 - HLSL that the pinned DXC accepts as HLSL 2021 or 2018. This choice favors the pipelines with DXC.
 - Shaders of model 4 and 5 that only FXC accepts. Most of them are effect files of Direct3D 10, a
-  syntax that the documentation of Slang and glslang does not name. DXC is at zero by the choice of
-  this group.
+  syntax that the documentation of Slang and glslang does not name. DXC is almost at zero by the
+  choice of this group.
 - Shaders of Direct3D 9.
 
-One project expects macros from its build. They are in `bench/tools.toml`, and every pipeline gets
-them.
+Ten projects expect macros from their build. They are in `corpus/sources.toml` and, for Wicked
+Engine, in `bench/tools.toml`. The shaders of three of these projects also need files that only the
+build or the engine makes. We wrote them in `corpus/stubs`. The macros and the files are a
+reconstruction: we changed them until FXC or DXC accepted the shaders, which favors DXC a little.
+Every pipeline gets the same ones.
 
 ### Flags
 
@@ -309,6 +331,11 @@ part. To be fair to the others:
 
 - Slang gets macros for types that it does not have, such as `sampler`. glslang gets one for
   `select` and, in its last step, for `float32_t` and the like. That step also uses `-Os`.
+- For Tint, Slang also gets the names of Vulkan for the vertex and the instance number, and it makes
+  the SPIR-V through GLSL in its last step. This way always has the std140 and std430 layout, also
+  with the flag for the Direct3D layout, so such a shader can need other bytes in its buffers. Tint
+  rejects much of what Slang writes without these steps.
+- Slang gets the switch of FidelityFX that takes out the ambiguous calls of `asfloat16`.
 - Tint may read SPIR-V that samples in non-uniform control flow. "Edited" turns this check off for
   every pipeline.
 - naga keeps the coordinates as they are. By default it flips y in vertex shaders.
@@ -318,9 +345,25 @@ part. To be fair to the others:
   free number. Slang takes the next register, which can be the place of another buffer, and has no
   flag to change that. No shader of the development part fails because of it.
 
-An independent check tried other documented flags on failed shaders of each pipeline, except Slang
-(SPIR-V) + Tint. Only glslang gained from them, and it has these flags now. A process has 30
-seconds. A timeout counts as a failure.
+A second check of ours, with its own scripts, tried other documented flags on shaders that failed:
+
+| pipeline | failed shaders that were tried | passed with other flags |
+| --- | --- | ---: |
+| Slang | a random sample of 100 | 0 |
+| Slang | the 99 with the message about `asfloat16` | 15 |
+| Slang (SPIR-V) + Tint | the 218 whose storage texture has no format for Tint | 186 |
+| Slang (SPIR-V) + Tint | the 91 whose vertex or instance number Tint rejects | 85 |
+| Slang (SPIR-V) + Tint | the 99 with the message about `asfloat16` | 26 |
+| Slang (SPIR-V) + Tint | a random sample of 120 others | 4 |
+| glslang + Tint | all 1091 | 81 |
+| glslang + naga | a random sample of 400 | 23 |
+| DXC + Tint | a random sample of 150 | 1 |
+| DXC + naga | a random sample of 150 | 1 |
+
+The pipelines of Slang and glslang have these flags now, so the tables above count these shaders. We
+did not change the flags of DXC: 1 of 150 is about 0.2 points.
+
+A process has 30 seconds. A timeout counts as a failure.
 
 ### Times
 
@@ -330,6 +373,7 @@ Not run yet.
 
 - The order of all pairs of compiler and shader is new and random in every round. The seed decides
   it, and a second window has another one.
+- The programs run at normal priority.
 - The runner waits until other programs use less than 5 % of the processors. When they use more
   during a round, the whole round is thrown away and measured again. No time has an influence on
   this.
