@@ -296,15 +296,18 @@ function showOutput(flash) {
   $("copy").disabled = $("download").disabled = !text;
   $("no-wgsl").hidden = !!text;
   seam.update();
-  const { options } = session;
+  listBindings(now);
+  $("open-options").firstElementChild.textContent = `${DIALECTS[session.options.dialect]}${now ? `, ${now.stage}` : ""}`;
+}
+
+function listBindings(now) {
+  const { free, options } = session;
   showBindings(now, {
-    light: seam.name, format: session.free ? (name, format) => {
+    light: seam.name, json: copy, refresh: showViews, format: free ? (name, format) => {
       options.formats = { ...options.formats, [name]: format };
       compile();
     } : null,
-    json: (button, text) => copy(button, text), refresh: showViews,
   });
-  $("open-options").firstElementChild.textContent = `${DIALECTS[options.dialect]}${now ? `, ${now.stage}` : ""}`;
 }
 
 const blink = (button, text, kind = "done") => {
@@ -557,7 +560,7 @@ async function build() {
   if (program.blank) blocked = "A vertex shader alone draws nothing. It is translated and checked.";
   $("browser").textContent = `WebGPU built ${passes.length > 1 ? `${passes.length} pipelines` : "it"} in ${time.toFixed(0)} ms`;
   good = passes = next.passes.length ? next.passes : passes;
-  showBindings(passes[pass], { light: seam.name, format: null, json: copy });
+  listBindings(passes[pass]);
   fillControls();
   showPlaying();
 }
