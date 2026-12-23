@@ -132,7 +132,7 @@ async function openAddress() {
   } catch (error) {
     problem = error.message;
   }
-  if (location.hash === "#own") return open(openOwn());
+  if (location.hash === "#own") return openMine(openOwn());
   const id = index.some((e) => e.id === link?.id) ? link.id : null;
   if (link && link.id !== null && !id) problem = `There is no example "${link.id}", so this is another one.`;
   const isFree = link?.id === null && Object.keys(link.files).length > 0;
@@ -154,9 +154,10 @@ const isMine = () => session?.free && session.home === "local";
 // Opens an own shader. The text of the page is selected, so a paste takes its place.
 function openMine(next) {
   if (location.hash !== "#own") history.pushState(null, "", "#own");
-  open(next);
+  const done = open(next);
   if (narrow.matches) showTab("hlsl");
   else source.go(0, Object.values(BLANK).includes(source.text) ? source.text.length : 0);
+  return done;
 }
 
 function startFree(files, options) {

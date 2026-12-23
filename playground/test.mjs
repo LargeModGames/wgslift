@@ -396,6 +396,11 @@ async function test({ send, run }) {
   await open("#s=q64FAA");
   same("a wrong link", await run(`$("#translated").textContent`), "There is no shader in this link, so this is an example.");
 
+  // The guides link to #own: a paste works there at once.
+  await open("#own");
+  await until("#own", good);
+  same("the focus of #own", await run(`document.activeElement.id`), "source");
+
   // A paste takes the place of the template, and a new shader does not take the paste away.
   await open();
   await run(`$("#mine").click()`);
