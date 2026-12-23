@@ -104,6 +104,8 @@ pub struct Field {
     pub semantic: Option<String>,
     /// The arguments of WGSL `@interpolate`, for entry-point inputs and outputs.
     pub interpolation: Option<&'static str>,
+    /// It is `precise`.
+    pub precise: bool,
     /// A matrix, or array of them, that buffers hold column by column.
     pub column_major: bool,
     /// Its last value has a minimum-precision type, where a struct in a constant buffer
@@ -123,6 +125,7 @@ impl Field {
             ty,
             semantic: None,
             interpolation: None,
+            precise: false,
             column_major: false,
             minimum: false,
             align: None,
@@ -237,6 +240,8 @@ pub struct Param {
     pub semantic: Option<String>,
     /// The arguments of WGSL `@interpolate`, for the entry point.
     pub interpolation: Option<&'static str>,
+    /// It is `precise`.
+    pub precise: bool,
     /// A matrix that the interface holds column by column.
     pub column_major: bool,
 }
@@ -249,6 +254,7 @@ impl Param {
             dir: ParamDir::In,
             semantic: None,
             interpolation: None,
+            precise: false,
             column_major: false,
         }
     }

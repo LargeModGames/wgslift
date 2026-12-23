@@ -1027,6 +1027,7 @@ impl Analyzer<'_> {
                 fields.push(ir::Field {
                     semantic: semantic.map(str::to_string),
                     interpolation: interpolation(&decl.modifiers, semantic),
+                    precise: decl.modifiers.contains(&Modifier::Precise),
                     column_major: self.column_major(&decl.modifiers, base.column_major, &ty),
                     minimum: self.dialect.fxc && self.ends_minimum(&ty),
                     ..ir::Field::new(d.name.name.clone(), ty)
@@ -1952,6 +1953,7 @@ impl Analyzer<'_> {
                 dir: p.dir,
                 semantic: p.semantic.clone(),
                 interpolation: interpolation(&f.params[i].modifiers, p.semantic.as_deref()),
+                precise: f.params[i].modifiers.contains(&Modifier::Precise),
                 column_major: majority.unwrap_or(self.dialect.column_major),
                 ..ir::Param::new(local)
             });

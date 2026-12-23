@@ -28,7 +28,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | State | Rows |
 | --- | --- |
 | Translates, and a case compares it with Direct3D | 154 |
-| Translates, and naga validates it | 124 |
+| Translates, and naga validates it | 125 |
 | Not yet | 18 |
 | No equivalent | 58 |
 
@@ -179,6 +179,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `[unroll]`, needed for offsets that change in a loop | d3d11, modern | pixel | yes | yes | yes | [modern/offsets_in_loops](../conformance/cases/modern/offsets_in_loops.hlsl) |
 | `[loop]`, `[branch]`, `[flatten]`, `[fastopt]`, `[forcecase]`, `[call]`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
 | `precise`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
+| `precise` position of a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
 | `[earlydepthstencil]`, dropped | d3d11, modern | pixel | yes | yes, with a warning: `earlydepthstencil` has no effect: in WebGPU the depth test works as if it runs after the shader | yes | no |
 | `[RootSignature]` and `[shader("pixel")]`, without an effect | modern | pixel | yes | yes | yes | no |
 | `[WaveSize]`, without an effect | modern | compute | yes | yes, with a warning: `WaveSize` has no effect: WebGPU chooses the number of lanes | yes | no |

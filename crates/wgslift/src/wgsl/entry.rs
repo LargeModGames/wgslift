@@ -21,6 +21,7 @@ struct Member {
     /// The WGSL type of the member.
     ty: String,
     interpolation: Option<&'static str>,
+    invariant: bool,
     name: String,
     semantic: String,
 }
@@ -28,6 +29,7 @@ struct Member {
 impl Member {
     fn declaration(&self) -> String {
         let attr = match (self.builtin, self.location) {
+            (Some(b), _) if self.invariant => format!("@invariant @builtin({})", b.name()),
             (Some(b), _) => format!("@builtin({})", b.name()),
             (None, l) => format!("@location({})", l.unwrap_or(0)),
         };
@@ -78,6 +80,7 @@ impl Members {
             builtin,
             ty,
             interpolation: leaf.interpolation,
+            invariant: leaf.invariant,
             name: leaf.name.clone(),
             semantic: leaf.semantic.clone(),
         });

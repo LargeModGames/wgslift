@@ -340,6 +340,8 @@ const GROUPS: &[(&str, &[Row])] = &[
             "float4 main(float4 t : TEXCOORD0) : SV_Target { [loop] [fastopt] for (int i = 0; i < 3; i++) { [branch] if (t.x > i) t.y++; [flatten] if (t.x < i) t.z++; } [forcecase] switch ((int)t.x) { case 1: t.y = 0; break; default: break; } [call] switch ((int)t.y) { case 1: t.z = 0; break; default: break; } return t; }"),
         row("`precise`, without an effect", D3D11_UP, Pixel, Translated, "",
             "float4 main(float4 t : TEXCOORD0) : SV_Target { precise float a = t.x * t.y; return a; }"),
+        row("`precise` position of a vertex shader", D3D11_UP, Vertex, Translated, "",
+            "struct V { precise float4 p : SV_Position; }; V main(float4 p : P) { V v; v.p = p; return v; }"),
         row("`[earlydepthstencil]`, dropped", D3D11_UP, Pixel, Translated, "",
             "RWStructuredBuffer<uint> o : register(u1); [earlydepthstencil] float4 main() : SV_Target { o[0] = 1; return 1; }"),
         row("`[RootSignature]` and `[shader(\"pixel\")]`, without an effect", DXC, Pixel, Translated, "",

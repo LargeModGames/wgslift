@@ -45,6 +45,7 @@ Shader stages and resources
 - Compute shaders: `[numthreads]`, `groupshared`, barriers and the `Interlocked` functions.
 - Vertex shaders with instances, vertex pulling and `SV_ClipDistance`; pixel shaders with
   `SV_SampleIndex`, `SV_Coverage`, `SV_PrimitiveID` and `SV_DepthGreaterEqual`.
+- `precise` on the position of a vertex shader, as `@invariant`.
 - `Texture1D` to `TextureCubeArray`, `Texture2DMS`, `SamplerState` and
   `SamplerComparisonState` with their methods. A texture that is compared is a depth texture.
 - `Buffer`, `StructuredBuffer`, `ByteAddressBuffer`, `AppendStructuredBuffer`,

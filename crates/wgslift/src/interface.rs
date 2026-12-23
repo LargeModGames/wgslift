@@ -116,6 +116,8 @@ pub(crate) struct Leaf {
     pub ty: Type,
     /// The arguments of `@interpolate`.
     pub interpolation: Option<&'static str>,
+    /// A position with `@invariant`.
+    pub invariant: bool,
 }
 
 /// How a parameter or a result is made of leaves.
@@ -144,6 +146,7 @@ pub(crate) struct Value<'a> {
     pub semantic: Option<&'a str>,
     pub column_major: bool,
     pub interpolation: Option<&'static str>,
+    pub precise: bool,
     /// Some code can read it.
     pub is_read: bool,
 }
@@ -221,6 +224,7 @@ impl Mapper<'_> {
                     semantic: f.semantic.as_deref(),
                     column_major: f.column_major,
                     interpolation: f.interpolation.or(v.interpolation),
+                    precise: f.precise || v.precise,
                     is_read: v.is_read && self.reads.contains(&(*s, i)),
                 };
                 // The semantic of the variable replaces the ones of its fields.
@@ -293,6 +297,7 @@ impl Mapper<'_> {
         Leaf {
             name: v.name.to_string(),
             semantic: text,
+            invariant: output && v.precise && slot == Slot::Builtin(Builtin::Position),
             slot,
             ty: v.ty.clone(),
             interpolation: match v.interpolation {
@@ -439,6 +444,7 @@ pub(crate) fn resolve(
         semantic: f.ret_semantic.as_deref(),
         column_major: f.ret_column_major,
         interpolation: None,
+        precise: false,
         is_read: true,
     };
     let mut read = HashSet::new();
@@ -451,6 +457,7 @@ pub(crate) fn resolve(
             semantic: p.semantic.as_deref(),
             column_major: p.column_major,
             interpolation: p.interpolation,
+            precise: p.precise,
             is_read: p.dir == ParamDir::InOut || read.contains(&p.local),
         };
         (value, p.dir)

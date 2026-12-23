@@ -923,6 +923,23 @@ fn a_pixel_shader_can_leave_out_the_last_values() {
 }
 
 #[test]
+fn a_precise_position_is_invariant() {
+    let member = "struct V { precise float4 p : SV_Position; precise float4 t : TEXCOORD0; };
+        V main(float4 p : POSITION) { V v; v.p = v.t = p; return v; }";
+    let parameter = "void main(float4 p : POSITION, out precise float4 o : SV_Position) { o = p; }";
+    for source in [member, parameter] {
+        let (output, _) = valid(source, options(Stage::Vertex));
+        let count = output.wgsl.matches("@invariant").count();
+        assert_eq!(count, 1, "{}", output.wgsl);
+        assert!(output.wgsl.contains("@invariant @builtin(position)"));
+    }
+    let source = "struct V { precise float4 p : SV_Position; };
+        float4 main(V v) : SV_Target { return v.p; }";
+    let (output, _) = valid(source, options(Stage::Fragment));
+    assert!(!output.wgsl.contains("@invariant"), "{}", output.wgsl);
+}
+
+#[test]
 fn the_host_can_set_the_locations() {
     let source = "float4 main(float3 n : NORMAL, float2 uv : TEXCOORD1, float4 t : TANGENT0) : SV_Target { return n.xyzz + uv.x + t; }";
     let options = Options {
