@@ -6,6 +6,7 @@ result. There is no framework, no server and no request to another host.
 
 - `src/lib.rs`: the WebAssembly module. It gives JSON for `translate` and `entry_points`.
 - `web/index.html`, `web/css/`: the page. `tokens.css` has all colors.
+- `web/preview.jpg`: the picture of a link to the page, 1200 x 630.
 - `web/js/main.js`: opens a shader, translates it after each change, and runs it.
 - `web/js/session.js`, `share.js`, `storage.js`: an example with the changes of the
   user, the links and what the browser keeps.

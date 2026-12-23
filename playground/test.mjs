@@ -192,6 +192,8 @@ function weigh() {
   // The engine has its own budget.
   const page = size(list("js").filter((name) => !/gpu/.test(name)));
   if (page > 40_000) problem(`the JavaScript of the page has ${page} bytes`);
+  const [, preview] = /"og:image" content="https:\/\/largemodgames.github.io\/wgslift\/(.+?)"/.exec(readFileSync(join(site, "index.html"), "utf8"));
+  if (readFileSync(join(site, preview)).length > 200_000) problem("the picture for links has more than 200 KB");
   const told = /Loading the compiler, ([\d.]+) MB/.exec(readFileSync(join(site, "js/main.js"), "utf8"))[1];
   if (Math.abs(told - wasm / 1e6) > 0.1) problem(`the page says ${told} MB for the module of ${wasm} bytes`);
 }
