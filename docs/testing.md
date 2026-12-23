@@ -61,9 +61,15 @@ entry point. Shaders that FXC and DXC also reject do not count. About a quarter 
 are held out: nobody looks at their errors, so they show what happens with a shader that wgslift
 has not seen.
 
-A shader that translates here is valid WGSL. Nobody compared its picture.
+| Part | Shaders that FXC or DXC accepts | Translated, and naga accepts the WGSL |
+| --- | --- | --- |
+| Used for the development | 3,335 | 3,025 (90.7 %) |
 
-<!-- number: corpus-development -->
+wgslift was improved with the shaders of the first row, so that rate is a training score. The run
+was on 23 December 2026. The rest needs a feature that WebGPU does not have, or one that
+[features](features.md) lists as not supported. A shader that translates here is valid WGSL. Nobody
+compared its picture.
+
 <!-- number: corpus-holdout -->
 MilkDrop presets hold shaders for Direct3D 9. The collection
 [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) has 9,795
