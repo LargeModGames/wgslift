@@ -102,8 +102,18 @@ cargo run --release -- gpu --results results/dev --table run --backend dx12-dxc
 `create` makes pipeline objects from the WGSL of each pipeline and does not run them. `run` has
 three shaders of ours, for a few milliseconds each, and checks their result first. Do the same with
 `--backend dx12-fxc` and `--backend vulkan`: wgpu gives its HLSL to DXC or FXC, and the times
-depend on that. `dx12-dxc` uses the pinned DXC. Each command stops after 4.5 minutes, and at once
-when the device is lost. Nothing else may use the card. `--warp` is a trial without it.
+depend on that. `dx12-dxc` uses the pinned DXC. Each command stops after 4.5 minutes of work, and at
+once when the device is lost. Nothing else may use the card. `--warp` is a trial without it.
+
+The time and the graphics memory for each back end. The memory is estimated from the sizes of the
+buffers and textures:
+
+- `create`: 1 to 2 minutes, below 300 MB. The computer must be quiet, as for the speed: each round
+  waits for that, and is made again when others used more than 5 % of the processors. `--busy` is a
+  trial without the check, and the report marks it.
+- `run`: below 2 minutes, below 500 MB. A few percent of other programs do no harm, because the
+  times come from the clock of the card.
+- `execute` (above): about 5 minutes for all cases, below 300 MB.
 
 ## Report
 
