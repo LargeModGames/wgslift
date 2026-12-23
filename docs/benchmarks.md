@@ -313,8 +313,9 @@ Only compute shaders that every pipeline translates are here, and only the ones 
 from all of them count for the time. For 7 of the 20 shaders the WGSL of CrossTL has more than one
 compute entry point. wgpu reads all of them and makes the pipeline from the asked one.
 
-The WGSL of wgslift is among the slowest here. Most of the difference comes from the checks that it
-writes for each index: with `--no-bounds-checks` it is level with the others.
+The WGSL of wgslift is the slowest here, and only OneShader with FXC is slower. Most of the
+difference comes from the checks that wgslift writes for each index: with `--no-bounds-checks` it is
+level with the others.
 
 <!-- bench:gpu-create -->
 Not run yet.
