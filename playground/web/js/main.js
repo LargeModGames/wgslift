@@ -702,7 +702,8 @@ function onFrame({ time, width, height, gpuMilliseconds, frameMilliseconds }) {
     $("rate").textContent = player.playing && paces.length > 1 ? `${paces.length - 1} fps` : "";
     $("cost").textContent = gpuMilliseconds === null ? `frame ${duration(frameMilliseconds)}` : `GPU ${duration(gpuMilliseconds)}`;
   }
-  if (now - valuesAt > 500 || !player.playing) {
+  // A program that stands still has only a few frames: its last one must not be left out.
+  if (now - valuesAt > 500 || !player.playing || !program.moves) {
     valuesAt = now;
     readValues();
   }
