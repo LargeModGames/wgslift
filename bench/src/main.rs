@@ -1,8 +1,12 @@
 //! Compares wgslift with other ways to turn HLSL into WGSL. See README.md.
 
+mod chart;
 mod coverage;
+mod inproc;
 mod log;
+mod report;
 mod shaders;
+mod speed;
 mod stats;
 mod tools;
 mod totals;
@@ -16,9 +20,18 @@ const USAGE: &str = "\
 usage: bench check
        bench coverage --shaders <file> --results <folder> [--jobs <n>] [--only <pipeline>]...
                       [--limit <n>]
+       bench speed    --shaders <file> --results <folder> [--table <name>]... [--limit <n>]
+                      [--rounds <n>] [--busy]
+       bench report   --results <folder> [--document <file>]
 
   --shaders <file>    shaders.jsonl of `corpus export`; a held-out set prints totals only
   --results <folder>  the results; a run that stopped goes on from there
+  --table <name>      process, batch, start or pipeline; all of them without the option
+  --limit <n>         coverage: only the first shaders; speed: the most shaders of a set (300)
+  --rounds <n>        the same number of rounds for every table, for a short trial
+  --busy              do not wait for a quiet machine; the samples are marked
+  --document <file>   gets the tables between its markers, default ../docs/benchmarks.md; the
+                      charts go to `charts`
   --wgslift <file>    the program to compare, default ../target/release/wgslift.exe
   --note <text>       about the machine, for example the graphics card and its driver
 
@@ -35,6 +48,10 @@ struct Args {
     jobs: Option<usize>,
     only: Vec<String>,
     limit: Option<usize>,
+    tables: Vec<String>,
+    rounds: Option<usize>,
+    busy: bool,
+    document: Option<PathBuf>,
 }
 
 fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -55,6 +72,10 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--note" => args.note = value()?,
             "--jobs" => args.jobs = Some(number(value()?)?),
             "--only" => args.only.push(value()?),
+            "--table" => args.tables.push(value()?),
+            "--rounds" => args.rounds = Some(number(value()?)?),
+            "--document" => args.document = Some(value()?.into()),
+            "--busy" => args.busy = true,
             "--limit" => args.limit = Some(number(value()?)?),
             _ => return Err(format!("unknown argument `{arg}`\n{USAGE}")),
         }
@@ -90,6 +111,23 @@ fn run(args: Args) -> Result<(), String> {
                 note: args.note,
             },
         )?,
+        "speed" => speed::run(
+            &tools,
+            &speed::Options {
+                shaders: args.shaders.ok_or("--shaders is missing")?,
+                results: results()?,
+                work: folder("WGSLIFT_BENCH_WORK", "work")?,
+                note: args.note,
+                tables: args.tables,
+                limit: args.limit.unwrap_or(300),
+                rounds: args.rounds.map_or([30, 10, 100, 20], |n| [n; 4]),
+                busy: args.busy,
+            },
+        )?,
+        "report" => {
+            let document = args.document.unwrap_or(root.join("../docs/benchmarks.md"));
+            report::run(&tools, &results()?, &document, &root.join("charts"))?;
+        }
         _ => return Err(USAGE.to_string()),
     }
     Ok(())
