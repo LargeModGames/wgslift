@@ -17,11 +17,17 @@ each one can fail for another reason.
 
 The conformance tool takes one HLSL file and runs it two times with the same inputs: compiled
 with FXC or DXC on Direct3D, and translated by wgslift on wgpu. It compares every value of the
-outputs. A case that is not exact names its tolerance.
+outputs: render targets, buffers, and textures that a compute shader writes. A case that is not
+exact names its tolerance.
+
+The tool also makes [random programs](../conformance/README.md#find-new-differences) and compares
+them in the same way.
 
 What this does not show:
 
-- The cases are small, and somebody chose them.
+- The cases are small, and somebody chose them. The random programs use only a part of HLSL.
+- A few cases are known to fail, most often because of naga, wgpu or a driver.
+  [`cases.rs`](../conformance/tests/cases.rs) lists them.
 - So far they ran on one computer with Windows.
 - Most cases use the dialects `d3d9` and `modern`. Few use `d3d11`.
 

@@ -17,8 +17,8 @@ Each part of HLSL is in one of five classes:
 "Exact" is about the operation, not about the last bit. Direct3D and WGSL both let a
 compiler fuse, reorder and approximate float operations. The
 [conformance suite](../conformance/README.md) compares results with FXC and DXC on
-Direct3D, and names a tolerance where the last bits differ. Its cases use the dialects
-`d3d9` and `modern`, and two of them `d3d11`.
+Direct3D, and names a tolerance where the last bits differ. Most of its cases use the dialects
+`d3d9` and `modern`, and a few use `d3d11`.
 
 The class depends on the dialect:
 
