@@ -1,5 +1,9 @@
 #include "common.hlsli"
 
+#ifndef RADIUS
+#define RADIUS 1
+#endif
+
 Texture2D<float4> image : register(t0);
 SamplerState linear_clamp : register(s0);
 
@@ -15,8 +19,8 @@ float4 ps(Varying v) : SV_Target {
     float4 color = image.Sample(linear_clamp, v.uv);
     float4 around = 0;
     [unroll] for (int i = -1; i <= 1; i += 2) {
-        around += image.Sample(linear_clamp, v.uv + float2(i, 0) * texel);
-        around += image.Sample(linear_clamp, v.uv + float2(0, i) * texel);
+        around += image.Sample(linear_clamp, v.uv + float2(i, 0) * RADIUS * texel);
+        around += image.Sample(linear_clamp, v.uv + float2(0, i) * RADIUS * texel);
     }
     return color + (color - around / 4) * strength;
 }

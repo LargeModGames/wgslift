@@ -12,7 +12,7 @@ Use it in:
 - [wgpu](wgpu.md)
 - [Bevy](bevy.md)
 - [a web page](browser.md)
-- [build.rs, CMake, C++ and C#](build-scripts.md)
+- [build.rs, CMake, C++, C# and Vite](build-scripts.md)
 - [an engine](engine-integration.md): includes, permutations, caches, hot reload, shaders of
   users
 

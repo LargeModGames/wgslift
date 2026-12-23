@@ -127,7 +127,13 @@ wgslift bloom.hlsl --all-entries --out-dir shaders
 
 This writes `shaders/bloom.vs.wgsl`, `shaders/bloom.vs.json` and the same for `bright` and
 `blur`. `--out-dir` also takes several input files. The folder is created when it does not
-exist.
+exist. The names do not have the macros of `-D`, so give each variant a folder of its own.
+
+By default each entry point counts its resources from 0, so a vertex and a pixel shader of one
+pipeline can use one number for two resources. When the HLSL gives each resource its own register,
+add `--bindings registers`. Without registers this is not enough: a `cbuffer A` that only the vertex
+shader uses and a `cbuffer B` that only the pixel shader uses are both at binding 0. Then translate
+each stage in a call of its own, the pixel shader with `--group 1`.
 
 ## In a pipe
 

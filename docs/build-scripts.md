@@ -4,7 +4,7 @@
 - [CMake](#cmake)
 - [C++](#c)
 - [C#](#c-1)
-- [Other build systems](#other-build-systems)
+- [Other build systems](#other-build-systems), and [Node and Vite](#node-and-vite)
 
 ## Cargo
 
@@ -71,15 +71,15 @@ mod grain {
 ```cmake
 find_program(WGSLIFT wgslift REQUIRED)
 
-# Translates one entry point of an HLSL file to <name>.wgsl and <name>.json. A change of an
-# included file starts the command again.
+# Translates one entry point of an HLSL file to <name>.wgsl and <name>.json. More arguments,
+# such as -D or --group, go to the command. A change of an included file starts it again.
 function(add_shader name source entry)
   set(output "${CMAKE_CURRENT_BINARY_DIR}/${name}")
   cmake_path(ABSOLUTE_PATH source)
   add_custom_command(
     OUTPUT "${output}.wgsl" "${output}.json"
     COMMAND "${WGSLIFT}" "${source}" --entry ${entry} --bindings registers --deny-warnings
-            -o "${output}.wgsl" --reflect "${output}.json" --depfile "${output}.d"
+            ${ARGN} -o "${output}.wgsl" --reflect "${output}.json" --depfile "${output}.d"
     MAIN_DEPENDENCY "${source}"
     DEPFILE "${output}.d"
     VERBATIM)
@@ -87,10 +87,15 @@ endfunction()
 
 add_shader(sharpen_vs shaders/sharpen.hlsl vs)
 add_shader(sharpen_ps shaders/sharpen.hlsl ps)
-add_custom_target(shaders ALL DEPENDS sharpen_vs.wgsl sharpen_ps.wgsl)
+add_shader(sharpen_wide_ps shaders/sharpen.hlsl ps -D RADIUS=2)
+add_custom_target(shaders ALL DEPENDS sharpen_vs.wgsl sharpen_ps.wgsl sharpen_wide_ps.wgsl)
 ```
 
 `DEPFILE` works with the Ninja, Makefile, Visual Studio and Xcode generators from CMake 3.21.
+
+`--deny-warnings` stops the build at a warning. The functions and types of a shared header warn
+only when the entry point reaches them. The preprocessor always warns, for example about a macro
+that gets a second body.
 
 ## C++
 
@@ -153,3 +158,28 @@ record Layout(int Size);
 - **Many files.** One call with `--out-dir` and several inputs is one process.
 - **Failure.** Every [exit code](cli.md#exit-codes) other than 0 is a failure.
 - **Names.** [The JSON](reflection.md#the-json) has a version and the words of WebGPU.
+
+### Node and Vite
+
+A script in `package.json` translates the shaders before the build:
+
+<!-- unchecked: the tests have no Vite -->
+```json
+"scripts": {
+  "shaders": "wgslift shaders/water.hlsl shaders/sky.hlsl --all-entries --bindings registers --out-dir src/shaders",
+  "build": "npm run shaders && vite build"
+}
+```
+
+Name each file: npm runs a script with `cmd` on Windows, which does not expand `shaders/*.hlsl`.
+
+The page imports the results, and `?raw` gives the text of a file:
+
+<!-- unchecked: the tests have no Vite -->
+```js
+import wgsl from "./shaders/water.ps.wgsl?raw";
+import reflection from "./shaders/water.ps.json";
+```
+
+`--bindings registers` helps when the HLSL gives each resource its own register. If it does not,
+see [Every entry point](cli.md#every-entry-point).
