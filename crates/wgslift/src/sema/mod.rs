@@ -2425,9 +2425,10 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
     }
 }
 
-/// Derivatives need a running fragment; other math is const in WGSL.
+/// Derivatives and subgroup functions need a running shader; other math is const in WGSL.
 fn const_expr_builtin(name: &str) -> bool {
-    !name.starts_with("dpd") && !name.starts_with("fwidth")
+    let running = ["dpd", "fwidth", "subgroup", "quad"];
+    !running.iter().any(|start| name.starts_with(start))
 }
 
 /// The functions and the globals that the entry point or a global that `keeps` uses.

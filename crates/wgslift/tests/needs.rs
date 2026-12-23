@@ -57,6 +57,14 @@ fn a_wave_function_becomes_a_subgroup_function() {
 }
 
 #[test]
+fn a_wave_call_can_be_the_value_of_a_constant() {
+    let globals = "RWStructuredBuffer<float> o; static const float N = WaveActiveSum(2u);
+        static const float Q = QuadReadAcrossX(3.0);";
+    let output = compute(globals, "o[i] = N * Q;");
+    assert!(!output.wgsl.contains("const"), "{}", output.wgsl);
+}
+
+#[test]
 fn a_wave_call_keeps_its_place() {
     // The sum has the threads of the branch, and it reads `x` before the write.
     let output = compute(
