@@ -252,13 +252,11 @@ impl Effects {
                             self.writes.insert(Root::Local(*id));
                         }
                         // The function can write a resource that it gets.
-                        Arg::Value(v) => {
-                            if is_writable(&v.ty)
-                                && let Some(root) = path_root(v)
-                            {
-                                self.writes.insert(root);
-                            }
-                        }
+                        Arg::Value(v) if is_writable(&v.ty) => match path_root(v) {
+                            Some(root) => drop(self.writes.insert(root)),
+                            None => self.unknown = true,
+                        },
+                        Arg::Value(_) => {}
                     }
                 }
                 match functions.get(*f) {
@@ -782,6 +780,7 @@ fn path_root(e: &Expr) -> Option<Root> {
     match &e.kind {
         ExprKind::Var(root) => Some(*root),
         ExprKind::Field(x, _) | ExprKind::Index(x, _) => path_root(x),
+        ExprKind::Builtin("counter", args) => path_root(&args[0]),
         _ => None,
     }
 }
@@ -2294,6 +2293,7 @@ impl Analyzer<'_> {
         let pre = self.state().pre.split_off(mark);
         let mut effects = Effects::of_value(&value, &self.module, &self.effects);
         effects.add_block(&pre, &self.module, &self.effects);
+        self.widen(&mut effects);
         let old = |r: &Root| !matches!(r, Root::Local(id) if *id >= first_new);
         Ok(Branch {
             effects: effects.unknown || effects.discards || effects.writes.iter().any(old),
@@ -3052,6 +3052,11 @@ impl Analyzer<'_> {
 
     /// Stores a value of the target's type. A swizzle stores each component.
     pub fn store(&mut self, t: &Target, value: Expr, span: Span) {
+        if let Root::Local(id) = t.place.root
+            && is_resource(element(&t.ty))
+        {
+            self.state().renamed.insert(id);
+        }
         if let Some(bits) = &t.bits {
             let word = Target {
                 bits: None,

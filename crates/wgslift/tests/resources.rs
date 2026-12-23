@@ -604,6 +604,30 @@ fn append_and_consume_use_a_counter() {
 }
 
 #[test]
+fn a_counter_changes_only_when_its_operand_runs() {
+    let globals =
+        "RWStructuredBuffer<uint> r, o; ConsumeStructuredBuffer<uint> c; cbuffer C { uint n; };
+        uint next() { return r.IncrementCounter(); }";
+    for value in [
+        "n > 1 ? r.IncrementCounter() : 7",
+        "n > 1 ? next() : 7",
+        "n > 1 ? c.Consume() : 7",
+        "n > 1 && r.DecrementCounter() > 2",
+    ] {
+        let source = format!("{globals} [numthreads(1, 1, 1)] void main() {{ o[0] = {value}; }}");
+        let options = Options {
+            dialect: Dialect::modern(),
+            ..options(Stage::Compute)
+        };
+        let wgsl = valid(&source, options).0.wgsl;
+        let main = &wgsl[wgsl.find("fn main").expect("an entry point")..];
+        let change = main.find("_counter, 1u)").or(main.find("next()"));
+        let choice = main.find("if ").expect("a choice");
+        assert!(change.is_some_and(|c| choice < c), "{wgsl}");
+    }
+}
+
+#[test]
 fn a_storage_texture_gets_its_format_and_access() {
     let source = "RWTexture2D<float4> a; RWTexture2D<unorm float4> b; RWTexture2D<uint> n; RWTexture3D<float2> v;
         [[vk::image_format(\"rgba16f\")]] RWTexture2DArray<float4> l; RWTexture1D<int> o; RWTexture2D<float4> named;

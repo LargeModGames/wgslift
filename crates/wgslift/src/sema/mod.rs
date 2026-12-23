@@ -354,6 +354,8 @@ pub(crate) struct FnState {
     pub local_names: Vec<scope::LocalName>,
     /// The `const` locals, with their values when these are constant.
     pub consts: HashMap<usize, Option<fold::Value>>,
+    /// The locals that name another resource later.
+    pub renamed: HashSet<usize>,
     /// It has a part that wgslift cannot translate, so later errors can follow from it.
     pub unsupported: bool,
     /// The locals whose declaration has an error.
@@ -1837,6 +1839,7 @@ impl Analyzer<'_> {
             switches: 0,
             local_names: Vec::new(),
             consts: HashMap::new(),
+            renamed: HashSet::new(),
             unsupported: false,
             failed: HashSet::new(),
         };
@@ -1889,7 +1892,9 @@ impl Analyzer<'_> {
         // The caller adds the resources that it gives to a parameter.
         let given = |id: usize| {
             let mut plain = params.iter().filter(|p| p.dir == ParamDir::In);
-            is_resource(element(&state.locals[id].ty)) && plain.any(|p| p.local == id)
+            is_resource(element(&state.locals[id].ty))
+                && !state.renamed.contains(&id)
+                && plain.any(|p| p.local == id)
         };
         effects.widen(&self.module, |id| {
             self.holds_resource(&state.locals[id].ty) == Some(true) && !given(id)
