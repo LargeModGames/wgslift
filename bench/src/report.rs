@@ -93,8 +93,8 @@ pub fn run(
             chart::ranges("Held-out part", &ranges(tools, &holdout.unshared)),
         )?;
         let part = format!(
-            "{runs}\n{picture}#### Every held-out shader\n\n{}#### Without names of the \
-             development part\n\n{}",
+            "{runs}\n#### Every held-out shader\n\n{}#### Without names of the \
+             development part\n\n{picture}{}",
             coverage(tools, &holdout.all),
             coverage(tools, &holdout.unshared)
         );
