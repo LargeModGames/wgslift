@@ -322,7 +322,23 @@ fn summary(tools: &Tools, holdout: &Holdout, development: &[Total]) -> String {
             format!("{:.0} %", development[tool].percent),
         ]);
     }
+    let naga: HashMap<&str, &Rate> = modern(&holdout.unshared)
+        .map(|t| (t.tool.as_str(), &t.rates["adapted naga"]))
+        .collect();
+    let (mut alone, mut intervals) = (Vec::new(), Vec::new());
+    for (tool, rate) in held_out.iter().take(2) {
+        let title = title(tools, tool);
+        alone.push(format!("{:.0} % for {title}", naga[tool].percent));
+        if let Some((low, high)) = rate.interval {
+            intervals.push(format!("{low:.0} to {high:.0} % for {title}"));
+        }
+    }
+    let (alone, intervals) = (alone.join(" and "), intervals.join(" and "));
     table.0
+        + &format!(
+            "\nAn application with wgpu needs only naga. Then the held-out rates are {alone}. The \
+             projects\ndiffer a lot: the 95 % intervals of the held-out column are {intervals}.\n"
+        )
 }
 
 fn modern(totals: &[Total]) -> impl Iterator<Item = &Total> {
