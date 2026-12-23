@@ -16,13 +16,14 @@ mod tests;
 mod types;
 mod wgsl;
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 pub use bindings::{Bindings, RegisterShifts};
 pub use entry::{EntryPoint, entry_points};
 pub use reflection::Reflection;
 pub use wgslift_syntax as syntax;
-use wgslift_syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
+use wgslift_syntax::{Diagnostic, IncludeResolver, Severity, SourceFile, SourceFiles};
 
 /// The shader stage of the entry point.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -171,8 +172,8 @@ pub struct Options<'a> {
     /// HLSL text that is preprocessed before the source, for macros the source
     /// uses. Its declarations are part of the program.
     pub prelude: Option<String>,
-    /// Top-level declarations added only when the source does not declare the same
-    /// name: (name, HLSL text of the declaration).
+    /// Top-level declarations added only when the source uses the name and does not
+    /// declare it: (name, HLSL text of the declaration).
     pub predeclare: Vec<(String, String)>,
     /// Finds `#include` files. Without one, every `#include` is an error.
     pub includes: Option<&'a mut dyn IncludeResolver>,
@@ -292,6 +293,28 @@ fn define_stages(stage: Stage, defines: &mut Vec<(String, String)>) {
     }
 }
 
+/// The names in `predeclare` that the text of `files` holds, or the declaration of
+/// another one of these names. All of them when a name can come from two pieces.
+fn used_names<'a>(predeclare: &'a [(String, String)], files: &SourceFiles) -> HashSet<&'a str> {
+    let declarations: HashMap<&str, &str> = predeclare.iter().map(|(n, d)| (&**n, &**d)).collect();
+    let pieces = |f: &SourceFile| ["##", "\\\n", "\\\r"].iter().any(|p| f.text.contains(p));
+    if files.iter().any(pieces) {
+        return declarations.into_keys().collect();
+    }
+    let mut used = HashSet::new();
+    let mut texts: Vec<&str> = files.iter().map(|f| &*f.text).collect();
+    while let Some(text) = texts.pop() {
+        for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if let Some((name, declaration)) = declarations.get_key_value(word)
+                && used.insert(*name)
+            {
+                texts.push(declaration);
+            }
+        }
+    }
+    used
+}
+
 /// Translates the HLSL source `text` to WGSL. `name` is the file name in
 /// diagnostics.
 pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output, Failed> {
@@ -328,12 +351,13 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
     let mut files = parsed.files;
     let mut diagnostics = parsed.diagnostics;
     let mut units = vec![parsed.unit];
-    let declared: std::collections::HashSet<String> = sema::top_level_names(&units[0])
+    let declared: HashSet<String> = sema::top_level_names(&units[0])
         .into_iter()
         .map(str::to_owned)
         .collect();
+    let used = used_names(&predeclare, &files);
     for (decl_name, decl) in &predeclare {
-        if declared.contains(decl_name.as_str()) {
+        if declared.contains(decl_name.as_str()) || !used.contains(decl_name.as_str()) {
             continue;
         }
         let (unit, extra) = wgslift_syntax::parse_into(

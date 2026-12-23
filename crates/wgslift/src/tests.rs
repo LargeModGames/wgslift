@@ -537,6 +537,43 @@ fn a_predeclared_item_has_the_macros_of_the_dialect() {
 }
 
 #[test]
+fn only_the_predeclared_items_that_the_source_uses_are_read() {
+    let predeclare = [
+        ("scale", "static const float scale = 3;"),
+        ("f", "float f() { return scale; }"),
+        ("broken", "float broken() { return missing; }"),
+    ];
+    let shader = |value: &str| {
+        let options = Options {
+            predeclare: predeclare
+                .map(|(n, d)| (n.to_string(), d.to_string()))
+                .into(),
+            ..Options::default()
+        };
+        let source =
+            format!("#define PASTE(a, b) a##b\nfloat4 main() : SV_Target {{ return {value}; }}");
+        let plain = source.replace("#define PASTE(a, b) a##b\n", "");
+        let source = if value.contains("PASTE") {
+            source
+        } else {
+            plain
+        };
+        translate("test.hlsl", &source, options)
+    };
+    assert!(
+        shader("f()")
+            .unwrap()
+            .wgsl
+            .contains("const scale: f32 = 3.0f;")
+    );
+    assert!(!shader("1").unwrap().wgsl.contains("scale"));
+    for value in ["broken()", "PASTE(bro, ken)()", "br\\\noken()"] {
+        let error = shader(value).unwrap_err().to_string();
+        assert!(error.contains("<predeclared broken>"), "{value}: {error}");
+    }
+}
+
+#[test]
 fn an_error_in_a_predeclared_item_names_its_own_file() {
     let source = "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return f(); }";
     for (decl, line) in [
