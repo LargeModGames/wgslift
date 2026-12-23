@@ -349,7 +349,7 @@ on Windows. Other versions and GPUs can behave differently.
 | Floats below 2^-126 | kept on Vulkan with naga, 0 on Direct3D 12 as in Direct3D 9 and 11: `ceil(1e-39)` is 1 or 0 | nothing |
 | `tanh(100)` | NaN when wgpu uses FXC, else 1 | nothing |
 | Pack functions with a value above 65504 | infinity on Vulkan, 65504 on Direct3D 12 | `f32tof16` uses bit operations |
-| `m[i] = v` with a computed `i` on a local `mat2x2f`, `mat2x3f` or `mat2x4f` | wrote column 0 in Chrome on one GPU | nothing yet |
+| `m[i] = v` with a computed `i` on a local or `static` `mat2x2f`, `mat2x3f` or `mat2x4f` | writes the other column in Chrome 159 on Direct3D 12 with an NVIDIA GPU. Right with three or four columns, and in the same Chrome with `--disable-dawn-features=use_dxc` | nothing |
 | Lanes of a wave in a pixel shader | the size and the layout differ for each GPU, also in Direct3D | nothing |
 | Statements inside of each other | Tint stops at 127 levels | nothing |
 
