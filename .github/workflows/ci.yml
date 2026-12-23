@@ -84,3 +84,43 @@ jobs:
           workspaces: demos
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
+
+  examples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            examples
+      - run: cargo install --path crates/wgslift-cli --locked
+      - name: Rust
+        working-directory: examples
+        run: |
+          cargo fmt --all --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Browser
+        working-directory: examples/browser
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' ../Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          cargo build --release --target wasm32-unknown-unknown --locked
+          wasm-bindgen ../target/wasm32-unknown-unknown/release/wgslift_browser.wasm --target web --out-dir pkg
+          node test.mjs
+      - name: CMake
+        working-directory: examples/cmake
+        run: cmake -B build && cmake --build build
+      - name: C++
+        working-directory: examples/cpp
+        run: |
+          cmake -B build && cmake --build build
+          build/layout ../cmake/shaders/sharpen.hlsl ps
+      - name: C#
+        working-directory: examples/csharp
+        run: dotnet run -- ../cmake/shaders/sharpen.hlsl ps
