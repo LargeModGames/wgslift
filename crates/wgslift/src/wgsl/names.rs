@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 /// WGSL keywords and reserved words (WGSL 16.1 and 16.2).
 const RESERVED: &[&str] = &[
@@ -436,19 +437,23 @@ fn is_type_alias(name: &str) -> bool {
     }
 }
 
+static RESERVED_SET: LazyLock<HashSet<&str>> = LazyLock::new(|| RESERVED.iter().copied().collect());
+static PREDECLARED_SET: LazyLock<HashSet<&str>> =
+    LazyLock::new(|| PREDECLARED.iter().copied().collect());
+
 /// True when `name` cannot name a WGSL declaration as it is.
 pub(super) fn is_unsafe(name: &str) -> bool {
     name.is_empty()
         || name == "_"
         || name.starts_with("__")
-        || RESERVED.contains(&name)
-        || PREDECLARED.contains(&name)
+        || RESERVED_SET.contains(name)
+        || PREDECLARED_SET.contains(name)
         || is_type_alias(name)
 }
 
 /// True when `name` cannot name a struct member: members may reuse predeclared names.
 fn is_unsafe_member(name: &str) -> bool {
-    name.is_empty() || name == "_" || name.starts_with("__") || RESERVED.contains(&name)
+    name.is_empty() || name == "_" || name.starts_with("__") || RESERVED_SET.contains(name)
 }
 
 /// Hands out unique names in one scope.
