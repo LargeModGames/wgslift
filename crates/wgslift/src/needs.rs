@@ -162,7 +162,7 @@ pub(crate) fn limits(
 }
 
 /// The alignment and the size of a type in WGSL.
-fn size_of(ty: &Type, module: &Module) -> (u32, u32) {
+pub(crate) fn size_of(ty: &Type, module: &Module) -> (u32, u32) {
     let vector = |n: u8| match n {
         1 => (4, 4),
         2 => (8, 8),

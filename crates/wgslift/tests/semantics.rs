@@ -1899,12 +1899,18 @@ fn constant_tables_are_at_module_scope() {
 
     let source = format!("{globals} float4 main() : SV_Target {{ {body} }}");
     let output = translate("test.hlsl", &source, Options::default()).expect("a translation");
-    assert_eq!(
-        output.wgsl.matches("\nconst ").count(),
-        2,
-        "{}",
-        output.wgsl
+    // The two parts of the large table, which both names share, and the small table.
+    let constants = output.wgsl.matches("\nconst ").count();
+    assert_eq!(constants, 3, "{}", output.wgsl);
+
+    // Tint reads at most 32 KiB with an index: 1024 elements of 32 bytes.
+    let rows = vec!["1, 2, 3, 4, 5, 6"; 1500].join(", ");
+    let structs = format!(
+        "struct S {{ float3 a; float3 b; }}; static const S T[1500] = {{ {rows} }};
+         float4 main(float4 p : SV_Position) : SV_Target {{ return T[(uint)p.x].b.xyzz; }}"
     );
+    let output = translate("test.hlsl", &structs, Options::default()).expect("a translation");
+    assert!(output.wgsl.contains("T: array<S, 1024>") && output.wgsl.contains("array<S, 476>"));
 
     let whole = format!(
         "static const int G[2500] = {{ {large} }}; int at(int t[2500], int i) {{ return t[i]; }}

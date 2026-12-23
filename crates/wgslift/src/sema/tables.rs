@@ -4,19 +4,20 @@ use std::collections::{HashMap, HashSet};
 
 use wgslift_syntax::Diagnostic;
 
-use super::{read_locals, retain_stmts, visit_block, visit_expr, visit_module_mut, zero};
+use super::{read_locals, retain_stmts, visit_block, visit_expr, visit_module_mut};
 use crate::ir::{
     Arg, BinaryOp, Expr, ExprKind, Function, Global, Literal, Local, Module, Param, Root, Space,
     Stmt,
 };
+use crate::needs::size_of;
 use crate::types::Type;
 use crate::wgsl::written_locals;
 
 /// The most values in an array constructor of WGSL.
-const MAX_VALUES: usize = 2047;
+const MAX_VALUES: u32 = 2047;
 
-/// The binary logarithm of the number of elements in each part of a larger table.
-const PART_BITS: u32 = 10;
+/// The most bytes of a constant that Tint reads with an index.
+const MAX_BYTES: u32 = 1 << 15;
 
 /// Moves the constant arrays that a function reads out of it. The HLSL that naga writes for an
 /// array in a function builds it again in each call.
@@ -87,85 +88,117 @@ fn is_constant(e: &Expr) -> bool {
     constant
 }
 
-/// Cuts each constant table that is too large for WGSL into parts, which a new function reads.
+/// Cuts each constant table that is too large for WGSL into several, which a new function reads.
 pub(super) fn split_tables(module: &mut Module) -> Result<(), Diagnostic> {
-    let mut split = HashSet::new();
     for g in 0..module.globals.len() {
-        let global = &mut module.globals[g];
-        if let (Type::Array(element, _), Space::Const) = (&global.ty, global.space)
-            && let Some(ExprKind::Construct(values)) = global.init.as_mut().map(|v| &mut v.kind)
-            && values.len() > MAX_VALUES
+        let table = &module.globals[g];
+        if let (Type::Array(element, len), Space::Const) = (&table.ty, table.space)
+            && let Some(ExprKind::Construct(values)) = table.init.as_ref().map(|v| &v.kind)
         {
-            let element = (**element).clone();
-            let mut values = std::mem::take(values);
-            values.resize(
-                values.len().next_multiple_of(1 << PART_BITS),
-                zero(&element),
-            );
-            let part = Type::Array(Box::new(element.clone()), 1 << PART_BITS);
-            let parts = values.chunks(1 << PART_BITS).map(|values| Expr {
-                kind: ExprKind::Construct(values.to_vec()),
-                ty: part.clone(),
+            let (align, size) = size_of(element, module);
+            let fits = (MAX_BYTES / size.next_multiple_of(align)).clamp(1, MAX_VALUES);
+            if *len <= fits || values.is_empty() || !only_indexed(module, g) {
+                continue;
+            }
+            let parts = values.chunks(fits as usize).map(|values| {
+                let ty = Type::Array(element.clone(), values.len() as u32);
+                let mut part = Global::new(&table.name, ty.clone(), Space::Const, table.span);
+                part.init = Some(Expr {
+                    kind: ExprKind::Construct(values.to_vec()),
+                    ty,
+                });
+                part
             });
-            let parts: Vec<Expr> = parts.collect();
-            global.ty = Type::Array(Box::new(part), parts.len() as u32);
-            global.init = Some(Expr {
-                kind: ExprKind::Construct(parts),
-                ty: global.ty.clone(),
-            });
-            let reader = reader(g, global, element);
+            let parts: Vec<Global> = parts.collect();
+            let places: Vec<usize> = std::iter::once(g)
+                .chain(module.globals.len()..)
+                .take(parts.len())
+                .collect();
+            let reader = reader(&parts, &places, fits, element);
             read_with(module, g, module.functions.len());
             module.functions.push(reader);
-            split.insert(g);
+            let mut parts = parts.into_iter();
+            module.globals[g] = parts.next().expect("a table with values");
+            module.globals.extend(parts);
         }
     }
-    let is_large = |e: &Expr| match &e.kind {
-        ExprKind::Construct(values) => values.len() > MAX_VALUES && matches!(e.ty, Type::Array(..)),
-        // The whole table, and not an element.
-        ExprKind::Var(Root::Global(g)) => split.contains(g) && e.ty != module.globals[*g].ty,
-        _ => false,
-    };
-    let message = || {
-        format!(
-            "an array with more than {MAX_VALUES} values is supported only as a constant that \
-             is read with an index"
-        )
-    };
+    let is_large = |e: &Expr| matches!(&e.kind, ExprKind::Construct(values) if values.len() > MAX_VALUES as usize);
+    let mut large = None;
     for g in &module.globals {
         for value in g.init.iter().chain(&g.entry_init) {
-            let mut found = false;
-            visit_expr(value, &mut |e| found |= is_large(e));
-            if found {
-                return Err(Diagnostic::unsupported(g.span, message()));
-            }
+            visit_expr(value, &mut |e| {
+                large = large.or(is_large(e).then_some(g.span))
+            });
         }
     }
     for f in &module.functions {
-        let mut found = false;
-        visit_block(&f.body, &mut |e| found |= is_large(e), &mut |_| {});
-        if found {
-            return Err(Diagnostic::unsupported(f.span, message()));
-        }
+        let mut find = |e: &Expr| large = large.or(is_large(e).then_some(f.span));
+        visit_block(&f.body, &mut find, &mut |_| {});
     }
-    Ok(())
+    match large {
+        Some(span) => Err(Diagnostic::unsupported(
+            span,
+            format!(
+                "an array with more than {MAX_VALUES} values is supported only as a constant \
+                 that functions read with an index"
+            ),
+        )),
+        None => Ok(()),
+    }
 }
 
-/// The function that gives an element of the table `g`.
-fn reader(g: usize, table: &Global, element: Type) -> Function {
-    let i = |op, value| Expr {
-        kind: ExprKind::Binary(
-            op,
-            Box::new(Expr::var(Root::Local(0), Type::UINT)),
-            Box::new(Expr::uint(value)),
-        ),
-        ty: Type::UINT,
+/// The functions and the entry point use the table `g` only with an index, and no constant
+/// uses it.
+fn only_indexed(module: &Module, g: usize) -> bool {
+    let table = ExprKind::Var(Root::Global(g));
+    let (mut uses, mut indexed) = (0, 0);
+    let mut count = |e: &Expr| match &e.kind {
+        kind if *kind == table => uses += 1,
+        ExprKind::Index(t, _) if t.kind == table => indexed += 1,
+        _ => {}
     };
-    let part = Expr::var(Root::Global(g), table.ty.clone()).at(i(BinaryOp::Shr, PART_BITS));
-    let value = part.at(i(BinaryOp::And, (1 << PART_BITS) - 1));
+    for value in module.globals.iter().filter_map(|g| g.entry_init.as_ref()) {
+        visit_expr(value, &mut count);
+    }
+    for f in &module.functions {
+        visit_block(&f.body, &mut count, &mut |_| {});
+    }
+    let mut in_constant = false;
+    for value in module.globals.iter().filter_map(|g| g.init.as_ref()) {
+        visit_expr(value, &mut |e| in_constant |= e.kind == table);
+    }
+    uses == indexed && !in_constant
+}
+
+/// The function that gives an element of a table in `parts` with `fits` elements each, which
+/// are the globals `places`.
+fn reader(parts: &[Global], places: &[usize], fits: u32, element: &Type) -> Function {
+    let i = || Expr::var(Root::Local(0), Type::UINT);
+    let binary = |op, value, ty| Expr {
+        kind: ExprKind::Binary(op, Box::new(i()), Box::new(Expr::uint(value))),
+        ty,
+    };
+    let mut body = Vec::new();
+    for (p, part) in parts.iter().enumerate() {
+        let start = p as u32 * fits;
+        let index = if p == 0 {
+            i()
+        } else {
+            binary(BinaryOp::Sub, start, Type::UINT)
+        };
+        let value = Expr::var(Root::Global(places[p]), part.ty.clone()).at(index);
+        let give = Stmt::Return(Some(value));
+        body.push(if p + 1 == parts.len() {
+            give
+        } else {
+            let inside = binary(BinaryOp::Lt, start + fits, Type::BOOL);
+            Stmt::If(inside, vec![give], Vec::new())
+        });
+    }
     Function {
-        name: format!("{}_at", table.name),
+        name: format!("{}_at", parts[0].name),
         params: vec![Param::new(0)],
-        ret: element,
+        ret: element.clone(),
         ret_semantic: None,
         ret_column_major: false,
         locals: vec![Local {
@@ -173,8 +206,8 @@ fn reader(g: usize, table: &Global, element: Type) -> Function {
             ty: Type::UINT,
             written: false,
         }],
-        body: vec![Stmt::Return(Some(value))],
-        span: table.span,
+        body,
+        span: parts[0].span,
     }
 }
 
@@ -182,11 +215,12 @@ fn reader(g: usize, table: &Global, element: Type) -> Function {
 fn read_with(module: &mut Module, g: usize, reader: usize) {
     visit_module_mut(module, &|e| {
         if let ExprKind::Index(table, i) = &mut e.kind
-            && matches!(table.kind, ExprKind::Var(Root::Global(t)) if t == g)
+            && table.kind == ExprKind::Var(Root::Global(g))
         {
             let i = std::mem::replace(&mut **i, Expr::uint(0));
-            let i = match i.ty {
-                Type::UINT => i,
+            let i = match i.kind {
+                ExprKind::Literal(Literal::Int(value)) => Expr::uint(value as u32),
+                _ if i.ty == Type::UINT => i,
                 _ => Expr {
                     kind: ExprKind::Convert(Box::new(i)),
                     ty: Type::UINT,
