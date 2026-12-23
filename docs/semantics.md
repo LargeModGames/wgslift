@@ -125,7 +125,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | HLSL | Dialect | WGSL |
 | --- | --- | --- |
 | `cbuffer`, `ConstantBuffer<T>` and `$Globals` | `d3d11`, `modern` | a uniform buffer each. Every member lies at its Direct3D offset: members that share 16 bytes become one vector, and `bitcast` reads them |
-| `ConstantBuffer<T>` as a parameter or a local variable | `modern` | a copy of the values |
+| `ConstantBuffer<T>` or `TextureBuffer<T>` as a parameter or a local variable | `modern` | a copy of the values |
 | All uniforms | `d3d9` | one uniform buffer with the offsets of WGSL. The reflection has each offset, and the `c` register of a source that names one |
 | `min16float` and the other minimum types in a constant buffer | `d3d11`, `modern` | 4 bytes for each component, as in FXC and in the reflection of DXC. A change between them and 32-bit types starts at the next 16 bytes. In FXC this also counts for arrays and structs, in DXC only for members outside of them. On Direct3D 12 the code of DXC read 16 bits for each component, against its own reflection: see [this case](../conformance/cases/modern/minimum_types_in_buffer.hlsl) |
 | A matrix in a buffer | `d3d11`, `modern` | columns, unless the source says `row_major`. FXC and DXC put some matrices with one row or column, and matrices of `bool`, at other offsets. wgslift follows the compiler of the dialect |
@@ -244,10 +244,10 @@ WGSL has no variables for textures, samplers and buffers, so wgslift has to know
 resource each use names:
 
 - An `if` or a `?:` that chooses between two resources needs a constant condition: numbers,
-  `true`, `false`, `static const` globals, and locals that get no second value. An argument is
-  not a constant here, also not in `get(true)`. In the value of a global variable, only numbers
-  and `static const` globals are constants. `switch` cannot choose between two resources, also
-  not with a constant.
+  `true`, `false`, `static const` globals, and locals with such a value that get no second one. An
+  argument is not a constant here, also not in `get(true)`. In the value of a global variable,
+  only numbers and `static const` globals are constants. `switch` cannot choose between two
+  resources, also not with a constant.
 - A local array of resources needs a constant index. This can also be a variable with a constant
   value that gets no second one, such as a `const` local.
 - The counter of a loop is not a constant here yet, also not with `[unroll]`. So a
