@@ -8,8 +8,8 @@ use windows::Win32::System::Threading::{GetCurrentProcess, GetSystemTimes};
 
 /// The part of the processor time that others may use in the second before a round.
 const IDLE: f64 = 0.05;
-/// The same during a round. Windows and the virus scanner work for each file and process that this
-/// program opens, and that counts as the work of others: up to 7 % on a machine that is idle before.
+/// The same during a round. Windows and the virus scanner work for each process that this program
+/// starts, and that counts as the work of others: up to 7 % on a machine that is idle before.
 const BUSY: f64 = 0.10;
 const PATIENCE: Duration = Duration::from_secs(600);
 const TOO_BUSY: &str = "the computer is busy: close other programs and start again";

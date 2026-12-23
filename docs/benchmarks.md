@@ -152,8 +152,10 @@ adapted WGSL needs:
 Not run yet.
 <!-- /bench:storage -->
 
-A texture that a shader only writes can have more formats. wgslift declares it as `write`. The other
-pipelines often declare it as `read_write`.
+More formats are possible for a texture that a shader only writes. wgslift declares it as `write`.
+The other pipelines declare every storage texture as `read_write`. It is a small defect: we changed
+this word where the shader only writes, and then 89 to 95 % of their shaders that need more than
+core WebGPU did not need it any more, and both validators still accepted them.
 
 ## Speed
 
@@ -359,7 +361,7 @@ part. To be fair to the others:
   resource without a `register` gets its number from the compiler, and they choose different ones.
 - Slang ignores `#pragma pack_matrix(row_major)` and says so in a warning. In 2 of its counted
   shaders, and in 11 of Slang (SPIR-V) + Tint, the WGSL therefore reads a matrix in the wrong order.
-  They count, because the flag `-matrix-layout-row-major` gives the right one.
+  They still count as valid. The flag `-matrix-layout-row-major` gives them the right order.
 - The counter of a buffer has no register. wgslift gets an offset for it. DXC and glslang choose a
   free number. Slang takes the next register, which can be the place of another buffer, and has no
   flag to change that. No shader of the development part fails because of it.
@@ -396,7 +398,8 @@ Not run yet.
 - The runner waits until other programs use less than 5 % of the processors for a second. When they
   use more than 10 % during a round, the whole round is thrown away and measured again. No time has
   an influence on this. The second limit is higher, because Windows and the virus scanner work for
-  each file and process that the run opens, and that counts as the work of others.
+  each new process of the run, and that counts as the work of others. At first it was 5 % too. That
+  run stopped in the table "from file to file", and none of its times are on this page.
 - The time of a shader is the median of its rounds. Ratios are geometric means over the shaders.
 - No sample is removed as an outlier. The tables show how many are far from the median.
 - One sample of the table with threads takes at least a second: the set runs as often as this needs.
