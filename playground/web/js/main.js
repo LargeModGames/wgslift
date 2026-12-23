@@ -211,6 +211,7 @@ async function compile() {
   if (pass < 0 || pass >= passes.length) pass = Math.max(0, passOf(source.name));
   const works = !errorsOf().length;
   if (works) good = passes;
+  else blocked = null;
   showStatus();
   showOutput(true);
   showMessages();
@@ -485,7 +486,7 @@ function showPicture() {
     }]] : []), ["Run again", again]);
   } else if (trusted && blocked) {
     notice(recorded + blocked);
-  } else if (trusted && errorsOf().length && programSession !== session) {
+  } else if (trusted && errorsOf().length && (programSession !== session || program.blank)) {
     notice(messages[0].bug ? `${recorded}The shader does not run.` : "The shader does not run yet. The messages say why.");
   } else {
     $("notice").hidden = true;
@@ -585,7 +586,7 @@ function setValues(target, values) {
 function fillControls() {
   const { parameters, usesCamera, usesPointer } = program;
   $("canvas").classList.toggle("drag", usesCamera);
-  const hint = usesCamera ? "Drag the picture to turn the camera."
+  const hint = program.blank ? "" : usesCamera ? "Drag the picture to turn the camera."
     : usesPointer ? "The shader reads the pointer: move it over the picture." : "";
   main.classList.toggle("plain", !parameters.length);
   showControls(parameters.map((p) => ({ ...p, value: session.values[p.path] ?? p.initial })),
