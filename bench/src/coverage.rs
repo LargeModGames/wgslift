@@ -108,6 +108,11 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
     };
     let run = Run::open(&folder, tools, &options.note)?;
     let listed = classify(tools, &mut shaders, &folder, options)?;
+    let unshared = shaders::unshared(&listed, &development);
+    if let Some((_, first)) = earlier.first() {
+        same_shaders(&first.all, &listed)?;
+        same_shaders(&first.unshared, &unshared)?;
+    }
 
     let file = folder.join("coverage.jsonl");
     let done: HashSet<(String, String)> = match file.is_file() {
@@ -135,14 +140,10 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
     if holdout {
         let mut rows: Vec<Row> = shaders::lines(&file)?;
         rows.retain(|r| pipelines.iter().any(|p| p.name == r.tool));
-        let unshared = shaders::unshared(&listed, &development);
         let totals = Holdout {
             all: totals::totals(tools, &listed, &rows),
             unshared: totals::totals(tools, &unshared, &rows),
         };
-        if let Some((_, first)) = earlier.first() {
-            same_shaders(first, &totals)?;
-        }
         let (run_file, totals_file) = held_out_files(&options.results, earlier.len());
         log::write(&run_file, &run)?;
         log::write(&totals_file, &totals)?;
@@ -225,16 +226,10 @@ fn no_second_run(pipelines: &[&Pipeline], earlier: &Holdout) -> Result<(), Strin
     }
 }
 
-fn same_shaders(first: &Holdout, new: &Holdout) -> Result<(), String> {
-    fn counts(totals: &[Total]) -> BTreeMap<&str, usize> {
-        let count = |t: &Total| t.rates["strict both"].shaders;
-        totals
-            .iter()
-            .map(|t| (t.group.as_str(), count(t)))
-            .collect()
-    }
-    match counts(&first.all) == counts(&new.all) && counts(&first.unshared) == counts(&new.unshared)
-    {
+fn same_shaders(first: &[Total], now: &[Listed]) -> Result<(), String> {
+    let count = |t: &'_ Total| t.rates["strict both"].shaders;
+    let first = first.iter().map(|t| (t.group.as_str(), count(t)));
+    match first.collect::<BTreeMap<_, _>>() == totals::counts(now) {
         true => Ok(()),
         false => Err("the first held-out run had other shaders".to_string()),
     }
@@ -648,33 +643,45 @@ mod tests {
 
     #[test]
     fn a_pipeline_has_one_held_out_run_with_the_same_shaders() {
-        let total = |tool: &str, shaders: usize| Total {
-            tool: tool.to_string(),
-            group: "modern".to_string(),
-            in_scope: true,
-            rates: [(
-                "strict both".to_string(),
-                Rate {
-                    shaders,
-                    ..Default::default()
-                },
-            )]
-            .into(),
-            with_repeats: BTreeMap::new(),
-            classes: BTreeMap::new(),
+        let rate = Rate {
+            shaders: 2,
+            ..Default::default()
         };
-        let part = |tool: &str, all: usize, unshared: usize| Holdout {
-            all: vec![total(tool, all)],
-            unshared: vec![total(tool, unshared)],
+        let first = Total {
+            tool: "wgslift".to_string(),
+            group: "d3d9".to_string(),
+            rates: [("strict both".to_string(), rate)].into(),
+            ..Default::default()
         };
-        let first = part("wgslift", 9, 5);
+        let first = Holdout {
+            all: vec![first],
+            unshared: Vec::new(),
+        };
         let manifest = Manifest::read().unwrap();
         let pipelines: Vec<&Pipeline> = manifest.pipeline.iter().collect();
         assert!(no_second_run(&pipelines, &first).is_err());
         assert!(no_second_run(&pipelines[1..], &first).is_ok());
-        assert!(same_shaders(&first, &part("slang", 9, 5)).is_ok());
-        assert!(same_shaders(&first, &part("slang", 8, 5)).is_err());
-        assert!(same_shaders(&first, &part("slang", 9, 4)).is_err());
+
+        let listed = |file: &str, language: &str| Listed {
+            id: file.to_string(),
+            language: language.to_string(),
+            ..compute("Own").listed()
+        };
+        let mut now = vec![listed("a", "d3d9"), listed("b", "d3d9")];
+        now[0].file = "a.hlsl".to_string();
+        assert!(same_shaders(&first.all, &now).is_ok());
+        assert!(same_shaders(&first.all, &now[1..]).is_err());
+        now.push(listed("c", "hlsl-2021"));
+        assert!(same_shaders(&first.all, &now).is_err());
+        assert!(same_shaders(&first.unshared, &[]).is_ok());
+    }
+
+    #[test]
+    fn a_renamed_entry_point_is_no_plain_function() {
+        let wgsl = "fn Own() {}\n@compute @workgroup_size(1) fn compute_main() { Own(); }";
+        let module = naga::front::wgsl::parse_str(wgsl).unwrap();
+        assert!(is_plain_function(&module, "Own"));
+        assert!(!is_plain_function(&module, "compute_main"));
     }
 
     #[test]

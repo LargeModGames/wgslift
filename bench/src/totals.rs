@@ -58,7 +58,7 @@ pub struct Rate {
     pub projects: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Total {
     pub tool: String,
     pub group: String,
@@ -210,6 +210,13 @@ pub fn modern<'a>(rows: &'a [Row], listed: &[Listed]) -> Vec<&'a Row> {
     let counted = distinct(listed.iter().filter(|s| (GROUPS[0].has)(s)));
     let rows = rows.iter().filter(|r| counted.contains(r.id.as_str()));
     rows.collect()
+}
+
+/// How many shaders count in each group that has some.
+pub fn counts(listed: &[Listed]) -> BTreeMap<&str, usize> {
+    let count = |g: &Group| distinct(listed.iter().filter(|s| (g.has)(s))).len();
+    let counts = GROUPS.iter().map(|g| (g.name, count(g)));
+    counts.filter(|(_, n)| *n > 0).collect()
 }
 
 /// The shaders whose strict result both validators accept, for every pipeline in `tools`.

@@ -1367,6 +1367,16 @@ mod tests {
     }
 
     #[test]
+    fn a_pipeline_is_named_once_for_all_groups() {
+        let totals = GROUPS.map(|group| Total {
+            tool: "wgslift".to_string(),
+            group: group.name.to_string(),
+            ..Default::default()
+        });
+        assert_eq!(modern(&totals).count(), 1);
+    }
+
+    #[test]
     fn the_table_of_times_has_one_median_for_each_window() {
         let window = |seed: u64| Window {
             seed,
