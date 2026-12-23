@@ -184,6 +184,8 @@ fn smoothstep_with_equal_edges_is_a_step() {
             let wgsl = shader(&body, dialect.clone()).expect(&body);
             assert!(!wgsl.contains("smoothstep("), "{wgsl}");
         }
+        let wgsl = shader(&edges("-0.0", "0.0"), dialect.clone()).expect("it translates");
+        assert!(!wgsl.contains("smoothstep("), "{wgsl}");
         let wgsl = shader(&edges("0", "1"), dialect).expect("it translates");
         assert!(wgsl.contains("smoothstep("), "{wgsl}");
     }

@@ -408,12 +408,13 @@ fn lower_componentwise(
     ))
 }
 
-/// Two constant edges that differ in every component. For equal edges the WGSL
-/// `smoothstep` is an error or has any value, also outside 0 to 1.
+/// Two constant edges that differ in every component. For equal edges, also -0 and 0,
+/// the WGSL `smoothstep` is an error or has any value, also outside 0 to 1.
 fn distinct_edges(cx: &dyn Lowerer, args: &[Expr]) -> bool {
     let (low, high) = (cx.constant(&args[0]), cx.constant(&args[1]));
+    let differ = |pair| matches!(pair, (Literal::Float(a), Literal::Float(b)) if a != b);
     low.zip(high)
-        .is_some_and(|(low, high)| low.iter().zip(&high).all(|(a, b)| a != b))
+        .is_some_and(|(low, high)| low.into_iter().zip(high).all(differ))
 }
 
 /// `smoothstep` written out, as fxc compiles it. Between equal edges it is a step:
