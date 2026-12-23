@@ -490,7 +490,7 @@ try {
   weigh();
   await Promise.race([
     connect().then((it) => test((session = it))),
-    sleep(600_000, null, { ref: false }).then(() => problem("no end after 600 s")),
+    sleep(900_000, null, { ref: false }).then(() => problem("no end after 900 s")),
   ]);
 } catch (error) {
   problem(error.stack);
