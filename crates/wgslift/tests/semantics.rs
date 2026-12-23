@@ -2023,6 +2023,22 @@ fn dxc_can_call_a_static_method_on_an_object() {
     let body = "A a = make(); B b = (B)0; return float4(a.f(4), b.f(5, 6), make().f(3), n);";
     let result = run(globals, body, Dialect::modern());
     assert_eq!(result, [8., 30., 6., 2.]);
+    let both = "struct C { float w; static float f(float x) { return x * 2; } float f(float x, float y) { return x + y + w; }
+        template<typename T> static T twice(T x) { return x * 2; } };";
+    let calls = "C c; c.w = 1; return float4(c.f(3), c.f(3, 4), c.twice<float>(5), c.twice(6.0));";
+    assert_eq!(run(both, calls, Dialect::modern()), [6., 8., 10., 12.]);
+    let unclear = "struct D { float f(int x) { return 1; } static float f(float x) { return 2; } };
+        float4 main() : SV_Target { D d; return d.f(1.5); }";
+    let failed = translate("test.hlsl", unclear, Options::default()).unwrap_err();
+    assert!(failed.diagnostics.iter().any(|d| d.unsupported), "{failed}");
+    let inside = "struct E { float w; static float f(float x) { return x * 2; } float f(float x, float y) { return x + y + w; }
+        float all() { return f(3) * 100 + f(3, 4); } };";
+    let calls = "E e; e.w = 1; return e.all();";
+    assert_eq!(run(inside, calls, Dialect::modern()), [608.; 4]);
+    let base = "struct A { float w; float g(float x) { return x + w; } void set(float x) { w = x; } static float s(float x) { return x * 3; } };
+        struct B : A { float g(float x) { return x * 100; } };";
+    let calls = "B b; b.w = 7; float g = b.A::g(3); b.A::set(9); return float4(g, b.g(3), b.A::s(4), b.A::w);";
+    assert_eq!(run(base, calls, Dialect::modern()), [10., 300., 12., 9.]);
     let source = format!("{globals} float4 main() : SV_Target {{ {body} }}");
     let options = Options {
         dialect: Dialect::d3d11(),

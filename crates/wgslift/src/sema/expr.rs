@@ -16,7 +16,7 @@ use wgslift_syntax::{Diagnostic, FileId, Span};
 
 use super::bitfields::BitField;
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
-use super::scope::enumerator;
+use super::scope::{enumerator, qualify, unqualified};
 use super::{
     Analyzer, R, Reported, element, fold, has_call, intrinsic_out_args, intrinsics, is_const_expr,
     is_resource, visit_block, visit_expr, zero,
@@ -319,12 +319,8 @@ struct Overloads<'e> {
 }
 
 impl Overloads<'_> {
-    fn len(&self) -> usize {
-        self.functions.len() + self.templates.len()
-    }
-
     fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.functions.is_empty() && self.templates.is_empty()
     }
 }
 
@@ -2832,15 +2828,15 @@ impl Analyzer<'_> {
 
     /// The field `name` of the struct of the current method, also as `Base::x`.
     pub fn own_field(&self, name: &str) -> Option<(usize, Type, Option<Rc<BitField>>)> {
-        let this = self.this_struct?;
-        let Some((scope, field)) = name.rsplit_once("::") else {
-            return self.field(this, name);
-        };
-        let mut chain = std::iter::successors(Some(this), |s| self.base_of.get(s).copied());
+        self.field(self.this_struct?, name)
+    }
+
+    /// The struct `s` or the base of it that has the name `name` here.
+    pub fn base_named(&self, s: usize, name: &str) -> Option<usize> {
+        let mut chain = std::iter::successors(Some(s), |s| self.base_of.get(s).copied());
         let names = |s: usize| self.module.structs[s].name.as_str();
-        let scope = self.resolve_name(scope, |n| chain.clone().any(|s| names(s) == n))?;
-        // The fields of a base come first in each struct that derives from it.
-        self.field(chain.find(|&s| names(s) == scope)?, field)
+        let name = self.resolve_name(name, |n| chain.clone().any(|s| names(s) == n))?;
+        chain.find(|&s| names(s) == name)
     }
 
     /// The path `e` starts at a field of the object, as in `Base<T>::x[1]`.
@@ -3295,9 +3291,9 @@ impl Analyzer<'_> {
             overloads.functions.iter().any(function) || overloads.templates.iter().any(template)
         };
         if !overloads.is_empty() && (!intrinsic || user(self)) {
-            let statics = self.static_overloads(&overloads);
-            if statics.len() == overloads.len() {
-                return self.user_call(name, &overloads, args, None, span);
+            let [statics, methods] = self.split_overloads(&overloads);
+            if methods.is_empty() {
+                return self.user_call(name, &statics, args, None, span);
             }
             // A method of the object of the current method.
             if self.this_struct.is_none() {
@@ -3306,12 +3302,15 @@ impl Analyzer<'_> {
                 }
                 return Err(self.error(at, format!("`{name}` is a method; call it on an object")));
             }
-            if !self.method_fits(&overloads, args.len()) {
+            if self.means_static(&statics, &methods, args.len(), at)? {
+                return self.user_call(name, &statics, args, None, span);
+            }
+            if !self.takes(&methods, args.len() + 1) {
                 let message = format!("no method `{name}` takes {}", arguments(args.len()));
                 return Err(self.error(span, message));
             }
             let args = with_this(args, at);
-            return self.user_call(name, &overloads, &args, None, span);
+            return self.user_call(name, &methods, &args, None, span);
         }
         self.intrinsic_call(name, args, span)
     }
@@ -3370,17 +3369,35 @@ impl Analyzer<'_> {
         }
     }
 
-    /// The ones that are not methods.
-    fn static_overloads<'e>(&self, all: &Overloads<'e>) -> Overloads<'e> {
-        let functions = all.functions.iter().copied();
-        let templates = all.templates.iter().copied();
-        Overloads {
-            functions: functions.filter(|&f| !self.signatures[f].method).collect(),
-            templates: templates
-                .filter(|&t| !self.templates.get(t).is_method())
-                .collect(),
-            targs: all.targs,
+    /// The ones that are not methods, and the methods.
+    fn split_overloads<'e>(&self, all: &Overloads<'e>) -> [Overloads<'e>; 2] {
+        [false, true].map(|method| {
+            let functions = all.functions.iter().copied();
+            let templates = all.templates.iter().copied();
+            let templates = templates.filter(|&t| self.templates.get(t).is_method() == method);
+            Overloads {
+                functions: (functions.filter(|&f| self.signatures[f].method == method)).collect(),
+                templates: templates.collect(),
+                targs: all.targs,
+            }
+        })
+    }
+
+    /// A call with `count` arguments means one of the `statics`, and none of the `methods`.
+    fn means_static(
+        &mut self,
+        statics: &Overloads<'_>,
+        methods: &Overloads<'_>,
+        count: usize,
+        span: Span,
+    ) -> R<bool> {
+        let is_method = self.takes(methods, count + 1);
+        if is_method && self.takes(statics, count) {
+            let message = "a method and a `static` function with the same name and number of \
+                           arguments are not supported";
+            return Err(self.unsupported(span, message));
         }
+        Ok(!is_method && !statics.is_empty())
     }
 
     /// Calls an intrinsic. `marks` tells where the first argument started and where each
@@ -3542,11 +3559,12 @@ impl Analyzer<'_> {
             let object = self.expr(object)?;
             return self.resource_method(object, method, template, args, span);
         }
-        let all = self.methods.get(&method.name).cloned();
+        let name = unqualified(&method.name);
+        let all = self.methods.get(name).cloned();
         let all = all.unwrap_or_default();
         // Lowered once, as a place only when a method can write it.
-        let writes = all.iter().any(|&f| self.writes_param(f, 0))
-            || self.inout_methods.contains(&method.name);
+        let writes =
+            all.iter().any(|&f| self.writes_param(f, 0)) || self.inout_methods.contains(name);
         let receiver = if writes && self.writable_root(object) {
             CallArg::Place(self.place(object)?)
         } else {
@@ -3585,13 +3603,15 @@ impl Analyzer<'_> {
         args: &[ast::Expr],
         span: Span,
     ) -> R<Expr> {
-        let all = self.methods.get(&method.name).cloned();
+        let plain = unqualified(&method.name);
+        let all = self.methods.get(plain).cloned();
         let all = all.unwrap_or_default();
         let ty = receiver.ty();
         // The methods of the struct, or of the nearest base that has one with this
         // name: a method hides the ones of its bases.
-        let mut class = match ty {
-            Type::Struct(s) => Some(s),
+        let mut class = match (&ty, method.name.rsplit_once("::")) {
+            (Type::Struct(s), None) => Some(*s),
+            (Type::Struct(s), Some((base, _))) if !self.dialect.fxc => self.base_named(*s, base),
             _ => None,
         };
         let mut overloads = Overloads::default();
@@ -3599,23 +3619,27 @@ impl Analyzer<'_> {
             && overloads.is_empty()
         {
             let this = Type::Struct(s);
-            let name = super::scope::qualify(&self.module.structs[s].name, &method.name);
+            let name = qualify(&self.module.structs[s].name, plain);
             self.supported(&name)?;
             let mine = |&f: &usize| self.signatures[f].params[0].ty == this;
             let mine = all.iter().copied().filter(mine);
+            let templates = self.templates.named(&name).iter().copied();
+            let templates = templates.filter(|&t| self.templates.get(t).is_method());
             overloads = Overloads {
                 functions: mine.filter(|_| template.is_none()).collect(),
-                templates: self.templates.named(&name).to_vec(),
+                templates: templates.collect(),
                 targs: template.unwrap_or_default(),
             };
-            let is_static = overloads.is_empty() && self.functions.contains_key(&name);
-            if is_static && !self.dialect.fxc {
+            let [statics, _] = self.split_overloads(&self.overloads(&name, template));
+            if !self.dialect.fxc
+                && self.means_static(&statics, &overloads, args.len(), method.span)?
+            {
                 if let CallArg::Value(object) = receiver
                     && has_call(&object)
                 {
                     self.emit_stmt(Stmt::Eval(object), span);
                 }
-                return self.named_call(&name, method.span, template, args, span);
+                return self.user_call(&name, &statics, args, None, span);
             }
             class = self.base_of.get(&s).copied();
         }
@@ -3629,7 +3653,7 @@ impl Analyzer<'_> {
             };
             return Err(self.error(method.span, message));
         }
-        if !self.method_fits(&overloads, args.len()) {
+        if !self.takes(&overloads, args.len() + 1) {
             let message = format!(
                 "no method `{}` takes {}",
                 method.name,
@@ -3673,12 +3697,12 @@ impl Analyzer<'_> {
         }
     }
 
-    /// Some method in `overloads` takes `count` arguments after its object.
-    fn method_fits(&self, overloads: &Overloads<'_>, count: usize) -> bool {
+    /// Some function in `overloads` takes `count` arguments, with the object of a method.
+    fn takes(&self, overloads: &Overloads<'_>, count: usize) -> bool {
         let mut functions = overloads.functions.iter();
         let mut templates = overloads.templates.iter();
-        functions.any(|&f| self.signatures[f].takes(count + 1))
-            || templates.any(|&t| self.templates.get(t).takes(count + 1))
+        functions.any(|&f| self.signatures[f].takes(count))
+            || templates.any(|&t| self.templates.get(t).takes(count))
     }
 
     /// A call argument: a place when the parameter writes it, otherwise a value.

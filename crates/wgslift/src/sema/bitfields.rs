@@ -77,8 +77,13 @@ impl Analyzer<'_> {
         Ok(())
     }
 
-    /// The field `name` of the struct `s`: its index and type, and the bits of a bit field.
+    /// The field `name` of the struct `s`, also as `Base::x`: its index and type, and the
+    /// bits of a bit field.
     pub fn field(&self, s: usize, name: &str) -> Option<(usize, Type, Option<Rc<BitField>>)> {
+        if let Some((base, field)) = name.rsplit_once("::") {
+            // The fields of a base come first in each struct that derives from it.
+            return self.field(self.base_named(s, base)?, field);
+        }
         let fields = &self.module.structs[s].fields;
         if let Some(i) = fields.iter().position(|f| f.name == name) {
             return Some((i, fields[i].ty.clone(), None));
