@@ -152,7 +152,9 @@ impl<'p, 'm> Body<'p, 'm> {
 
     /// An expression at the top of a statement.
     pub(super) fn top(&mut self, e: &Expr) -> String {
-        self.inner(e, 0)
+        let mut text = String::new();
+        self.expr(&mut text, e, 0);
+        text
     }
 
     fn line(&mut self, indent: usize, text: &str) {
@@ -265,7 +267,11 @@ impl<'p, 'm> Body<'p, 'm> {
                     let labels: Vec<String> = labels
                         .iter()
                         .map(|label| match label {
-                            Some(value) => literal_text(Literal::Int(*value as i32)).0,
+                            Some(value) => {
+                                let mut text = String::new();
+                                write_literal(&mut text, Literal::Int(*value as i32));
+                                text
+                            }
                             None => {
                                 has_default = true;
                                 "default".to_string()
@@ -329,8 +335,9 @@ impl<'p, 'm> Body<'p, 'm> {
                     }
                 }
                 Access::Index(index) => {
-                    let index = self.inner(index, 1);
-                    text = format!("{text}[{index}]");
+                    text.push('[');
+                    self.expr(&mut text, index, 1);
+                    text.push(']');
                     ty = ty.element().unwrap_or(ty);
                 }
                 Access::Component(c) => {
@@ -342,126 +349,169 @@ impl<'p, 'm> Body<'p, 'm> {
         text
     }
 
-    /// An expression without outer parentheses.
-    fn inner(&mut self, e: &Expr, depth: usize) -> String {
-        self.expr(e, depth).0
-    }
-
-    /// An expression that can be an operand or the base of a postfix.
-    fn operand(&mut self, e: &Expr, depth: usize) -> String {
-        match self.expr(e, depth) {
-            (text, true) => text,
-            (text, false) => format!("({text})"),
+    /// Writes an expression that can be an operand or the base of a postfix.
+    fn operand(&mut self, out: &mut String, e: &Expr, depth: usize) {
+        let start = out.len();
+        if !self.expr(out, e, depth) {
+            out.insert(start, '(');
+            out.push(')');
         }
     }
 
-    fn list<'e>(&mut self, items: impl IntoIterator<Item = &'e Expr>, depth: usize) -> String {
-        let items = items.into_iter();
-        join(items.map(|e| (Some(e), self.inner(e, depth))).collect())
+    fn list<'e, I>(&mut self, out: &mut String, items: I, depth: usize)
+    where
+        I: Clone + DoubleEndedIterator<Item = &'e Expr> + ExactSizeIterator,
+    {
+        let last = last_closing(items.clone().map(Some));
+        for (i, e) in items.enumerate() {
+            self.argument(out, i, last, e, depth);
+        }
     }
 
-    /// The text of an expression, and whether it is a primary expression.
-    fn expr(&mut self, e: &Expr, depth: usize) -> (String, bool) {
+    /// Writes the argument `i`. WGSL reads `f(a < b, c > d)` as a template list after `a`, so
+    /// an `a < b` before `last` takes parentheses.
+    fn argument(&mut self, out: &mut String, i: usize, last: usize, e: &Expr, depth: usize) {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let opens = i < last && matches!(e.kind, ExprKind::Binary(BinaryOp::Lt, ..));
+        if opens {
+            out.push('(');
+        }
+        self.expr(out, e, depth);
+        if opens {
+            out.push(')');
+        }
+    }
+
+    /// Writes an expression, and answers whether it is a primary expression.
+    fn expr(&mut self, out: &mut String, e: &Expr, depth: usize) -> bool {
         let leaf = matches!(e.kind, ExprKind::Literal(_) | ExprKind::Var(_));
         if depth > MAX_DEPTH.saturating_sub(self.indent / 2) && !leaf {
             let text = self.top(e);
             let name = self.namer.name("t");
             self.lets.push(format!("{} {name} = {text};", self.hoist));
-            return (name, true);
+            out.push_str(&name);
+            return true;
         }
         let d = depth + 1;
         let p = self.p;
         match &e.kind {
             ExprKind::Literal(Literal::Float(f)) if !f.is_finite() => {
                 let special = p.names.special_floats.as_ref().expect("a name");
-                let bits = match f.to_bits() {
-                    0x7f80_0000 | 0xff80_0000 => "x".to_string(),
-                    0x7fc0_0000 => "y".to_string(),
-                    bits => format!("x | {:#x}u", bits & !0x7f80_0000),
-                };
                 let sign = if *f < 0.0 { "-" } else { "" };
-                (
-                    format!("{sign}bitcast<f32>({special}.{bits})"),
-                    sign.is_empty(),
-                )
-            }
-            ExprKind::Literal(literal) => literal_text(*literal),
-            ExprKind::Var(Root::Local(id)) if self.pointer[*id] => {
-                (format!("(*{})", self.locals[*id]), true)
-            }
-            ExprKind::Var(Root::Local(id)) => (self.locals[*id].clone(), true),
-            ExprKind::Var(Root::Global(g)) => (p.names.globals[*g].clone(), true),
-            ExprKind::Field(base, f) => {
-                let text = self.operand(base, d);
-                let name = match base.ty {
-                    Type::Struct(s) => p.names.fields[s][*f].as_str(),
-                    _ => "x",
+                let _ = write!(out, "{sign}bitcast<f32>({special}.");
+                let _ = match f.to_bits() {
+                    0x7f80_0000 | 0xff80_0000 => write!(out, "x)"),
+                    0x7fc0_0000 => write!(out, "y)"),
+                    bits => write!(out, "x | {:#x}u)", bits & !0x7f80_0000),
                 };
-                (format!("{text}.{name}"), true)
+                return sign.is_empty();
+            }
+            ExprKind::Literal(literal) => return write_literal(out, *literal),
+            ExprKind::Var(Root::Local(id)) if self.pointer[*id] => {
+                let _ = write!(out, "(*{})", self.locals[*id]);
+            }
+            ExprKind::Var(Root::Local(id)) => out.push_str(&self.locals[*id]),
+            ExprKind::Var(Root::Global(g)) => out.push_str(&p.names.globals[*g]),
+            ExprKind::Field(base, f) => {
+                self.operand(out, base, d);
+                out.push('.');
+                out.push_str(match base.ty {
+                    Type::Struct(s) => &p.names.fields[s][*f],
+                    _ => "x",
+                });
             }
             ExprKind::Index(base, index) => {
-                let base = self.operand(base, d);
-                let index = self.inner(index, d);
-                (format!("{base}[{index}]"), true)
+                self.operand(out, base, d);
+                out.push('[');
+                self.expr(out, index, d);
+                out.push(']');
             }
             ExprKind::Swizzle(base, comps) => {
-                let base = self.operand(base, d);
-                let comps: String = comps.iter().map(|c| component(*c)).collect();
-                (format!("{base}.{comps}"), true)
+                self.operand(out, base, d);
+                out.push('.');
+                out.extend(comps.iter().map(|c| component(*c)));
             }
             ExprKind::Unary(op, x) => {
-                let op = match op {
-                    UnaryOp::Neg => "-",
-                    UnaryOp::Not => "!",
-                    UnaryOp::BitNot => "~",
-                };
-                (format!("{op}{}", self.operand(x, d)), false)
+                out.push(match op {
+                    UnaryOp::Neg => '-',
+                    UnaryOp::Not => '!',
+                    UnaryOp::BitNot => '~',
+                });
+                self.operand(out, x, d);
+                return false;
             }
             ExprKind::Binary(op, a, b) => {
-                let a = self.operand(a, d);
-                let b = self.operand(b, d);
-                (format!("{a} {} {b}", binary_text(*op)), false)
+                self.operand(out, a, d);
+                let _ = write!(out, " {} ", binary_text(*op));
+                self.operand(out, b, d);
+                return false;
             }
-            ExprKind::Bitcast(x) => (
-                format!("bitcast<{}>({})", p.ty(&e.ty), self.inner(x, d)),
-                true,
-            ),
+            ExprKind::Bitcast(x) => {
+                let _ = write!(out, "bitcast<{}>(", p.ty(&e.ty));
+                self.expr(out, x, d);
+                out.push(')');
+            }
             ExprKind::Convert(x) | ExprKind::Splat(x) => {
-                (format!("{}({})", p.ty(&e.ty), self.inner(x, d)), true)
+                let _ = write!(out, "{}(", p.ty(&e.ty));
+                self.expr(out, x, d);
+                out.push(')');
             }
             ExprKind::Construct(parts) => {
-                (format!("{}({})", p.ty(&e.ty), self.list(parts, d)), true)
+                let _ = write!(out, "{}(", p.ty(&e.ty));
+                self.list(out, parts.iter(), d);
+                out.push(')');
             }
             ExprKind::Select {
                 cond,
                 accept,
                 reject,
             } => {
-                let args = self.list([&**reject, &**accept, &**cond], d);
-                (format!("select({args})"), true)
+                out.push_str("select(");
+                self.list(out, [&**reject, &**accept, &**cond].into_iter(), d);
+                out.push(')');
             }
             ExprKind::Call(f, args) => {
-                let args = args.iter().map(|arg| match arg {
-                    Arg::Value(e) => (Some(e), self.inner(e, d)),
-                    Arg::Ref(id) if self.pointer[*id] => (None, self.locals[*id].clone()),
-                    Arg::Ref(id) => (None, format!("&{}", self.locals[*id])),
-                });
-                let budget = p.names.barriers[*f].then(|| (None, p.names.barrier_budget.clone()));
-                let args = join(args.chain(budget).collect());
-                (format!("{}({args})", p.names.functions[*f]), true)
+                let _ = write!(out, "{}(", p.names.functions[*f]);
+                let last = last_closing(args.iter().map(|arg| match arg {
+                    Arg::Value(e) => Some(e),
+                    Arg::Ref(_) => None,
+                }));
+                for (i, arg) in args.iter().enumerate() {
+                    match arg {
+                        Arg::Value(e) => self.argument(out, i, last, e, d),
+                        Arg::Ref(id) => {
+                            let comma = if i > 0 { ", " } else { "" };
+                            let and = if self.pointer[*id] { "" } else { "&" };
+                            let _ = write!(out, "{comma}{and}{}", self.locals[*id]);
+                        }
+                    }
+                }
+                if p.names.barriers[*f] {
+                    let comma = if args.is_empty() { "" } else { ", " };
+                    let _ = write!(out, "{comma}{}", p.names.barrier_budget);
+                }
+                out.push(')');
             }
             ExprKind::Builtin(name, args) => {
+                out.push_str(name);
+                out.push('(');
+                self.list(out, args.iter(), d);
                 // This function gives a struct; the program needs only one field.
-                let field = match *name {
-                    "atomicCompareExchangeWeak" => ".exchanged",
-                    _ => "",
-                };
-                (format!("{name}({}){field}", self.list(args, d)), true)
+                out.push_str(match *name {
+                    "atomicCompareExchangeWeak" => ").exchanged",
+                    _ => ")",
+                });
             }
             ExprKind::Constant(..) => unreachable!("replaced by its value"),
-            ExprKind::Address(x) => (format!("&{}", self.operand(x, d)), true),
+            ExprKind::Address(x) => {
+                out.push('&');
+                self.operand(out, x, d);
+            }
             ExprKind::Sample { .. } => unreachable!("lowered to a built-in function"),
         }
+        true
     }
 }
 
@@ -538,41 +588,42 @@ fn binary_text(op: BinaryOp) -> &'static str {
     }
 }
 
-/// Arguments with commas between them. WGSL reads `f(a < b, c > d)` as a template
-/// list after `a`, so such a `a < b` takes parentheses.
-fn join(args: Vec<(Option<&Expr>, String)>) -> String {
-    let op = |e: Option<&Expr>| match e.map(|e| &e.kind) {
-        Some(ExprKind::Binary(op, ..)) => Some(*op),
-        _ => None,
+/// The last argument that ends a template list for WGSL, such as `c > d`.
+fn last_closing<'e>(
+    args: impl DoubleEndedIterator<Item = Option<&'e Expr>> + ExactSizeIterator,
+) -> usize {
+    let closes = |e: Option<&Expr>| {
+        e.is_some_and(|e| {
+            matches!(
+                e.kind,
+                ExprKind::Binary(BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Shr, ..)
+            )
+        })
     };
-    let closes = |e| matches!(op(e), Some(BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Shr));
-    let last = args.iter().rposition(|(e, _)| closes(*e)).unwrap_or(0);
-    let args = args.into_iter().enumerate();
-    let args = args.map(|(i, (e, text))| match op(e) {
-        Some(BinaryOp::Lt) if i < last => format!("({text})"),
-        _ => text,
-    });
-    args.collect::<Vec<_>>().join(", ")
+    let mut args = args;
+    args.rposition(closes).unwrap_or(0)
 }
 
-/// A literal with its type suffix, and whether it is a primary expression.
-pub(super) fn literal_text(literal: Literal) -> (String, bool) {
-    match literal {
-        Literal::Bool(b) => (b.to_string(), true),
-        Literal::Int(i32::MIN) => ("i32(-2147483648)".to_string(), true),
-        Literal::Int(i) => (format!("{i}i"), i >= 0),
-        Literal::Uint(u) => (format!("{u}u"), true),
+/// Writes a literal with its type suffix, and answers whether it is a primary expression.
+pub(super) fn write_literal(out: &mut String, literal: Literal) -> bool {
+    let _ = match literal {
+        Literal::Bool(b) => write!(out, "{b}"),
+        Literal::Int(i32::MIN) => write!(out, "i32(-2147483648)"),
+        Literal::Int(i) => {
+            let _ = write!(out, "{i}i");
+            return i >= 0;
+        }
+        Literal::Uint(u) => write!(out, "{u}u"),
         Literal::Float(f) => {
             // Rust prints 3.4028235e38, which is above the maximum as a decimal.
-            let text = if f.abs() == f32::MAX {
-                format!("{}3.4028234e38f", if f < 0.0 { "-" } else { "" })
-            } else {
-                format!("{f:?}f")
+            let _ = match f.abs() == f32::MAX {
+                true => write!(out, "{}3.4028234e38f", if f < 0.0 { "-" } else { "" }),
+                false => write!(out, "{f:?}f"),
             };
-            let primary = !text.starts_with('-');
-            (text, primary)
+            return !f.is_sign_negative();
         }
-    }
+    };
+    true
 }
 
 /// The locals that `block` assigns or passes by pointer.

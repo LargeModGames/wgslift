@@ -1122,7 +1122,12 @@ fn private_and_const_globals_print_their_values() {
 
 #[test]
 fn float_literals_keep_their_value_and_type() {
-    let show = |f: f32| body::literal_text(Literal::Float(f)).0;
+    let write = |literal| {
+        let mut text = String::new();
+        let primary = body::write_literal(&mut text, literal);
+        (text, primary)
+    };
+    let show = |f: f32| write(Literal::Float(f)).0;
     assert_eq!(show(1.0), "1.0f");
     assert_eq!(show(0.1), "0.1f");
     assert_eq!(show(-2.5), "-2.5f");
@@ -1130,11 +1135,8 @@ fn float_literals_keep_their_value_and_type() {
     assert_eq!(show(f32::MAX), "3.4028234e38f");
     assert_eq!(show(f32::MIN), "-3.4028234e38f");
     assert_eq!("3.4028234e38".parse(), Ok(f32::MAX));
-    assert_eq!(
-        body::literal_text(Literal::Int(-4)),
-        ("-4i".to_string(), false)
-    );
-    assert_eq!(body::literal_text(Literal::Uint(4)).0, "4u");
+    assert_eq!(write(Literal::Int(-4)), ("-4i".to_string(), false));
+    assert_eq!(write(Literal::Uint(4)).0, "4u");
 }
 
 fn translate_valid(source: &str) -> (String, Reflection) {
