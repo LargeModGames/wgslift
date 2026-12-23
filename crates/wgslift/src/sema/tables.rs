@@ -15,6 +15,10 @@ use crate::needs::size_of;
 use crate::types::Type;
 use crate::wgsl::written_locals;
 
+/// A table with at most so many values stays in its function: FXC needs no memory for it, and
+/// DXC reads it up to three times as fast there.
+const SMALL: u32 = 4;
+
 /// The most values in an array constructor of WGSL.
 const MAX_VALUES: u32 = 2047;
 
@@ -22,13 +26,13 @@ const MAX_VALUES: u32 = 2047;
 const MAX_BYTES: u32 = 1 << 15;
 
 /// Moves the constant arrays that a function reads out of it. FXC, which wgpu uses for
-/// Direct3D 12, fills an array in a function again in each call.
+/// Direct3D 12, fills an array in a function again in each call, but not a small one.
 pub(super) fn move_tables(module: &mut Module) {
     let Module {
         functions, globals, ..
     } = module;
     for f in functions {
-        let is_table = |ty: &Type| matches!(ty, Type::Array(..));
+        let is_table = |ty: &Type| matches!(ty, Type::Array(_, len) if *len > SMALL);
         if !f.locals.iter().any(|l| is_table(&l.ty)) {
             continue;
         }

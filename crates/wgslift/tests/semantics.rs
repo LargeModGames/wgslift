@@ -1922,12 +1922,14 @@ fn constant_tables_are_at_module_scope() {
                 r += t.SampleLevel(s, 0, 0, int2(i, 0)).x * w[k];
             }
             const float minus[5] = { -0.0, 1, 2, 3, 4 };
-            return float4(r, 1 / zeros[k], 1 / minus[k], 1);
+            const float small[4] = { 1, 2, 3, 4 };
+            return float4(r, 1 / zeros[k], 1 / minus[k], small[k & 3]);
         }";
     let output = translate("test.hlsl", source, Options::default()).expect("a translation");
     let count = |text: &str| output.wgsl.matches(text).count();
     assert_eq!(count("let w: array<i32, 5>"), 2, "{}", output.wgsl);
     assert_eq!(count("\nconst "), 2, "{}", output.wgsl);
+    assert_eq!(count("let small"), 1, "{}", output.wgsl);
 
     let whole = format!(
         "static const int G[2500] = {{ {large} }}; int at(int t[2500], int i) {{ return t[i]; }}
