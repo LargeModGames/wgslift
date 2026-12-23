@@ -8,9 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::tools::{Tools, sha256};
+use crate::tools::{MANIFEST, Tools, sha256, sha256_of};
 
-/// What decides the results, from the folder of this crate.
+/// The sources of the programs that are built here, from the folder of this crate.
 const PARTS: [&str; 3] = ["../crates", "src", "tools.toml"];
 
 /// What was measured, where and when.
@@ -22,7 +22,8 @@ pub struct Run {
     pub commit: String,
     /// `PARTS` had changes that no commit has.
     pub dirty: bool,
-    pub wgslift_sha256: String,
+    /// The SHA-256 of `bench` and of every other program.
+    pub programs: Vec<(String, String)>,
     pub manifest_sha256: String,
     pub processor: String,
     pub threads: usize,
@@ -47,12 +48,14 @@ impl Run {
         let version = Command::new("cmd").args(["/c", "ver"]).output();
         let version = version.map_err(|e| format!("cannot run cmd: {e}"))?;
         let named = tools.manifest.tool.iter();
+        let mut programs = vec![("bench".to_string(), sha256(&own_program()?)?)];
+        programs.extend(tools.hashes.iter().cloned());
         Ok(Run {
             date: today(),
             commit: git(&["log", "-1", "--format=%H"])?,
             dirty: !git(&["status", "--porcelain"])?.is_empty(),
-            wgslift_sha256: tools.wgslift_sha256.clone(),
-            manifest_sha256: sha256(&root.join("tools.toml"))?,
+            programs,
+            manifest_sha256: sha256_of(MANIFEST.as_bytes()),
             processor: processor(),
             threads: std::thread::available_parallelism().map_or(0, usize::from),
             memory_gib: memory_gib(),
@@ -63,30 +66,42 @@ impl Run {
         })
     }
 
-    /// Starts a run in `folder`, or goes on with the one that is there. It must be of the
-    /// same programs: results of two versions in one table say nothing.
+    /// Starts a run in `folder` and keeps the programs that are built here, or goes on with
+    /// the run that is there. It must be of the same programs: results of two versions in one
+    /// table say nothing.
     pub fn open(folder: &Path, tools: &Tools, note: &str) -> Result<Run, String> {
         let file = folder.join("run.json");
         let new = Run::new(tools, note)?;
         if let Ok(text) = std::fs::read_to_string(&file) {
             let old: Run = serde_json::from_str(&text).map_err(|e| format!("run.json: {e}"))?;
-            let key = |r: &Run| {
-                let programs = (r.wgslift_sha256.clone(), r.manifest_sha256.clone());
-                (r.commit.clone(), r.dirty, programs, r.skipped.clone())
-            };
+            let key = |r: &Run| (r.programs.clone(), r.manifest_sha256.clone());
             if key(&old) != key(&new) {
                 return Err(format!(
-                    "{} is from another commit, program or tools.toml: use a new folder",
+                    "{} is from other programs: use a new folder, or bench.exe and --wgslift \
+                     from the folder `programs` next to it",
                     file.display()
                 ));
             }
             return Ok(old);
         }
-        std::fs::create_dir_all(folder)
-            .map_err(|e| format!("cannot create {}: {e}", folder.display()))?;
+        let kept = folder.join("programs");
+        std::fs::create_dir_all(&kept)
+            .map_err(|e| format!("cannot create {}: {e}", kept.display()))?;
+        let wgslift = tools.program("wgslift").ok_or("no wgslift")?;
+        for (program, name) in [
+            (own_program()?.as_path(), "bench.exe"),
+            (wgslift, "wgslift.exe"),
+        ] {
+            std::fs::copy(program, kept.join(name))
+                .map_err(|e| format!("cannot keep {}: {e}", program.display()))?;
+        }
         write(&file, &new)?;
         Ok(new)
     }
+}
+
+fn own_program() -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|e| e.to_string())
 }
 
 pub fn write<T: Serialize>(file: &Path, value: &T) -> Result<(), String> {
@@ -130,7 +145,7 @@ impl Lines {
 }
 
 /// The date in UTC, by the algorithm `civil_from_days` of Howard Hinnant.
-fn today() -> String {
+pub fn today() -> String {
     let seconds = SystemTime::now().duration_since(UNIX_EPOCH);
     let days = seconds.map_or(0, |d| d.as_secs() / 86400) as i64 + 719_468;
     let (era, day) = (days / 146_097, days % 146_097);

@@ -123,9 +123,11 @@ fn setup(tools: &Tools, run: &Run) -> String {
     out +=
         "\n\n| program | version | licence | SHA-256 of the archive |\n| --- | --- | --- | --- |\n";
     for tool in &tools.manifest.tool {
+        let own = run.programs.iter().find(|(name, _)| *name == tool.name);
         let hash = match tool.archive_sha256.is_empty() {
-            true if tool.name == "wgslift" => format!("`{}` (program)", run.wgslift_sha256),
-            true => "none".to_string(),
+            true => own.map_or("none".to_string(), |(_, hash)| {
+                format!("`{hash}` (program, built here)")
+            }),
             false => format!("`{}`", tool.archive_sha256),
         };
         let left_out = match run.skipped.iter().any(|(name, _)| *name == tool.name) {

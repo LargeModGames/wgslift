@@ -1,5 +1,6 @@
 # Every program of the benchmark and every flag it gets. `bench check` compares the hashes,
-# and no command runs a program with another hash.
+# and no command runs a program with another hash. naga has no download, so your own build
+# counts when `--version` prints `reports`. run.json has the hash of every program that ran.
 #
 # Words in an `args` line:
 #   {input} {spv} {wgsl}    the files
@@ -36,6 +37,7 @@ crash = 3 # its help: "an internal compiler error, an assertion, an exception or
 files = [
     { path = "slang-2026.24.2/bin/slangc.exe", sha256 = "c5731f3f70a4fb75e1dce5962ab5931ff2f848b9c085d6849f898518b39e206c" },
     { path = "slang-2026.24.2/bin/slang-compiler.dll", sha256 = "e30e2c4c62f9a111a370df3da7ffe78d686b4d33c084650f4c3569fba45cbfb2" },
+    { path = "slang-2026.24.2/bin/slang-glslang.dll", sha256 = "08087ac4cd660dd6ed25fa72a045165d4c710251698c5757c88aab957200c543", pipeline = "slang-tint" }, # spirv-opt
 ]
 
 [[tool]]
@@ -72,10 +74,11 @@ files = [
     { path = "dawn-tint-20261221.172529/tint.exe", sha256 = "3973e9c28801273f455d1b252741848bc0b326187e194be2f328017914d2061e" },
 ]
 
-# Built with `cargo install naga-cli --version 31.0.1 --locked`: another compiler gives another hash.
+# Built with `cargo install naga-cli --version 31.0.1 --locked` and rustc 1.100.1.
 [[tool]]
 name = "naga"
-version = "naga-cli 31.0.1 (2026-12-05), rustc 1.100.1"
+version = "naga-cli 31.0.1 (2026-12-05)"
+reports = "31.0.1"
 url = "https://crates.io/crates/naga-cli/31.0.1"
 licence = "MIT OR Apache-2.0"
 program = "naga-cli-31.0.1/bin/naga.exe"
@@ -118,6 +121,12 @@ define = [
     ["DESCRIPTOR_SET_BINDLESS_STORAGE_TEXEL_BUFFER", "6"],
     ["DESCRIPTOR_SET_BINDLESS_ACCELERATION_STRUCTURE", "7"],
 ]
+
+# Projects with the same shaders count as one family in the means and the intervals. A member is
+# a project and the start of its files.
+[[family]]
+name = "directxtk"
+members = [["directxtk", ""], ["directxtk12", ""], ["xbox-atg-samples", "Kits/DirectXTK"]]
 
 # The validators read the WGSL of every pipeline.
 [[validator]]

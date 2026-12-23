@@ -9,11 +9,13 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{FILETIME, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::Win32::System::Threading::{GetProcessTimes, WaitForSingleObject};
 
 use crate::shaders::Shader;
+
+pub const MANIFEST: &str = include_str!("../tools.toml");
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,10 +23,21 @@ pub struct Manifest {
     pub tool: Vec<Tool>,
     #[serde(default)]
     pub project: Vec<Project>,
+    #[serde(default)]
+    pub family: Vec<Family>,
     pub validator: Vec<Command>,
     pub classifier: Command,
     pub listing: Command,
     pub pipeline: Vec<Pipeline>,
+}
+
+/// Projects that hold versions of the same shaders.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Family {
+    pub name: String,
+    /// A project and the start of the path of its files.
+    pub members: Vec<(String, String)>,
 }
 
 /// Macros that the build of a project defines.
@@ -44,6 +57,9 @@ pub struct Tool {
     #[serde(default)]
     pub archive_sha256: String,
     pub licence: String,
+    /// What `--version` prints. Then another hash is no error.
+    #[serde(default)]
+    reports: String,
     program: PathBuf,
     /// The exit code of an internal failure.
     crash: Option<i32>,
@@ -55,6 +71,9 @@ pub struct Tool {
 pub struct Pinned {
     pub path: PathBuf,
     pub sha256: String,
+    /// The only pipeline that needs the file, when there is one.
+    #[serde(default)]
+    pipeline: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -175,17 +194,20 @@ impl Command {
 /// The programs that are on this computer, with checked hashes.
 pub struct Tools {
     pub manifest: Manifest,
+    root: PathBuf,
     programs: BTreeMap<String, PathBuf>,
     /// The programs that are missing, with the reason.
     pub skipped: Vec<(String, String)>,
-    pub wgslift_sha256: String,
+    /// The SHA-256 of each program that is here.
+    pub hashes: Vec<(String, String)>,
 }
 
 impl Tools {
-    /// Reads `tools.toml` and checks every file in it. Another hash is an error.
+    /// Reads `tools.toml` and checks every file in it. Another hash is an error, but not for a
+    /// program with `reports`.
     pub fn load(root: &Path, wgslift: &Path) -> Result<Tools, String> {
-        let manifest: Manifest = toml::from_str(include_str!("../tools.toml"))
-            .map_err(|e| format!("tools.toml: {e}"))?;
+        let manifest: Manifest =
+            toml::from_str(MANIFEST).map_err(|e| format!("tools.toml: {e}"))?;
         let mut programs = BTreeMap::new();
         let mut skipped = Vec::new();
         for tool in &manifest.tool {
@@ -211,7 +233,8 @@ impl Tools {
             for file in &tool.files {
                 let path = root.join(&file.path);
                 let found = sha256(&path)?;
-                if found != file.sha256 {
+                let own_build = || !tool.reports.is_empty() && reports(&program) == tool.reports;
+                if found != file.sha256 && !own_build() {
                     let wanted = &file.sha256;
                     return Err(format!(
                         "{} has another hash:\n  {found}\n  {wanted} in tools.toml",
@@ -227,9 +250,13 @@ impl Tools {
                 return Err(format!("`{}` is needed: see bench/README.md", needed.tool));
             }
         }
+        let hashes = programs
+            .iter()
+            .map(|(name, path)| Ok((name.clone(), sha256(path)?)));
         Ok(Tools {
-            wgslift_sha256: sha256(&programs["wgslift"])?,
+            hashes: hashes.collect::<Result<_, String>>()?,
             manifest,
+            root: root.to_path_buf(),
             programs,
             skipped,
         })
@@ -237,6 +264,19 @@ impl Tools {
 
     pub fn program(&self, tool: &str) -> Option<&Path> {
         self.programs.get(tool).map(PathBuf::as_path)
+    }
+
+    /// The sizes of the files of a program that a pipeline needs.
+    pub fn files(&self, tool: &str, pipeline: &str) -> Vec<u64> {
+        let size = |path: &Path| std::fs::metadata(path).map_or(0, |m| m.len());
+        let own = self.manifest.tool.iter().find(|t| t.name == tool);
+        let pinned = own.map_or(&[][..], |t| &t.files);
+        if pinned.is_empty() {
+            return self.program(tool).map(size).into_iter().collect();
+        }
+        let needed = |f: &&Pinned| f.pipeline.is_empty() || f.pipeline == pipeline;
+        let needed = pinned.iter().filter(needed);
+        needed.map(|f| size(&self.root.join(&f.path))).collect()
     }
 
     /// The pipelines whose programs are all here.
@@ -260,10 +300,15 @@ impl Tools {
         let mut done = run(program, &args, &files.dir, Some(&files.log), limit)
             .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
         let tool = self.manifest.tool.iter().find(|t| t.name == command.tool);
-        if let (End::Failed(code), Some(tool)) = (done.end, tool)
-            && (is_exception(code) || Some(code) == tool.crash)
-        {
-            done.end = End::Crashed(code);
+        if let (End::Failed(code), Some(tool)) = (done.end, tool) {
+            // Windows did not find a library, or could not start it.
+            if [0xc000_0135, 0xc000_0139, 0xc000_0142].contains(&code.cast_unsigned()) {
+                let program = program.display();
+                return Err(format!("{program} cannot start: code {code:#x}"));
+            }
+            if is_exception(code) || Some(code) == tool.crash {
+                done.end = End::Crashed(code);
+            }
         }
         Ok(done)
     }
@@ -271,8 +316,20 @@ impl Tools {
 
 pub fn sha256(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    let hash = Sha256::digest(&bytes);
-    Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(sha256_of(&bytes))
+}
+
+pub fn sha256_of(bytes: &[u8]) -> String {
+    let hash = Sha256::digest(bytes);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The version that a program prints.
+fn reports(program: &Path) -> String {
+    let out = Process::new(program).arg("--version").output();
+    out.map_or(String::new(), |o| {
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    })
 }
 
 /// Windows ends a process with such a code after an exception that nothing handles. DXC
@@ -298,6 +355,17 @@ pub struct Finished {
     pub time: Duration,
     /// The largest working set in bytes.
     pub peak: usize,
+    /// The processor time in units of 100 ns.
+    pub processor: u64,
+}
+
+/// The time that a process has used on all processors, in units of 100 ns.
+pub fn processor_time(process: HANDLE) -> u64 {
+    let [mut start, mut end, mut kernel, mut user] = [FILETIME::default(); 4];
+    // SAFETY: the caller has a valid handle, and the call fills the four values.
+    let _ = unsafe { GetProcessTimes(process, &mut start, &mut end, &mut kernel, &mut user) };
+    let ticks = |t: FILETIME| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime);
+    ticks(kernel) + ticks(user)
 }
 
 pub fn run(
@@ -341,6 +409,7 @@ pub fn run(
         end,
         time,
         peak: memory.PeakWorkingSetSize,
+        processor: processor_time(handle),
     })
 }
 
