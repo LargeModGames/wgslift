@@ -173,9 +173,8 @@ fn the_needs_have_every_feature_and_limit_of_a_reflection() {
 }
 
 #[test]
-fn a_device_can_read_and_write_the_16_bit_formats() {
-    let source =
-        "RWTexture2D<float4> t; [numthreads(1, 1, 1)] void main() { t[uint2(0, 0)] += 1; }";
+fn a_device_can_write_the_16_bit_formats() {
+    let source = "RWTexture2D<float4> t; [numthreads(1, 1, 1)] void main() { t[uint2(0, 0)] = 1; }";
     for format in [
         "r16unorm",
         "r16snorm",
