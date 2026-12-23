@@ -304,7 +304,7 @@ impl Flow<'_> {
             | ExprKind::Construct(_)
             | ExprKind::Select { .. }
             | ExprKind::Address(_)
-            | ExprKind::Builtin("min" | "max" | "clamp", _) => {}
+            | ExprKind::Builtin("all" | "any" | "min" | "max" | "clamp", _) => {}
             _ => return None,
         }
         let mut e = e.clone();
