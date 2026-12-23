@@ -284,6 +284,7 @@ pub struct Function {
     pub ret_semantic: Option<String>,
     /// The return value is a matrix that the interface holds column by column.
     pub ret_column_major: bool,
+    pub ret_precise: bool,
     /// All locals, parameters included, by index.
     pub locals: Vec<Local>,
     /// The statements.

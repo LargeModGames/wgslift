@@ -151,6 +151,7 @@ fn func(
         ret,
         ret_semantic: None,
         ret_column_major: false,
+        ret_precise: false,
         locals,
         body,
         span: Span::new(FileId(0), 0, 0),

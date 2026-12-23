@@ -450,7 +450,7 @@ pub(crate) fn resolve(
         semantic: f.ret_semantic.as_deref(),
         column_major: f.ret_column_major,
         interpolation: None,
-        precise: false,
+        precise: f.ret_precise,
         is_read: true,
     };
     let mut read = HashSet::new();

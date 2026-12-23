@@ -477,6 +477,7 @@ impl Specializer<'_> {
                     ret: e.ty.clone(),
                     ret_semantic: None,
                     ret_column_major: false,
+                    ret_precise: false,
                     locals: names,
                     body,
                     span: self.span,

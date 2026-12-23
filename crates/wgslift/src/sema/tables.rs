@@ -249,6 +249,7 @@ fn reader(parts: &[Global], places: &[usize], fits: u32, element: &Type) -> Func
         ret: element.clone(),
         ret_semantic: None,
         ret_column_major: false,
+        ret_precise: false,
         locals: vec![Local {
             name: "i".to_string(),
             ty: Type::UINT,

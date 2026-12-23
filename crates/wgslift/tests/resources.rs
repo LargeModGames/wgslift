@@ -994,7 +994,8 @@ fn a_precise_position_is_invariant() {
     let member = "struct V { precise float4 p : SV_Position; precise float4 t : TEXCOORD0; };
         V main(float4 p : POSITION) { V v; v.p = v.t = p; return v; }";
     let parameter = "void main(float4 p : POSITION, out precise float4 o : SV_Position) { o = p; }";
-    for source in [member, parameter] {
+    let result = "precise float4 main(float4 p : POSITION) : SV_Position { return p; }";
+    for source in [member, parameter, result] {
         let (output, _) = valid(source, options(Stage::Vertex));
         let count = output.wgsl.matches("@invariant").count();
         assert_eq!(count, 1, "{}", output.wgsl);
