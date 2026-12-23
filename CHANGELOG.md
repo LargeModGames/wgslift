@@ -133,6 +133,8 @@ Messages
 
 - The order of side effects: `x + (x = 5)`, `f(a, a = 5)`, `a[i] = i++`, `g * f()` and `buffer[n] =
   next()` give the results of fxc and dxc.
+- The value of a global can write other variables, as in `static float a = modf(x, b);`, which was
+  an error.
 - Constants that WGSL rejects are folded with the rules of HLSL: `1 << 33`, `2147483647 + 1`,
   `1.0 / N` and `smoothstep(0.5, 0.5, x)`.
 - `pow` with a small constant exponent keeps the sign of the base, `fmod` rounds as in

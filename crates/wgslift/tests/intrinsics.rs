@@ -546,6 +546,49 @@ fn the_calls_in_the_value_of_a_global_run_in_order() {
     }
 }
 
+/// The first two components of the result of `source` in the dialects of FXC and DXC.
+fn fxc_and_dxc(source: &str) -> [Vec<f32>; 2] {
+    [Dialect::d3d11(), Dialect::modern()].map(|dialect| {
+        let options = Options {
+            dialect,
+            ..Options::default()
+        };
+        let translation = translate("test.hlsl", source, options);
+        let wgsl = translation.unwrap_or_else(|e| panic!("{source}\n{e}")).wgsl;
+        evaluate(&wgsl)[..2].to_vec()
+    })
+}
+
+#[test]
+fn the_value_of_a_global_can_change_another_one() {
+    // The value, and the `k` after it, in fxc and in dxc.
+    for (value, fxc, dxc) in [
+        ("modf(1.5, k)", [0.5, 1.], [0.5, 1.]),
+        ("set(k)", [2., 5.], [2., 5.]),
+        ("k++", [1., 2.], [1., 2.]),
+        ("(k = 3)", [3., 3.], [3., 3.]),
+        ("yes ? 7 : next()", [7., 2.], [7., 1.]),
+        ("true ? 7 : next()", [7., 2.], [7., 1.]),
+        ("false ? next() : 7", [7., 2.], [7., 1.]),
+        ("!yes && next()", [0., 2.], [0., 1.]),
+        ("yes || next()", [1., 2.], [1., 1.]),
+        ("k + (yes ? next() : 0)", [3., 2.], [3., 2.]),
+    ] {
+        let source = format!(
+            "static float k = 1; static bool yes = true; float next() {{ return k += 1; }}
+             float set(inout float x) {{ x = 5; return 2; }} static float v = {value};
+             float4 main() : SV_Target {{ return float4(v, k, 0, 0); }}"
+        );
+        assert_eq!(fxc_and_dxc(&source), [fxc, dxc], "{value}");
+    }
+    let source = "static float k = 1; float next() { return k += 1; }
+        static float v = select(true, 7, next());
+        float4 main() : SV_Target { return float4(v, k, 0, 0); }";
+    let options = Options::default();
+    let wgsl = translate("test.hlsl", source, options).unwrap().wgsl;
+    assert_eq!(evaluate(&wgsl)[..2], [7., 2.]);
+}
+
 #[test]
 fn a_global_can_hold_the_result_of_an_intrinsic() {
     // naga cannot evaluate these built-ins in the value of a global.

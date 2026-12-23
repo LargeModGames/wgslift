@@ -980,11 +980,17 @@ impl Analyzer<'_> {
     // Building blocks.
 
     pub fn emit_stmt(&mut self, stmt: Stmt, span: Span) {
-        if self.in_function() {
+        if self.takes_statements(span).is_ok() {
             self.state().pre.push(stmt);
-        } else {
-            self.error(span, "this is not allowed in the value of a global");
         }
+    }
+
+    pub fn takes_statements(&mut self, span: Span) -> R<()> {
+        if self.in_function() {
+            return Ok(());
+        }
+        self.needs_function = true;
+        Err(self.error(span, "this is not allowed in the value of a global"))
     }
 
     /// Keeps `value` for more than one use: a simple value as it is, anything else
@@ -1004,7 +1010,7 @@ impl Analyzer<'_> {
         }
         let ty = value.ty.clone();
         if !self.in_function() {
-            self.calls_mix |= has_call(&value);
+            self.needs_function |= has_call(&value);
             let constant = is_const_expr(&value, &self.module.globals);
             let (space, init, entry_init) = if constant {
                 (Space::Const, Some(value), None)
@@ -1132,7 +1138,7 @@ impl Analyzer<'_> {
             self.widen(&mut effects);
             if effects.conflicts(&later) {
                 if !self.in_function() {
-                    self.calls_mix = true;
+                    self.needs_function = true;
                     return;
                 }
                 let id = self.new_local("", value.ty.clone());
@@ -1851,8 +1857,7 @@ impl Analyzer<'_> {
                 kind: ExprKind::Var(Root::Global(g)),
                 ty: self.module.globals[g].ty.clone(),
             };
-            let keep = self.keep_calls && self.is_place(&value);
-            return Ok(if keep { self.snapshot(value) } else { value });
+            return Ok(value);
         }
         if let Some(key) = key {
             if let Some(&(v, s)) = self.enumerators.get(&key) {
@@ -1972,6 +1977,8 @@ impl Analyzer<'_> {
     }
 
     pub fn binary(&mut self, op: AstBinary, a: Expr, b: Expr, span: Span) -> R<Expr> {
+        let skips = matches!(op, AstBinary::And | AstBinary::Or) && self.dialect.short_circuit;
+        self.needs_function |= skips && has_call(&b);
         let mismatch = |s: &mut Self| {
             s.error(
                 span,
@@ -3518,9 +3525,7 @@ impl Analyzer<'_> {
         a: &ast::Expr,
         write_back: &mut Vec<(Target, usize, Span)>,
     ) -> R<(Expr, Place)> {
-        if !self.in_function() {
-            return Err(self.error(a.span, "this is not allowed in the value of a global"));
-        }
+        self.takes_statements(a.span)?;
         let t = self.place(a)?;
         let later = write_back
             .iter()
@@ -4014,9 +4019,6 @@ impl Analyzer<'_> {
             kind: ExprKind::Call(index, call_args),
             ty: ret.clone(),
         };
-        if self.keep_calls && call.ty != Type::Void {
-            return Ok(self.snapshot(call));
-        }
         if outputs.is_empty() {
             return Ok(call);
         }
@@ -4179,9 +4181,7 @@ impl Analyzer<'_> {
                     let v = s.base_part(v, &p.ty);
                     return Ok(Arg::Value(s.convert(v, &p.ty, a.span, false)));
                 }
-                if !s.in_function() {
-                    return Err(s.error(a.span, "this is not allowed in the value of a global"));
-                }
+                s.takes_statements(a.span)?;
                 let target = match arg {
                     CallArg::Place(t) => t,
                     CallArg::Value(v) if is_resource(element(&v.ty)) && is_path(&v) => {

@@ -647,6 +647,18 @@ fn append_and_consume_use_a_counter() {
 }
 
 #[test]
+fn the_value_of_a_global_can_change_a_counter() {
+    let output = compute(
+        "RWStructuredBuffer<uint> r; ConsumeStructuredBuffer<uint> c;
+        static uint a = r.IncrementCounter(); static uint b = c.Consume() + r[a]++;",
+        "r[0] = a + b;",
+    );
+    for change in ["atomicAdd(&r_counter, 1u)", "atomicSub(&c_counter, 1u)"] {
+        assert_eq!(output.wgsl.matches(change).count(), 1, "{}", output.wgsl);
+    }
+}
+
+#[test]
 fn a_counter_changes_only_when_its_operand_runs() {
     let globals =
         "RWStructuredBuffer<uint> r, o; ConsumeStructuredBuffer<uint> c; cbuffer C { uint n; };

@@ -521,21 +521,6 @@ fn a_constant_integer_that_overflows_is_an_error() {
 }
 
 #[test]
-fn a_write_in_the_value_of_a_global_is_an_error_with_a_message() {
-    for value in ["modf(1.5, g)", "f(g)", "(clip(-1.0), 1.0)"] {
-        let src = format!(
-            "static float g;\nfloat f(inout float x) {{ x = 1; return 2; }}\n\
-             static float h = {value};\nfloat4 main() : COLOR {{ return h; }}"
-        );
-        let e = errors(&src);
-        assert!(
-            e.iter().any(|m| m.contains("value of a global")),
-            "{src}: {e:?}"
-        );
-    }
-}
-
-#[test]
 fn a_swizzle_is_an_out_argument_of_sincos_and_modf() {
     let m = ok(
         "float4 main() : COLOR { float2 ag = 0; sincos(1.0, ag.y, ag.x); \
@@ -636,12 +621,11 @@ fn a_static_local_is_set_once_from_globals_when_the_shader_starts() {
 }
 
 #[test]
-fn a_static_local_cannot_use_a_local_or_leave_a_write_behind() {
+fn a_static_local_cannot_use_a_local_in_fxc() {
     let cases = [
         "float4 main(float2 uv : TEXCOORD0) : COLOR { static float s = uv.x; return s; }",
         "float4 main() : COLOR { float k = 1; static float s = k * 2; return s; }",
         "float4 main() : COLOR { float x; static float s = (x = 1, 2); return s; }",
-        "static float g;\nfloat4 main() : COLOR { static float s = (g = 1, 2); return s; }",
     ];
     for src in cases {
         assert!(!errors(src).is_empty(), "{src}");

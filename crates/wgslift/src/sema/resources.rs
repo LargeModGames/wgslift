@@ -1116,6 +1116,7 @@ impl Analyzer<'_> {
         args: &[ast::Expr],
         span: Span,
     ) -> R<Expr> {
+        self.takes_statements(span)?;
         let counter = Expr {
             kind: ExprKind::Builtin("counter", vec![object.clone()]),
             ty: Type::UINT,

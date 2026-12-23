@@ -466,7 +466,7 @@ impl Analyzer<'_> {
                 }
             }
         }
-        let value = self.global_value(|a| a.declared(base, d));
+        let value = self.global_value(d, |a| a.declared(base, d));
         for (name, previous) in shadowed.into_iter().rev() {
             match previous {
                 Some(g) => self.globals.insert(name, g),

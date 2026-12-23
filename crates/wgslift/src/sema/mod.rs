@@ -142,8 +142,7 @@ pub(crate) fn analyze(
         signatures: Vec::new(),
         effects: Vec::new(),
         func: None,
-        calls_mix: false,
-        keep_calls: false,
+        needs_function: false,
         errors: false,
         scope: String::new(),
         place: 0,
@@ -379,6 +378,25 @@ pub(crate) struct FnState {
     pub failed: HashSet<String>,
 }
 
+impl FnState {
+    fn new(ret: Type) -> FnState {
+        FnState {
+            locals: Vec::new(),
+            scopes: vec![HashMap::new()],
+            pre: Vec::new(),
+            ret,
+            loops: 0,
+            switches: 0,
+            local_names: Vec::new(),
+            consts: HashMap::new(),
+            renamed: HashSet::new(),
+            non_uniform: false,
+            unsupported: false,
+            failed: HashSet::new(),
+        }
+    }
+}
+
 /// Something that wgslift cannot translate.
 type Problem = (Span, String);
 
@@ -468,10 +486,8 @@ pub(crate) struct Analyzer<'a> {
     /// The effects of the functions in `module.functions`.
     pub effects: Vec<expr::Effects>,
     pub func: Option<FnState>,
-    /// In the value of a global, a call can change an operand before it.
-    pub calls_mix: bool,
-    /// In the value of a global, each call and each read is kept in its own global.
-    pub keep_calls: bool,
+    /// Only a function can compute the value of the current global.
+    pub needs_function: bool,
     pub errors: bool,
     /// The namespaces and struct around the code that is being analyzed, for
     /// example `N::M`.
@@ -924,21 +940,68 @@ impl Analyzer<'_> {
         Ok((ty, Some(value)))
     }
 
-    /// The value of a global that `lower` gives. When a call in it can change an
-    /// operand before it, `lower` runs again and keeps the operands in their order.
-    fn global_value<T>(&mut self, lower: impl Fn(&mut Self) -> R<T>) -> R<T> {
-        let (globals, messages) = (self.module.globals.len(), self.diagnostics.len());
-        self.calls_mix = false;
+    /// The type and the value of the global `d`. When the value needs statements, for
+    /// example to skip a call, it comes from a new function.
+    fn global_value(
+        &mut self,
+        d: &ast::Declarator,
+        lower: impl Fn(&mut Self) -> R<(Type, Option<Expr>)>,
+    ) -> R<(Type, Option<Expr>)> {
+        let globals = self.module.globals.len();
+        let (messages, doubts) = (self.diagnostics.len(), self.doubts.len());
+        let errors = (self.errors, self.error_count, self.problem.clone());
+        let outer = std::mem::replace(&mut self.needs_function, false);
         let value = lower(self);
-        if value.is_err() || !std::mem::take(&mut self.calls_mix) {
+        if let Ok((_, Some(value))) = &value {
+            // A constant condition drops the other side, but not what a call in it does.
+            visit_expr(value, &mut |e| {
+                if let ExprKind::Select { accept, reject, .. } = &e.kind {
+                    self.needs_function |= has_call(accept) || has_call(reject);
+                }
+            });
+        }
+        if !std::mem::replace(&mut self.needs_function, outer) {
             return value;
         }
         self.module.globals.truncate(globals);
         self.diagnostics.truncate(messages);
-        self.keep_calls = true;
+        self.doubts.truncate(doubts);
+        (self.errors, self.error_count, self.problem) = errors;
+
+        let problems = self.stage_problems.len();
+        self.func = Some(FnState::new(Type::Void));
         let value = lower(self);
-        self.keep_calls = false;
-        value
+        let state = self.func.take().expect("set above");
+        self.needs_function = outer;
+        for (_, problem) in self.stage_problems.drain(problems..) {
+            self.problem.get_or_insert((problem.span, problem.message));
+        }
+        let (ty, value) = value?;
+        let mut body = state.pre;
+        body.push(Stmt::Return(value));
+        let signature = Signature {
+            name: format!("{}_value", d.name.name),
+            params: Vec::new(),
+            ret: ty.clone(),
+            has_body: true,
+            scope: (self.scope.clone(), 0),
+            at: 0,
+            method: false,
+        };
+        let index = self.signatures.len();
+        self.effects
+            .push(expr::Effects::of_body(&body, &self.module, &self.effects));
+        self.module.functions.push(ir::Function {
+            locals: state.locals,
+            body,
+            ..placeholder(&signature, d.span)
+        });
+        self.signatures.push(signature);
+        let call = Expr {
+            kind: ExprKind::Call(index, Vec::new()),
+            ty: ty.clone(),
+        };
+        Ok((ty, Some(call)))
     }
 
     // Declarations.
@@ -1677,7 +1740,7 @@ impl Analyzer<'_> {
         for d in &v.declarators {
             let unsized_array = matches!(d.array.first(), Some(None)) && d.init.is_some();
             let declared = if unsized_array {
-                self.global_value(|a| a.declared(&base, d))
+                self.global_value(d, |a| a.declared(&base, d))
             } else {
                 let ty = self.array_type(base.clone(), &d.array, d.span);
                 ty.map(|ty| (ty, None))
@@ -1765,10 +1828,12 @@ impl Analyzer<'_> {
                 }
                 (Some(init), _) => {
                     let value = match sized_value {
-                        Some(value) => Ok(value),
-                        None => self.global_value(|a| a.initializer(init, &ty, d.span)),
+                        Some(value) => Ok((ty.clone(), Some(value))),
+                        None => self.global_value(d, |a| {
+                            Ok((ty.clone(), Some(a.initializer(init, &ty, d.span)?)))
+                        }),
                     };
-                    let Ok(value) = value else {
+                    let Ok((_, Some(value))) = value else {
                         continue;
                     };
                     if is_const_expr(&value, &self.module.globals) {
@@ -1840,7 +1905,10 @@ impl Analyzer<'_> {
         let Some(init) = &d.init else {
             return;
         };
-        let Ok(value) = self.global_value(|a| a.initializer(init, &ty, d.span)) else {
+        let value = self.global_value(d, |a| {
+            Ok((ty.clone(), Some(a.initializer(init, &ty, d.span)?)))
+        });
+        let Ok((_, Some(value))) = value else {
             return;
         };
         let is_const = is_const_expr(&value, &self.module.globals);
@@ -1917,20 +1985,7 @@ impl Analyzer<'_> {
         let Some(body) = &f.body else {
             return;
         };
-        let mut state = FnState {
-            locals: Vec::new(),
-            scopes: vec![HashMap::new()],
-            pre: Vec::new(),
-            ret: sig.ret.clone(),
-            loops: 0,
-            switches: 0,
-            local_names: Vec::new(),
-            consts: HashMap::new(),
-            renamed: HashSet::new(),
-            non_uniform: false,
-            unsupported: false,
-            failed: HashSet::new(),
-        };
+        let mut state = FnState::new(sig.ret.clone());
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
             let name = p.name.clone().unwrap_or_else(|| format!("_param{i}"));

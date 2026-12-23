@@ -233,8 +233,6 @@ Small differences that are left:
 - `isinf` is true in `ps_3_0` also above 2^126, where `rcp` gives 0. In wgslift it is true
   for an infinity only. For the same reason, `a / b` with an infinite `a` and such a `b`,
   and `frexp` of an infinity, are 0 in Direct3D 9 and NaN in wgslift.
-- In `modern`, `&&`, `||` and `?:` in the value of a global variable run all operands. It
-  matters only when an operand has a side effect.
 - In `modern`, plain numbers that give more than 32 bits, such as `5000000000 * 2`, are not
   supported. DXC converts the 64-bit result.
 - In `modern`, `cond ? 3000000000 : -1` converts both numbers to a uint, so the second one
