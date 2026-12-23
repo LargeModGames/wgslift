@@ -154,6 +154,42 @@
 
 <nav id="gallery" class="gallery" popover aria-label="Examples"></nav>
 <form id="options" class="options" popover aria-label="Compiler options"></form>
-<dialog id="help" class="help" aria-labelledby="help-title"></dialog>
+<dialog id="help" class="help" aria-labelledby="help-title">
+  <header>
+    <h2 id="help-title">Keyboard</h2>
+    <form method="dialog"><button aria-label="Close"><svg><use href="#i-close"/></svg></button></form>
+  </header>
+  <h3>Everywhere</h3>
+  <dl>
+    <dt>Ctrl Enter</dt><dd>translate now, and run a stopped shader</dd>
+    <dt>Ctrl S</dt><dd>save in this browser. The page saves by itself, too</dd>
+    <dt>F8, Shift F8</dt><dd>next and previous message</dd>
+    <dt>Alt 1 to 5</dt><dd>HLSL, WGSL, controls, bindings, about</dd>
+    <dt>Alt P, Alt C</dt><dd>picture layout, compare layout</dd>
+    <dt>\</dt><dd>only the picture, and back</dd>
+    <dt>?</dt><dd>this list</dd>
+  </dl>
+  <h3>In the editor</h3>
+  <dl>
+    <dt>Esc, then Tab</dt><dd>leave the editor</dd>
+    <dt>Ctrl F</dt><dd>search</dd>
+    <dt>Ctrl /</dt><dd>comment</dd>
+    <dt>Ctrl Shift [ ]</dt><dd>fold and unfold</dd>
+    <dt>Ctrl Z, Ctrl Y</dt><dd>undo and redo</dd>
+  </dl>
+  <h3>On the picture</h3>
+  <dl>
+    <dt>Space</dt><dd>pause and play</dd>
+    <dt>.</dt><dd>one frame</dd>
+    <dt>0</dt><dd>restart</dd>
+    <dt>F</dt><dd>full screen</dd>
+    <dt>Arrows</dt><dd>turn the camera</dd>
+  </dl>
+  <h3>On the seam</h3>
+  <dl>
+    <dt>Arrows</dt><dd>move the border</dd>
+    <dt>Home, End</dt><dd>close one side</dd>
+  </dl>
+</dialog>
 </body>
 </html>

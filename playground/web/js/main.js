@@ -1,4 +1,4 @@
-import { $, REPOSITORY, calm, count, element, icon, marked, narrow, wide } from "./dom.js";
+import { $, REPOSITORY, calm, count, element, marked, narrow, wide } from "./dom.js";
 import { createEditor } from "./editor.js";
 import { fillGallery, markExample } from "./gallery.js";
 import { Player, createProgram, openDevice } from "./gpu/index.js";
@@ -955,40 +955,14 @@ function showOptionsNow() {
   });
 }
 
-const [CTRL, ALT] = /Mac|iP/.test(navigator.platform) ? ["Cmd", "Option"] : ["Ctrl", "Alt"];
-const KEYS = {
-  "Everywhere": [
-    [`${CTRL} Enter`, "translate now, and run a stopped shader"],
-    [`${CTRL} S`, "save in this browser. The page saves by itself, too"],
-    ["F8, Shift F8", "next and previous message"], [`${ALT} 1 to 5`, "HLSL, WGSL, controls, bindings, about"],
-    [`${ALT} P, ${ALT} C`, "picture layout, compare layout"], ["\\", "only the picture, and back"], ["?", "this list"],
-  ],
-  "In the editor": [
-    ["Esc, then Tab", "leave the editor"], [`${CTRL} F`, "search"], [`${CTRL} /`, "comment"],
-    [`${CTRL} Shift [ ]`, "fold and unfold"], [`${CTRL} Z, ${CTRL} Y`, "undo and redo"],
-  ],
-  "On the picture": [
-    ["Space", "pause and play"], [".", "one frame"], ["0", "restart"], ["F", "full screen"],
-    ["Arrows", "turn the camera"],
-  ],
-  "On the seam": [["Arrows", "move the border"], ["Home, End", "close one side"]],
-};
+if (/Mac|iP/.test(navigator.platform)) {
+  for (const key of document.querySelectorAll(".help dt")) {
+    key.textContent = key.textContent.replaceAll("Ctrl", "Cmd").replaceAll("Alt", "Option");
+  }
+}
 
 function openHelp() {
-  const help = $("help");
-  const close = element("button", { type: "button", ariaLabel: "Close" });
-  close.append(icon("close"));
-  close.onclick = () => help.close();
-  help.replaceChildren(
-    element("header", {}, element("h2", { id: "help-title", textContent: "Keyboard" }), close),
-    ...Object.entries(KEYS).flatMap(([title, keys]) => [
-      element("h3", { textContent: title }),
-      element("dl", {}, ...keys.flatMap(([key, text]) => [
-        element("dt", { textContent: key }), element("dd", { textContent: text }),
-      ])),
-    ]),
-  );
-  help.showModal();
+  $("help").showModal();
 }
 
 // ---- Events ----
