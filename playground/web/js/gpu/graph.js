@@ -45,7 +45,7 @@ function formatsOf(example, pass) {
 
 // Translates the stages of a pass. The text to run has a limit for loops, because an edit
 // can make one that never ends.
-async function translatePass(example, pass, { translate, target, dialect }) {
+async function translatePass(example, pass, { translate, target, dialect, settings: shown }) {
   const stages = [];
   let locations = [];
   for (const [stage, entry] of stagesOf(pass)) {
@@ -53,14 +53,14 @@ async function translatePass(example, pass, { translate, target, dialect }) {
       file: pass.file, files: example.text, defines: Object.entries(pass.defines ?? {})
         .map(([name, value]) => [name, String(value)]),
       group: stages.length, locations, stage, dialect: pass.dialect ?? dialect, entry, target,
-      bounds_checks: true, loop_limit: null, texture_formats: formatsOf(example, pass),
+      bounds_checks: true, loop_limit: null, ...shown, texture_formats: formatsOf(example, pass),
     };
     const source = example.text[pass.file];
     const result = await translate(settings, source);
     let run = result.wgsl;
-    if (run && (target !== "webgpu" || /\b(loop|for|while)\b/.test(run))) {
+    if (run && (target !== "webgpu" || !settings.bounds_checks || /\b(loop|for|while)\b/.test(run))) {
       const loop_limit = example.loopLimit ?? LOOP_LIMIT;
-      run = (await translate({ ...settings, target: "webgpu", loop_limit }, source)).wgsl;
+      run = (await translate({ ...settings, target: "webgpu", bounds_checks: true, loop_limit }, source)).wgsl;
     }
     stages.push({ stage, entry, result, run, reflection: result.reflection });
     locations = (result.reflection?.outputs ?? []).filter((o) => o.location !== null)
@@ -121,16 +121,16 @@ const describe = (r) => JSON.stringify(
 // ---- Pipelines ----
 
 // The module and the pipeline, or the errors of the browser.
-async function compile(gpu, stages, { bindings, targets, depth, topology, blend }) {
+async function compile(gpu, stages, target, { bindings, targets, depth, topology, blend }) {
   const { device } = gpu;
   const [first, second] = stages;
   const visibility = {
     compute: GPUShaderStage.COMPUTE, vertex: GPUShaderStage.VERTEX, pixel: GPUShaderStage.FRAGMENT,
   };
-  for (const { stage, result } of stages) {
+  for (const { stage, run, result } of stages) {
     // The text that the page shows is checked too, so that a message has its line.
     device.pushErrorScope("validation");
-    const { messages } = await device.createShaderModule({ code: result.wgsl }).getCompilationInfo();
+    const { messages } = await device.createShaderModule({ code: target === "webgpu" ? result.wgsl : run }).getCompilationInfo();
     await device.popErrorScope();
     const error = messages.find((m) => m.type === "error");
     if (error) return { stage, message: error.message, line: error.lineNum || null };
@@ -164,8 +164,9 @@ async function compile(gpu, stages, { bindings, targets, depth, topology, blend 
       },
     });
   }
-  const invalid = await device.popErrorScope();
-  const pipeline = await created.catch((e) => ({ failed: e.message }));
+  const [invalid, pipeline] = await Promise.all([
+    device.popErrorScope(), created.catch((e) => ({ failed: e.message })),
+  ]);
   const message = invalid?.message ?? pipeline.failed;
   return message ? { stage: stages.at(-1).stage, message, line: null } : { pipeline };
 }
@@ -193,7 +194,7 @@ function vertexBuffers(stage) {
 // canvas. The values that the user gave to `previous` move over. Without a device (`gpu` is
 // null) it translates and checks the names, and there is no program.
 export async function createProgram(gpu, example, options) {
-  const { translate, target = "webgpu", format, previous = null } = options;
+  const { translate, target = "webgpu", format, previous = null, settings } = options;
   const dialect = options.dialect ?? example.dialect ?? "modern";
   const { features, limits } = gpu ?? { features: { has: () => true }, limits: {} };
   const problems = [];
@@ -206,7 +207,7 @@ export async function createProgram(gpu, example, options) {
   }));
   const passes = blocks.flatMap((block) => block.passes);
   await Promise.all(passes.map(async (pass) => {
-    pass.stages = await translatePass(example, pass, { translate, target, dialect });
+    pass.stages = await translatePass(example, pass, { translate, target, dialect, settings });
   }));
 
   const resources = new Map(Object.entries(example.resources ?? {}).map(([name, spec]) =>
@@ -260,12 +261,12 @@ export async function createProgram(gpu, example, options) {
         topology: pass.draw?.topology ?? "triangle-list",
       };
       const key = JSON.stringify([pass.stages.map((s) => [s.run, s.result.wgsl]), state]);
-      const made = previous?.pipelines.get(key) ?? await compile(gpu, pass.stages, state);
+      const made = previous?.pipelines.get(key) ?? await compile(gpu, pass.stages, target, state);
       if (made.pipeline) {
         pipelines.set(key, made);
         pass.pipeline = made.pipeline;
       } else {
-        report("browser", index, made.message, { line: made.line });
+        report("browser", index, made.message, { line: made.line, stage: made.stage });
       }
     }));
   }
@@ -624,7 +625,10 @@ export class Program {
               write(view, f, value);
             }
           }
-          yield { pass, level, size, groups: this.groupsOf(pass, slot, level) };
+          yield {
+            pass, level, size, groups: this.groupsOf(pass, slot, level),
+            views: pass.targets?.map((t) => t && !t.screen && this.viewOf(t, level, true)),
+          };
         }
       }
     }
@@ -699,7 +703,7 @@ export class Program {
     }));
   }
 
-  draw(encoder, { pass, level, groups }, screen, cleared, timestampWrites) {
+  draw(encoder, { pass, level, groups, views }, screen, cleared, timestampWrites) {
     if (!pass.targets.length && !pass.ownDepth && !pass.depth) return;
     const loads = !pass.clear && (pass.draw || pass.blend || pass.mesh);
     let depthStencilAttachment;
@@ -715,8 +719,8 @@ export class Program {
       cleared.add(texture);
     }
     const render = encoder.beginRenderPass({
-      colorAttachments: Array.from(pass.targets, (t) => (t ? {
-        view: t.screen ? screen : this.viewOf(t, level, true), storeOp: "store",
+      colorAttachments: Array.from(pass.targets, (t, i) => (t ? {
+        view: t.screen ? screen : views[i], storeOp: "store",
         loadOp: loads ? "load" : "clear", clearValue: pass.clear ?? [0, 0, 0, 1],
       } : null)),
       depthStencilAttachment, timestampWrites,
