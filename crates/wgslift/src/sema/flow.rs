@@ -409,7 +409,7 @@ impl Flow<'_> {
         }
         let mut effects = Effects::of_body(&body, self.module, &self.effects);
         effects.widen(self.module, |id| is_resource(element(&self.locals[id].ty)));
-        effects.keep_globals();
+        effects.keep_globals(&params);
         self.effects[f] = effects;
         let function = &mut self.module.functions[f];
         function.body = body;

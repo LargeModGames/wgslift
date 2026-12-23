@@ -1905,7 +1905,7 @@ impl Analyzer<'_> {
         effects.widen(&self.module, |id| {
             self.holds_resource(&state.locals[id].ty) == Some(true) && !given(id)
         });
-        effects.keep_globals();
+        effects.keep_globals(&params);
         self.effects[index] = effects;
         self.module.functions[index] = ir::Function {
             name: sig.name.clone(),

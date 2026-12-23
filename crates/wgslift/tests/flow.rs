@@ -416,6 +416,15 @@ fn a_resource_that_is_not_known_is_an_error() {
 }
 
 #[test]
+fn a_function_can_pass_a_buffer_through() {
+    check(&[(
+        "RWStructuredBuffer<uint> same(RWStructuredBuffer<uint> x) { return x; }",
+        "u[2] = same(u)[1]; return u[2];",
+        &["u[2i] = ", "u[1i]"],
+    )]);
+}
+
+#[test]
 fn a_buffer_with_two_names_is_read_before_its_store() {
     for f in [
         "uint f(RWStructuredBuffer<uint> x) { return x[0] + (u[0] = 5); }",

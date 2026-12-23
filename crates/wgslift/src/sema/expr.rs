@@ -22,8 +22,8 @@ use super::{
     is_resource, visit_block, visit_expr, zero,
 };
 use crate::ir::{
-    Access, Arg, BinaryOp, Block, Expr, ExprKind, Global, Literal, Module, ParamDir, Place, Root,
-    Space, Stmt, UnaryOp,
+    Access, Arg, BinaryOp, Block, Expr, ExprKind, Global, Literal, Module, Param, ParamDir, Place,
+    Root, Space, Stmt, UnaryOp,
 };
 use crate::lower::layout::{Layout, Rule};
 use crate::types::{
@@ -142,6 +142,8 @@ struct Output {
 pub(crate) struct Effects {
     reads: HashSet<Root>,
     writes: HashSet<Root>,
+    /// The parameters whose resource the function writes.
+    written_params: HashSet<usize>,
     /// It can discard the fragment.
     discards: bool,
     /// It calls a function whose body is not analyzed yet.
@@ -163,8 +165,12 @@ impl Effects {
         effects
     }
 
-    /// Leaves the effects on globals, for the callers of a function.
-    pub fn keep_globals(&mut self) {
+    /// Leaves the effects on globals and on the resources in `params`, for the callers of
+    /// a function.
+    pub fn keep_globals(&mut self, params: &[Param]) {
+        let written = |p: &Param| self.writes.contains(&Root::Local(p.local));
+        let written = params.iter().enumerate().filter(|(_, p)| written(p));
+        self.written_params = written.map(|(i, _)| i).collect();
         self.reads.retain(|r| matches!(r, Root::Global(_)));
         self.writes.retain(|r| matches!(r, Root::Global(_)));
     }
@@ -174,9 +180,7 @@ impl Effects {
     pub fn widen(&mut self, module: &Module, names: impl Fn(usize) -> bool) {
         for set in [&mut self.reads, &mut self.writes] {
             if (set.iter()).any(|r| matches!(r, Root::Local(id) if names(*id))) {
-                let globals = module.globals.iter().enumerate();
-                let writable = globals.filter(|(_, g)| is_writable(&g.ty));
-                set.extend(writable.map(|(g, _)| Root::Global(g)));
+                set.extend(writable_globals(module));
             }
         }
     }
@@ -245,17 +249,23 @@ impl Effects {
             }
             ExprKind::Builtin(name, args) => self.add_builtin(name, args, module),
             ExprKind::Call(f, args) => {
-                for arg in args {
+                for (i, arg) in args.iter().enumerate() {
                     match arg {
                         Arg::Ref(id) => {
                             self.reads.insert(Root::Local(*id));
                             self.writes.insert(Root::Local(*id));
                         }
-                        // The function can write a resource that it gets.
-                        Arg::Value(v) if is_writable(&v.ty) => match path_root(v) {
-                            Some(root) => drop(self.writes.insert(root)),
-                            None => self.unknown = true,
-                        },
+                        Arg::Value(v) if is_writable(&v.ty) => {
+                            let callee = functions.get(*f);
+                            let set = match callee.is_none_or(|c| c.written_params.contains(&i)) {
+                                true => &mut self.writes,
+                                false => &mut self.reads,
+                            };
+                            match path_root(v) {
+                                Some(root) => drop(set.insert(root)),
+                                None => set.extend(writable_globals(module)),
+                            }
+                        }
                         Arg::Value(_) => {}
                     }
                 }
@@ -775,7 +785,13 @@ fn is_writable(ty: &Type) -> bool {
     element(ty).resource().is_some_and(Resource::writable)
 }
 
-/// `e` is the result of a function, or a part of it.
+fn writable_globals(module: &Module) -> impl Iterator<Item = Root> {
+    let globals = module.globals.iter().enumerate();
+    let writable = globals.filter(|(_, g)| is_writable(&g.ty));
+    writable.map(|(g, _)| Root::Global(g))
+}
+
+/// `e` is the result of a function or of `?:`, or a part of it.
 fn from_call(e: &ast::Expr) -> bool {
     match &e.kind {
         K::Call(..) => true,
