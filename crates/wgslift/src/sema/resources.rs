@@ -226,54 +226,6 @@ impl Analyzer<'_> {
         TextureFormat::from_name(&format!("{channels}8{kind}"))
     }
 
-    /// `Texture2D t = other;` in a function: another name for the same resource, also
-    /// for an element of an array.
-    pub fn local_resource(&mut self, v: &ast::VarDecl) -> R<()> {
-        for d in &v.declarators {
-            let Some(ast::Initializer::Expr(value)) = &d.init else {
-                let message = "a local resource without a value is not supported yet";
-                return Err(self.unsupported(d.span, message));
-            };
-            let object = self.expr(value)?;
-            let ty = object.ty.clone();
-            if !super::is_resource(&ty) {
-                return Err(self.error(value.span, "expected the name of a resource"));
-            }
-            if matches!(object.kind, ExprKind::Call { .. }) {
-                let message = "functions that return a resource are not supported yet";
-                return Err(self.unsupported(value.span, message));
-            }
-            let Some(place) = self.resource_place(object) else {
-                return Err(self.error(value.span, "expected the name of a resource"));
-            };
-            if place.path.is_empty() {
-                let scope = self.state().scopes.last_mut().expect("one scope at least");
-                scope.insert(d.name.name.clone(), place.root);
-            } else {
-                let id = self.new_local(&d.name.name, ty);
-                self.state().aliases.insert(id, place);
-            }
-        }
-        Ok(())
-    }
-
-    /// The place of a resource or of an element in an array of them, with the indexes
-    /// as they are now.
-    fn resource_place(&mut self, object: Expr) -> Option<Place> {
-        match object.kind {
-            ExprKind::Var(root) => Some(Place {
-                root,
-                path: Vec::new(),
-            }),
-            ExprKind::Index(array, index) => {
-                let mut place = self.resource_place(*array)?;
-                place.path.push(Access::Index(self.snapshot(*index)));
-                Some(place)
-            }
-            _ => None,
-        }
-    }
-
     /// The type of a path of names, fields and indexes, without its evaluation.
     pub fn path_type(&self, e: &ast::Expr) -> Option<Type> {
         match &e.kind {
@@ -1247,18 +1199,21 @@ fn to(e: Expr, scalar: Scalar) -> Expr {
     }
 }
 
-/// The element `index` of `buffer`, which is a variable or an element of an array.
+/// The element `index` of `buffer`, which is a variable or a part of one.
 fn element_of(buffer: &Expr, index: Expr) -> Place {
-    let (root, mut path) = match &buffer.kind {
-        ExprKind::Var(root) => (*root, Vec::new()),
-        ExprKind::Index(x, i) => match x.kind {
-            ExprKind::Var(root) => (root, vec![Access::Index((**i).clone())]),
-            _ => unreachable!("an array variable"),
-        },
-        _ => unreachable!("a buffer variable"),
+    let (x, access) = match &buffer.kind {
+        ExprKind::Var(root) => {
+            let path = vec![Access::Index(index)];
+            return Place { root: *root, path };
+        }
+        ExprKind::Field(x, i) => (x, Access::Field(*i)),
+        ExprKind::Index(x, i) => (x, Access::Index((**i).clone())),
+        _ => unreachable!("a path to a buffer"),
     };
-    path.push(Access::Index(index));
-    Place { root, path }
+    let mut place = element_of(x, index);
+    let end = place.path.len() - 1;
+    place.path.insert(end, access);
+    place
 }
 
 /// `&e`

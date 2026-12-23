@@ -1753,16 +1753,7 @@ impl Analyzer<'_> {
         }
         let scoped = self.lookup_scoped(name);
         if let Some(Root::Local(id)) = scoped {
-            let state = self.state();
-            let ty = state.locals[id].ty.clone();
-            if let Some(place) = state.aliases.get(&id).cloned() {
-                return Ok(self.read(&Target {
-                    place,
-                    ty,
-                    swizzle: None,
-                    bits: None,
-                }));
-            }
+            let ty = self.state().locals[id].ty.clone();
             return Ok(Expr {
                 kind: ExprKind::Var(Root::Local(id)),
                 ty,
@@ -2137,13 +2128,13 @@ impl Analyzer<'_> {
         self.assign_before(op, (place, mark), (v, literal), span)
     }
 
-    /// `e` is the name of a global resource, or a local name for one that is writable.
+    /// `e` is the name of a global resource.
     fn names_global_resource(&mut self, e: &ast::Expr) -> bool {
         let K::Ident(name) = &e.kind else {
             return false;
         };
         let global = match self.lookup_scoped(name) {
-            Some(Root::Local(id)) => return self.state().aliases.contains_key(&id),
+            Some(Root::Local(_)) => None,
             Some(Root::Global(g)) => Some(g),
             None if self.this_field(name).is_some() => None,
             None => self
@@ -2849,12 +2840,11 @@ impl Analyzer<'_> {
                         return Err(self.error(e.span, format!("`{name}` is `const`")));
                     }
                     state.locals[id].written = true;
-                    let place = state.aliases.get(&id).cloned();
                     Target {
-                        place: place.unwrap_or(Place {
+                        place: Place {
                             root: Root::Local(id),
                             path: Vec::new(),
-                        }),
+                        },
                         ty: state.locals[id].ty.clone(),
                         swizzle: None,
                         bits: None,

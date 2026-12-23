@@ -405,14 +405,6 @@ impl Analyzer<'_> {
 
     fn declare_locals(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
         let base = self.resolve_type(&v.ty)?;
-        if base
-            .resource()
-            .is_some_and(crate::types::Resource::writable)
-        {
-            self.local_resource(v)?;
-            out.extend(self.take_pre());
-            return Ok(());
-        }
         // A `static` local keeps its value between calls: it is a private global.
         let is_static =
             v.modifiers.contains(&Modifier::Static) && !v.modifiers.contains(&Modifier::Const);

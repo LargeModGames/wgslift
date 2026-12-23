@@ -118,12 +118,42 @@ fn a_struct_can_hold_resources() {
 }
 
 #[test]
+fn a_buffer_in_a_struct_has_its_methods() {
+    check(&[
+        (
+            "RWByteAddressBuffer w : register(u2);
+             struct Bytes { RWByteAddressBuffer b[2]; RWByteAddressBuffer c; };",
+            "Bytes x; x.c = w; x.c.Store(8, 3u); uint old; x.c.InterlockedOr(0, 4, old);
+             return x.c.Load(12) + old;",
+            &["atomicStore(&w[2", "atomicOr(&w[0", "atomicLoad(&w["],
+        ),
+        (
+            "AppendStructuredBuffer<uint> p : register(u2); ConsumeStructuredBuffer<uint> q : register(u3);
+             struct Both { AppendStructuredBuffer<uint> a; ConsumeStructuredBuffer<uint> c; };",
+            "Both x; x.a = p; x.c = q; x.a.Append(7); return x.c.Consume();",
+            &["atomicAdd(&p_counter", "p[", "atomicSub(&q_counter"],
+        ),
+        (
+            "RWTexture2D<float4> w : register(u2); struct Image { RWTexture2D<float4> t; };",
+            "Image x; x.t = w; x.t[uint2(1, 2)] = 1; x.t[uint2(1, 2)].x = 3; return 0;",
+            &["textureStore(w, vec2<u32>(1u, 2u)", "textureLoad(w", "textureStore(w"],
+        ),
+    ]);
+}
+
+#[test]
 fn a_variable_can_name_another_resource_later() {
     check(&[
         (
             "",
             "Texture2D t = a; float4 x = t.Sample(s, uv); t = b; return x + t.Sample(s, uv);",
             &["textureSample(a, s, uv)", "textureSample(b, s, uv)"],
+        ),
+        (
+            "struct R { RWStructuredBuffer<uint> b; };",
+            "RWStructuredBuffer<uint> x; x = u; x[0] = 1; R y; y.b = x;
+             RWStructuredBuffer<uint> z = y.b; return z[1];",
+            &["u[0i] = 1u;", "u[1i]"],
         ),
         (
             "",
