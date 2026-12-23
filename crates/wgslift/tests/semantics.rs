@@ -162,6 +162,10 @@ fn matrices_compare_and_select_by_component() {
 fn matrix_elements_can_be_written_together() {
     check(&[
         (
+            "float2x1 a=float2x1(3,4); return float4(a._m10_m10,a._21_11);",
+            [4., 4., 4., 3.],
+        ),
+        (
             "float2x2 a={1,2,3,4}; a._m01_m10=a._m10_m01; return float4(a);",
             [1., 3., 2., 4.],
         ),

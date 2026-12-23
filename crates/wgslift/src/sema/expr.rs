@@ -2615,6 +2615,11 @@ impl Analyzer<'_> {
                 };
                 let row = elements[0].row.expect("a matrix element");
                 if elements.iter().all(|e| e.row == Some(row)) {
+                    if cols == 1 {
+                        // The rows are scalars.
+                        let ty = Type::vector(scalar, elements.len() as u8);
+                        return Ok(self.convert(base.row(row), &ty, name.span, true));
+                    }
                     let comps = elements.iter().map(|e| e.index).collect();
                     return Ok(base.row(row).swizzle(comps));
                 }
