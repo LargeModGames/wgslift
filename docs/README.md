@@ -25,7 +25,7 @@ Look up:
 - [Features](features.md): what works, row by row
 - [Semantics](semantics.md): how each operation translates, and what differs from Direct3D
 - [How it is tested](testing.md)
-- [Benchmarks](benchmarks.md): coverage, speed and execution, next to DXC, Slang and glslang
+- [Benchmarks](benchmarks.md): coverage, speed and execution, next to DXC, Slang, glslang, CrossTL and OneShader
 - [Migrating from 0.2](migrating-from-0.2.md)
 
 The API is on [docs.rs](https://docs.rs/wgslift).

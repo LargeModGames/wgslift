@@ -93,6 +93,9 @@ each feature, and a test checks every row.
 - **The files of an engine.** A `.shader` file of Unity is not HLSL. Take out the text between
   `CGPROGRAM` and `ENDCG`, and
   [replace the helper functions of Unity](https://github.com/LargeModGames/wgslift/blob/main/docs/troubleshooting.md#the-shader-does-not-translate).
+- **Free index checks.** As in Direct3D, a read outside of a buffer gives zero. The WGSL checks each
+  index for that. In one of three measured compute shaders it ran 4 to 20 % slower than the WGSL of
+  other tools. `--no-bounds-checks` takes away more than half of the difference.
 - **A C interface.** Other languages start the command and read its JSON.
 
 ## An example
@@ -200,11 +203,16 @@ of flags, and the best one counts:
 | Slang | 25 % | 41 % |
 | glslang + naga | 24 % | 53 % |
 | glslang + Tint | 23 % | 60 % |
+| OneShader | 22 % | 43 % |
+| CrossTL | 6 % | 17 % |
+
+An application with wgpu needs only naga. Then the held-out rates are 58 % for wgslift and 56 % for DXC + naga. The projects
+differ a lot: the 95 % intervals of the held-out column are 38 to 84 % for wgslift and 35 to 70 % for DXC + naga.
 <!-- /bench:summary -->
 
 DXC accepts all of these shaders. wgslift was improved with the development projects, so the
-held-out column is the fair one. It leaves out shaders with the name of a development shader. Valid
-WGSL can still compute other values. The
+held-out column is the fair one. It leaves out shaders with the name of a development shader. This
+run cannot say how certain the lead over DXC + naga is. Valid WGSL can still compute other values. The
 [benchmark page](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md) has the
 speed, each project, the
 [reasons for the rate of Slang](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md#why-the-rate-of-slang-is-low),

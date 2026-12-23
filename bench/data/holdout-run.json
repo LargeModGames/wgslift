@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-23",
+  "commit": "978f8935c208e0c7525832eb68b56ada38729b63",
+  "dirty": false,
+  "programs": [
+    [
+      "bench",
+      "9f6a1b08723b2a2554c1748e648c5ab8e80119ad98238724786ef7a51854f826"
+    ],
+    [
+      "dxc",
+      "b72f208e5df4d40c7eb52a241942f49f88dccc377af6701b4b575f80a8b1cc0c"
+    ],
+    [
+      "glslang",
+      "df70126aa068f81fcd6e09103465e558d440756d9aeddf7195c57ad077685d66"
+    ],
+    [
+      "naga",
+      "9aa3e3c4eced0f7d1490f7cb690dddf7d82d9cf6af08d33185b26b705943d1f1"
+    ],
+    [
+      "slangc",
+      "c5731f3f70a4fb75e1dce5962ab5931ff2f848b9c085d6849f898518b39e206c"
+    ],
+    [
+      "tint",
+      "3973e9c28801273f455d1b252741848bc0b326187e194be2f328017914d2061e"
+    ],
+    [
+      "wgslift",
+      "09bf4c4ae09a89640bccab41a3243c8df3c6b03f72748cabaab99c7b29a52bad"
+    ]
+  ],
+  "manifest_sha256": "6bdb7a99c70e2625ca8d500920ff1c272c64d08f833c99a18120545bc14559d9",
+  "processor": "AMD Ryzen 7 7800X3D 8-Core Processor",
+  "threads": 16,
+  "memory_gib": 64,
+  "system": "Microsoft Windows [Version 10.0.26300.10253]",
+  "note": "Power plan High performance, graphics card NVIDIA GeForce RTX 4070 Ti SUPER 32.0.16.1088, AMD Radeon(TM) Graphics 32.0.13018.6",
+  "tools": [
+    [
+      "wgslift",
+      "this repository"
+    ],
+    [
+      "slangc",
+      "2026.24.2 (2026-12-18)"
+    ],
+    [
+      "dxc",
+      "1.10.2611 (2026-12-02)"
+    ],
+    [
+      "glslang",
+      "16.7.0 (2026-12-01)"
+    ],
+    [
+      "tint",
+      "Dawn v20261221.172529, revision 3cc310ee3f68"
+    ],
+    [
+      "naga",
+      "naga-cli 31.0.1 (2026-12-05)"
+    ],
+    [
+      "crosstl",
+      "3.9.1 (2026-12-22)"
+    ],
+    [
+      "oneshader",
+      "1.7.3 (2026-12-04)"
+    ]
+  ],
+  "skipped": [
+    [
+      "crosstl",
+      "not on this computer"
+    ],
+    [
+      "oneshader",
+      "not on this computer"
+    ]
+  ]
+}

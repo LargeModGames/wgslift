@@ -1,0 +1,2890 @@
+{
+  "all": [
+    {
+      "tool": "crosstl",
+      "group": "modern",
+      "in_scope": true,
+      "rates": {
+        "adapted both": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "adapted naga": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "adapted tint": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "edited both": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "edited naga": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "edited tint": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "strict both": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "strict naga": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        },
+        "strict tint": {
+          "shaders": 846,
+          "accepted": 51,
+          "percent": 6.028368794326241,
+          "interval": [
+            2.131822532066018,
+            12.676034286141585
+          ],
+          "projects": 11.887162209579202
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "adapted naga": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "adapted tint": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "edited both": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "edited naga": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "edited tint": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "strict both": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "strict naga": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        },
+        "strict tint": {
+          "shaders": 888,
+          "accepted": 56,
+          "percent": 6.306306306306307,
+          "interval": [
+            2.4452647033292196,
+            12.552374312294893
+          ],
+          "projects": 12.41902569563736
+        }
+      },
+      "classes": {
+        "invalid": 8,
+        "refused": 787,
+        "valid": 51
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "modern",
+      "in_scope": true,
+      "rates": {
+        "adapted both": {
+          "shaders": 846,
+          "accepted": 187,
+          "percent": 22.10401891252955,
+          "interval": [
+            12.97179839166429,
+            36.19275408827734
+          ],
+          "projects": 36.75315536487923
+        },
+        "adapted naga": {
+          "shaders": 846,
+          "accepted": 188,
+          "percent": 22.22222222222222,
+          "interval": [
+            13.066802598052599,
+            36.35548468994436
+          ],
+          "projects": 37.03724627397013
+        },
+        "adapted tint": {
+          "shaders": 846,
+          "accepted": 187,
+          "percent": 22.10401891252955,
+          "interval": [
+            12.97179839166429,
+            36.19275408827734
+          ],
+          "projects": 36.75315536487923
+        },
+        "edited both": {
+          "shaders": 846,
+          "accepted": 187,
+          "percent": 22.10401891252955,
+          "interval": [
+            12.97179839166429,
+            36.19275408827734
+          ],
+          "projects": 36.75315536487923
+        },
+        "edited naga": {
+          "shaders": 846,
+          "accepted": 188,
+          "percent": 22.22222222222222,
+          "interval": [
+            13.066802598052599,
+            36.35548468994436
+          ],
+          "projects": 37.03724627397013
+        },
+        "edited tint": {
+          "shaders": 846,
+          "accepted": 187,
+          "percent": 22.10401891252955,
+          "interval": [
+            12.97179839166429,
+            36.19275408827734
+          ],
+          "projects": 36.75315536487923
+        },
+        "strict both": {
+          "shaders": 846,
+          "accepted": 169,
+          "percent": 19.976359338061467,
+          "interval": [
+            11.866710597882934,
+            33.333333333333336
+          ],
+          "projects": 32.37954917309121
+        },
+        "strict naga": {
+          "shaders": 846,
+          "accepted": 170,
+          "percent": 20.094562647754138,
+          "interval": [
+            11.866710597882934,
+            33.615162257327746
+          ],
+          "projects": 32.66364008218213
+        },
+        "strict tint": {
+          "shaders": 846,
+          "accepted": 169,
+          "percent": 19.976359338061467,
+          "interval": [
+            11.866710597882934,
+            33.333333333333336
+          ],
+          "projects": 32.37954917309121
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 888,
+          "accepted": 209,
+          "percent": 23.536036036036037,
+          "interval": [
+            13.944089804504733,
+            37.6436696728781
+          ],
+          "projects": 36.319448069060556
+        },
+        "adapted naga": {
+          "shaders": 888,
+          "accepted": 210,
+          "percent": 23.64864864864865,
+          "interval": [
+            14.038838523807286,
+            37.85201750121536
+          ],
+          "projects": 36.60353897815146
+        },
+        "adapted tint": {
+          "shaders": 888,
+          "accepted": 209,
+          "percent": 23.536036036036037,
+          "interval": [
+            13.944089804504733,
+            37.6436696728781
+          ],
+          "projects": 36.319448069060556
+        },
+        "edited both": {
+          "shaders": 888,
+          "accepted": 209,
+          "percent": 23.536036036036037,
+          "interval": [
+            13.944089804504733,
+            37.6436696728781
+          ],
+          "projects": 36.319448069060556
+        },
+        "edited naga": {
+          "shaders": 888,
+          "accepted": 210,
+          "percent": 23.64864864864865,
+          "interval": [
+            14.038838523807286,
+            37.85201750121536
+          ],
+          "projects": 36.60353897815146
+        },
+        "edited tint": {
+          "shaders": 888,
+          "accepted": 209,
+          "percent": 23.536036036036037,
+          "interval": [
+            13.944089804504733,
+            37.6436696728781
+          ],
+          "projects": 36.319448069060556
+        },
+        "strict both": {
+          "shaders": 888,
+          "accepted": 180,
+          "percent": 20.27027027027027,
+          "interval": [
+            12.098195865629595,
+            32.70537477516007
+          ],
+          "projects": 31.718588637980417
+        },
+        "strict naga": {
+          "shaders": 888,
+          "accepted": 181,
+          "percent": 20.382882882882882,
+          "interval": [
+            12.169175596583619,
+            32.842842530282624
+          ],
+          "projects": 32.002679547071324
+        },
+        "strict tint": {
+          "shaders": 888,
+          "accepted": 180,
+          "percent": 20.27027027027027,
+          "interval": [
+            12.098195865629595,
+            32.70537477516007
+          ],
+          "projects": 31.718588637980417
+        }
+      },
+      "classes": {
+        "invalid": 3,
+        "one validator": 1,
+        "refused": 655,
+        "valid": 187
+      }
+    },
+    {
+      "tool": "crosstl",
+      "group": "hlsl-2018",
+      "in_scope": true,
+      "rates": {
+        "adapted both": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "adapted naga": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "adapted tint": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "edited both": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "edited naga": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "edited tint": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "strict both": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "strict naga": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        },
+        "strict tint": {
+          "shaders": 685,
+          "accepted": 51,
+          "percent": 7.445255474452555,
+          "interval": [
+            2.5992615282647926,
+            15.50191279740069
+          ],
+          "projects": 12.581662557904595
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "adapted naga": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "adapted tint": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "edited both": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "edited naga": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "edited tint": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "strict both": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "strict naga": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        },
+        "strict tint": {
+          "shaders": 727,
+          "accepted": 56,
+          "percent": 7.702888583218707,
+          "interval": [
+            3.125,
+            15.186797369978121
+          ],
+          "projects": 13.138142778128316
+        }
+      },
+      "classes": {
+        "invalid": 8,
+        "refused": 626,
+        "valid": 51
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "hlsl-2018",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 685,
+          "accepted": 187,
+          "percent": 27.2992700729927,
+          "interval": [
+            16.95895381001099,
+            42.9092803030303
+          ],
+          "projects": 39.27470174151825
+        },
+        "adapted naga": {
+          "shaders": 685,
+          "accepted": 188,
+          "percent": 27.445255474452555,
+          "interval": [
+            17.066156914893618,
+            43.01578698370903
+          ],
+          "projects": 39.572320789137294
+        },
+        "adapted tint": {
+          "shaders": 685,
+          "accepted": 187,
+          "percent": 27.2992700729927,
+          "interval": [
+            16.95895381001099,
+            42.9092803030303
+          ],
+          "projects": 39.27470174151825
+        },
+        "edited both": {
+          "shaders": 685,
+          "accepted": 187,
+          "percent": 27.2992700729927,
+          "interval": [
+            16.95895381001099,
+            42.9092803030303
+          ],
+          "projects": 39.27470174151825
+        },
+        "edited naga": {
+          "shaders": 685,
+          "accepted": 188,
+          "percent": 27.445255474452555,
+          "interval": [
+            17.066156914893618,
+            43.01578698370903
+          ],
+          "projects": 39.572320789137294
+        },
+        "edited tint": {
+          "shaders": 685,
+          "accepted": 187,
+          "percent": 27.2992700729927,
+          "interval": [
+            16.95895381001099,
+            42.9092803030303
+          ],
+          "projects": 39.27470174151825
+        },
+        "strict both": {
+          "shaders": 685,
+          "accepted": 169,
+          "percent": 24.67153284671533,
+          "interval": [
+            15.250602226610821,
+            39.007932399391514
+          ],
+          "projects": 34.69282858821653
+        },
+        "strict naga": {
+          "shaders": 685,
+          "accepted": 170,
+          "percent": 24.817518248175183,
+          "interval": [
+            15.253450662862896,
+            39.01273086388285
+          ],
+          "projects": 34.99044763583557
+        },
+        "strict tint": {
+          "shaders": 685,
+          "accepted": 169,
+          "percent": 24.67153284671533,
+          "interval": [
+            15.250602226610821,
+            39.007932399391514
+          ],
+          "projects": 34.69282858821653
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 727,
+          "accepted": 209,
+          "percent": 28.74828060522696,
+          "interval": [
+            17.966710088290636,
+            44.08783136378153
+          ],
+          "projects": 38.81643617555598
+        },
+        "adapted naga": {
+          "shaders": 727,
+          "accepted": 210,
+          "percent": 28.88583218707015,
+          "interval": [
+            18.034592230974273,
+            44.26977409887565
+          ],
+          "projects": 39.11405522317502
+        },
+        "adapted tint": {
+          "shaders": 727,
+          "accepted": 209,
+          "percent": 28.74828060522696,
+          "interval": [
+            17.966710088290636,
+            44.08783136378153
+          ],
+          "projects": 38.81643617555598
+        },
+        "edited both": {
+          "shaders": 727,
+          "accepted": 209,
+          "percent": 28.74828060522696,
+          "interval": [
+            17.966710088290636,
+            44.08783136378153
+          ],
+          "projects": 38.81643617555598
+        },
+        "edited naga": {
+          "shaders": 727,
+          "accepted": 210,
+          "percent": 28.88583218707015,
+          "interval": [
+            18.034592230974273,
+            44.26977409887565
+          ],
+          "projects": 39.11405522317502
+        },
+        "edited tint": {
+          "shaders": 727,
+          "accepted": 209,
+          "percent": 28.74828060522696,
+          "interval": [
+            17.966710088290636,
+            44.08783136378153
+          ],
+          "projects": 38.81643617555598
+        },
+        "strict both": {
+          "shaders": 727,
+          "accepted": 180,
+          "percent": 24.759284731774414,
+          "interval": [
+            15.776589913225749,
+            38.01994851994851
+          ],
+          "projects": 33.996488200138685
+        },
+        "strict naga": {
+          "shaders": 727,
+          "accepted": 181,
+          "percent": 24.896836313617605,
+          "interval": [
+            15.776589913225749,
+            38.162218279110384
+          ],
+          "projects": 34.29410724775773
+        },
+        "strict tint": {
+          "shaders": 727,
+          "accepted": 180,
+          "percent": 24.759284731774414,
+          "interval": [
+            15.776589913225749,
+            38.01994851994851
+          ],
+          "projects": 33.996488200138685
+        }
+      },
+      "classes": {
+        "invalid": 3,
+        "one validator": 1,
+        "refused": 494,
+        "valid": 187
+      }
+    },
+    {
+      "tool": "crosstl",
+      "group": "sm4-5",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted naga": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted tint": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited both": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited naga": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited tint": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict both": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict naga": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict tint": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted naga": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted tint": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited both": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited naga": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited tint": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict both": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict naga": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict tint": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        }
+      },
+      "classes": {
+        "invalid": 24,
+        "refused": 89,
+        "valid": 3
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "sm4-5",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "adapted naga": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "adapted tint": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "edited both": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "edited naga": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "edited tint": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "strict both": {
+          "shaders": 116,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 116,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 116,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "adapted naga": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "adapted tint": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "edited both": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "edited naga": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "edited tint": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "strict both": {
+          "shaders": 132,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 132,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 132,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        }
+      },
+      "classes": {
+        "refused": 80,
+        "valid": 36
+      }
+    },
+    {
+      "tool": "crosstl",
+      "group": "d3d9",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "adapted naga": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "adapted tint": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "edited both": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "edited naga": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "edited tint": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "strict both": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "strict naga": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "strict tint": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "adapted naga": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "adapted tint": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "edited both": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "edited naga": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "edited tint": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "strict both": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "strict naga": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        },
+        "strict tint": {
+          "shaders": 103,
+          "accepted": 97,
+          "percent": 94.1747572815534,
+          "interval": null,
+          "projects": 94.1747572815534
+        }
+      },
+      "classes": {
+        "refused": 6,
+        "valid": 97
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "d3d9",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted naga": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted tint": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited both": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited naga": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited tint": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict both": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted naga": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted tint": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited both": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited naga": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited tint": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict both": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 103,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        }
+      },
+      "classes": {
+        "refused": 103
+      }
+    }
+  ],
+  "unshared": [
+    {
+      "tool": "crosstl",
+      "group": "modern",
+      "in_scope": true,
+      "rates": {
+        "adapted both": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "adapted naga": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "adapted tint": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "edited both": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "edited naga": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "edited tint": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "strict both": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "strict naga": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        },
+        "strict tint": {
+          "shaders": 834,
+          "accepted": 50,
+          "percent": 5.995203836930456,
+          "interval": [
+            2.0923087970838887,
+            12.794333910034602
+          ],
+          "projects": 11.949274982016378
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "adapted naga": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "adapted tint": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "edited both": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "edited naga": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "edited tint": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "strict both": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "strict naga": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        },
+        "strict tint": {
+          "shaders": 876,
+          "accepted": 55,
+          "percent": 6.2785388127853885,
+          "interval": [
+            2.360794070972081,
+            12.669671096707845
+          ],
+          "projects": 12.481127945458276
+        }
+      },
+      "classes": {
+        "invalid": 8,
+        "refused": 776,
+        "valid": 50
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "modern",
+      "in_scope": true,
+      "rates": {
+        "adapted both": {
+          "shaders": 834,
+          "accepted": 181,
+          "percent": 21.702637889688248,
+          "interval": [
+            12.734669274103046,
+            35.6649123690572
+          ],
+          "projects": 36.63784854594473
+        },
+        "adapted naga": {
+          "shaders": 834,
+          "accepted": 182,
+          "percent": 21.822541966426858,
+          "interval": [
+            12.866180601454065,
+            35.845757843998754
+          ],
+          "projects": 36.92193945503564
+        },
+        "adapted tint": {
+          "shaders": 834,
+          "accepted": 181,
+          "percent": 21.702637889688248,
+          "interval": [
+            12.734669274103046,
+            35.6649123690572
+          ],
+          "projects": 36.63784854594473
+        },
+        "edited both": {
+          "shaders": 834,
+          "accepted": 181,
+          "percent": 21.702637889688248,
+          "interval": [
+            12.734669274103046,
+            35.6649123690572
+          ],
+          "projects": 36.63784854594473
+        },
+        "edited naga": {
+          "shaders": 834,
+          "accepted": 182,
+          "percent": 21.822541966426858,
+          "interval": [
+            12.866180601454065,
+            35.845757843998754
+          ],
+          "projects": 36.92193945503564
+        },
+        "edited tint": {
+          "shaders": 834,
+          "accepted": 181,
+          "percent": 21.702637889688248,
+          "interval": [
+            12.734669274103046,
+            35.6649123690572
+          ],
+          "projects": 36.63784854594473
+        },
+        "strict both": {
+          "shaders": 834,
+          "accepted": 165,
+          "percent": 19.784172661870503,
+          "interval": [
+            11.726823565545587,
+            33.07367819197249
+          ],
+          "projects": 32.52398261389698
+        },
+        "strict naga": {
+          "shaders": 834,
+          "accepted": 166,
+          "percent": 19.904076738609113,
+          "interval": [
+            11.814110942448005,
+            33.33451202263083
+          ],
+          "projects": 32.80807352298789
+        },
+        "strict tint": {
+          "shaders": 834,
+          "accepted": 165,
+          "percent": 19.784172661870503,
+          "interval": [
+            11.726823565545587,
+            33.07367819197249
+          ],
+          "projects": 32.52398261389698
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 876,
+          "accepted": 203,
+          "percent": 23.17351598173516,
+          "interval": [
+            13.773809260038847,
+            37.17990929034305
+          ],
+          "projects": 36.20408337573664
+        },
+        "adapted naga": {
+          "shaders": 876,
+          "accepted": 204,
+          "percent": 23.28767123287671,
+          "interval": [
+            13.808925844221957,
+            37.39409664305608
+          ],
+          "projects": 36.488174284827544
+        },
+        "adapted tint": {
+          "shaders": 876,
+          "accepted": 203,
+          "percent": 23.17351598173516,
+          "interval": [
+            13.773809260038847,
+            37.17990929034305
+          ],
+          "projects": 36.20408337573664
+        },
+        "edited both": {
+          "shaders": 876,
+          "accepted": 203,
+          "percent": 23.17351598173516,
+          "interval": [
+            13.773809260038847,
+            37.17990929034305
+          ],
+          "projects": 36.20408337573664
+        },
+        "edited naga": {
+          "shaders": 876,
+          "accepted": 204,
+          "percent": 23.28767123287671,
+          "interval": [
+            13.808925844221957,
+            37.39409664305608
+          ],
+          "projects": 36.488174284827544
+        },
+        "edited tint": {
+          "shaders": 876,
+          "accepted": 203,
+          "percent": 23.17351598173516,
+          "interval": [
+            13.773809260038847,
+            37.17990929034305
+          ],
+          "projects": 36.20408337573664
+        },
+        "strict both": {
+          "shaders": 876,
+          "accepted": 176,
+          "percent": 20.091324200913242,
+          "interval": [
+            12.067536571379769,
+            32.41540095779142
+          ],
+          "projects": 31.862964204396757
+        },
+        "strict naga": {
+          "shaders": 876,
+          "accepted": 177,
+          "percent": 20.205479452054796,
+          "interval": [
+            12.128463803786154,
+            32.64125237035203
+          ],
+          "projects": 32.14705511348767
+        },
+        "strict tint": {
+          "shaders": 876,
+          "accepted": 176,
+          "percent": 20.091324200913242,
+          "interval": [
+            12.067536571379769,
+            32.41540095779142
+          ],
+          "projects": 31.862964204396757
+        }
+      },
+      "classes": {
+        "invalid": 3,
+        "one validator": 1,
+        "refused": 649,
+        "valid": 181
+      }
+    },
+    {
+      "tool": "crosstl",
+      "group": "hlsl-2018",
+      "in_scope": true,
+      "rates": {
+        "adapted both": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "adapted naga": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "adapted tint": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "edited both": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "edited naga": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "edited tint": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "strict both": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "strict naga": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        },
+        "strict tint": {
+          "shaders": 673,
+          "accepted": 50,
+          "percent": 7.429420505200595,
+          "interval": [
+            2.58991475130623,
+            15.658470179650987
+          ],
+          "projects": 12.651984189194103
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "adapted naga": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "adapted tint": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "edited both": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "edited naga": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "edited tint": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "strict both": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "strict naga": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        },
+        "strict tint": {
+          "shaders": 715,
+          "accepted": 55,
+          "percent": 7.6923076923076925,
+          "interval": [
+            3.106293489657802,
+            15.287918066306394
+          ],
+          "projects": 13.208431092143417
+        }
+      },
+      "classes": {
+        "invalid": 8,
+        "refused": 615,
+        "valid": 50
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "hlsl-2018",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 673,
+          "accepted": 181,
+          "percent": 26.894502228826152,
+          "interval": [
+            16.623070545727092,
+            42.45638537104982
+          ],
+          "projects": 39.19408200374063
+        },
+        "adapted naga": {
+          "shaders": 673,
+          "accepted": 182,
+          "percent": 27.043090638930163,
+          "interval": [
+            16.666666666666668,
+            42.70687804498231
+          ],
+          "projects": 39.49170105135968
+        },
+        "adapted tint": {
+          "shaders": 673,
+          "accepted": 181,
+          "percent": 26.894502228826152,
+          "interval": [
+            16.623070545727092,
+            42.45638537104982
+          ],
+          "projects": 39.19408200374063
+        },
+        "edited both": {
+          "shaders": 673,
+          "accepted": 181,
+          "percent": 26.894502228826152,
+          "interval": [
+            16.623070545727092,
+            42.45638537104982
+          ],
+          "projects": 39.19408200374063
+        },
+        "edited naga": {
+          "shaders": 673,
+          "accepted": 182,
+          "percent": 27.043090638930163,
+          "interval": [
+            16.666666666666668,
+            42.70687804498231
+          ],
+          "projects": 39.49170105135968
+        },
+        "edited tint": {
+          "shaders": 673,
+          "accepted": 181,
+          "percent": 26.894502228826152,
+          "interval": [
+            16.623070545727092,
+            42.45638537104982
+          ],
+          "projects": 39.19408200374063
+        },
+        "strict both": {
+          "shaders": 673,
+          "accepted": 165,
+          "percent": 24.517087667161963,
+          "interval": [
+            15.025169457735249,
+            38.96726323095906
+          ],
+          "projects": 34.88431769397632
+        },
+        "strict naga": {
+          "shaders": 673,
+          "accepted": 166,
+          "percent": 24.665676077265974,
+          "interval": [
+            15.204320401519261,
+            39.103085315064675
+          ],
+          "projects": 35.18193674159537
+        },
+        "strict tint": {
+          "shaders": 673,
+          "accepted": 165,
+          "percent": 24.517087667161963,
+          "interval": [
+            15.025169457735249,
+            38.96726323095906
+          ],
+          "projects": 34.88431769397632
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 715,
+          "accepted": 203,
+          "percent": 28.39160839160839,
+          "interval": [
+            17.607674953788898,
+            43.563085385589346
+          ],
+          "projects": 38.735633192769114
+        },
+        "adapted naga": {
+          "shaders": 715,
+          "accepted": 204,
+          "percent": 28.53146853146853,
+          "interval": [
+            17.690271482065434,
+            43.95994425996204
+          ],
+          "projects": 39.033252240388165
+        },
+        "adapted tint": {
+          "shaders": 715,
+          "accepted": 203,
+          "percent": 28.39160839160839,
+          "interval": [
+            17.607674953788898,
+            43.563085385589346
+          ],
+          "projects": 38.735633192769114
+        },
+        "edited both": {
+          "shaders": 715,
+          "accepted": 203,
+          "percent": 28.39160839160839,
+          "interval": [
+            17.607674953788898,
+            43.563085385589346
+          ],
+          "projects": 38.735633192769114
+        },
+        "edited naga": {
+          "shaders": 715,
+          "accepted": 204,
+          "percent": 28.53146853146853,
+          "interval": [
+            17.690271482065434,
+            43.95994425996204
+          ],
+          "projects": 39.033252240388165
+        },
+        "edited tint": {
+          "shaders": 715,
+          "accepted": 203,
+          "percent": 28.39160839160839,
+          "interval": [
+            17.607674953788898,
+            43.563085385589346
+          ],
+          "projects": 38.735633192769114
+        },
+        "strict both": {
+          "shaders": 715,
+          "accepted": 176,
+          "percent": 24.615384615384617,
+          "interval": [
+            15.449381108979628,
+            37.884676684881605
+          ],
+          "projects": 34.18779406088924
+        },
+        "strict naga": {
+          "shaders": 715,
+          "accepted": 177,
+          "percent": 24.755244755244757,
+          "interval": [
+            15.633382136520295,
+            38.13808120639596
+          ],
+          "projects": 34.48541310850829
+        },
+        "strict tint": {
+          "shaders": 715,
+          "accepted": 176,
+          "percent": 24.615384615384617,
+          "interval": [
+            15.449381108979628,
+            37.884676684881605
+          ],
+          "projects": 34.18779406088924
+        }
+      },
+      "classes": {
+        "invalid": 3,
+        "one validator": 1,
+        "refused": 488,
+        "valid": 181
+      }
+    },
+    {
+      "tool": "crosstl",
+      "group": "sm4-5",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted naga": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted tint": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited both": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited naga": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited tint": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict both": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict naga": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict tint": {
+          "shaders": 116,
+          "accepted": 3,
+          "percent": 2.586206896551724,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted naga": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "adapted tint": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited both": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited naga": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "edited tint": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict both": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict naga": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        },
+        "strict tint": {
+          "shaders": 132,
+          "accepted": 3,
+          "percent": 2.272727272727273,
+          "interval": [
+            0.0,
+            13.793103448275861
+          ],
+          "projects": 9.84848484848485
+        }
+      },
+      "classes": {
+        "invalid": 24,
+        "refused": 89,
+        "valid": 3
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "sm4-5",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "adapted naga": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "adapted tint": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "edited both": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "edited naga": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "edited tint": {
+          "shaders": 116,
+          "accepted": 36,
+          "percent": 31.03448275862069,
+          "interval": [
+            0.0,
+            52.747252747252745
+          ],
+          "projects": 13.55764473033152
+        },
+        "strict both": {
+          "shaders": 116,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 116,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 116,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "adapted naga": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "adapted tint": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "edited both": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "edited naga": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "edited tint": {
+          "shaders": 132,
+          "accepted": 48,
+          "percent": 36.36363636363637,
+          "interval": [
+            0.0,
+            52.42718446601942
+          ],
+          "projects": 15.324024346580737
+        },
+        "strict both": {
+          "shaders": 132,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 132,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 132,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": [
+            0.0,
+            0.0
+          ],
+          "projects": 0.0
+        }
+      },
+      "classes": {
+        "refused": 80,
+        "valid": 36
+      }
+    },
+    {
+      "tool": "crosstl",
+      "group": "d3d9",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "adapted naga": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "adapted tint": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "edited both": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "edited naga": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "edited tint": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "strict both": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "strict naga": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "strict tint": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "adapted naga": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "adapted tint": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "edited both": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "edited naga": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "edited tint": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "strict both": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "strict naga": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        },
+        "strict tint": {
+          "shaders": 36,
+          "accepted": 31,
+          "percent": 86.11111111111111,
+          "interval": null,
+          "projects": 86.11111111111111
+        }
+      },
+      "classes": {
+        "refused": 5,
+        "valid": 31
+      }
+    },
+    {
+      "tool": "oneshader",
+      "group": "d3d9",
+      "in_scope": false,
+      "rates": {
+        "adapted both": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted naga": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted tint": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited both": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited naga": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited tint": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict both": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        }
+      },
+      "with_repeats": {
+        "adapted both": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted naga": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "adapted tint": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited both": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited naga": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "edited tint": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict both": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict naga": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        },
+        "strict tint": {
+          "shaders": 36,
+          "accepted": 0,
+          "percent": 0.0,
+          "interval": null,
+          "projects": 0.0
+        }
+      },
+      "classes": {
+        "refused": 36
+      }
+    }
+  ]
+}

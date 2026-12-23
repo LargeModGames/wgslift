@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 414" width="760" height="414" role="img" font-family="system-ui, 'Segoe UI', sans-serif" font-size="13">
+<title>Development part: what happens to each shader in the best step, for HLSL that DXC accepts</title>
+<rect width="760" height="414" fill="#ffffff"/>
+<text x="16.0" y="26.0" text-anchor="start" fill="#191919">Development part: what happens to each shader in the best step, for HLSL that DXC accepts</text>
+<rect x="16.0" y="40.0" width="12" height="12" rx="2" fill="#257de0"/>
+<text x="34.0" y="50.0" text-anchor="start" fill="#666666">both accept</text>
+<rect x="133.0" y="40.0" width="12" height="12" rx="2" fill="#f47230"/>
+<text x="151.0" y="50.0" text-anchor="start" fill="#666666">one accepts</text>
+<rect x="250.0" y="40.0" width="12" height="12" rx="2" fill="#00b894"/>
+<text x="268.0" y="50.0" text-anchor="start" fill="#666666">no WGSL</text>
+<rect x="339.0" y="40.0" width="12" height="12" rx="2" fill="#f2a600"/>
+<text x="357.0" y="50.0" text-anchor="start" fill="#666666">both reject</text>
+<rect x="456.0" y="40.0" width="12" height="12" rx="2" fill="#ee7fac"/>
+<text x="474.0" y="50.0" text-anchor="start" fill="#666666">crash or timeout</text>
+<line x1="176.0" y1="66.0" x2="176.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="176.0" y="402.0" text-anchor="middle" fill="#666666">0 %</text>
+<line x1="306.0" y1="66.0" x2="306.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="306.0" y="402.0" text-anchor="middle" fill="#666666">25 %</text>
+<line x1="436.0" y1="66.0" x2="436.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="436.0" y="402.0" text-anchor="middle" fill="#666666">50 %</text>
+<line x1="566.0" y1="66.0" x2="566.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="566.0" y="402.0" text-anchor="middle" fill="#666666">75 %</text>
+<line x1="696.0" y1="66.0" x2="696.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="696.0" y="402.0" text-anchor="middle" fill="#666666">100 %</text>
+<text x="162.0" y="88.0" text-anchor="end" fill="#191919">wgslift</text>
+<path d="M176.0 74.0h437.0q0 0 0 0v20.0q0 0 -0 0h-437.0z" fill="#257de0"/>
+<path d="M615.0 74.0h14.6q0 0 0 0v20.0q0 0 -0 0h-14.6z" fill="#f47230"/>
+<path d="M631.6 74.0h59.0q0 0 0 0v20.0q0 0 -0 0h-59.0z" fill="#00b894"/>
+<path d="M692.6 74.0h0.0q3.364969801553063 0 3.364969801553063 3.364969801553063v13.3q0 3.364969801553063 -3.364969801553063 3.364969801553063h-0.0z" fill="#f2a600"/>
+<text x="752.0" y="88.0" text-anchor="end" fill="#191919">84.4 %</text>
+<text x="162.0" y="122.0" text-anchor="end" fill="#191919">Slang</text>
+<path d="M176.0 108.0h210.0q0 0 0 0v20.0q0 0 -0 0h-210.0z" fill="#257de0"/>
+<path d="M388.0 108.0h6.1q0 0 0 0v20.0q0 0 -0 0h-6.1z" fill="#f47230"/>
+<path d="M396.1 108.0h199.2q0 0 0 0v20.0q0 0 -0 0h-199.2z" fill="#00b894"/>
+<path d="M597.3 108.0h94.7q4 0 4 4v12.0q0 4 -4 4h-94.7z" fill="#f2a600"/>
+<text x="752.0" y="122.0" text-anchor="end" fill="#191919">40.8 %</text>
+<text x="162.0" y="156.0" text-anchor="end" fill="#191919">Slang (SPIR-V) + Tint</text>
+<path d="M176.0 142.0h275.3q0 0 0 0v20.0q0 0 -0 0h-275.3z" fill="#257de0"/>
+<path d="M453.3 142.0h7.2q0 0 0 0v20.0q0 0 -0 0h-7.2z" fill="#f47230"/>
+<path d="M462.5 142.0h229.5q4 0 4 4v12.0q0 4 -4 4h-229.5z" fill="#00b894"/>
+<text x="752.0" y="156.0" text-anchor="end" fill="#191919">53.3 %</text>
+<text x="162.0" y="190.0" text-anchor="end" fill="#191919">DXC + Tint</text>
+<path d="M176.0 176.0h380.3q0 0 0 0v20.0q0 0 -0 0h-380.3z" fill="#257de0"/>
+<path d="M558.3 176.0h7.2q0 0 0 0v20.0q0 0 -0 0h-7.2z" fill="#f47230"/>
+<path d="M567.5 176.0h125.4q0 0 0 0v20.0q0 0 -0 0h-125.4z" fill="#00b894"/>
+<path d="M694.9 176.0h0.0q1.1216566005176876 0 1.1216566005176876 1.1216566005176876v17.8q0 1.1216566005176876 -1.1216566005176876 1.1216566005176876h-0.0z" fill="#ee7fac"/>
+<text x="752.0" y="190.0" text-anchor="end" fill="#191919">73.5 %</text>
+<text x="162.0" y="224.0" text-anchor="end" fill="#191919">DXC + naga</text>
+<path d="M176.0 210.0h361.2q0 0 0 0v20.0q0 0 -0 0h-361.2z" fill="#257de0"/>
+<path d="M539.2 210.0h37.0q0 0 0 0v20.0q0 0 -0 0h-37.0z" fill="#f47230"/>
+<path d="M578.2 210.0h112.6q0 0 0 0v20.0q0 0 -0 0h-112.6z" fill="#00b894"/>
+<path d="M693.1 210.0h0.0q2.916307161345988 0 2.916307161345988 2.916307161345988v14.2q0 2.916307161345988 -2.916307161345988 2.916307161345988h-0.0z" fill="#ee7fac"/>
+<text x="752.0" y="224.0" text-anchor="end" fill="#191919">69.8 %</text>
+<text x="162.0" y="258.0" text-anchor="end" fill="#191919">glslang + Tint</text>
+<path d="M176.0 244.0h311.6q0 0 0 0v20.0q0 0 -0 0h-311.6z" fill="#257de0"/>
+<path d="M489.6 244.0h1.1q0 0 0 0v20.0q0 0 -0 0h-1.1z" fill="#f47230"/>
+<path d="M492.8 244.0h199.0q0 0 0 0v20.0q0 0 -0 0h-199.0z" fill="#00b894"/>
+<path d="M693.8 244.0h0.0q2.243313201035375 0 2.243313201035375 2.243313201035375v15.5q0 2.243313201035375 -2.243313201035375 2.243313201035375h-0.0z" fill="#ee7fac"/>
+<text x="752.0" y="258.0" text-anchor="end" fill="#191919">60.3 %</text>
+<text x="162.0" y="292.0" text-anchor="end" fill="#191919">glslang + naga</text>
+<path d="M176.0 278.0h271.5q0 0 0 0v20.0q0 0 -0 0h-271.5z" fill="#257de0"/>
+<path d="M449.5 278.0h13.3q0 0 0 0v20.0q0 0 -0 0h-13.3z" fill="#f47230"/>
+<path d="M464.7 278.0h226.8q0 0 0 0v20.0q0 0 -0 0h-226.8z" fill="#00b894"/>
+<path d="M693.8 278.0h0.0q2.243313201035375 0 2.243313201035375 2.243313201035375v15.5q0 2.243313201035375 -2.243313201035375 2.243313201035375h-0.0z" fill="#ee7fac"/>
+<text x="752.0" y="292.0" text-anchor="end" fill="#191919">52.6 %</text>
+<text x="162.0" y="326.0" text-anchor="end" fill="#191919">CrossTL</text>
+<path d="M176.0 312.0h88.0q0 0 0 0v20.0q0 0 -0 0h-88.0z" fill="#257de0"/>
+<path d="M266.0 312.0h0.2q0 0 0 0v20.0q0 0 -0 0h-0.2z" fill="#f47230"/>
+<path d="M268.2 312.0h353.1q0 0 0 0v20.0q0 0 -0 0h-353.1z" fill="#00b894"/>
+<path d="M623.3 312.0h68.7q4 0 4 4v12.0q0 4 -4 4h-68.7z" fill="#f2a600"/>
+<text x="752.0" y="326.0" text-anchor="end" fill="#191919">17.3 %</text>
+<text x="162.0" y="360.0" text-anchor="end" fill="#191919">OneShader</text>
+<path d="M176.0 346.0h222.8q0 0 0 0v20.0q0 0 -0 0h-222.8z" fill="#257de0"/>
+<path d="M400.8 346.0h2.9q0 0 0 0v20.0q0 0 -0 0h-2.9z" fill="#f47230"/>
+<path d="M405.7 346.0h281.3q0 0 0 0v20.0q0 0 -0 0h-281.3z" fill="#00b894"/>
+<path d="M689.0 346.0h3.0q4 0 4 4v12.0q0 4 -4 4h-3.0z" fill="#f2a600"/>
+<text x="752.0" y="360.0" text-anchor="end" fill="#191919">43.2 %</text>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 328" width="760" height="328" role="img" font-family="system-ui, 'Segoe UI', sans-serif" font-size="13">
+<title>Start of each program with the smallest shader, median</title>
+<rect width="760" height="328" fill="#ffffff"/>
+<text x="16.0" y="26.0" text-anchor="start" fill="#191919">Start of each program with the smallest shader, median</text>
+<text x="162.0" y="62.0" text-anchor="end" fill="#191919">wgslift</text>
+<path d="M176.0 48.0h0.0q3.5481153204525917 0 3.5481153204525917 3.5481153204525917v12.9q0 3.5481153204525917 -3.5481153204525917 3.5481153204525917h-0.0z" fill="#257de0"/>
+<text x="187.5" y="62.0" text-anchor="start" fill="#191919">5.6 ms</text>
+<text x="162.0" y="96.0" text-anchor="end" fill="#191919">crosstl</text>
+<path d="M176.0 82.0h500.0q4 0 4 4v12.0q0 4 -4 4h-500.0z" fill="#8a8a8a"/>
+<text x="688.0" y="96.0" text-anchor="start" fill="#191919">793.8 ms</text>
+<text x="162.0" y="130.0" text-anchor="end" fill="#191919">dxc</text>
+<path d="M176.0 116.0h3.6q4 0 4 4v12.0q0 4 -4 4h-3.6z" fill="#8a8a8a"/>
+<text x="191.6" y="130.0" text-anchor="start" fill="#191919">11.9 ms</text>
+<text x="162.0" y="164.0" text-anchor="end" fill="#191919">glslang</text>
+<path d="M176.0 150.0h9.7q4 0 4 4v12.0q0 4 -4 4h-9.7z" fill="#8a8a8a"/>
+<text x="197.7" y="164.0" text-anchor="start" fill="#191919">21.6 ms</text>
+<text x="162.0" y="198.0" text-anchor="end" fill="#191919">naga</text>
+<path d="M176.0 184.0h0.0q3.172388822917146 0 3.172388822917146 3.172388822917146v13.7q0 3.172388822917146 -3.172388822917146 3.172388822917146h-0.0z" fill="#8a8a8a"/>
+<text x="187.2" y="198.0" text-anchor="start" fill="#191919">5.0 ms</text>
+<text x="162.0" y="232.0" text-anchor="end" fill="#191919">oneshader</text>
+<path d="M176.0 218.0h75.2q4 0 4 4v12.0q0 4 -4 4h-75.2z" fill="#8a8a8a"/>
+<text x="263.2" y="232.0" text-anchor="start" fill="#191919">124.7 ms</text>
+<text x="162.0" y="266.0" text-anchor="end" fill="#191919">slangc</text>
+<path d="M176.0 252.0h62.2q4 0 4 4v12.0q0 4 -4 4h-62.2z" fill="#8a8a8a"/>
+<text x="250.2" y="266.0" text-anchor="start" fill="#191919">104.2 ms</text>
+<text x="162.0" y="300.0" text-anchor="end" fill="#191919">tint</text>
+<path d="M176.0 286.0h0.0q4 0 4 4v12.0q0 4 -4 4h-0.0z" fill="#8a8a8a"/>
+<text x="188.0" y="300.0" text-anchor="start" fill="#191919">6.3 ms</text>
+<line x1="176.0" y1="42.0" x2="176.0" y2="320.0" stroke="#e4e4e4" stroke-width="1"/>
+</svg>
