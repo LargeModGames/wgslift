@@ -11,6 +11,7 @@ WebGPU. It is pure Rust and runs in your build, in your app or in the browser.
 [Guides](https://github.com/LargeModGames/wgslift/blob/main/docs/README.md) ·
 [Examples](https://github.com/LargeModGames/wgslift/blob/main/examples/README.md) ·
 [What works](https://github.com/LargeModGames/wgslift/blob/main/docs/features.md) ·
+[Benchmarks](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md) ·
 [Differences from Direct3D](https://github.com/LargeModGames/wgslift/blob/main/docs/semantics.md)
 
 [![Five demos: a black hole with a glowing disk, a spiral galaxy, the sea at sunset, rain on a window, and a coral](https://raw.githubusercontent.com/LargeModGames/wgslift/main/docs/images/demos.webp)](https://largemodgames.github.io/wgslift/)
@@ -185,12 +186,23 @@ The wrong one can change the picture.
 
 ## Numbers
 
-<!-- number: corpus-holdout -->
-- **MilkDrop presets.** The collection
-  [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) has 9,795
-  presets with 15,895 Direct3D 9 shaders. 15,892 of them translate to WGSL that naga accepts.
-  Nobody compared the pictures.
-<!-- number: benchmarks -->
+The shaders of other open-source projects, and how many of them each way translates. A shader
+counts when naga and Tint, the WGSL compilers of wgpu and Chrome, both accept the result:
+
+<!-- bench:summary -->
+Not run yet.
+<!-- /bench:summary -->
+
+DXC accepts all of these shaders. wgslift was improved with the development projects, so the
+held-out column is the fair one. Valid WGSL can still compute other values. The
+[benchmark](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md) compares the
+values too, and the speed, and it has the projects where another way does better.
+
+Of 15,895 Direct3D 9 shaders in the MilkDrop presets
+[Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop), 15,892
+translate to WGSL that naga accepts. Nobody compared the pictures.
+[tidewarp](https://github.com/LargeModGames/tidewarp), a music visualizer engine, translates such
+presets with wgslift 0.2 while it runs.
 
 ## When to use something else
 

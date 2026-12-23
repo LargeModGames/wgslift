@@ -16,9 +16,17 @@ use crate::tools::Tools;
 use crate::totals::{self, CLASSES, CONFIGS, GROUPS, Holdout, Rate, Total, VALIDATORS, common};
 
 /// Writes the parts of `document` between its markers, and the charts next to the results.
-pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Result<(), String> {
-    let mut text = std::fs::read_to_string(document)
-        .map_err(|e| format!("cannot read {}: {e}", document.display()))?;
+pub fn run(
+    tools: &Tools,
+    results: &Path,
+    document: &Path,
+    charts: &Path,
+    readme: Option<&Path>,
+) -> Result<(), String> {
+    let read = |file: &Path| {
+        std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))
+    };
+    let mut text = read(document)?;
     std::fs::create_dir_all(charts).map_err(|e| e.to_string())?;
     // The document links to a chart only when there is one.
     let chart = |name: &str, about: &str, svg: String| {
@@ -68,16 +76,21 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
     let holdout = results.join("holdout-totals.json");
     if holdout.is_file() {
         let run: Run = json(&results.join("holdout-run.json"))?;
-        let totals: Holdout = json(&holdout)?;
+        let holdout: Holdout = json(&holdout)?;
         let part = format!(
             "Commit `{}`, {}.\n\n#### Every held-out shader\n\n{}#### Without names of the \
              development part\n\n{}",
             run.commit,
             run.date,
-            coverage(tools, &totals.all),
-            coverage(tools, &totals.unshared)
+            coverage(tools, &holdout.all),
+            coverage(tools, &holdout.unshared)
         );
         fill(&mut text, "holdout", &part)?;
+        if let Some(readme) = readme {
+            let mut text = read(readme)?;
+            fill(&mut text, "summary", &summary(tools, &holdout, &totals))?;
+            write(readme, &text)?;
+        }
     }
     let mut windows: Vec<(Window, Vec<Sample>)> = Vec::new();
     for entry in std::fs::read_dir(results).map_err(|e| e.to_string())? {
@@ -282,6 +295,33 @@ fn coverage(tools: &Tools, totals: &[Total]) -> String {
         out.push('\n');
     }
     out
+}
+
+/// The table of the README, with the smaller one of the two held-out parts.
+fn summary(tools: &Tools, holdout: &Holdout, development: &[Total]) -> String {
+    let rates = |totals| modern(totals).map(|t| (t.tool.as_str(), &t.rates["adapted both"]));
+    let mut held_out: Vec<(&str, &Rate)> = rates(&holdout.unshared).collect();
+    held_out.sort_by(|a, b| b.1.percent.total_cmp(&a.1.percent));
+    let development: HashMap<&str, &Rate> = rates(development).collect();
+    let Some((first, rate)) = held_out.first() else {
+        return String::new();
+    };
+    let mut table = Table::new(&[
+        "from HLSL to WGSL with",
+        &format!("held-out projects, {} shaders", rate.shaders),
+        &format!(
+            "development projects, {} shaders",
+            development[first].shaders
+        ),
+    ]);
+    for (tool, rate) in &held_out {
+        table.row(&[
+            title(tools, tool).to_string(),
+            format!("{:.0} %", rate.percent),
+            format!("{:.0} %", development[tool].percent),
+        ]);
+    }
+    table.0
 }
 
 fn modern(totals: &[Total]) -> impl Iterator<Item = &Total> {

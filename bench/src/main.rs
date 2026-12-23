@@ -193,8 +193,11 @@ fn run(args: Args) -> Result<(), String> {
             log::write(&out, &row)?;
         }
         "report" => {
+            // Another document is a trial, which leaves the README alone.
+            let readme = args.document.is_none().then(|| root.join("../README.md"));
             let document = args.document.unwrap_or(root.join("../docs/benchmarks.md"));
-            report::run(&tools, &results()?, &document, &root.join("charts"))?;
+            let charts = root.join("charts");
+            report::run(&tools, &results()?, &document, &charts, readme.as_deref())?;
         }
         _ => return Err(USAGE.to_string()),
     }
