@@ -103,7 +103,10 @@ impl<'a> Types<'a> {
         let mut names = vec![(String::new(), name)];
         let mut seen = HashSet::new();
         while let Some((scope, name)) = names.pop() {
-            let full = format!("{}{name}", self.find(&scope, name));
+            let full = match name.strip_prefix("::") {
+                Some(name) => name.to_string(),
+                None => format!("{}{name}", self.find(&scope, name)),
+            };
             if !seen.insert(full.clone()) {
                 continue;
             }
@@ -270,6 +273,11 @@ mod tests {
                 "namespace N { struct T { V v; }; struct V { float4 p : SV_Target; };
                  struct B { V v; }; struct O : B {}; typedef O W; } N::W f() { return (N::W)0; }",
                 Some(Stage::Fragment),
+            ),
+            (
+                "struct V { float4 p : SV_Position; }; namespace N { struct V { float4 p : SV_Target; };
+                 struct O { ::V v; }; } N::O f() { return (N::O)0; }",
+                Some(Stage::Vertex),
             ),
             (
                 "void f(inout float4 p : SV_Position) { p *= 2; }",
