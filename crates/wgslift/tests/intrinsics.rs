@@ -605,6 +605,22 @@ fn a_condition_runs_before_the_values_that_it_changes() {
 }
 
 #[test]
+fn a_static_local_comes_in_the_order_of_the_source_in_fxc() {
+    let body = "float h() { static float s = f(1); return s; }";
+    let global = "static float g = f(5);";
+    for declarations in [
+        format!("{body} {global}"),
+        format!("float h(); {global} {body}"),
+    ] {
+        let source = format!(
+            "static float n = 1; float f(float a) {{ return n = n * 3 + a; }} {declarations}
+            float4 main() : SV_Target {{ return float4(h(), g, 0, 0); }}"
+        );
+        assert_eq!(fxc_and_dxc(&source), [[4., 17.], [25., 8.]]);
+    }
+}
+
+#[test]
 fn a_static_local_gets_its_value_once() {
     // fxc sets it when the shader starts, and dxc where the code comes to it.
     for (body, fxc, dxc) in [

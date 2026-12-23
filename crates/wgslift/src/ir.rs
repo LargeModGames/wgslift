@@ -167,6 +167,8 @@ pub struct Global {
     pub builtin: Option<Builtin>,
     /// Where it was declared.
     pub span: Span,
+    /// The place in the source of its declaration, or of the first one of its function.
+    pub at: usize,
     /// A matrix, or array of them, that a buffer holds column by column.
     pub column_major: bool,
     /// Its `register(...)`.
@@ -194,6 +196,7 @@ impl Global {
             entry_init: None,
             builtin: None,
             span,
+            at: 0,
             column_major: false,
             register: None,
             automatic: Automatic::default(),

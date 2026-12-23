@@ -1362,6 +1362,7 @@ impl Analyzer<'_> {
 
     fn declare_global(&mut self, flat: &scope::Flat) {
         self.enter(flat);
+        let first = self.module.globals.len();
         match &flat.item {
             _ if self.problem.is_some() => {}
             Item::Variable(v) if flat.outside => self.define_field(v),
@@ -1374,7 +1375,15 @@ impl Analyzer<'_> {
             }
             _ => return,
         }
+        self.place_globals(first, flat.at);
         self.finish(flat);
+    }
+
+    /// The globals from `first` on belong to the declaration at `place`.
+    fn place_globals(&mut self, first: usize, place: usize) {
+        for global in &mut self.module.globals[first..] {
+            global.at = place;
+        }
     }
 
     /// Analyzes the body of the function `index`.
@@ -1385,7 +1394,9 @@ impl Analyzer<'_> {
         self.enter(flat);
         let outer = std::mem::replace(&mut self.current, index);
         let doubts = self.doubts.len();
+        let first = self.module.globals.len();
         self.define_function(index, f);
+        self.place_globals(first, self.signatures[index].at);
         self.current = outer;
         let own = self.doubts.split_off(doubts);
         let (warnings, errors) = own
@@ -2913,8 +2924,8 @@ fn push_call(e: &Expr, out: &mut Vec<usize>) {
     }
 }
 
-/// The globals with a value set at entry, ordered so that each one comes after
-/// the ones its value reads, also through calls. A cycle keeps the index order.
+/// The globals with a value set at entry, in the order of the source, but each one after
+/// the ones that its value reads, also through calls.
 pub(crate) fn entry_init_order(module: &ir::Module) -> Vec<usize> {
     let late = |g: usize| module.globals[g].entry_init.is_some();
     let direct: Vec<(Vec<usize>, Vec<usize>)> = module
@@ -2968,7 +2979,9 @@ pub(crate) fn entry_init_order(module: &ir::Module) -> Vec<usize> {
     // 0: not placed yet, 1: on the current path, 2: placed.
     let mut state = vec![0u8; module.globals.len()];
     let mut order = Vec::new();
-    for root in (0..module.globals.len()).filter(|&g| late(g)) {
+    let mut roots: Vec<usize> = (0..module.globals.len()).filter(|&g| late(g)).collect();
+    roots.sort_by_key(|&g| module.globals[g].at);
+    for root in roots {
         if state[root] != 0 {
             continue;
         }
