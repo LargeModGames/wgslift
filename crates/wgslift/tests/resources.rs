@@ -923,6 +923,48 @@ fn a_pixel_shader_can_leave_out_the_last_values() {
 }
 
 #[test]
+fn a_point_size_does_not_move_the_values_after_it() {
+    let source = |position: &str| {
+        format!(
+            "struct V {{ float4 p : {position}; float2 a : A; float s : PSIZE; float3 n : NORMAL; }};
+             V vs(float4 p : POSITION) {{ V v; v.p = p; v.a = p.xy; v.s = 1; v.n = p.xyz; return v; }}
+             float4 ps(V v) : COLOR {{ return float4(v.n, v.a.x); }}
+             float4 size(V v) : COLOR {{ return v.s; }}"
+        )
+    };
+    for (dialect, position, count) in [
+        (Dialect::d3d9_legacy(), "POSITION", 2),
+        (Dialect::d3d11(), "SV_Position", 3),
+        (Dialect::modern(), "SV_Position", 3),
+    ] {
+        let entry = |name: &str, stage| Options {
+            entry_point: name.to_string(),
+            dialect: dialect.clone(),
+            ..options(stage)
+        };
+        let source = source(position).replace(
+            "COLOR",
+            match dialect.constant_buffers {
+                true => "SV_Target",
+                false => "COLOR",
+            },
+        );
+        let (vs, _) = valid(&source, entry("vs", Stage::Vertex));
+        let (ps, _) = valid(&source, entry("ps", Stage::Fragment));
+        let locations = |values: &[wgslift::reflection::IoBinding]| -> Vec<_> {
+            let located = values.iter().filter(|v| v.location.is_some());
+            located.map(|v| (v.semantic.clone(), v.location)).collect()
+        };
+        let outputs = locations(&vs.reflection.outputs);
+        assert_eq!(outputs, locations(&ps.reflection.inputs));
+        assert_eq!(outputs.len(), count);
+        // As in ps_3_0, where only an unused one compiles.
+        let read = translate("t.hlsl", &source, entry("size", Stage::Fragment));
+        assert_eq!(read.is_ok(), dialect.constant_buffers);
+    }
+}
+
+#[test]
 fn a_precise_position_is_invariant() {
     let member = "struct V { precise float4 p : SV_Position; precise float4 t : TEXCOORD0; };
         V main(float4 p : POSITION) { V v; v.p = v.t = p; return v; }";

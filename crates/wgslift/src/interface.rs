@@ -324,7 +324,10 @@ impl Mapper<'_> {
             (Stage::Vertex, true, "POSITION") if self.legacy => {
                 (semantic.index == 0).then_some(Builtin::Position)
             }
-            (Stage::Vertex, true, "PSIZE") => return Ok(Slot::Dropped),
+            (Stage::Vertex, true, "PSIZE") if self.legacy => return Ok(Slot::Dropped),
+            (Stage::Fragment, false, "PSIZE") if self.legacy => {
+                return Err(NO_EQUIVALENT.to_string());
+            }
             (Stage::Fragment, false, "SV_POSITION") => Some(Builtin::Position),
             (Stage::Fragment, false, "POSITION") if self.legacy => Some(Builtin::Position),
             (Stage::Fragment, false, "VPOS") if self.legacy => Some(Builtin::PixelIndex),
