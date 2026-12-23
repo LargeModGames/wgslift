@@ -28,8 +28,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | State | Rows |
 | --- | --- |
 | Translates, and a case compares it with Direct3D | 116 |
-| Translates, and naga validates it | 144 |
-| Not yet | 14 |
+| Translates, and naga validates it | 150 |
+| Not yet | 16 |
 | No equivalent | 58 |
 
 ## Stages
@@ -117,14 +117,16 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Struct inheritance | d3d11, modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | Fields and methods through the name of a base | modern | pixel | yes | yes | yes | no |
 | Classes | d3d11, modern | pixel | yes | yes | yes | no |
-| Interfaces | d3d11, modern | pixel | yes | **not yet**: interfaces are not supported yet | | |
+| Structs and classes that implement interfaces | d3d11, modern | pixel | yes | yes | yes | no |
+| Values of an interface type | d3d11 | pixel | yes | **not yet**: a value of an interface type is not supported yet | | |
 | Enums, `enum class` and the type of an enum | modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | `typedef` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `using Color = float4;` | modern | pixel | yes | yes | yes | no |
 | Struct templates and their specializations | modern | pixel | yes | yes | yes | no |
 | Alias templates | modern | pixel | yes | yes | yes | no |
 | Bit fields | modern | pixel | yes | yes | yes | no |
-| Resources in structs | d3d11, modern | pixel | yes | **not yet**: resources in structs are not supported yet | | |
+| Resources in local structs and in structs as parameters | d3d11, modern | pixel | yes | yes | yes | no |
+| Resources in global structs | d3d11, modern | pixel | yes | **not yet**: a struct with a resource is supported only as a local variable, a parameter or a result | | |
 
 ## Expressions
 
@@ -203,6 +205,12 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `using A::f;` | modern | pixel | yes | **not yet**: `using` of a name is not supported yet; write the namespace before the name | | |
 | Textures as parameters | d3d11, modern | pixel | yes | yes | yes | [modern/offsets_in_loops](../conformance/cases/modern/offsets_in_loops.hlsl) |
 | Samplers and buffers as parameters, resources as local variables | d3d11, modern | pixel | yes | yes | yes | no |
+| Resources as the result of a function and in `out` parameters | d3d11, modern | pixel | yes | yes | yes | no |
+| Local resources that get their value later | d3d11, modern | pixel | yes | yes | yes | no |
+| Local arrays of resources | d3d11, modern | pixel | yes | yes | yes | no |
+| `static const` names for a resource | d3d11, modern | pixel | yes | yes | yes | no |
+| `static` local resources | d3d11 | pixel | yes | **not yet**: a `static` local with a resource is not supported yet | | |
+| Local resources that change in a loop | d3d11, modern | pixel | yes | **not yet**: a variable that names another resource in the next pass of a loop is not supported | | |
 | `_Static_assert` | modern | pixel | yes | yes | yes | no |
 | `extern`, `shared`, `volatile`, `inline` and `export`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
 | A function that shares its name with an intrinsic, as in FXC | d3d9, d3d11 | pixel | yes | yes | yes | no |
