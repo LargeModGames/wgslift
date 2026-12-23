@@ -321,6 +321,8 @@ fn a_function_can_take_a_constant_buffer() {
     assert_eq!(members(&out, "light"), "position@0:12 range[2]@16:24");
     let body = &out.wgsl[out.wgsl.find("fn far").expect("the function")..];
     assert!(body.contains("range[1i].y"), "{}", out.wgsl);
+    let source = source.replace("ConstantBuffer", "TextureBuffer");
+    translate("test.hlsl", &source, Options::default()).expect("a texture buffer translates");
 }
 
 #[test]
