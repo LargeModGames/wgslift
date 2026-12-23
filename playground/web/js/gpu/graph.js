@@ -465,8 +465,9 @@ export class Program {
         const buffer = device.createBuffer({
           size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
+        const text = Object.values(this.example.text).join("\n");
         const fields = b.kind.members.flatMap((m) =>
-          [...leaves(m.layout, m.offset, m.name)].map((leaf) => uniformField(name, m, leaf)));
+          [...leaves(m.layout, m.offset, m.name)].map((leaf) => uniformField(name, m, leaf, text)));
         pass.uniforms.push({ name, buffer, stride, size: b.kind.size, fields, data: new ArrayBuffer(size) });
       }
     }

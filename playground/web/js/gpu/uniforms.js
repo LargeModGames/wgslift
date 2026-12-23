@@ -74,7 +74,8 @@ const LIVE = [
 const LIVE_MATRIX = [
   ["camera", 3, /^(camera|view)(rotation|basis)?$/, "rows: right, up and forward of the camera",
     (f) => f.camera.basis.flat(), "view"],
-  ["viewProjection", 4, /^((model|world)?viewproj(ection)?|w?vp|mvp)(matrix)?$/,
+  // A `view` beside a `projection` keeps 1 on its diagonal, so the product is right.
+  ["viewProjection", 4, /^[gu]?(m|mat(rix)?)?((model|world)?(view)?proj(ection)?|[mw]?vp)(mat(rix)?)?$/,
     "from the world to the screen, for mul(matrix, vector)", (f) => f.camera.viewProjection,
     "view"],
 ];
@@ -88,9 +89,13 @@ function liveOf(leaf, simple) {
   return found && [found[0], 0, ...found.slice(1)];
 }
 
+// `mul(vector, matrix)` takes the columns of what `mul(matrix, vector)` takes the rows.
+const isSecond = (name, text) => new RegExp(`,\\s*(\\w+\\.)?${name}\\s*\\)`).test(text);
+const turned = (matrix) => matrix.map((_, i) => matrix[i % 4 * 4 + (i >> 2)]);
+
 // One value in a uniform buffer: a leaf with its path in the page, its first value, and
-// for a name that the page fills, how.
-export function uniformField(buffer, member, leaf) {
+// for a name that the page fills, how. `text` is the HLSL that uses it.
+export function uniformField(buffer, member, leaf, text = "") {
   const last = leaf.path.split(".").pop();
   const simple = last.replace(/[^a-z0-9]/gi, "").toLowerCase()
     .replace(/^[giuf](?=time|resolution|mouse|frame)/, "");
@@ -104,7 +109,8 @@ export function uniformField(buffer, member, leaf) {
       : leaf.offsets.map((_, i) => (float && i < 3 && !color ? 0.5 : 1));
   return {
     ...leaf, path: buffer === "$Globals" ? leaf.path : `${buffer}.${leaf.path}`, last, color,
-    initial, liveName, liveText, live, moves,
+    initial, liveName, liveText, moves,
+    live: liveName === "viewProjection" && isSecond(last, text) ? (f) => turned(live(f)) : live,
   };
 }
 
