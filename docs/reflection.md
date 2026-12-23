@@ -80,7 +80,9 @@ Two resources in one place are an error.
 - **A Direct3D 9 sampler** gives a texture and a sampler with the same name.
 - **`sampleType`** is `float` when the shader samples the texture. Its format must then allow
   filtering. A texture that the shader only loads has `unfilterable-float` and takes every float
-  format. A texture that is compared has `depth`.
+  format. A texture that is compared has `depth`. The HLSL does not name the format: for a
+  sampled `r32float` or `rgba32float`, turn on the feature `float32-filterable`, or use a point
+  sampler and change the two layout entries to `unfilterable-float` and `non-filtering`.
 
 ## What HLSL leaves open
 

@@ -54,7 +54,7 @@ count.hlsl:4:20: error: WGSL has no atomic operations on textures; use a buffer
 | --- | --- |
 | naga: `enable subgroups` is not supported | The WGSL is for browsers. Use `--target naga` or `Target::Naga` |
 | Chrome: `textureSample` must only be called from uniform control flow | `Uniformity::Keep` is set. Remove it, or use `SampleLevel` or `SampleGrad` in branches |
-| The binding type does not match, for a texture | The format cannot be filtered, such as `rgba32float`, and the layout says `float`. Turn on the feature `float32-filterable`, or change the format |
+| The binding type does not match, for a texture | The format cannot be filtered, such as `rgba32float`, and the layout says `float`. Turn on the feature `float32-filterable`, change the format, or [change the layout](reflection.md#the-kinds-of-bindings) |
 | The vertex and the fragment shader do not fit together | They have other locations for one semantic. Give both shaders the same struct, or set `Options::locations` |
 | A binding is missing | The pixel shader has other packed numbers than the vertex shader. Use `Bindings::Registers`, or a group for each stage |
 | A limit or a feature is missing | Request what [`features` and `limits`](reflection.md#features-and-limits) list |
