@@ -166,8 +166,8 @@ pub fn stacks(rows: &[(String, [usize; 5])]) -> String {
     let names = [
         "both accept",
         "one accepts",
-        "both reject",
         "no WGSL",
+        "both reject",
         "crash or timeout",
     ];
     let top = 74.0;

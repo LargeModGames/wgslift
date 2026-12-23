@@ -52,7 +52,7 @@ Not run yet.
   `enable subgroups;` for Tint and removes it for naga. naga 31.0.1 rejects that line, and Tint
   needs it.
 - The numbers in brackets are a 95 % interval. It comes from drawing whole projects again, because
-  the shaders of one project are alike.
+  the shaders of one project are alike. It is missing when all projects have the same rate.
 - The last two columns are for the adapted flags. In the mean of the projects each project counts
   the same. In the mean of the entry points all macro variants of one entry point count once.
 - "Out of its scope" means that the documentation of the program does not claim such shaders. Slang
@@ -153,8 +153,8 @@ Not run yet.
 - **Match:** the same values with the same bytes in the buffers.
 - **Layout only:** the same values, but only when the buffers use the layout that the WGSL
   declares. A host that was written for Direct3D has to change its data.
-- **Differs:** other values in both, on every backend. wgpu translates the WGSL again and can make
-  a mistake of its own, so one backend is not enough.
+- **Differs:** other values in both, with Direct3D and with Vulkan. wgpu translates the WGSL again
+  and can make a mistake of its own, so one of them is not enough.
 - **Out of scope:** the case needs HLSL 2021, and the program does not claim it.
 - **Not run:** Tint accepts the WGSL and naga does not. wgpu uses naga.
 - **Inconclusive:** the harness has no answer.
@@ -174,7 +174,9 @@ A shader is in the benchmark when FXC or DXC accepts it. Shaders with the same t
 preprocessor count once. The parts of the corpus are never added up into one number:
 
 - HLSL that the pinned DXC accepts as HLSL 2021 or 2018. This choice favors the pipelines with DXC.
-- Shaders of model 4 and 5 that only FXC accepts.
+- Shaders of model 4 and 5 that only FXC accepts. Most of them are effect files of Direct3D 10, a
+  syntax that the documentation of Slang and glslang does not name. DXC is at zero by the choice of
+  this group.
 - Shaders of Direct3D 9.
 
 One project expects macros from its build. They are in `bench/tools.toml`, and every pipeline gets

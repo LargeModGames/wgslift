@@ -144,6 +144,10 @@ fn setup(tools: &Tools, run: &Run) -> String {
 
 fn percent(rate: &Rate) -> String {
     let (low, high) = rate.interval;
+    // All projects have the same rate, or there is only one.
+    if low == high {
+        return format!("{:.1}", rate.percent);
+    }
     format!("{:.1} ({low:.0} to {high:.0})", rate.percent)
 }
 
@@ -390,8 +394,8 @@ fn stacks(tools: &Tools, totals: &[Total]) -> Vec<(String, [usize; 5])> {
         let parts = [
             sum(&["valid"]),
             sum(&["one validator"]),
-            sum(&["invalid"]),
             sum(&["refused", "refused by the reader"]),
+            sum(&["invalid"]),
             sum(&["crash", "timeout"]),
         ];
         (title(tools, &total.tool).to_string(), parts)

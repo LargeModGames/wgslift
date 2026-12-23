@@ -33,9 +33,10 @@ cd bench
 cargo run --release -- coverage --shaders work/dev/shaders.jsonl --results results/dev
 ```
 
-A run that stopped goes on when you start it again. It refuses to go on with another commit,
-another program or other flags. The paths of the shaders must be short: when `coverage` says that
-one is too long, set `WGSLIFT_CORPUS_DIR` to a short folder and export again.
+A run that stopped goes on when you start it again. It refuses to go on after a change of the
+compiler, of this program, of another tool or of the flags. The paths of the shaders must be short:
+when `coverage` says that one is too long, set `WGSLIFT_CORPUS_DIR` to a short folder and export
+again.
 
 ### The held-out part
 
@@ -77,8 +78,11 @@ loop a bound: a loop that does not end makes Windows reset the graphics card.
 FXC and DXC have to agree on the values, or the case is inconclusive. Set `WGSLIFT_DXC_DIR` to the
 folder of the pinned `dxcompiler.dll`.
 
+Run Vulkan and one of the two others. The report says "differs" only when both APIs give a wrong
+value, because wgpu translates the WGSL again and has defects of its own.
+
 A result "differs" is first of all a suspicion against this program. Check it a second way before
-you tell anybody: with another backend, by hand, and with the newest release of the tool.
+you tell anybody: read the WGSL, try another WebGPU, and try the newest release of the tool.
 
 ## Report
 
