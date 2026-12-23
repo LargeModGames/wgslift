@@ -439,8 +439,8 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         && let Some(f) = needs::large_value(&module)
     {
         let message = format!(
-            "`{}` copies a value of more than 32 KiB, or reads a constant of this size with a \
-             computed index; Chrome rejects that",
+            "`{}` has a variable of more than 32 KiB, copies a value of this size, or reads \
+             such a constant with a computed index; Chrome rejects that",
             f.name
         );
         diagnostics.push(Diagnostic::warning(f.span, message));

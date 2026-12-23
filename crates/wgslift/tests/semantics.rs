@@ -1934,7 +1934,7 @@ fn constant_tables_are_at_module_scope() {
     // FXC fills also a short table again when its elements are large.
     let rows = vec!["1"; 4 * 600].join(", ");
     let source = format!(
-        "uint k; static const uint G[2500] = {{ {large} }}; static const uint one = G[2400];
+        "uint k; static const uint G[2500] = {{ {large} }}; static const uint N = 2500, one = G[G[2304] + N - 1093];
          float4 main() : SV_Target {{
              const float2x2 m[2] = {{ 1, 2, 3, 4, 5, 6, 7, 8 }};
              const float t[4][600] = {{ {rows} }};
@@ -1958,18 +1958,25 @@ fn constant_tables_are_at_module_scope() {
         "struct S {{ float4x4 m[600]; }}; static const S T = {{ {rows} }};
          float4 main(float4 p : SV_Position) : SV_Target {{ return T.m[(uint)p.x][0]; }}"
     );
-    for (target, warnings) in [(Target::WebGpu, 1), (Target::Naga, 0)] {
+    let warnings = |source: &str, target| {
         let options = Options {
             target,
             ..Options::default()
         };
-        let output = translate("test.hlsl", &source, options).expect("a translation");
-        assert_eq!(
-            output.diagnostics.len(),
-            warnings,
-            "{:?}",
-            output.diagnostics
-        );
+        let output = translate("test.hlsl", source, options).expect("a translation");
+        output.diagnostics.len()
+    };
+    assert_eq!(warnings(&source, Target::WebGpu), 1);
+    assert_eq!(warnings(&source, Target::Naga), 0);
+    // It rejects a variable of this size too.
+    let body = "a[k] = 5; return a[k + 1];";
+    for (size, large) in [(2048, 0), (2049, 1)] {
+        let array = format!("float4 a[{size}];");
+        let main = "float4 main() : SV_Target";
+        let local = format!("uint k; {main} {{ {array} {body} }}");
+        let global = format!("uint k; static {array} {main} {{ {body} }}");
+        assert_eq!(warnings(&local, Target::WebGpu), large, "{local}");
+        assert_eq!(warnings(&global, Target::WebGpu), large, "{global}");
     }
 
     let whole = format!(

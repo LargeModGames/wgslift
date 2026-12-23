@@ -165,8 +165,8 @@ pub(crate) fn limits(
 /// index.
 pub(crate) const MAX_VALUE_BYTES: u32 = 1 << 15;
 
-/// A function that copies a value which is too large for Tint, or reads one with a computed
-/// index.
+/// A function that uses a variable or copies a value which is too large for Tint, or reads a
+/// constant of this size with a computed index.
 pub(crate) fn large_value(module: &Module) -> Option<&Function> {
     let is_large = |ty: &Type| {
         matches!(ty, Type::Array(..) | Type::Struct(_)) && size_of(ty, module).1 > MAX_VALUE_BYTES
@@ -179,10 +179,18 @@ pub(crate) fn large_value(module: &Module) -> Option<&Function> {
         return None;
     }
     module.functions.iter().find(|f| {
+        let is_variable = |root: Root| match root {
+            Root::Local(id) => is_large(&f.locals[id].ty),
+            Root::Global(g) => {
+                module.globals[g].space == Space::Private && is_large(&module.globals[g].ty)
+            }
+        };
+        let (mut read, mut written) = (false, false);
         let (mut all, mut parts) = (0, 0);
         visit_block(
             &f.body,
             &mut |e| {
+                read |= matches!(e.kind, ExprKind::Var(root) if is_variable(root));
                 all += u32::from(is_large(&e.ty));
                 // A part of a value in memory, or a known part of a constant.
                 let whole = match &e.kind {
@@ -196,9 +204,9 @@ pub(crate) fn large_value(module: &Module) -> Option<&Function> {
                 };
                 parts += u32::from(whole.is_some_and(|x| is_large(&x.ty)));
             },
-            &mut |_| {},
+            &mut |root| written |= is_variable(root),
         );
-        all > parts
+        read || written || all > parts
     })
 }
 

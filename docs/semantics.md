@@ -270,10 +270,10 @@ An array that lists more than 2,047 elements has to be a constant that the shade
 index. It is an error when the shader changes it, copies it as a whole, or gives it to a function,
 and inside of another array.
 
-Chrome also rejects a shader that copies any other value of more than 32 KiB, or that reads a
-constant of this size with a computed index. An example is an array of 1,000 matrices from a
-constant buffer as an argument of a function. wgslift gives a warning for it, except with
-`Target::Naga`.
+Chrome also rejects a shader that has a local or `static` variable of more than 32 KiB, that copies
+any other value of this size, or that reads such a constant with a computed index. Examples are
+`float4 a[2500]` in a function, and an array of 1,000 matrices from a constant buffer as an
+argument. wgslift gives a warning for it, except with `Target::Naga`.
 
 Dropped without a message, because the result is the same or Direct3D has them only as
 hints: `[unroll]`, `[loop]`, `[flatten]`, `[branch]`, `[fastopt]`, `[RootSignature]`, the
