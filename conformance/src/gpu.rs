@@ -43,7 +43,7 @@ type Groups = BTreeMap<u32, Vec<(wgpu::BindGroupLayoutEntry, Bound)>>;
 const VERTEX_UV: [[f32; 2]; 3] = [[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]];
 
 impl Gpu {
-    pub fn new(backend: Backend, warp: bool) -> Result<Gpu, String> {
+    pub fn new(backend: Backend, warp: bool, integrated: bool) -> Result<Gpu, String> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = match backend {
             Backend::Vulkan => wgpu::Backends::VULKAN,
@@ -54,7 +54,10 @@ impl Gpu {
         descriptor.backend_options.dx12.shader_compiler = dx12_compiler();
         let instance = wgpu::Instance::new(descriptor);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: match integrated {
+                true => wgpu::PowerPreference::LowPower,
+                false => wgpu::PowerPreference::HighPerformance,
+            },
             force_fallback_adapter: warp,
             ..Default::default()
         }))

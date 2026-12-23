@@ -138,8 +138,9 @@ array sizes and case labels from constant expressions, `for` loops with two coun
 `lit`, `dst`, `f16tof32`, `msad4` and the other intrinsics that `src/generate.rs` does not
 name. Write a case by hand for these.
 
-`--dialect compute --backend none` makes compute shaders and compares the references.
-wgslift has no compute stage yet, so with a wgpu backend each program is `Unsupported`.
+**Who is wrong?** When only one wgpu backend differs, run the program with `--integrated`.
+A result that is right on the GPU of another vendor points to the driver, and the same
+wrong result to naga.
 
 ## The case format
 

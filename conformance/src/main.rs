@@ -30,6 +30,8 @@ options:
   --images <folder>   write PNG images and error heatmaps of the pixel cases
   --warp              the software adapter of Windows in place of the GPU; the
                       default backend is dx12 then
+  --integrated        run the WGSL on the GPU of the processor, to tell a driver
+                      from naga
   --verbose           print the matches too
 
 options of fuzz:
@@ -121,6 +123,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--images" => args.options.images = Some(value()?.into()),
             "--warp" => args.options.warp = true,
+            "--integrated" => args.options.integrated = true,
             "--verbose" => args.verbose = true,
             "--seed" if fuzz => args.seed = number(value()?)?.into(),
             "--count" if fuzz => args.count = number(value()?)?.into(),

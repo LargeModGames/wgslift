@@ -24,6 +24,8 @@ pub struct Options {
     pub backends: Vec<Backend>,
     /// Use the software adapter of Windows in place of the GPU.
     pub warp: bool,
+    /// Run the WGSL on the GPU of the processor in place of the fastest one.
+    pub integrated: bool,
     /// Write PNG images of the pixel cases here.
     pub images: Option<PathBuf>,
     /// The differences to list for each pair.
@@ -36,6 +38,7 @@ impl Default for Options {
             references: None,
             backends: vec![Backend::Vulkan, Backend::Dx12],
             warp: false,
+            integrated: false,
             images: None,
             keep: 8,
         }
@@ -118,11 +121,13 @@ impl Engine {
                 Target::Reference(reference) => self.run_reference(reference, case),
                 Target::Wgpu(backend) => {
                     let program = program.as_ref().map_err(Failure::clone)?;
-                    let warp = self.options.warp;
+                    let Options {
+                        warp, integrated, ..
+                    } = self.options;
                     let gpu = match self.gpus.entry(backend) {
                         std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                         std::collections::hash_map::Entry::Vacant(e) => {
-                            e.insert(Gpu::new(backend, warp)?)
+                            e.insert(Gpu::new(backend, warp, integrated)?)
                         }
                     };
                     gpu.run(case, program)
