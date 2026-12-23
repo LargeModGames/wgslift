@@ -91,8 +91,8 @@ Not run yet.
 <!-- /bench:steps -->
 
 The layout is a property of the flags. A shader that needs another step than the Direct3D layout can
-need other bytes in its buffers. Most of the shaders that Slang (SPIR-V) + Tint translates only in
-its last three steps are of this kind. A valid shader of the step "Direct3D layout" can need them
+need other bytes in its buffers. Slang (SPIR-V) + Tint translates 332 shaders only in its last three
+steps, and 253 of them are of this kind. A valid shader of the step "Direct3D layout" can need them
 too: Tint moves a `float3` from byte 4 of a constant buffer to byte 16 and gives no message (the
 case `cbuffer_packing`). The tables do not count how often that happens.
 
@@ -123,9 +123,10 @@ they hold techniques and states next to the shaders. The low rate of Slang has f
 - Its WGSL output does not support an `out` parameter of the entry point. For a structure, Slang
   writes a pointer into the signature of the WGSL function. For a single value with `SV_Target` it
   gives the error E55202. The way over SPIR-V and Tint does not have this problem.
-- It finds a call of `asfloat16` ambiguous in the shaders of FidelityFX with 16-bit types.
+- It does not shorten a vector by itself, for example when a `float3` gets a `float4`. HLSL does
+  this with a warning.
 
-We repeated the first, the third and the fourth one with files of a few lines.
+We repeated all but the second one with files of a few lines.
 
 ### Checks that are off
 
@@ -356,6 +357,9 @@ part. To be fair to the others:
 - naga keeps the coordinates as they are. By default it flips y in vertex shaders.
 - Every pipeline gets the same offsets for each kind of resource, and column-major matrices. A
   resource without a `register` gets its number from the compiler, and they choose different ones.
+- Slang ignores `#pragma pack_matrix(row_major)` and says so in a warning. In 2 of its counted
+  shaders, and in 11 of Slang (SPIR-V) + Tint, the WGSL therefore reads a matrix in the wrong order.
+  They count, because the flag `-matrix-layout-row-major` gives the right one.
 - The counter of a buffer has no register. wgslift gets an offset for it. DXC and glslang choose a
   free number. Slang takes the next register, which can be the place of another buffer, and has no
   flag to change that. No shader of the development part fails because of it.
@@ -420,10 +424,17 @@ for each program and shader. The files of the run on this page are in `bench/dat
 ## Limits
 
 - The validators decide what counts. A newer version can decide differently.
-- A validator is not a WebGPU implementation. The command line of Tint accepts a texture of the
-  format `rgba32float` that is read and written, for example, which core WebGPU does not have.
-  "Valid" does not mean that somebody made a pipeline object from the WGSL. That was done only for
-  the compute shaders of [making a pipeline object](#making-a-pipeline-object).
+- A validator is not a WebGPU implementation. See [storage textures](#storage-textures) for an
+  example. "Valid" does not mean that somebody made a pipeline object from the WGSL. That was done
+  only for the compute shaders of [making a pipeline object](#making-a-pipeline-object).
+- 22 of the shaders of "HLSL that DXC accepts" that wgslift translates read or write a typed buffer
+  (`Buffer<T>` or `RWBuffer<T>`). wgslift makes a storage buffer from it, with 32 bits for each
+  component, and gives a warning. A host has to convert data of another format. No other pipeline
+  translates these shaders.
+- 37 of the shaders of that group that wgslift translates are compiled with 16-bit types turned on.
+  11 of them use such a type. It has 32 bits in the WGSL of wgslift, which gives a warning.
+- The shaders of `gpu-sorting` are compiled without the macros for its keys, payload and order, for
+  every pipeline. So the code that depends on these macros is missing in them.
 - glslang says that it is no validator of HLSL. It can accept a shader and mean something else.
 - The time to translate does not show the quality of the output. The speed on a graphics card is
   compared for three shaders on one card only.
