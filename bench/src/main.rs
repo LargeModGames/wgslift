@@ -3,6 +3,7 @@
 mod chart;
 mod coverage;
 mod execute;
+mod gpu;
 mod inproc;
 mod log;
 mod report;
@@ -24,12 +25,16 @@ usage: bench check
        bench speed    --shaders <file> --results <folder> [--table <name>]... [--limit <n>]
                       [--rounds <n>] [--seed <n>] [--busy]
        bench execute  --results <folder> [--cases <folder>] [--backend dx12|vulkan] [--warp]
+       bench gpu      --results <folder> --table create|run [--shaders <file>] [--limit <n>]
+                      [--rounds <n>] [--backend dx12|vulkan] [--warp]
        bench report   --results <folder> [--document <file>]
 
   --shaders <file>    shaders.jsonl of `corpus export`; a held-out set prints totals only
   --results <folder>  the results; a run that stopped goes on from there
-  --table <name>      process, batch, start or pipeline; all of them without the option
-  --limit <n>         coverage: only the first shaders; speed: the most shaders of a set (200)
+  --table <name>      speed: process, batch, start or pipeline; all of them without the option
+                      gpu: create (pipeline objects) or run (three shaders on the card)
+  --limit <n>         coverage: only the first shaders; speed: the most shaders of a set (200);
+                      gpu: the most shaders of `create` (20)
   --rounds <n>        the same number of rounds for every table, for a short trial
   --seed <n>          another random order, with files of its own (1): a second window
   --busy              do not wait for a quiet machine; the samples are marked
@@ -158,6 +163,21 @@ fn run(args: Args) -> Result<(), String> {
                 backend: backend.to_string(),
                 warp: args.warp,
                 wgslift,
+            },
+        )?,
+        "gpu" => gpu::run(
+            &tools,
+            &gpu::Options {
+                shaders: args.shaders,
+                own: root.join("../demos/shaders/compute"),
+                results: results()?,
+                work: folder("WGSLIFT_BENCH_WORK", "work")?,
+                note: args.note,
+                table: args.tables.first().cloned().unwrap_or_default(),
+                backend: backend.to_string(),
+                warp: args.warp,
+                limit: args.limit.unwrap_or(20),
+                rounds: args.rounds,
             },
         )?,
         "case" => {

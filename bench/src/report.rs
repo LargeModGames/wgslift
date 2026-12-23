@@ -7,6 +7,7 @@ use std::path::Path;
 use crate::chart::{self, Bar, Curve, Range};
 use crate::coverage::Row;
 use crate::execute;
+use crate::gpu::{Card, UNCHECKED};
 use crate::log::Run;
 use crate::shaders::{self, Listed, by_id};
 use crate::speed::{PAIRS, Sample, THREADS, TIMED, Window};
@@ -67,6 +68,25 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         .iter()
         .map(|(window, samples)| Speed::new(samples, window, &listed))
         .collect();
+    let mut cards: Vec<Card> = Vec::new();
+    for table in ["create", "run"] {
+        for backend in ["dx12", "vulkan"] {
+            let file = results.join(format!("gpu-{table}-{backend}.json"));
+            if file.is_file() {
+                cards.push(json(&file)?);
+            }
+        }
+    }
+    let part = |table: &str, write: fn(&Tools, &Card) -> String| {
+        let own = cards.iter().filter(|c| c.table == table);
+        let parts: Vec<String> = own.map(|c| write(tools, c)).collect();
+        match parts.is_empty() {
+            true => "Not run yet.\n".to_string(),
+            false => parts.join("\n"),
+        }
+    };
+    fill(&mut text, "gpu-create", &part("create", creation))?;
+    fill(&mut text, "gpu-run", &part("run", card_time))?;
     fill(&mut text, "footprint", &footprint(tools, windows.first()))?;
     if let Some(speed) = windows.first() {
         let medians: Vec<String> = windows.iter().map(Speed::lines).collect();
@@ -398,6 +418,107 @@ fn sizes(tools: &Tools, rows: &[&Row]) -> String {
 fn geometric_mean(values: impl Iterator<Item = f64>) -> f64 {
     let (sum, n) = values.fold((0.0, 0), |(sum, n), v| (sum + v.ln(), n + 1));
     (sum / f64::from(n)).exp()
+}
+
+/// The median time of each pipeline and shader on the card, from one of the two times.
+fn medians(card: &Card, time: impl Fn(&crate::gpu::Sample) -> u64) -> HashMap<(&str, &str), f64> {
+    let mut all: HashMap<(&str, &str), Vec<f64>> = HashMap::new();
+    for sample in &card.samples {
+        let times = all.entry((&sample.tool, &sample.shader)).or_default();
+        times.push(time(sample) as f64 / 1e6);
+    }
+    all.into_iter()
+        .map(|(k, times)| (k, median(times)))
+        .collect()
+}
+
+fn about(card: &Card) -> String {
+    format!(
+        "{} on {}, driver {}, {}.",
+        card.backend, card.adapter, card.driver, card.date
+    )
+}
+
+/// The time to make a pipeline object from the WGSL.
+fn creation(tools: &Tools, card: &Card) -> String {
+    let [modules, pipelines] = [medians(card, |s| s.module_ns), medians(card, |s| s.ns)];
+    let all: BTreeSet<&str> = pipelines.keys().map(|(_, shader)| *shader).collect();
+    let good = |id: &&&str| card.failed.iter().all(|(_, shader, _)| shader != *id);
+    let ids: Vec<&str> = all.iter().filter(good).copied().collect();
+    let mut table = Table::new(&[
+        "WGSL of",
+        "rejected",
+        "module, ms, median",
+        "pipeline, ms, median",
+        "both compared with wgslift",
+    ]);
+    let both = |tool, id| modules[&(tool, id)] + pipelines[&(tool, id)];
+    for pipeline in tools.pipelines() {
+        let name = pipeline.name.as_str();
+        let own = |times: &HashMap<(&str, &str), f64>| {
+            short(median(ids.iter().map(|id| times[&(name, *id)]).collect()))
+        };
+        let failed = card.failed.iter().filter(|(tool, ..)| tool == name);
+        let ratios = ids.iter().map(|id| both(name, *id) / both("wgslift", *id));
+        table.row(&[
+            pipeline.title.clone(),
+            failed.count().to_string(),
+            own(&modules),
+            own(&pipelines),
+            format!("{:.2}", geometric_mean(ratios)),
+        ]);
+    }
+    let rounds = card.samples.iter().map(|s| s.round + 1).max().unwrap_or(0);
+    let count = ids.len();
+    format!(
+        "{} {count} shaders, {rounds} rounds.\n\n{}",
+        about(card),
+        table.0
+    )
+}
+
+/// The time of three shaders on the graphics card.
+fn card_time(tools: &Tools, card: &Card) -> String {
+    let mut table = Table::new(&[
+        "shader",
+        "WGSL of",
+        "median, ms",
+        "middle half",
+        "compared with wgslift, %",
+    ]);
+    let medians = medians(card, |s| s.ns);
+    let mut shaders: Vec<&str> = medians.keys().map(|(_, shader)| *shader).collect();
+    shaders.sort();
+    shaders.dedup();
+    let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
+    for shader in shaders {
+        for name in names.iter().copied().chain([UNCHECKED]) {
+            let title = match name {
+                UNCHECKED => "wgslift with `--no-bounds-checks`",
+                _ => title(tools, name),
+            };
+            let own = card.samples.iter();
+            let own = own.filter(|s| s.tool == name && s.shader == shader);
+            let times = sorted(own.map(|s| s.ns as f64 / 1e6).collect());
+            if times.is_empty() {
+                let mut cells = vec![shader.to_string(), title.to_string()];
+                cells.extend(["no result", "", ""].map(str::to_string));
+                table.row(&cells);
+                continue;
+            }
+            let [low, middle, high] = [0.25, 0.5, 0.75].map(|q| quantile(&times, q));
+            let change = 100.0 * (middle / medians[&("wgslift", shader)] - 1.0);
+            table.row(&[
+                shader.to_string(),
+                title.to_string(),
+                short(middle),
+                format!("{} to {}", short(low), short(high)),
+                format!("{change:+.1}"),
+            ]);
+        }
+    }
+    let rounds = card.samples.iter().map(|s| s.round + 1).max().unwrap_or(0);
+    format!("{} {rounds} passes each.\n\n{}", about(card), table.0)
 }
 
 /// The files that a pipeline needs, and the memory of its processes.

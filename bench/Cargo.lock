@@ -1226,10 +1226,12 @@ name = "wgslift-bench"
 version = "0.0.0"
 dependencies = [
  "naga 31.0.1",
+ "pollster",
  "serde",
  "serde_json",
  "sha2",
  "toml",
+ "wgpu",
  "wgslift",
  "wgslift-conformance",
  "windows",

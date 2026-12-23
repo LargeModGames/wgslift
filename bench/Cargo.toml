@@ -13,12 +13,15 @@ path = "src/main.rs"
 [dependencies]
 # The version of the pinned naga program.
 naga = { version = "=31.0.1", default-features = false, features = ["spv-in", "wgsl-in", "wgsl-out"] }
+pollster = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 toml = "1"
 wgslift = { path = "../crates/wgslift" }
 wgslift-conformance = { path = "../conformance" }
+# The version of the conformance program.
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "parking_lot", "std", "vulkan", "wgsl"] }
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D_Dxc",
