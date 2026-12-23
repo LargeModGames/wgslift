@@ -404,6 +404,11 @@ pub(super) fn wrapper(
             after.push((tree, &local.ty, var));
         }
     }
+    if let (true, Some((_, limit))) = (p.names.barriers[module.entry], &p.names.loop_budget) {
+        let name = &p.names.barrier_budget;
+        lines.push(format!("var {name} = {limit}u;"));
+        args.push(format!("&{name}"));
+    }
     let call = format!("{}({})", p.names.functions[module.entry], args.join(", "));
     if let Some(tree) = &module.interface.ret {
         let result = body.fresh("result");

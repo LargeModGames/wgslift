@@ -69,6 +69,34 @@ fn a_loop_limit_bounds_every_loop_with_one_budget() {
 }
 
 #[test]
+fn a_loop_with_a_barrier_has_a_budget_that_stays_uniform() {
+    let source = "groupshared uint v[8]; RWStructuredBuffer<uint> o;
+    void pass(uint i, uint r) {
+        GroupMemoryBarrierWithGroupSync();
+        for (uint k = 0; k < i; k++) { v[i] += r; }
+    }
+    void passes(uint i) { for (uint r = 1; r < 8; r *= 2) { pass(i, r); } }
+    [numthreads(8, 1, 1)] void main(uint i : SV_GroupIndex) { passes(i); o[i] = v[i]; }";
+    let options = Options {
+        loop_limit: Some(50),
+        stage: Stage::Compute,
+        ..Options::default()
+    };
+    let wgsl = translate_ok(source, options).wgsl;
+    for text in [
+        "fn pass_(i: u32, r: u32, barrier_budget: ptr<function, u32>) {",
+        "if loop_budget == 0u { break; }",
+        "fn passes(i: u32, barrier_budget: ptr<function, u32>) {",
+        "if *barrier_budget == 0u { break; }",
+        "pass_(i, r, barrier_budget);",
+        "var barrier_budget = 50u;",
+        "&barrier_budget);",
+    ] {
+        assert_eq!(wgsl.matches(text).count(), 1, "{text}: {wgsl}");
+    }
+}
+
+#[test]
 fn without_a_loop_limit_no_budget_is_printed() {
     let output = translate_ok(
         "float4 main(float2 uv : TEXCOORD0) : COLOR0 { float a = 0; while (a < 3) { a += 1; } return a; }",

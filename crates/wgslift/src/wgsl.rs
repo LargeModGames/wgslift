@@ -68,6 +68,18 @@ pub(crate) fn print(module: &ir::Module, options: &PrintOptions<'_>) -> Printed 
     Printer::new(module, options.loop_limit).print(options)
 }
 
+/// Answers whether `block` runs a barrier. `functions` are those known to reach one.
+fn holds_barrier(block: &[ir::Stmt], functions: &[bool]) -> bool {
+    let mut found = false;
+    let mut visit = |e: &ir::Expr| match &e.kind {
+        ExprKind::Builtin(name, _) => found |= name.ends_with("Barrier"),
+        ExprKind::Call(f, _) => found |= functions[*f],
+        _ => {}
+    };
+    crate::sema::visit_block(block, &mut visit, &mut |_| {});
+    found
+}
+
 /// The WGSL names of everything at module scope.
 struct Names {
     structs: Vec<String>,
@@ -78,6 +90,11 @@ struct Names {
     wrapper: String,
     /// The private global that counts down the loop budget, and the budget.
     loop_budget: Option<(String, u32)>,
+    /// The budget of the loops that hold a barrier. The functions get it by pointer: WGSL
+    /// allows a barrier only in uniform control flow, and a private global is never uniform.
+    barrier_budget: String,
+    /// The functions that reach a barrier, if there is a loop budget.
+    barriers: Vec<bool>,
     /// A private vector with the bits of infinity and NaN. WGSL has no literal for
     /// them, and rejects a const-expression with such a value.
     special_floats: Option<String>,
@@ -114,6 +131,17 @@ impl<'m> Printer<'m> {
             .map(|f| namer.name(&f.name))
             .collect();
         let loop_budget = loop_limit.map(|limit| (namer.name("loop_budget"), limit));
+        let mut barriers = vec![false; module.functions.len()];
+        while loop_limit.is_some()
+            && let Some(i) = (0..barriers.len())
+                .find(|&i| !barriers[i] && holds_barrier(&module.functions[i].body, &barriers))
+        {
+            barriers[i] = true;
+        }
+        let barrier_budget = match barriers.contains(&true) {
+            true => namer.name("barrier_budget"),
+            false => String::new(),
+        };
         let mut special = false;
         crate::sema::visit_module(module, &mut |e| {
             special |= matches!(e.kind, ExprKind::Literal(Literal::Float(f)) if !f.is_finite());
@@ -128,6 +156,8 @@ impl<'m> Printer<'m> {
                 functions,
                 wrapper,
                 loop_budget,
+                barrier_budget,
+                barriers,
                 special_floats,
                 module: Rc::new(namer),
             },

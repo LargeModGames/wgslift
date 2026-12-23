@@ -10,8 +10,8 @@ use crate::ir::{
 use crate::sema::read_locals;
 use crate::types::Type;
 
-use super::Printer;
 use super::names::Namer;
+use super::{Printer, holds_barrier};
 
 /// Expressions nested deeper than this are moved into `let` temporaries. Tint reads 126
 /// parentheses and blocks inside each other, and a level here can take two.
@@ -104,6 +104,9 @@ impl<'p, 'm> Body<'p, 'm> {
                     params.push(format!("{name}: ptr<function, {ty}>"));
                 }
             }
+        }
+        if p.names.barriers[index] {
+            params.push(format!("{}: ptr<function, u32>", p.names.barrier_budget));
         }
         let ret = match func.ret {
             Type::Void => String::new(),
@@ -225,7 +228,12 @@ impl<'p, 'm> Body<'p, 'm> {
                 break_if,
             } => {
                 self.line(indent, "loop {");
-                if let Some((name, _)) = &self.p.names.loop_budget {
+                let names = &self.p.names;
+                if let Some((name, _)) = &names.loop_budget {
+                    let name = match holds_barrier(std::slice::from_ref(stmt), &names.barriers) {
+                        true => &format!("*{}", names.barrier_budget),
+                        false => name,
+                    };
                     self.line(indent + 1, &format!("if {name} == 0u {{ break; }}"));
                     self.line(indent + 1, &format!("{name} -= 1u;"));
                 }
@@ -438,7 +446,8 @@ impl<'p, 'm> Body<'p, 'm> {
                     Arg::Ref(id) if self.pointer[*id] => (None, self.locals[*id].clone()),
                     Arg::Ref(id) => (None, format!("&{}", self.locals[*id])),
                 });
-                let args = join(args.collect());
+                let budget = p.names.barriers[*f].then(|| (None, p.names.barrier_budget.clone()));
+                let args = join(args.chain(budget).collect());
                 (format!("{}({args})", p.names.functions[*f]), true)
             }
             ExprKind::Builtin(name, args) => {

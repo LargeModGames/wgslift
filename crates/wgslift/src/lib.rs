@@ -178,9 +178,10 @@ pub struct Options<'a> {
     /// Finds `#include` files. Without one, every `#include` is an error.
     pub includes: Option<&'a mut dyn IncludeResolver>,
     /// The most loop passes one invocation of the entry point can make, summed over
-    /// all loops. When the budget is spent, every loop exits. Use it for untrusted
-    /// shaders: a loop that never ends can hang the GPU. A loop without a way out is an
-    /// error also with a limit, as in fxc and dxc.
+    /// all loops. When the budget is spent, every loop exits. The loops that hold a barrier
+    /// share a second budget of the same size. Use it for untrusted shaders: a loop that
+    /// never ends can hang the GPU. A loop without a way out is an error also with a limit,
+    /// as in fxc and dxc.
     pub loop_limit: Option<u32>,
     /// Who reads the WGSL.
     pub target: Target,
