@@ -1,6 +1,7 @@
 //! Where the WGSL binds each resource.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use wgslift_syntax::Diagnostic;
 
@@ -25,6 +26,16 @@ pub enum Bindings<'a> {
     /// The group and the binding that a function gives for each resource. It gets the
     /// binding with the numbers of `Packed`.
     Custom(&'a mut dyn FnMut(&Binding) -> (u32, u32)),
+}
+
+impl fmt::Debug for Bindings<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Bindings::Packed => f.write_str("Packed"),
+            Bindings::Registers(shifts) => f.debug_tuple("Registers").field(shifts).finish(),
+            Bindings::Custom(_) => f.write_str("Custom"),
+        }
+    }
 }
 
 /// What to add to the number of a register, because the four classes of registers share

@@ -160,6 +160,7 @@ impl Default for Dialect {
 }
 
 /// Settings for one translation.
+#[derive(Debug)]
 pub struct Options<'a> {
     /// The stage of the entry point.
     pub stage: Stage,
@@ -245,8 +246,9 @@ pub struct Output {
     pub files: SourceFiles,
 }
 
-/// A failed translation: at least one diagnostic is an error.
-#[derive(Debug, Clone)]
+/// A failed translation: at least one diagnostic is an error. `Display` and `Debug` print
+/// each message with its place.
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct Failed {
     /// Errors and warnings.
@@ -262,6 +264,12 @@ impl fmt::Display for Failed {
             writeln!(f, "{}", d.display(&self.files))?;
         }
         Ok(())
+    }
+}
+
+impl fmt::Debug for Failed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 

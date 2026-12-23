@@ -4,6 +4,7 @@
 //! expanded as `M` again, so recursive macros stop.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
 use std::iter::Peekable;
 use std::rc::Rc;
 
@@ -38,6 +39,12 @@ pub trait IncludeResolver {
         angled: bool,
         includer: &str,
     ) -> Result<(String, String), String>;
+}
+
+impl fmt::Debug for dyn IncludeResolver + '_ {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("IncludeResolver")
+    }
 }
 
 /// A resolver that refuses every `#include`.

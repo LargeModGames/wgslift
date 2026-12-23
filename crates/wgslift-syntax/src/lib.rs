@@ -23,7 +23,7 @@ pub use pp::{IncludeResolver, NoIncludes};
 pub use span::{FileId, SourceFile, SourceFiles, Span};
 
 /// Settings for one parse.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Options<'a> {
     /// Macros defined before the source, as name and value.
     pub defines: Vec<(String, String)>,
@@ -42,6 +42,7 @@ pub struct Options<'a> {
 
 /// The result of a parse.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Parsed {
     /// The syntax tree. After errors it holds every item that parsed.
     pub unit: TranslationUnit,
