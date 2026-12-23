@@ -1,7 +1,9 @@
 # Matrices and layouts
 
-In the dialects `modern` and `d3d11`, every buffer has the bytes that Direct3D reads. When your
-host fills a `cbuffer` or a `StructuredBuffer` today, it uploads the same bytes to WebGPU.
+In the dialects `modern` and `d3d11`, every buffer has the offsets that the Direct3D compiler
+reports: DXC for `modern`, the default, and FXC for `d3d11`. When your host fills a `cbuffer` or
+a `StructuredBuffer` by these offsets today, it uploads the same bytes to WebGPU. Take the
+dialect of your compiler, because FXC and DXC [differ in a few types](#where-fxc-and-dxc-differ).
 
 The dialect `d3d9` has other rules: see [Direct3D 9 effects](direct3d9.md#uniforms).
 
@@ -60,15 +62,53 @@ struct Material_buffer {
 ...
 ```
 
-The size of a uniform buffer is rounded up to 16 bytes, here to 224. Upload that many bytes.
+The size of a uniform buffer is rounded up to a multiple of 16 bytes, here to 224. It is `size` in
+the reflection. Make the buffer at least that large, also when the struct in the host ends at 212.
 
 `packoffset(c4.y)` works as in Direct3D.
+
+### The struct in the host
+
+A `#[repr(C)]` struct in Rust or a struct in C++ does not know these rules. Compare its offsets
+with the table or with the reflection:
+
+- Add a field for each gap, such as the 8 bytes between `scale` and `light`.
+- A `bool` takes 4 bytes. Use a `u32`.
+- Each element of an array starts at a multiple of 16 bytes, and so does each column of a matrix, or
+  each row with `row_major`. So `weights` is a `[[f32; 4]; 3]` and not a `[f32; 3]`, and a
+  `float3x3` takes three times 4 floats.
+- There is no gap behind the last element, column or row. So `last` is the second float in the
+  last element of `weights`, and not a field of its own.
+
+In JavaScript, the index in a `Float32Array` is the offset divided by 4. For an `int`, a `uint` or
+a `bool`, use an `Int32Array` or a `Uint32Array` on the same `ArrayBuffer`.
+
+### Where FXC and DXC differ
+
+| In a `cbuffer` | FXC, `d3d11` | DXC, `modern` |
+| --- | --- | --- |
+| `struct S { float a; row_major float1x3 m; };` | `m` at 4 | `m` at 16 |
+| `struct S { float a; row_major float3x1 m; };` | `m` at 16 | `m` at 4 |
+| `float a; bool2x1 m;` | `m` at 4 | `m` at 16 |
+| `min16float a[2]; float b;` | `b` at 32 | `b` at 20 |
+| `struct S { min16float a; float b; };` | `b` at 16 | `b` at 4 |
+
+These are a `row_major` matrix with one row or one column in a struct, a matrix of `bool` outside of
+a struct, and a minimum type in an array or a struct. The `T` of a `ConstantBuffer<T>` is a struct
+here. The values behind these types move too. wgslift places every other type in the same way in
+both dialects.
+
+On Direct3D 12, the code of DXC reads two types from other places than its own reflection says:
+minimum types, and a matrix that does not start at a multiple of 16 bytes. wgslift reads them where
+the reflection says. When your host follows the code instead, change it for these two. See
+[Buffers](semantics.md#buffers) and [the small differences](semantics.md#approximate).
 
 ## Structured buffers
 
 A `StructuredBuffer<T>` has no gaps for 16 bytes: each member follows the one before it. A
-`float3` takes 12 bytes, and the stride of the buffer is the size of `T`. This is the layout of
-a C++ struct with floats and ints.
+`float3` takes 12 bytes, a `float3x3` takes 36, and the stride of the buffer is the size of `T`.
+This is the layout of a `#[repr(C)]` struct in Rust or a struct in C++ that has only floats and
+ints of 32 bits. It is the same for FXC and DXC.
 
 <!-- file: particles.hlsl -->
 ```hlsl
@@ -116,7 +156,7 @@ that does not transpose them also changes nothing.
 
 A matrix in WGSL is by columns, and `float3x4` in HLSL means 3 rows and 4 columns. The names in
 the reflection are the ones of HLSL: `rows`, `columns`, the `stride` from one row or column to
-the next, and `columnMajor`, which says which of the two it is.
+the next, and `columnMajor` (`column_major` in Rust), which says which of the two it is.
 
 ## Fill a buffer by name
 
