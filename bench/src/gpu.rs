@@ -849,4 +849,15 @@ mod tests {
         assert_eq!(entry(both, "A"), None);
         assert_eq!(entry("# main_0() {}", "B"), None);
     }
+
+    #[test]
+    fn an_entry_point_called_main_has_no_mark() {
+        let listing = "compute {\n @ numthreads(1, 1, 1)\n void main(uvec3 id @ gl_X) {\n}\n}\n";
+        let shader = Shader::of_file(PathBuf::new(), "main", "compute", "hlsl-2021");
+        let text = |wgsl: String| Text::new("", "", &shader, wgsl, Some(listing));
+        let one = "@compute @workgroup_size(1) fn compute_main() {}\n".to_string();
+        let two = one.clone() + &one.replace("_main", "_main_1");
+        assert_eq!(text(one).unwrap().entry, "compute_main");
+        assert!(text(two).is_err());
+    }
 }
