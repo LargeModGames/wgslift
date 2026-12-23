@@ -1,7 +1,7 @@
 # wgslift
 
-Bring your HLSL shaders to WebGPU. wgslift compiles HLSL to WGSL in pure Rust: in your
-build, in your app or in the browser.
+Bring your HLSL shaders to WebGPU. wgslift compiles HLSL to WGSL, the shader language of
+WebGPU. It is pure Rust and runs in your build, in your app or in the browser.
 
 [![crates.io](https://img.shields.io/crates/v/wgslift.svg)](https://crates.io/crates/wgslift)
 [![docs.rs](https://img.shields.io/docsrs/wgslift)](https://docs.rs/wgslift)
@@ -20,15 +20,16 @@ Five demos of the playground. wgslift translates their HLSL to WGSL in the brows
 - **Your buffers stay as they are.** Each `cbuffer` keeps its Direct3D offsets, matrices keep
   their order, and the bindings can follow `register(...)`.
 - **Compared with Direct3D.** The [conformance suite](https://github.com/LargeModGames/wgslift/blob/main/docs/testing.md)
-  runs one shader through FXC or DXC and through wgslift on a GPU, and compares the values.
+  runs one shader through FXC or DXC, the HLSL compilers of Microsoft, and through wgslift on a
+  GPU, and compares the values.
 - **One crate.** No C++ toolchain, no DLL and no SPIR-V in between. It also runs as WebAssembly.
 
 wgslift is a young project with one author. The API can still change between releases.
 
 ## Try it
 
-The [playground](https://largemodgames.github.io/wgslift/) translates while you type, and your
-shader stays in the browser. In Rust, after `cargo add wgslift`:
+Paste a shader into the [playground](https://largemodgames.github.io/wgslift/#own). It translates
+while you type, and your shader stays in the browser. In Rust, after `cargo add wgslift`:
 
 <!-- from: crates/wgslift/examples/quickstart.rs -->
 ```rust
@@ -51,6 +52,13 @@ On the command line:
 cargo install wgslift-cli
 wgslift shader.hlsl -o shader.wgsl --reflect shader.json --validate
 ```
+
+`--validate` checks the WGSL with naga, the shader compiler of wgpu. Without Rust, take the
+program for Linux, macOS or Windows from the
+[releases](https://github.com/LargeModGames/wgslift/releases).
+
+[Getting started](https://github.com/LargeModGames/wgslift/blob/main/docs/getting-started.md)
+has a shader and a complete program to copy.
 
 ## What works
 
@@ -75,13 +83,16 @@ each feature, and a test checks every row.
 - **The uniformity check of WebGPU.** It rejects texture samples in a branch that only some
   pixels take. HLSL accepts them, with an undefined mip level, so the WGSL switches the check
   off. `--uniformity-check` keeps it.
+- **The files of an engine.** A `.shader` file of Unity is not HLSL. Take out the text between
+  `CGPROGRAM` and `ENDCG`, and
+  [replace the helper functions of Unity](https://github.com/LargeModGames/wgslift/blob/main/docs/troubleshooting.md#the-shader-does-not-translate).
 - **A C interface.** Other languages start the command and read its JSON.
 
 ## An example
 
-WGSL would put `color` at byte 16. HLSL starts each element of `weights` at a multiple of 16
-bytes, where WGSL rejects the array or, with the extension `uniform_buffer_standard_layout`,
-uses 4 bytes for each:
+HLSL puts `color` at byte 4, right after `intensity`. WGSL would put it at byte 16. HLSL starts
+each element of `weights` at a multiple of 16 bytes, where WGSL rejects the array or, with the
+extension `uniform_buffer_standard_layout`, uses 4 bytes for each:
 
 <!-- file: light.hlsl -->
 ```hlsl
@@ -94,13 +105,16 @@ cbuffer Light : register(b0) {
 
 float4 main(float2 uv : TEXCOORD0) : SV_Target {
     float2 p = mul(rotation, uv) * weights[1];
-    return float4(color * intensity, p.x + p.y);
+    return float4(color * intensity * (p.x + p.y), 1);
 }
 ```
 
 wgslift keeps the offsets of Direct3D, so the host uploads the same bytes as before:
 
-<!-- run: wgslift light.hlsl -o light.wgsl --reflect light.json --validate -->
+```sh
+wgslift light.hlsl -o light.wgsl --reflect light.json --validate
+```
+
 <!-- output: light.wgsl -->
 ```wgsl
 ...

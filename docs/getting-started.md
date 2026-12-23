@@ -1,12 +1,15 @@
 # Getting started
 
-To try one shader, paste it into the [playground](https://largemodgames.github.io/wgslift/).
+To try one shader, paste it into the [playground](https://largemodgames.github.io/wgslift/#own).
 
 ## On the command line
 
 ```sh
 cargo install wgslift-cli
 ```
+
+Without Rust, take the program for Linux, macOS or Windows from the
+[releases](https://github.com/LargeModGames/wgslift/releases).
 
 Save this as `gray.hlsl`:
 

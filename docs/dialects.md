@@ -12,6 +12,7 @@ dialect of the compiler that the shader was written for.
 Signs in the source:
 
 - `sampler2D`, `tex2D`, `COLOR0` as an output, or `technique` with `ps_2_0`: `d3d9`.
+- `tex2D` together with `SV_Target` or `SV_Position`, as in Unity shaders: `d3d11`.
 - `cbuffer`, `Texture2D.Sample`, `SV_Target`: `d3d11` or `modern`.
 - `template`, `namespace` with methods, wave functions, `[shader("...")]`, `float16_t`: `modern`.
 

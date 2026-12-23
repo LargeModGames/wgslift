@@ -36,6 +36,7 @@ count.hlsl:4:20: error: WGSL has no atomic operations on textures; use a buffer
 | no function `main` with an output that names its stage | The function has another name: give `--entry` and `--stage`. Or its output has no semantic such as `SV_Target`: add it, or give `--stage` |
 | cannot find `common.hlsli` | Give the folder with `-I`, or an [`IncludeResolver`](engine-integration.md#includes) |
 | unknown name, unknown type | Most often a macro that the engine defines: `-D NAME=1`. Also a wrong dialect |
+| unknown type `fixed4` | A Unity shader. Use `--dialect d3d11 -D fixed4=float4`, and write functions such as `UnityObjectToClipPos` with `mul` and a matrix of your own. In a `.shader` file, the HLSL is the text between `CGPROGRAM` and `ENDCG` |
 | WebGPU has no resource arrays without a size | Give the array a size. Each element takes a binding |
 | WGSL has no atomic operations on textures | Use an `RWStructuredBuffer<uint>` with `y * width + x` as the index |
 | a struct with a resource is supported only as a local variable, a parameter or a result | Declare the texture and the sampler as globals, and put them in a local struct |
