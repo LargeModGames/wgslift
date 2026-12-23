@@ -177,6 +177,11 @@ fn a_variable_can_name_another_resource_later() {
             &["textureSample(b, s, uv)", "textureSample(b, r, uv)"],
         ),
         (
+            "",
+            "Texture2D t[2] = { a, b }; const int i = 1; return t[i].Sample(s, uv);",
+            &["textureSample(b, s, uv)"],
+        ),
+        (
             "static const Texture2D other = b;",
             "return other.Sample(s, uv);",
             &["textureSample(b, s, uv)"],

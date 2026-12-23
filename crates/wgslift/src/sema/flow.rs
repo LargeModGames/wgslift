@@ -670,7 +670,8 @@ impl Flow<'_> {
 
     /// The constant index of an element in a local array of resources.
     fn element(&self, index: &Expr) -> Result<usize, Diagnostic> {
-        let value = fold::value(index, self.module, None);
+        let fixed = self.fixed(index, &|_| false, &mut { MAX_INDEX });
+        let value = fold::value(fixed.as_ref().unwrap_or(index), self.module, None);
         let value = value.and_then(|v| v.first().and_then(|i| i.index()));
         value.map(|i| i as usize).ok_or_else(|| {
             let message = "a local array of resources needs a constant index";
