@@ -75,7 +75,7 @@ const LIVE_MATRIX = [
   ["camera", 3, /^(camera|view)(rotation|basis)?$/, "rows: right, up and forward of the camera",
     (f) => f.camera.basis.flat(), "view"],
   // A `view` beside a `projection` keeps 1 on its diagonal, so the product is right.
-  ["viewProjection", 4, /^[gu]?(m|mat(rix)?)?((model|world)?(view)?proj(ection)?|[mw]?vp)(mat(rix)?)?$/,
+  ["viewProjection", 4, /^(unity|[gu])?(m|mat(rix)?)?((model|world)?(view)?proj(ection)?|[mw]?vp)(mat(rix)?)?$/,
     "from the world to the screen, for mul(matrix, vector)", (f) => f.camera.viewProjection,
     "view"],
 ];
