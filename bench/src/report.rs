@@ -457,9 +457,9 @@ fn checks(tools: &Tools, rows: &[&Row]) -> String {
 fn storage(tools: &Tools, rows: &[&Row]) -> String {
     let mut table = Table::new(&[
         "pipeline",
-        "valid, with a storage texture",
-        "core WebGPU",
-        "needs an optional feature",
+        "valid, uses a storage texture",
+        "formats of core WebGPU",
+        "formats of an optional feature",
         "not possible in WebGPU",
     ]);
     for pipeline in tools.pipelines() {

@@ -146,7 +146,8 @@ In WebGPU a shader can read and write the same storage texture only in the forma
 `r32sint` and `r32uint`. The feature `texture-formats-tier2` adds more formats, and some, such as
 `rg32float`, are never possible. A browser makes no pipeline from such a shader without the feature,
 but naga and Tint accept it here, so it is valid in the tables above. This table shows what the
-adapted WGSL needs:
+formats of the used storage textures need in the adapted WGSL. It does not check limits: up to 12
+shaders of a pipeline use more than 4 storage textures, the default limit of WebGPU.
 
 <!-- bench:storage -->
 Not run yet.
@@ -361,7 +362,8 @@ part. To be fair to the others:
   resource without a `register` gets its number from the compiler, and they choose different ones.
 - Slang ignores `#pragma pack_matrix(row_major)` and says so in a warning. In 2 of its counted
   shaders, and in 11 of Slang (SPIR-V) + Tint, the WGSL therefore reads a matrix in the wrong order.
-  They still count as valid. The flag `-matrix-layout-row-major` gives them the right order.
+  They still count as valid, although they are wrong. The flag `-matrix-layout-row-major` gives them
+  the right order.
 - The counter of a buffer has no register. wgslift gets an offset for it. DXC and glslang choose a
   free number. Slang takes the next register, which can be the place of another buffer, and has no
   flag to change that. No shader of the development part fails because of it.
@@ -397,9 +399,10 @@ Not run yet.
 - The programs run at normal priority.
 - The runner waits until other programs use less than 5 % of the processors for a second. When they
   use more than 10 % during a round, the whole round is thrown away and measured again. No time has
-  an influence on this. The second limit is higher, because Windows and the virus scanner work for
-  each new process of the run, and that counts as the work of others. At first it was 5 % too. That
-  run stopped in the table "from file to file", and none of its times are on this page.
+  an influence on this. At first the second limit was 5 % too. But Windows and the virus scanner work
+  for each new process of the run, and that counts as the work of others, so the run stopped in the
+  table "from file to file". With 8 threads others came close to 5 % too, but only for wgslift, so
+  the limit probably kept only its quietest rounds. None of the times of that run are on this page.
 - The time of a shader is the median of its rounds. Ratios are geometric means over the shaders.
 - No sample is removed as an outlier. The tables show how many are far from the median.
 - One sample of the table with threads takes at least a second: the set runs as often as this needs.

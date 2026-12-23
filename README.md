@@ -186,17 +186,19 @@ The wrong one can change the picture.
 
 ## Numbers
 
-The shaders of other open-source projects, and how many of them each way translates. A shader
-counts when naga and Tint, the WGSL compilers of wgpu and Chrome, both accept the result:
+How many shaders of other open-source projects each way translates. A shader counts when naga and
+Tint, the WGSL compilers of wgpu and Chrome, both accept the result. Each way can use several sets
+of flags, and the best one counts:
 
 <!-- bench:summary -->
 Not run yet.
 <!-- /bench:summary -->
 
 DXC accepts all of these shaders. wgslift was improved with the development projects, so the
-held-out column is the fair one. Valid WGSL can still compute other values. The
-[benchmark](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md) compares the
-values too, and the speed, and it has the projects where another way does better.
+held-out column is the fair one. It leaves out shaders with the name of a development shader. Valid
+WGSL can still compute other values. The
+[benchmark page](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md) has the
+speed, each project, and 26 small shaders whose results are compared with Direct3D.
 
 Of 15,895 Direct3D 9 shaders in the MilkDrop presets
 [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop), 15,892
