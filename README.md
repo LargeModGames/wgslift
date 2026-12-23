@@ -76,7 +76,9 @@ each feature, and a test checks every row.
 
 ## An example
 
-In this buffer, WGSL would put `color` at byte 16, and it does not allow the array at all:
+WGSL would put `color` at byte 16. HLSL starts each element of `weights` at a multiple of 16
+bytes, where WGSL rejects the array or, with the extension `uniform_buffer_standard_layout`,
+uses 4 bytes for each:
 
 <!-- file: light.hlsl -->
 ```hlsl
