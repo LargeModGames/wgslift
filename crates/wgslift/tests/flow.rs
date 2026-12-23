@@ -416,6 +416,23 @@ fn a_resource_that_is_not_known_is_an_error() {
 }
 
 #[test]
+fn a_part_of_a_buffer_from_a_function_or_a_choice_is_a_place() {
+    check(&[
+        (
+            "struct Q { uint q[2]; uint w; }; RWStructuredBuffer<Q> list : register(u2);
+             RWStructuredBuffer<Q> get() { return list; }",
+            "get()[1].q[1] = 5; get()[2].w = 6; return get()[1].q[0];",
+            &["list[1i].q[1i] = 5u;", "list[2i].w = 6u;", "list[1i].q[0i]"],
+        ),
+        (
+            "RWStructuredBuffer<uint> w : register(u2); static const bool first = true;",
+            "InterlockedAdd((first ? u : w)[1], 1); return 0;",
+            &["atomicAdd(&u[1i], 1u)"],
+        ),
+    ]);
+}
+
+#[test]
 fn a_function_can_pass_a_buffer_through() {
     check(&[(
         "RWStructuredBuffer<uint> same(RWStructuredBuffer<uint> x) { return x; }",

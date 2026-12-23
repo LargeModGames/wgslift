@@ -794,7 +794,7 @@ fn writable_globals(module: &Module) -> impl Iterator<Item = Root> {
 /// `e` is the result of a function or of `?:`, or a part of it.
 fn from_call(e: &ast::Expr) -> bool {
     match &e.kind {
-        K::Call(..) => true,
+        K::Call(..) | K::Ternary(..) => true,
         K::Member(x, _) | K::Index(x, _) => from_call(x),
         _ => false,
     }
@@ -3101,7 +3101,8 @@ impl Analyzer<'_> {
 
     /// The place of `x` in `x[i]`. A resource from a function gets a name.
     fn object_place(&mut self, x: &ast::Expr) -> R<Target> {
-        if !from_call(x) {
+        let is_data = self.path_type(x).is_some_and(|t| !is_resource(&t));
+        if is_data || !from_call(x) {
             return self.place(x);
         }
         let object = self.expr(x)?;
