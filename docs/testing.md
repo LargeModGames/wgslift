@@ -69,7 +69,9 @@ has not seen.
 | Held out | 1,123 | 773 (68.8 %) |
 
 wgslift was improved with the shaders of the first row, so that rate is a training score. The second
-one says more about a new project. Both runs were on 23 December 2026. The rest of the first row
+one says more about a new project. Both rows also count shaders for Direct3D 9 and for shader models 4
+and 5, which translate more often. The [benchmark page](benchmarks.md#held-out-part) has the lower
+rate for the shaders that DXC accepts. Both runs were on 23 December 2026. The rest of the first row
 needs a feature that WebGPU does not have, or one that [features](features.md) lists as not
 supported. Nobody looked at the shaders of the second row that fail. A shader that translates here
 is valid WGSL. Nobody compared its picture.

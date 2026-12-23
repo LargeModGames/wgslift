@@ -22,7 +22,7 @@ Five demos of the playground. wgslift translates their HLSL to WGSL in the brows
   their order, and the bindings can follow `register(...)`.
 - **Compared with Direct3D.** The [conformance suite](https://github.com/LargeModGames/wgslift/blob/main/docs/testing.md)
   runs one shader through FXC or DXC, the HLSL compilers of Microsoft, and through wgslift on a
-  GPU, and compares the values.
+  GPU, and compares the values. 7 of 175 cases differ somewhere, and the page lists them.
 - **One crate.** No C++ toolchain, no DLL and no SPIR-V in between. It also runs as WebAssembly.
 
 wgslift is a young project with one author. The API can still change between releases.
@@ -203,21 +203,23 @@ of flags, and the best one counts:
 <!-- /bench:summary -->
 
 DXC accepts all of these shaders. wgslift was improved with the development projects, so the
-held-out column is the fair one. It leaves out shaders with the name of a development shader. The
-rates differ a lot between projects, so try your own. Valid WGSL can still compute other values. The
+held-out column is the fair one. It leaves out shaders with the name of a development shader. Valid
+WGSL can still compute other values. The
 [benchmark page](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md) has the
-speed, each project, and 26 small shaders whose results are compared with Direct3D.
+speed, each project, the
+[reasons for the rate of Slang](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md#why-the-rate-of-slang-is-low),
+and 26 small shaders whose results are compared with Direct3D.
 
 Of 15,895 Direct3D 9 shaders in the MilkDrop presets
 [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop), 15,892
 translate to WGSL that naga accepts. Nobody compared the pictures.
-[tidewarp](https://github.com/LargeModGames/tidewarp), a music visualizer engine, translates such
-presets with wgslift 0.2 while it runs.
+[tidewarp](https://github.com/LargeModGames/tidewarp), a music visualizer engine by the same author,
+translates such presets with wgslift 0.2 while it runs.
 
 ## When to use something else
 
 - **You write new shaders for many graphics APIs.** Look at [Slang](https://shader-slang.org),
-  a shading language with many targets.
+  a shading language with many targets. It also reads much existing HLSL and writes WGSL.
 - **Your shaders need HLSL that wgslift refuses.** DXC reads more of the language. It writes
   SPIR-V, which Tint and naga translate to WGSL.
 - **Your engine is written in .NET.** [OneShader](https://recursiveai.org/oneshader/) is an HLSL

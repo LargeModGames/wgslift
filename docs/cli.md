@@ -190,6 +190,7 @@ writes no file, and the others are written.
 - `--reflect`: [the JSON](reflection.md#the-json).
 - `--location` and `--format`: [what HLSL leaves open](reflection.md#what-hlsl-leaves-open). A name
   that the shader does not have is ignored, so several shaders can share the options.
+- `--validate`: with naga 30, the version of wgpu 30.
 - `--target naga`: for shaders with wave functions in wgpu, see [wgpu](wgpu.md#wave-functions).
 - `--depfile`: [CMake and Ninja](build-scripts.md#cmake).
 - `--no-bounds-checks`, `--input-limit`, `--loop-limit`:

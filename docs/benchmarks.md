@@ -118,7 +118,11 @@ Not run yet.
 <!-- /bench:without -->
 
 Wicked Engine uses arrays of resources without a size, and templates. `.fx` files are effect files:
-they hold techniques and states next to the shaders. The low rate of Slang has five large reasons:
+they hold techniques and states next to the shaders.
+
+#### Why the rate of Slang is low
+
+There are five large reasons:
 
 - It reports a cyclic include for Wicked Engine, whose file has an include guard. This is not the
   only reason there: with all includes in one file, 40 of 40 such shaders failed because of the
