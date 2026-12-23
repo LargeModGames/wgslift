@@ -23,7 +23,7 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 /// Declarations that the shader needs with the first body, and not with the second.
-const PARTS: [(&str, &str, &str); 21] = [
+const PARTS: [(&str, &str, &str); 22] = [
     (
         "struct S { Texture2D a; };",
         "S s = (S)0;",
@@ -110,6 +110,11 @@ const PARTS: [(&str, &str, &str); 21] = [
         "cbuffer B { float a; float16_t b; float c; };",
         "x = a;",
         "16-bit",
+    ),
+    (
+        "int i; void f(inout float a) { a = 1; } void f(float4 a) {}",
+        "float2 v = 0; f(v.yx[i]); x = v.x;",
+        "a computed index of a swizzle",
     ),
     (
         "",

@@ -1232,6 +1232,24 @@ fn assignments_and_inout_arguments_run_in_the_order_of_the_dialect() {
 }
 
 #[test]
+fn an_overload_can_write_an_element_of_a_swizzle() {
+    check_with(
+        "float f(inout float a, float b) { a += 1; return b; }
+        float f(float4 a, float4 b) { return 9; }",
+        &[
+            (
+                "float4 v = {1, 2, 3, 4}; float r = f(v.yz[1], 5); return float4(v.xyz, r);",
+                [1., 2., 4., 5.],
+            ),
+            (
+                "float2x2 m = {1, 2, 3, 4}; float r = f(m[1].yx[0], 5); return float4(m[0].x, m[1], r);",
+                [1., 3., 5., 5.],
+            ),
+        ],
+    );
+}
+
+#[test]
 fn an_overload_can_write_elements_of_a_matrix() {
     check_with(
         "float f(inout float2 v) { v += 1; return v.x; }

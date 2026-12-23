@@ -31,6 +31,8 @@ use crate::types::{
 };
 use crate::{Dialect, Stage};
 
+const COMPUTED_PICK: &str = "a computed index of a swizzle that is written is not supported";
+
 /// An assignment target with its type. A swizzle of more than one component is
 /// stored one component at a time.
 #[derive(Debug, Clone)]
@@ -2930,9 +2932,7 @@ impl Analyzer<'_> {
                 self.settle(std::iter::once((&mut index, mark)).chain(inner));
                 if let Some(picks) = &t.swizzle {
                     let Some(value) = self.value_of(&index) else {
-                        let message =
-                            "a computed index of a swizzle that is written is not supported";
-                        return Err(self.unsupported(e.span, message));
+                        return Err(self.unsupported(e.span, COMPUTED_PICK));
                     };
                     self.check_index(&index, &t.value_type(), e.span);
                     let pick = fold::index(&value).and_then(|i| picks.get(i).cloned());
@@ -3512,6 +3512,12 @@ impl Analyzer<'_> {
         let value = self.expr(a)?;
         let named = matches!(a.kind, K::Ident(_) | K::Member(..) | K::Index(..));
         if writes && named && self.is_place(&value) {
+            if let ExprKind::Index(x, i) = &value.kind
+                && matches!(x.kind, ExprKind::Swizzle(..))
+                && self.value_of(i).is_none()
+            {
+                return Err(self.unsupported(a.span, COMPUTED_PICK));
+            }
             return Ok(CallArg::Place(self.target_of(value)));
         }
         Ok(CallArg::Value(value))
@@ -3528,7 +3534,6 @@ impl Analyzer<'_> {
                 let global = &self.module.globals[*g];
                 global.space == Space::Private || is_shared(global)
             }
-            ExprKind::Index(x, _) if matches!(x.kind, ExprKind::Swizzle(..)) => false,
             ExprKind::Field(x, _) | ExprKind::Index(x, _) => self.is_place(x),
             ExprKind::Swizzle(x, picks) => distinct(picks) && self.is_place(x),
             _ => false,
@@ -3559,8 +3564,15 @@ impl Analyzer<'_> {
             ExprKind::Index(x, i) => {
                 let index = self.reuse(*i);
                 let mut target = self.target_of(*x);
-                target.place.path.push(Access::Index(index));
-                Target { ty, ..target }
+                if let Some(picks) = &target.swizzle {
+                    let pick = self.value_of(&index).and_then(|i| fold::index(&i));
+                    let pick = pick.and_then(|i| picks.get(i).copied());
+                    target.swizzle = Some(pick.into_iter().collect());
+                } else {
+                    target.place.path.push(Access::Index(index));
+                    target.ty = ty;
+                }
+                target
             }
             ExprKind::Swizzle(x, picks) => {
                 let target = self.target_of(*x);
