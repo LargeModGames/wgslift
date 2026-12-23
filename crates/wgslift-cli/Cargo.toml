@@ -8,7 +8,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 homepage.workspace = true
-readme = "../../README.md"
+readme = "README.md"
 keywords = ["hlsl", "wgsl", "shader", "webgpu", "cli"]
 categories = ["graphics", "command-line-utilities", "compilers"]
 
