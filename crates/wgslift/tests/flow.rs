@@ -193,6 +193,47 @@ fn a_function_can_give_a_resource() {
             &["textureSample(a, s, uv)", "textureSample(b, s, uv)"],
         ),
         (
+            "Texture2D get() { return a; } Tex both() { Tex x; x.t = b; x.s = s; x.size = 1; return x; }
+             struct Base { float2 size; Texture2D get() { return b; } }; struct Set : Base { float x; };
+             struct Other { float2 size; SamplerState get() { return s; } };",
+            "Set set; return get()[uint2(1, 2)] + both().t[uint2(3, 4)] + set.get()[uint2(5, 6)];",
+            &["(a, vec2<u32>(1u, 2u)", "(b, vec2<u32>(3u, 4u)", "(b, vec2<u32>(5u, 6u)"],
+        ),
+        (
+            "RWByteAddressBuffer w : register(u2); RWByteAddressBuffer get() { return w; }",
+            "get().Store(4, 5u); return 0;",
+            &["w[1u] = 5u;"],
+        ),
+        (
+            "RWByteAddressBuffer w : register(u2); struct Pair { RWByteAddressBuffer raw; uint at; };
+             Pair pair(uint at) { Pair p; p.raw = w; p.at = at; return p; }",
+            "pair(8).raw.Store(pair(4).at, 5u); return 0;",
+            &["let v_1: u32 = pair(4u).at;", "w[v_1 >> 2u] = 5u;"],
+        ),
+        (
+            "RWTexture2D<float4> w : register(u2); RWTexture2D<float4> get() { return w; }",
+            "get()[uint2(1, 2)] = c; return 0;",
+            &["textureStore(w, vec2<u32>(1u, 2u), "],
+        ),
+        (
+            "RWStructuredBuffer<uint> get() { return u; }
+             uint add(out uint old) { InterlockedAdd(get()[0], 5, old); return 0; }",
+            "uint old; return u[0] + add(old) + old;",
+            &["let v_2: u32 = select(u32(), atomicLoad(&u[0", "= add("],
+        ),
+        (
+            "RWStructuredBuffer<uint> get() { return u; }
+             uint add(RWStructuredBuffer<uint> x, out uint old) { old = x[0]; x[0] = old + 5; return 0; }",
+            "uint old; return u[0] + add(get(), old) + old;",
+            &["let v_2: u32 = select(u32(), u[0", "= add(&v)"],
+        ),
+        (
+            "RWStructuredBuffer<uint> w : register(u2);
+             uint add(RWStructuredBuffer<uint> x, out uint old) { x = u; old = x[0]; x[0] = 5; return 0; }",
+            "uint old; return u[0] + add(w, old) + old;",
+            &["let v_2: u32 = select(u32(), u[0", "= add(&v)"],
+        ),
+        (
             "Tex make(Texture2D t, SamplerState s, float4 size)
                 { Tex x; x.t = t; x.s = s; x.size = size; return x; }
              float4 f(Tex x, float2 uv) { return x.t.Sample(x.s, uv) * x.size; }",
@@ -328,6 +369,12 @@ fn a_resource_that_is_not_known_is_an_error() {
         (
             "static float n; Texture2D get() { n += 1; return a; }",
             "return get().Sample(s, uv);",
+            "has another effect",
+        ),
+        (
+            "struct Pair { RWStructuredBuffer<uint> list; uint at; };
+             Pair write(Pair p) { p.list[0] = 5; return p; }",
+            "Pair p; p.list = u; p.at = 1; return write(p).list[1];",
             "has another effect",
         ),
         ("", "return sizeof(Tex);", "a struct has no size"),

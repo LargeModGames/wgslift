@@ -1000,3 +1000,21 @@ fn a_buffer_parameter_can_have_atomic_operations() {
         assert!(output.wgsl.contains(text), "{}", output.wgsl);
     }
 }
+#[test]
+fn the_dialect_decides_the_order_of_the_indexes() {
+    let globals = "Texture2D t[2]; RWStructuredBuffer<uint> b[2]; RWStructuredBuffer<float4> o;";
+    let body = "uint i = id.x; o[0] = t[i][uint2(i++, 0)]; i = id.y; o[1] = b[i][i++];";
+    let source = format!(
+        "{globals} [numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) {{ {body} }}"
+    );
+    let options = Options {
+        dialect: Dialect::modern(),
+        ..options(Stage::Compute)
+    };
+    let modern = valid(&source, options).0.wgsl;
+    assert!(modern.contains("t_at(v_1, vec2<u32>(v, 0u))"), "{modern}");
+    assert!(modern.contains("b_at(v_3, v_2)"), "{modern}");
+    let fxc = compute(globals, body).wgsl;
+    assert!(fxc.contains("t_at(v_1, vec2<u32>(v, 0u))"), "{fxc}");
+    assert!(fxc.contains("b_at(i, v_2)"), "{fxc}");
+}

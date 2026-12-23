@@ -775,8 +775,17 @@ fn is_writable(ty: &Type) -> bool {
     element(ty).resource().is_some_and(Resource::writable)
 }
 
+/// `e` is the result of a function, or a part of it.
+fn from_call(e: &ast::Expr) -> bool {
+    match &e.kind {
+        K::Call(..) => true,
+        K::Member(x, _) | K::Index(x, _) => from_call(x),
+        _ => false,
+    }
+}
+
 /// The variable at the start of the path `e`.
-fn path_root(e: &Expr) -> Option<Root> {
+pub(super) fn path_root(e: &Expr) -> Option<Root> {
     match &e.kind {
         ExprKind::Var(root) => Some(*root),
         ExprKind::Field(x, _) | ExprKind::Index(x, _) => path_root(x),
@@ -1137,6 +1146,26 @@ impl Analyzer<'_> {
     /// Keeps the indexes in the path `path` as they were at `mark`.
     pub fn settle_indexes(&mut self, path: &mut Expr, mark: usize) {
         self.settle(path_indexes(path).into_iter().map(|i| (i, mark)));
+    }
+
+    /// Keeps the indexes in the path `object` that `args`, which run after it, can change.
+    pub fn keep_before(&mut self, mut object: Expr, args: &[ast::Expr]) -> Expr {
+        if args.is_empty() {
+            return object;
+        }
+        let mut scan = super::Scan::default();
+        args.iter().for_each(|a| self.scan_expr(a, &mut scan));
+        let mut methods = scan.this_calls.iter();
+        let writes = !scan.written.is_empty() || methods.any(|m| self.inout_methods.contains(m));
+        for index in path_indexes(&mut object) {
+            let effects = Effects::of_value(index, &self.module, &self.effects);
+            let global = effects.reads.iter().any(|r| matches!(r, Root::Global(_)));
+            if effects.unknown || global || writes && !effects.reads.is_empty() {
+                let now = std::mem::replace(index, Expr::int(0));
+                *index = self.snapshot(now);
+            }
+        }
+        object
     }
 
     /// Keeps the indexes of `target` as they were at `mark`.
@@ -1524,23 +1553,43 @@ impl Analyzer<'_> {
                 let base = self.expr(x)?;
                 self.member(base, name)
             }
-            K::Index(x, i) => {
-                self.supported_root(x)?;
-                if let Some(texel) = self.texel_read(x, i, e.span)? {
-                    return Ok(texel);
-                }
-                let overloaded = self.methods.contains_key("operator[]");
-                if overloaded && matches!(self.type_of(x)?, Type::Struct(_)) {
-                    let object = self.expr(x)?;
-                    return self.operator_call(object, x, "[]", std::slice::from_ref(i), e.span);
-                }
-                let index = self.index_value(i)?;
-                let mark = self.pending_len();
-                let base = self.expr(x)?;
-                self.index(base, index, mark, e.span)
-            }
+            K::Index(x, i) => self.element(x, i, e.span),
             _ => Err(self.unsupported(e.span, "this expression is not supported yet")),
         }
+    }
+
+    /// The value of `x[i]`.
+    fn element(&mut self, x: &ast::Expr, i: &ast::Expr, span: Span) -> R<Expr> {
+        self.supported_root(x)?;
+        if let Some(texel) = self.level_read(x, i, span)? {
+            return Ok(texel);
+        }
+        let overloaded = self.methods.contains_key("operator[]");
+        if overloaded && matches!(self.type_of(x)?, Type::Struct(_)) {
+            let object = self.expr(x)?;
+            return self.operator_call(object, x, "[]", std::slice::from_ref(i), span);
+        }
+        if self.object_first(x) {
+            let mut base = self.expr(x)?;
+            if let Some(Resource::Texture(t)) = base.ty.resource().cloned() {
+                return self.texel_read(base, &t, i);
+            }
+            let start = self.pending_len();
+            let mut index = self.index_value(i)?;
+            let mark = self.pending_len();
+            // An object with a place is read after its index.
+            let parts = match path_root(&base) {
+                Some(_) => path_indexes(&mut base),
+                None => vec![&mut base],
+            };
+            let parts = parts.into_iter().rev().map(|e| (e, start));
+            self.settle(parts.chain([(&mut index, mark)]));
+            return self.index(base, index, mark, span);
+        }
+        let index = self.index_value(i)?;
+        let mark = self.pending_len();
+        let base = self.expr(x)?;
+        self.index(base, index, mark, span)
     }
 
     /// The type `t`, or an array of it when there are `dims`.
@@ -2966,43 +3015,7 @@ impl Analyzer<'_> {
                 }
                 t
             }
-            K::Index(x, i) => {
-                self.supported_root(x)?;
-                let mut index = match self.path_resource(x) {
-                    Some(Resource::Texture(t)) => self.texel_position(&t, i)?,
-                    _ => {
-                        let index = self.index_value(i)?;
-                        self.reuse(index)
-                    }
-                };
-                let mark = self.pending_len();
-                let mut t = self.place(x)?;
-                let end = self.pending_len();
-                let inner = t.indexes().map(|i| (i, end));
-                self.settle(std::iter::once((&mut index, mark)).chain(inner));
-                if let Some(picks) = &t.swizzle {
-                    let Some(value) = self.value_of(&index) else {
-                        return Err(self.unsupported(e.span, COMPUTED_PICK));
-                    };
-                    self.check_index(&index, &t.value_type(), e.span);
-                    let pick = fold::index(&value).and_then(|i| picks.get(i).cloned());
-                    t.swizzle = Some(pick.into_iter().collect());
-                    return Ok(t);
-                }
-                if matches!(t.ty, Type::Scalar(_)) {
-                    self.check_index(&index, &t.ty, e.span);
-                    return Ok(t);
-                }
-                let Some(ty) = t.ty.element() else {
-                    let message = format!("cannot index {}", type_name(&t.ty));
-                    return Err(self.error(e.span, message));
-                };
-                self.check_index(&index, &t.ty, e.span);
-                let access = Access::Index(index);
-                t.ty = ty;
-                t.place.path.push(access);
-                t
-            }
+            K::Index(x, i) => self.element_place(x, i, e.span)?,
             K::Assign(op, target, value) => self.assign_to(*op, target, value, e.span)?,
             K::Unary(op @ (AstUnary::PreInc | AstUnary::PreDec), x) => {
                 self.prefix_step(*op, x, e.span)?
@@ -3010,6 +3023,87 @@ impl Analyzer<'_> {
             _ => return Err(self.error(e.span, "this cannot be assigned")),
         };
         Ok(target)
+    }
+
+    /// The place `x[i]`.
+    fn element_place(&mut self, x: &ast::Expr, i: &ast::Expr, span: Span) -> R<Target> {
+        self.supported_root(x)?;
+        let first = match self.object_first(x) {
+            true => Some(self.object_place(x)?),
+            false => None,
+        };
+        let start = self.pending_len();
+        let resource = match &first {
+            Some(t) => t.ty.resource().cloned(),
+            None => self.path_resource(x),
+        };
+        let mut index = match resource {
+            Some(Resource::Texture(t)) => self.texel_position(&t, i)?,
+            _ => {
+                let index = self.index_value(i)?;
+                self.reuse(index)
+            }
+        };
+        let mark = self.pending_len();
+        let mut t = if let Some(mut t) = first {
+            let inner = t.indexes().map(|i| (i, start));
+            self.settle(inner.chain([(&mut index, mark)]));
+            t
+        } else {
+            let mut t = self.object_place(x)?;
+            let end = self.pending_len();
+            let inner = t.indexes().map(|i| (i, end));
+            self.settle(std::iter::once((&mut index, mark)).chain(inner));
+            t
+        };
+        if t.ty.resource().is_some_and(|r| !r.writable()) {
+            return Err(self.error(span, "this resource cannot be written"));
+        }
+        if let Some(picks) = &t.swizzle {
+            let Some(value) = self.value_of(&index) else {
+                return Err(self.unsupported(span, COMPUTED_PICK));
+            };
+            self.check_index(&index, &t.value_type(), span);
+            let pick = fold::index(&value).and_then(|i| picks.get(i).cloned());
+            t.swizzle = Some(pick.into_iter().collect());
+            return Ok(t);
+        }
+        if matches!(t.ty, Type::Scalar(_)) {
+            self.check_index(&index, &t.ty, span);
+            return Ok(t);
+        }
+        let Some(ty) = t.ty.element() else {
+            let message = format!("cannot index {}", type_name(&t.ty));
+            return Err(self.error(span, message));
+        };
+        self.check_index(&index, &t.ty, span);
+        let access = Access::Index(index);
+        t.ty = ty;
+        t.place.path.push(access);
+        Ok(t)
+    }
+
+    /// The place of `x` in `x[i]`. A resource from a function gets a name.
+    fn object_place(&mut self, x: &ast::Expr) -> R<Target> {
+        if !from_call(x) {
+            return self.place(x);
+        }
+        let object = self.expr(x)?;
+        if object.ty.resource().is_none() {
+            return Err(self.error(x.span, "this cannot be assigned"));
+        }
+        let named = self.snapshot(object);
+        Ok(self.target_of(named))
+    }
+
+    /// `x` runs before `i` in `x[i]`, so the indexes in `x` do too.
+    fn object_first(&self, x: &ast::Expr) -> bool {
+        match self.path_type(x) {
+            Some(Type::Resource(r)) => !self.dialect.fxc || matches!(*r, Resource::Texture(_)),
+            Some(Type::Vector(..) | Type::Matrix { .. }) => !self.dialect.fxc,
+            None => !self.dialect.fxc && from_call(x),
+            _ => false,
+        }
     }
 
     /// The current value of a target.

@@ -9,7 +9,7 @@
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Modifier, TypeArg};
 
-use super::expr::{Target, arguments, type_name, void};
+use super::expr::{Target, arguments, path_root, type_name, void};
 use super::{Analyzer, Named, R};
 use crate::Stage;
 use crate::ir::{Access, BinaryOp, Expr, ExprKind, Global, Literal, Place, Root, Space, Stmt};
@@ -251,10 +251,33 @@ impl Analyzer<'_> {
                 let field = fields.iter().find(|f| f.name == name.name)?;
                 Some(field.ty.clone())
             }
-            ast::ExprKind::Index(x, _) => match self.path_type(x)? {
-                Type::Array(element, _) => Some(*element),
-                _ => None,
-            },
+            ast::ExprKind::Index(x, _) => self.path_type(x)?.element(),
+            ast::ExprKind::Call(callee, _) => {
+                let functions = match &callee.kind {
+                    ast::ExprKind::Ident(name) => {
+                        let key = self.resolve_name(name, |n| self.functions.contains_key(n))?;
+                        self.functions[&key].clone()
+                    }
+                    ast::ExprKind::Member(x, name) => {
+                        let Type::Struct(s) = self.path_type(x)? else {
+                            return None;
+                        };
+                        let methods = self.methods.get(&name.name)?;
+                        let of = |s| {
+                            let this = Type::Struct(s);
+                            let own = |f: &&usize| self.signatures[**f].params[0].ty == this;
+                            methods.iter().filter(own).copied().collect::<Vec<_>>()
+                        };
+                        std::iter::successors(Some(s), |s| self.base_of.get(s).copied())
+                            .map(of)
+                            .find(|own| !own.is_empty())?
+                    }
+                    _ => return None,
+                };
+                let mut results = functions.iter().map(|&f| &self.signatures[f].ret);
+                let result = results.next()?;
+                results.all(|ty| ty == result).then(|| result.clone())
+            }
             _ => None,
         }
     }
@@ -267,18 +290,21 @@ impl Analyzer<'_> {
         }
     }
 
-    /// The value of `texture[position]`, `texture.mips[level][position]` or
-    /// `texture.sample[index][position]`, when `x[i]` is one.
-    pub fn texel_read(&mut self, x: &ast::Expr, i: &ast::Expr, span: Span) -> R<Option<Expr>> {
-        if let Some(Resource::Texture(t)) = self.path_resource(x) {
-            let object = self.expr(x)?;
-            let position = self.texel_position(&t, i)?;
-            if t.writable() {
-                return Ok(Some(object.at(position)));
-            }
-            let zero = Some(Expr::uint(0));
-            return Ok(Some(load(object, &t, position, zero)));
+    /// The value of `object[i]`, a texel of the texture `object`.
+    pub fn texel_read(&mut self, mut object: Expr, t: &Texture, i: &ast::Expr) -> R<Expr> {
+        let start = self.pending_len();
+        let mut position = self.texel_position(t, i)?;
+        let end = self.pending_len();
+        self.settle([(&mut object, start), (&mut position, end)].into_iter());
+        if t.writable() {
+            return Ok(object.at(position));
         }
+        Ok(load(object, t, position, Some(Expr::uint(0))))
+    }
+
+    /// The value of `texture.mips[level][position]` or `texture.sample[index][position]`,
+    /// when `x[i]` is one.
+    pub fn level_read(&mut self, x: &ast::Expr, i: &ast::Expr, span: Span) -> R<Option<Expr>> {
         let ast::ExprKind::Index(member, level) = &x.kind else {
             return Ok(None);
         };
@@ -292,24 +318,49 @@ impl Analyzer<'_> {
             let message = format!("this texture has no `{}`", name.name);
             return Err(self.error(span, message));
         }
-        let object = self.expr(object)?;
-        let level = self.expr(level)?;
+        let mut object = self.expr(object)?;
+        let start = self.pending_len();
+        // FXC runs the last index first.
+        let order = if self.dialect.fxc {
+            [i, level]
+        } else {
+            [level, i]
+        };
+        let mut values = self.operands(&order)?;
+        if self.dialect.fxc {
+            values.reverse();
+        }
+        let position = values.pop().expect("two operands");
+        let level = values.pop().expect("two operands");
+        let end = self.pending_len();
         let level = self.convert(level, &Type::UINT, span, false);
-        let level = self.reuse_simple(level);
-        let position = self.texel_position(&t, i)?;
+        let mut level = self.reuse_simple(level);
+        let mut position = self.convert_position(&t, position, i.span);
+        self.settle(
+            [
+                (&mut object, start),
+                (&mut level, end),
+                (&mut position, end),
+            ]
+            .into_iter(),
+        );
         Ok(Some(load(object, &t, position, Some(level))))
     }
 
     /// The index `i` of a texel of `t`, ready for more than one use.
     pub fn texel_position(&mut self, t: &Texture, i: &ast::Expr) -> R<Expr> {
         let position = self.expr(i)?;
+        Ok(self.convert_position(t, position, i.span))
+    }
+
+    fn convert_position(&mut self, t: &Texture, position: Expr, span: Span) -> Expr {
         let size = t.coordinates() + u8::from(t.array);
         let scalar = match position.ty.scalar().map(Scalar::base) {
             Some(Scalar::Int) => Scalar::Int,
             _ => Scalar::Uint,
         };
-        let position = self.convert(position, &Type::vector(scalar, size), i.span, false);
-        Ok(self.reuse_simple(position))
+        let position = self.convert(position, &Type::vector(scalar, size), span, false);
+        self.reuse_simple(position)
     }
 
     /// `value` for more than one use: a variable, a literal or a part of one stays.
@@ -343,6 +394,16 @@ impl Analyzer<'_> {
         let Type::Resource(resource) = object.ty.clone() else {
             unreachable!("a resource");
         };
+        // A write needs a path that starts at a variable.
+        let object = if !resource.writable() || path_root(&object).is_some() {
+            object
+        } else if self.in_function() {
+            self.snapshot(object)
+        } else {
+            let message = "a resource from a function is not supported here";
+            return Err(self.unsupported(span, message));
+        };
+        let object = self.keep_before(object, args);
         let name = method.name.as_str();
         let value = match *resource {
             Resource::Texture(t) => self.texture_method(object, &t, name, args, span)?,

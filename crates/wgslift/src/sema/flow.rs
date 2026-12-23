@@ -76,7 +76,8 @@ struct Jumps {
 
 struct Flow<'m> {
     module: &'m mut Module,
-    effects: &'m [Effects],
+    /// What each function does, exact for the ones in `done`.
+    effects: Vec<Effects>,
     /// The structs as the source declares them.
     structs: Vec<StructDef>,
     holds: Vec<Holds>,
@@ -127,7 +128,7 @@ pub(super) fn follow(module: &mut Module, effects: &[Effects]) -> Result<(), Dia
         structs: module.structs.clone(),
         span: module.functions[module.entry].span,
         module,
-        effects,
+        effects: effects.to_vec(),
         holds,
         done: HashMap::new(),
         locals: Vec::new(),
@@ -406,6 +407,10 @@ impl Flow<'_> {
         if nothing && matches!(body.last(), Some(Stmt::Return(None))) {
             body.pop();
         }
+        let mut effects = Effects::of_body(&body, self.module, &self.effects);
+        effects.widen(self.module, |id| is_resource(element(&self.locals[id].ty)));
+        effects.keep_globals();
+        self.effects[f] = effects;
         let function = &mut self.module.functions[f];
         function.body = body;
         function.params = params;
@@ -707,7 +712,7 @@ impl Flow<'_> {
     /// Drops the value `e`, which is only resources. A call that has an effect goes to `out`,
     /// which is not there inside an expression.
     fn drop_value(&self, mut e: Expr, out: Option<&mut Block>) -> Result<(), Diagnostic> {
-        if !super::has_call(&e) || !Effects::of_value(&e, self.module, self.effects).changes() {
+        if !super::has_call(&e) || !Effects::of_value(&e, self.module, &self.effects).changes() {
             return Ok(());
         }
         match out {
