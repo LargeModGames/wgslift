@@ -75,8 +75,14 @@ pub struct Sets {
 
 pub const PAIRS: [(&str, &[Kind]); 3] = [
     ("slang", &[Kind::Wgslift, Kind::Slang]),
-    ("dxc-tint", &[Kind::Wgslift, Kind::DxcO3, Kind::DxcOd]),
-    ("dxc-naga", &[Kind::Wgslift, Kind::DxcNaga]),
+    (
+        "dxc-tint",
+        &[Kind::Wgslift, Kind::DxcO3, Kind::DxcOd, Kind::DxcOdVd],
+    ),
+    (
+        "dxc-naga",
+        &[Kind::Wgslift, Kind::WgsliftNaga, Kind::DxcNaga],
+    ),
 ];
 
 struct Bench<'a> {

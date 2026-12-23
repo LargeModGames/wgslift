@@ -20,28 +20,36 @@ use crate::tools::{Command, Files, Tools};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Wgslift,
+    /// The naga program validates what it writes, so this does too.
+    WgsliftNaga,
     Slang,
     /// Only the first half of a pipeline: DXC to SPIR-V.
     DxcO3,
     DxcOd,
+    /// Without the validation of the SPIR-V.
+    DxcOdVd,
     DxcNaga,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Wgslift,
+        Kind::WgsliftNaga,
         Kind::Slang,
         Kind::DxcO3,
         Kind::DxcOd,
+        Kind::DxcOdVd,
         Kind::DxcNaga,
     ];
 
     pub fn name(self) -> &'static str {
         match self {
             Kind::Wgslift => "wgslift",
+            Kind::WgsliftNaga => "wgslift + naga validation",
             Kind::Slang => "Slang",
             Kind::DxcO3 => "DXC -O3 (SPIR-V only)",
             Kind::DxcOd => "DXC -Od (SPIR-V only)",
+            Kind::DxcOdVd => "DXC -Od -Vd (SPIR-V only)",
             Kind::DxcNaga => "DXC + naga",
         }
     }
@@ -49,21 +57,21 @@ impl Kind {
     /// The pipeline of `tools.toml` whose first command has the flags.
     pub fn pipeline(self) -> &'static str {
         match self {
-            Kind::Wgslift => "wgslift",
+            Kind::Wgslift | Kind::WgsliftNaga => "wgslift",
             Kind::Slang => "slang",
-            Kind::DxcO3 | Kind::DxcOd | Kind::DxcNaga => "dxc-naga",
+            _ => "dxc-naga",
         }
     }
 
     /// The output is WGSL.
     pub fn is_whole(self) -> bool {
-        !matches!(self, Kind::DxcO3 | Kind::DxcOd)
+        !matches!(self, Kind::DxcO3 | Kind::DxcOd | Kind::DxcOdVd)
     }
 }
 
 /// A compiler that is ready to run many shaders on one thread.
 pub enum Compiler {
-    Wgslift,
+    Wgslift { naga: bool },
     Slang(Slang),
     Dxc { dxc: Dxc, naga: bool },
 }
@@ -98,6 +106,9 @@ impl Job {
                 // Only the program knows this one, not the library.
                 "-nologo" => (),
                 "-O3" if kind == Kind::DxcOd => words.push("-Od".to_string()),
+                "-O3" if kind == Kind::DxcOdVd => {
+                    words.extend(["-Od".to_string(), "-Vd".to_string()]);
+                }
                 _ => words.push(word),
             }
         }
@@ -117,7 +128,8 @@ impl Compiler {
             Ok::<_, String>(program.with_file_name(name))
         };
         Ok(match kind {
-            Kind::Wgslift => Compiler::Wgslift,
+            Kind::Wgslift => Compiler::Wgslift { naga: false },
+            Kind::WgsliftNaga => Compiler::Wgslift { naga: true },
             Kind::Slang => Compiler::Slang(Slang::load(&library("slangc", "slang-compiler.dll")?)?),
             _ => Compiler::Dxc {
                 dxc: Dxc::load(&library("dxc", "dxcompiler.dll")?)?,
@@ -129,7 +141,13 @@ impl Compiler {
     /// Compiles once and gives the size of the output.
     pub fn run(&self, job: &Job) -> Result<usize, String> {
         match self {
-            Compiler::Wgslift => wgslift(&job.shader),
+            Compiler::Wgslift { naga: false } => Ok(wgslift(&job.shader)?.len()),
+            Compiler::Wgslift { naga: true } => {
+                let wgsl = wgslift(&job.shader)?;
+                let module = naga::front::wgsl::parse_str(&wgsl);
+                validate(&module.map_err(|e| format!("naga: {e}"))?)?;
+                Ok(wgsl.len())
+            }
             Compiler::Slang(slang) => slang.compile(&job.bytes),
             Compiler::Dxc { dxc, naga: false } => dxc.compile(&job.shader, &job.words, <[u8]>::len),
             Compiler::Dxc { dxc, naga: true } => {
@@ -163,7 +181,7 @@ fn read(file: &Path) -> Result<String, String> {
         .unwrap_or_else(|e| e.into_bytes().into_iter().map(char::from).collect()))
 }
 
-fn wgslift(shader: &Shader) -> Result<usize, String> {
+fn wgslift(shader: &Shader) -> Result<String, String> {
     let text = read(&shader.path)?;
     let mut includes = Includes(&shader.include_dirs);
     // The same settings as the command line in tools.toml.
@@ -191,7 +209,7 @@ fn wgslift(shader: &Shader) -> Result<usize, String> {
     };
     let name = shader.path.display().to_string();
     wgslift::translate(&name, &text, options)
-        .map(|output| output.wgsl.len())
+        .map(|output| output.wgsl)
         .map_err(|failed| match failed.diagnostics.first() {
             Some(first) => first.render(&failed.files).to_string(),
             None => "no diagnostic".to_string(),
@@ -349,9 +367,15 @@ impl Dxc {
     }
 }
 
+fn validate(module: &naga::Module) -> Result<naga::valid::ModuleInfo, String> {
+    use naga::valid::{Capabilities, ValidationFlags, Validator};
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(module)
+        .map_err(|e| format!("naga: {e}"))
+}
+
 /// What the naga program does: read, validate, write.
 fn spirv_to_wgsl(spirv: &[u8]) -> Result<usize, String> {
-    use naga::valid::{Capabilities, ValidationFlags, Validator};
     let options = naga::front::spv::Options {
         adjust_coordinate_space: false,
         // As its command line does.
@@ -360,9 +384,7 @@ fn spirv_to_wgsl(spirv: &[u8]) -> Result<usize, String> {
     };
     let module =
         naga::front::spv::parse_u8_slice(spirv, &options).map_err(|e| format!("naga: {e}"))?;
-    let info = Validator::new(ValidationFlags::all(), Capabilities::all())
-        .validate(&module)
-        .map_err(|e| format!("naga: {e}"))?;
+    let info = validate(&module)?;
     let flags = naga::back::wgsl::WriterFlags::empty();
     naga::back::wgsl::write_string(&module, &info, flags)
         .map(|text| text.len())
