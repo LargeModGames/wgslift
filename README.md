@@ -29,7 +29,11 @@ wgslift is a young project with one author. The API can still change between rel
 ## Try it
 
 Paste a shader into the [playground](https://largemodgames.github.io/wgslift/#own). It translates
-while you type, and your shader stays in the browser. In Rust, after `cargo add wgslift`:
+while you type, and your shader stays in the browser.
+
+[![The playground in the Compare layout: HLSL on the left, the WGSL that wgslift makes from it in the middle, and the running shader on the right. A constant buffer and the WGSL struct made from it are highlighted.](https://raw.githubusercontent.com/LargeModGames/wgslift/main/docs/images/compare.webp)](https://largemodgames.github.io/wgslift/#e=lighting)
+
+In Rust, after `cargo add wgslift`:
 
 <!-- from: crates/wgslift/examples/quickstart.rs -->
 ```rust
