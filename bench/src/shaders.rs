@@ -67,23 +67,28 @@ impl Shader {
         let path = dir.join("trivial.hlsl");
         let text = "float4 main() : SV_Target { return float4(1, 0, 0, 1); }\n";
         std::fs::write(&path, text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-        Ok(Shader {
+        Ok(Shader::of_file(path, "main", "pixel", "hlsl-2021"))
+    }
+
+    /// A shader that is not from the corpus.
+    pub fn of_file(path: PathBuf, entry: &str, stage: &str, language: &str) -> Shader {
+        Shader {
             holdout: false,
-            id: "trivial".into(),
+            id: String::new(),
             project: String::new(),
             domain: String::new(),
             file: String::new(),
-            entry: "main".into(),
-            stage: "pixel".into(),
+            entry: entry.into(),
+            stage: stage.into(),
             model: "6_0".into(),
             defines: Vec::new(),
             dxc_args: Vec::new(),
-            expanded_bytes: text.len(),
+            expanded_bytes: 0,
             path,
             include_dirs: Vec::new(),
             half: false,
-            language: "hlsl-2021".into(),
-        })
+            language: language.into(),
+        }
     }
 
     pub fn listed(&self) -> Listed {

@@ -1,11 +1,12 @@
 //! Writes the tables and the charts from the JSON lines. No number is typed by hand.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::path::Path;
 
 use crate::chart::{self, Bar, Curve, Range};
 use crate::coverage::Row;
+use crate::execute;
 use crate::log::Run;
 use crate::shaders::{self, Listed, by_id};
 use crate::speed::{PAIRS, Sample, Sets, THREADS};
@@ -55,6 +56,11 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         chart("process.svg", chart::curves(&speed.curves()))?;
         chart("start.svg", speed.start_chart())?;
         chart("pipeline.svg", speed.pipeline_chart(tools))?;
+    }
+    let execute = results.join("execute.jsonl");
+    if execute.is_file() {
+        let rows: Vec<execute::Row> = shaders::lines(&execute)?;
+        fill(&mut text, "execute", &execution(tools, &rows))?;
     }
     std::fs::write(document, text).map_err(|e| e.to_string())
 }
@@ -279,6 +285,81 @@ fn common_sets(tools: &Tools, rows: &[Row]) -> String {
         ]);
     }
     table.0
+}
+
+/// The rows of all backends by the name and the title of the case, then by pipeline.
+type Grid<'a> = BTreeMap<(&'a str, &'a str), HashMap<&'a str, Vec<&'a execute::Row>>>;
+
+/// The best result over the backends. The program that runs the WGSL has defects too, and
+/// they do not make a wrong shader right. "Differs" needs two backends.
+fn verdict(rows: &[&execute::Row]) -> &'static str {
+    let order = [
+        "match",
+        "layout only",
+        "differs",
+        "out of scope",
+        "not run",
+        "invalid",
+        "no WGSL",
+        "crash",
+        "timeout",
+    ];
+    let best = order
+        .into_iter()
+        .find(|o| rows.iter().any(|r| r.result == *o));
+    match best {
+        Some("differs") if rows.len() < 2 || rows.iter().any(|r| r.result != "differs") => {
+            "inconclusive"
+        }
+        Some(result) => result,
+        None => "inconclusive",
+    }
+}
+
+/// A grid of cases and pipelines, what differs, and where the backends do not agree.
+fn execution(tools: &Tools, rows: &[execute::Row]) -> String {
+    let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
+    let mut grid = Grid::new();
+    for row in rows {
+        let line = grid.entry((&row.case, &row.title)).or_default();
+        line.entry(&row.tool).or_default().push(row);
+    }
+    let backends: BTreeSet<&str> = rows.iter().map(|r| r.backend.as_str()).collect();
+    let backends: Vec<&str> = backends.into_iter().collect();
+    let mut head = vec!["case"];
+    head.extend(names.iter().map(|n| title(tools, n)));
+    let mut table = Table::new(&head);
+    let (mut differs, mut unsure) = (String::new(), String::new());
+    for ((case, about), line) in &grid {
+        let mut cells = vec![format!("`{case}`: {about}")];
+        for name in &names {
+            let Some(rows) = line.get(name) else {
+                cells.push("-".to_string());
+                continue;
+            };
+            let (result, first) = (verdict(rows), rows[0]);
+            cells.push(result.to_string());
+            let (tool, step) = (title(tools, name), &first.step);
+            if result == "differs" {
+                let _ = writeln!(differs, "- `{case}`, {tool} ({step}): {}", first.detail);
+            } else if rows.iter().any(|r| r.result != result) {
+                let all = rows
+                    .iter()
+                    .map(|r| format!("{} on {}", r.result, r.backend));
+                let all: Vec<String> = all.collect();
+                let _ = writeln!(unsure, "- `{case}`, {tool}: {}", all.join(", "));
+            }
+        }
+        table.row(&cells);
+    }
+    let mut out = format!("Backends: {}.\n\n{}", backends.join(", "), table.0);
+    if !differs.is_empty() {
+        let _ = write!(out, "\nThe first value that differs:\n\n{differs}");
+    }
+    if !unsure.is_empty() {
+        let _ = write!(out, "\nNot the same on every backend:\n\n{unsure}");
+    }
+    out
 }
 
 fn ranges(tools: &Tools, totals: &[Total]) -> Vec<Range> {
@@ -620,6 +701,24 @@ mod tests {
         fill(&mut text, "x", "new\n\n").unwrap();
         assert_eq!(text, "a\n<!-- bench:x -->\nnew\n<!-- /bench:x -->\nb");
         assert!(fill(&mut text, "y", "").is_err());
+    }
+
+    #[test]
+    fn one_backend_alone_cannot_blame_a_pipeline() {
+        let row = |result: &str| execute::Row {
+            case: String::new(),
+            title: String::new(),
+            tool: String::new(),
+            backend: String::new(),
+            step: String::new(),
+            result: result.to_string(),
+            detail: String::new(),
+        };
+        let (same, other) = (row("match"), row("differs"));
+        assert_eq!(verdict(&[&other]), "inconclusive");
+        assert_eq!(verdict(&[&other, &same]), "match");
+        assert_eq!(verdict(&[&other, &other]), "differs");
+        assert_eq!(verdict(&[&row("inconclusive"), &other]), "inconclusive");
     }
 
     #[test]

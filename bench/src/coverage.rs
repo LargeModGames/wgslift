@@ -220,7 +220,7 @@ fn attempts(
     Ok(steps)
 }
 
-fn attempt(
+pub fn attempt(
     tools: &Tools,
     shader: &Shader,
     pipeline: &Pipeline,

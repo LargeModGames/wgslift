@@ -137,6 +137,12 @@ include = "-I {dir}"
 define = "-D {name}={value}"
 stages = { vertex = "vs", pixel = "ps", compute = "cs" }
 
+# Prints the offsets of the constant buffers of a case for `bench execute`.
+[listing]
+tool = "dxc"
+args = "-nologo -HV 2021 -T {stage}_{model} -E {entry} {input}"
+stages = { vertex = "vs", pixel = "ps", compute = "cs" }
+
 [[pipeline]]
 name = "wgslift"
 title = "wgslift"

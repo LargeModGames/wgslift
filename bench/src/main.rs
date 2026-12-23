@@ -2,6 +2,7 @@
 
 mod chart;
 mod coverage;
+mod execute;
 mod inproc;
 mod log;
 mod report;
@@ -22,6 +23,7 @@ usage: bench check
                       [--limit <n>]
        bench speed    --shaders <file> --results <folder> [--table <name>]... [--limit <n>]
                       [--rounds <n>] [--busy]
+       bench execute  --results <folder> [--cases <folder>] [--backend dx12|vulkan] [--warp]
        bench report   --results <folder> [--document <file>]
 
   --shaders <file>    shaders.jsonl of `corpus export`; a held-out set prints totals only
@@ -30,6 +32,9 @@ usage: bench check
   --limit <n>         coverage: only the first shaders; speed: the most shaders of a set (300)
   --rounds <n>        the same number of rounds for every table, for a short trial
   --busy              do not wait for a quiet machine; the samples are marked
+  --cases <folder>    default bench/cases
+  --backend <name>    where the WGSL runs, default dx12
+  --warp              the software adapter of Windows in place of the graphics card
   --document <file>   gets the tables between its markers, default ../docs/benchmarks.md; the
                       charts go to `charts`
   --wgslift <file>    the program to compare, default ../target/release/wgslift.exe
@@ -52,6 +57,12 @@ struct Args {
     rounds: Option<usize>,
     busy: bool,
     document: Option<PathBuf>,
+    cases: Option<PathBuf>,
+    backend: Option<String>,
+    warp: bool,
+    /// One case and its output file: `execute` starts itself with these.
+    case: Option<PathBuf>,
+    out: Option<PathBuf>,
 }
 
 fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -75,6 +86,14 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--table" => args.tables.push(value()?),
             "--rounds" => args.rounds = Some(number(value()?)?),
             "--document" => args.document = Some(value()?.into()),
+            "--cases" => args.cases = Some(value()?.into()),
+            "--backend" => match value()?.as_str() {
+                name @ ("dx12" | "vulkan") => args.backend = Some(name.to_string()),
+                other => return Err(format!("unknown backend `{other}`")),
+            },
+            "--warp" => args.warp = true,
+            "--case" => args.case = Some(value()?.into()),
+            "--out" => args.out = Some(value()?.into()),
             "--busy" => args.busy = true,
             "--limit" => args.limit = Some(number(value()?)?),
             _ => return Err(format!("unknown argument `{arg}`\n{USAGE}")),
@@ -96,6 +115,7 @@ fn run(args: Args) -> Result<(), String> {
     for (name, reason) in &tools.skipped {
         eprintln!("{name} is left out: {reason}");
     }
+    let backend = args.backend.as_deref().unwrap_or("dx12");
     let results = || args.results.clone().ok_or("--results is missing");
     match args.command.as_str() {
         "check" => println!("every hash is the one in tools.toml"),
@@ -124,6 +144,25 @@ fn run(args: Args) -> Result<(), String> {
                 busy: args.busy,
             },
         )?,
+        "execute" => execute::run(
+            &tools,
+            &execute::Options {
+                cases: args.cases.unwrap_or(root.join("cases")),
+                results: results()?,
+                work: folder("WGSLIFT_BENCH_WORK", "work")?,
+                note: args.note,
+                backend: backend.to_string(),
+                warp: args.warp,
+                wgslift,
+            },
+        )?,
+        "case" => {
+            let (case, out) = args.case.zip(args.out).ok_or(USAGE)?;
+            let work = folder("WGSLIFT_BENCH_WORK", "work")?;
+            let pipeline = args.only.first().ok_or(USAGE)?;
+            let row = execute::one(&tools, &case, pipeline, backend, args.warp, &work)?;
+            log::write(&out, &row)?;
+        }
         "report" => {
             let document = args.document.unwrap_or(root.join("../docs/benchmarks.md"));
             report::run(&tools, &results()?, &document, &root.join("charts"))?;

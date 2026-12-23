@@ -23,6 +23,7 @@ pub struct Manifest {
     pub project: Vec<Project>,
     pub validator: Vec<Command>,
     pub classifier: Command,
+    pub listing: Command,
     pub pipeline: Vec<Pipeline>,
 }
 
