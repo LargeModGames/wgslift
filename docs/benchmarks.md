@@ -550,6 +550,9 @@ programs do not do the same work either:
 | start of a program | naga and Tint read the SPIR-V of the shader, the others the HLSL. |
 | file to file | naga and DXC validate, wgslift does not. The time between two programs is not counted, which favors the pipelines with two programs a little. |
 
+All times were measured twice, with an hour between the two runs and another random order. The tables
+below show the first run. This table compares the two:
+
 <!-- bench:windows -->
 The largest difference is 3.6 %.
 
