@@ -160,7 +160,7 @@ step = [{ name = "Direct3D layout", more = "" }]
 
 [[pipeline.command]]
 tool = "wgslift"
-args = "{input} -o {wgsl} --entry {entry} --stage {stage} {when} --target webgpu --bindings registers --shift b=0 --shift t=100 --shift s=300 --shift u=500 {includes} {defines}"
+args = "{input} -o {wgsl} --entry {entry} --stage {stage} {when} --target webgpu --bindings registers --shift b=0 --shift t=100 --shift s=300 --shift u=500 --shift counter=700 {includes} {defines}"
 include = "-I {dir}"
 define = "-D {name}={value}"
 stages = { vertex = "vertex", pixel = "pixel", compute = "compute" }
