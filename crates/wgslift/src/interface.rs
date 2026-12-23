@@ -406,6 +406,7 @@ impl Mapper<'_> {
             "TEXCOORD" => Ok(Slot::Location(u32::try_from(semantic.index).ok())),
             "COLOR" => Ok(Slot::Location(u32::try_from(semantic.index + 8).ok())),
             "SV_INSTANCEID" | "SV_VERTEXID" => Ok(Slot::Location(None)),
+            "SV_CLIPDISTANCE" => Err(NO_EQUIVALENT.to_string()),
             _ if base.starts_with("SV_") => Err(no_value()),
             _ => Ok(Slot::Location(None)),
         }

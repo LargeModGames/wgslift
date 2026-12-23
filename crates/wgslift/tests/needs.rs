@@ -180,7 +180,8 @@ fn clip_distances_go_into_one_array() {
 fn an_input_that_nothing_reads_needs_no_equivalent() {
     let shader = |value: &str| {
         format!(
-            "struct V {{ float4 p : SV_Position; uint layer : SV_RenderTargetArrayIndex; }};
+            "struct V {{ float4 p : SV_Position; uint layer : SV_RenderTargetArrayIndex;
+                float clip : SV_ClipDistance; }};
             struct Outer {{ V v; float2 uv : TEXCOORD0; }};
             RWStructuredBuffer<V> stored; RWByteAddressBuffer bytes;
             float4 f(V v) {{ return v.p; }}
@@ -195,6 +196,7 @@ fn an_input_that_nothing_reads_needs_no_equivalent() {
     assert!(!wgsl.contains("layer:") || wgsl.contains("u32()"), "{wgsl}");
     for value in [
         "return o.v.layer;",
+        "return o.v.clip;",
         "return view;",
         "stored[0] = o.v; return 1;",
         "bytes.Store(0, o); return 1;",
