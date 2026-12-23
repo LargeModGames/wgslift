@@ -256,6 +256,7 @@ step = [
     { name = "std140 and std430 layout", more = "" },
     { name = "std140 and std430 layout, flat arrays", more = "--flatten-uniform-arrays" },
     { name = "Direct3D layout, macro", more = "--hlsl-offsets -Dselect(c,a,b)=((c)?(a):(b))" },
+    { name = "Direct3D layout, macros, optimized for size", more = "--hlsl-offsets -Os -Dselect(c,a,b)=((c)?(a):(b)) -Dfloat32_t=float -Dfloat32_t2=float2 -Dfloat32_t3=float3 -Dfloat32_t4=float4 -Dint32_t=int -Dint32_t2=int2 -Dint32_t3=int3 -Dint32_t4=int4 -Duint32_t=uint -Duint32_t2=uint2 -Duint32_t3=uint3 -Duint32_t4=uint4" },
 ]
 
 [[pipeline.command]]
@@ -281,6 +282,7 @@ step = [
     { name = "std140 and std430 layout", more = "" },
     { name = "std140 and std430 layout, flat arrays", more = "--flatten-uniform-arrays" },
     { name = "Direct3D layout, macro", more = "--hlsl-offsets -Dselect(c,a,b)=((c)?(a):(b))" },
+    { name = "Direct3D layout, macros, optimized for size", more = "--hlsl-offsets -Os -Dselect(c,a,b)=((c)?(a):(b)) -Dfloat32_t=float -Dfloat32_t2=float2 -Dfloat32_t3=float3 -Dfloat32_t4=float4 -Dint32_t=int -Dint32_t2=int2 -Dint32_t3=int3 -Dint32_t4=int4 -Duint32_t=uint -Duint32_t2=uint2 -Duint32_t3=uint3 -Duint32_t4=uint4" },
 ]
 
 [[pipeline.command]]
