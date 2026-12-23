@@ -196,8 +196,8 @@ wgslift warns about each of these, except where the table says so.
 | An offset of `Gather` that is computed or outside of -8 to 7, and any offset on a 1D texture | `d3d11`, `modern` | the position moves by the offset, which can round to another texel | use `Load` |
 | The mip levels of a 1D texture | all | WebGPU allows one level, so bias and gradients have no effect. No warning | use a 2D texture of height 1 |
 | `precise` | `d3d11`, `modern` | no effect, without a warning: WGSL has no such word | |
-| Formats of `RWTexture2D<float4>` and the others | `d3d11`, `modern` | the format that holds a texel exactly, such as `rgba32float`. No warning | name the format of the texture with `[[vk::image_format]]` or `Options::texture_formats` |
-| Reads and writes of one `RWTexture` | `d3d11`, `modern` | WebGPU allows them for `RWTexture2D<float>`, `<int>` and `<uint>`. More components need its feature `texture-formats-tier2`, and some formats, such as `rg32float`, are an error | read from one texture and write to another, or name another format |
+| Formats of `RWTexture2D<float4>` and the others | `d3d11`, `modern` | a format that holds a texel exactly, such as `rgba32float`. No warning | name the format of the texture with `[[vk::image_format]]` or `Options::texture_formats` |
+| Reads and writes of one `RWTexture` | `d3d11`, `modern` | WebGPU allows them for `RWTexture2D<float>`, `<int>` and `<uint>`. More components need its feature `texture-formats-tier2`. `rg32float` is not allowed, so an `RWTexture2D<float2>` gets `rgba32float`, and a named `rg32float` is an error | read from one texture and write to another, or name another format |
 | Products that can be 0 times infinity | `d3d9` | exact by default, faster with [`input_limit`](#options-that-change-results) | |
 
 Small differences that are left:
