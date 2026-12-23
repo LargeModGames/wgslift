@@ -35,6 +35,15 @@ pub struct Verdict {
     pub tint: bool,
 }
 
+/// What WebGPU needs for the storage textures of a shader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Storage {
+    Core,
+    /// `texture-formats-tier1`, `texture-formats-tier2` or `bgra8unorm-storage`.
+    Feature,
+    Never,
+}
+
 /// One step of a pipeline for one shader.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Attempt {
@@ -50,6 +59,9 @@ pub struct Attempt {
     /// Tint accepts the WGSL without the directives in it that turn off a check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checked: Option<bool>,
+    /// Of WGSL that both validators accept and that has a storage texture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Storage>,
     #[serde(default)]
     pub wgsl_bytes: usize,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -253,6 +265,7 @@ pub fn attempt(
         raw: None,
         edited: None,
         checked: None,
+        storage: None,
         wgsl_bytes: 0,
         message: String::new(),
     };
@@ -293,8 +306,38 @@ pub fn attempt(
     if !(raw.naga && raw.tint) {
         let edited = validate(tools, shader, |validator| edit(&wgsl, validator), files)?;
         out.edited = Some(edited.0);
+    } else {
+        out.storage = storage(&wgsl);
     }
     Ok(out)
+}
+
+/// The largest need of all storage textures. The lists are from "Plain color formats" in the
+/// WebGPU specification.
+fn storage(wgsl: &str) -> Option<Storage> {
+    let declared = wgsl.split("texture_storage_").skip(1).filter_map(|t| {
+        let arguments = t.split_once('<')?.1.split_once('>')?.0;
+        let (format, access) = arguments.split_once(',')?;
+        Some((format.trim(), access.trim()))
+    });
+    let needs = declared.map(|(format, access)| match (format, access) {
+        ("r32float" | "r32sint" | "r32uint", _) => Storage::Core,
+        (
+            "r8unorm" | "r8uint" | "r8sint" | "rgba8unorm" | "rgba8uint" | "rgba8sint" | "r16uint"
+            | "r16sint" | "r16float" | "rgba16uint" | "rgba16sint" | "rgba16float" | "rgba32uint"
+            | "rgba32sint" | "rgba32float",
+            "read_write",
+        ) => Storage::Feature,
+        (_, "read_write") => Storage::Never,
+        (
+            "rgba8unorm" | "rgba8snorm" | "rgba8uint" | "rgba8sint" | "rgba16uint" | "rgba16sint"
+            | "rgba16float" | "rg32uint" | "rg32sint" | "rg32float" | "rgba32uint" | "rgba32sint"
+            | "rgba32float",
+            _,
+        ) => Storage::Core,
+        _ => Storage::Feature,
+    });
+    needs.max()
 }
 
 /// The start of a directive that turns off a check.
@@ -450,6 +493,22 @@ mod tests {
         assert_eq!(without_folders(line), "panicked at mod.rs:3189:21:");
         let line = "see https://example.org/a/b";
         assert_eq!(without_folders(line), line);
+    }
+
+    #[test]
+    fn the_largest_need_of_the_storage_textures_counts() {
+        let texture = |arguments: &str| format!("var t: texture_storage_2d<{arguments}>;\n");
+        assert_eq!(storage("fn f() {}"), None);
+        let core = texture("rgba32float, write") + &texture("r32uint,read_write");
+        assert_eq!(storage(&core), Some(Storage::Core));
+        let feature = core + &texture("rgba16float,read_write");
+        assert_eq!(storage(&feature), Some(Storage::Feature));
+        assert_eq!(
+            storage(&texture("rg16float, write")),
+            Some(Storage::Feature)
+        );
+        let never = feature + &texture("rg32float, read_write");
+        assert_eq!(storage(&never), Some(Storage::Never));
     }
 
     #[test]

@@ -5,7 +5,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 use crate::chart::{self, Bar, Curve, Range};
-use crate::coverage::Row;
+use crate::coverage::{Row, Storage};
 use crate::execute;
 use crate::gpu::{BACKENDS, Card, SLOW, UNCHECKED};
 use crate::log::Run;
@@ -61,6 +61,7 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
     fill(&mut text, "projects", &projects(tools, &rows, &listed))?;
     fill(&mut text, "without", &without(tools, &rows, &listed))?;
     fill(&mut text, "checks", &checks(tools, &rows))?;
+    fill(&mut text, "storage", &storage(tools, &rows))?;
     fill(&mut text, "common", &common_sets(tools, &rows))?;
     fill(&mut text, "sizes", &sizes(tools, &rows))?;
 
@@ -408,6 +409,29 @@ fn checks(tools: &Tools, rows: &[&Row]) -> String {
             good.len().to_string(),
             off.len().to_string(),
             off.iter().filter(|good| !**good).count().to_string(),
+        ]);
+    }
+    table.0
+}
+
+fn storage(tools: &Tools, rows: &[&Row]) -> String {
+    let mut table = Table::new(&[
+        "pipeline",
+        "valid, with a storage texture",
+        "core WebGPU",
+        "needs an optional feature",
+        "not possible in WebGPU",
+    ]);
+    for pipeline in tools.pipelines() {
+        let own = rows.iter().filter(|r| r.tool == pipeline.name);
+        let own: Vec<Storage> = own.filter_map(|r| r.steps.last()?.storage).collect();
+        let count = |s: Storage| own.iter().filter(|x| **x == s).count().to_string();
+        table.row(&[
+            pipeline.title.clone(),
+            own.len().to_string(),
+            count(Storage::Core),
+            count(Storage::Feature),
+            count(Storage::Never),
         ]);
     }
     table.0

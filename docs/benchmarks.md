@@ -139,6 +139,21 @@ because we give it the two flags for SPIR-V with such code. Slang and naga write
 Not run yet.
 <!-- /bench:checks -->
 
+### Storage textures
+
+In WebGPU a shader can read and write the same storage texture only in the formats `r32float`,
+`r32sint` and `r32uint`. The feature `texture-formats-tier2` adds more formats, and some, such as
+`rg32float`, are never possible. A browser makes no pipeline from such a shader without the feature,
+but naga and Tint accept it here, so it is valid in the tables above. This table shows what the
+adapted WGSL needs:
+
+<!-- bench:storage -->
+Not run yet.
+<!-- /bench:storage -->
+
+A texture that a shader only writes can have more formats. wgslift declares it as `write`. The other
+pipelines often declare it as `read_write`.
+
 ## Speed
 
 Only shaders that every compared compiler translates with its strict flags are timed. The easy

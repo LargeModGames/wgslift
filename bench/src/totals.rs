@@ -249,6 +249,7 @@ mod tests {
             raw: raw.map(verdict),
             edited: edited.map(verdict),
             checked: None,
+            storage: None,
             wgsl_bytes: 0,
             message: String::new(),
         }
