@@ -5,25 +5,23 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use wgslift_syntax::Diagnostic;
 
 use super::{
-    read_locals, retain_stmts, visit_block, visit_block_mut, visit_expr, visit_module_mut,
+    read_locals, retain_stmts, visit_block, visit_block_mut, visit_expr, visit_expr_mut,
+    visit_module_mut,
 };
 use crate::ir::{
     Arg, BinaryOp, Expr, ExprKind, Function, Global, Literal, Local, Module, Param, Root, Space,
     Stmt,
 };
-use crate::needs::size_of;
+use crate::needs::{MAX_VALUE_BYTES, size_of};
 use crate::types::Type;
 use crate::wgsl::written_locals;
 
-/// A table with at most so many values stays in its function: FXC needs no memory for it, and
-/// DXC reads it up to three times as fast there.
+/// A table with at most so many scalars or vectors stays in its function: FXC is as fast with
+/// it, and DXC reads it up to three times as fast there.
 const SMALL: u32 = 4;
 
 /// The most values in an array constructor of WGSL.
 const MAX_VALUES: u32 = 2047;
-
-/// The most bytes of a constant that Tint reads with an index.
-const MAX_BYTES: u32 = 1 << 15;
 
 /// Moves the constant arrays that a function reads out of it. FXC, which wgpu uses for
 /// Direct3D 12, fills an array in a function again in each call, but not a small one.
@@ -32,7 +30,12 @@ pub(super) fn move_tables(module: &mut Module) {
         functions, globals, ..
     } = module;
     for f in functions {
-        let is_table = |ty: &Type| matches!(ty, Type::Array(_, len) if *len > SMALL);
+        let is_table = |ty: &Type| match ty {
+            Type::Array(element, len) => {
+                *len > SMALL || !matches!(**element, Type::Scalar(_) | Type::Vector(..))
+            }
+            _ => false,
+        };
         if !f.locals.iter().any(|l| is_table(&l.ty)) {
             continue;
         }
@@ -52,7 +55,7 @@ pub(super) fn move_tables(module: &mut Module) {
                 values
                     .entry(*id)
                     .and_modify(|first| {
-                        if !matches!((&*first, value), (Some(a), Some(b)) if same(a, b)) {
+                        if first.as_ref() != value {
                             *first = None;
                         }
                     })
@@ -63,9 +66,7 @@ pub(super) fn move_tables(module: &mut Module) {
         let mut moved = HashMap::new();
         for (id, value) in values {
             let Some(value) = value else { continue };
-            let is_same = |g: &Global| {
-                g.space == Space::Const && g.init.as_ref().is_some_and(|init| same(init, &value))
-            };
+            let is_same = |g: &Global| g.space == Space::Const && g.init.as_ref() == Some(&value);
             let g = globals.iter().position(is_same).unwrap_or_else(|| {
                 let name = f.locals[id].name.as_str();
                 let mut global = Global::new(name, value.ty.clone(), Space::Const, f.span);
@@ -97,21 +98,6 @@ pub(super) fn move_tables(module: &mut Module) {
     }
 }
 
-/// `a` and `b` are the same constant, also in the sign of each zero.
-fn same(a: &Expr, b: &Expr) -> bool {
-    let kinds = match (&a.kind, &b.kind) {
-        (ExprKind::Literal(Literal::Float(a)), ExprKind::Literal(Literal::Float(b))) => {
-            a.to_bits() == b.to_bits()
-        }
-        (ExprKind::Construct(a), ExprKind::Construct(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
-        }
-        (ExprKind::Splat(a), ExprKind::Splat(b)) => same(a, b),
-        (a, b) => a == b,
-    };
-    kinds && a.ty == b.ty
-}
-
 /// `e` has only numbers that WGSL can write in a constant.
 fn is_constant(e: &Expr) -> bool {
     let mut constant = true;
@@ -133,10 +119,16 @@ pub(super) fn split_tables(module: &mut Module) -> Result<(), Diagnostic> {
             && let Some(ExprKind::Construct(values)) = table.init.as_ref().map(|v| &v.kind)
         {
             let (align, size) = size_of(element, module);
-            let fits = (MAX_BYTES / size.next_multiple_of(align)).clamp(1, MAX_VALUES);
-            if *len <= fits || values.is_empty() || !only_indexed(module, g) {
+            let fits = (MAX_VALUE_BYTES / size.next_multiple_of(align)).clamp(1, MAX_VALUES);
+            if *len <= fits || values.is_empty() {
                 continue;
             }
+            let (element, values) = (element.clone(), values.clone());
+            put_elements(module, g, &values);
+            if !only_indexed(module, g) {
+                continue;
+            }
+            let table = &module.globals[g];
             let parts = values.chunks(fits as usize).map(|values| {
                 let ty = Type::Array(element.clone(), values.len() as u32);
                 let mut part = Global::new(&table.name, ty.clone(), Space::Const, table.span);
@@ -151,7 +143,7 @@ pub(super) fn split_tables(module: &mut Module) -> Result<(), Diagnostic> {
                 .chain(module.globals.len()..)
                 .take(parts.len())
                 .collect();
-            let reader = reader(&parts, &places, fits, element);
+            let reader = reader(&parts, &places, fits, &element);
             read_with(module, g, module.functions.len());
             module.functions.push(reader);
             let mut parts = parts.into_iter();
@@ -181,6 +173,21 @@ pub(super) fn split_tables(module: &mut Module) -> Result<(), Diagnostic> {
             ),
         )),
         None => Ok(()),
+    }
+}
+
+/// Puts the `values` of the table `g` into the constants that read it with a number.
+fn put_elements(module: &mut Module, g: usize, values: &[Expr]) {
+    for constant in module.globals.iter_mut().filter_map(|g| g.init.as_mut()) {
+        visit_expr_mut(constant, &|e| {
+            if let ExprKind::Index(table, i) = &e.kind
+                && table.kind == ExprKind::Var(Root::Global(g))
+                && let ExprKind::Literal(i) = i.kind
+                && let Some(value) = i.index().and_then(|i| values.get(i as usize))
+            {
+                *e = value.clone();
+            }
+        });
     }
 }
 

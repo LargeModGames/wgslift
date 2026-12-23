@@ -435,6 +435,16 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
              which is the same when the wave is full",
         ));
     }
+    if target == Target::WebGpu
+        && let Some(f) = needs::large_value(&module)
+    {
+        let message = format!(
+            "`{}` copies a value of more than 32 KiB, or reads a constant of this size with a \
+             computed index; Chrome rejects that",
+            f.name
+        );
+        diagnostics.push(Diagnostic::warning(f.span, message));
+    }
     let printed = wgsl::print(&module, &print_options);
     let limits = needs::limits(&module, stage, &bindings, &printed.inputs, &printed.outputs);
     Ok(Output {

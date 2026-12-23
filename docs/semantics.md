@@ -111,7 +111,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | Overloads, default arguments, methods, namespaces | all that have them | functions with other names, and the arguments written out |
 | A `case` that falls into the next one | `modern` | a copy of the code of the next `case`. FXC rejects this; wgslift accepts it in all dialects |
 | A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first |
-| An array in a function with more than 4 elements, all of them numbers, that nothing changes | all | a `const` of the module, because FXC fills an array in a function again in each call. It stays in the function when an unrolled loop gives it other values in each pass |
+| An array in a function that nothing changes, with only numbers in it, and with more than 4 elements or with matrices, arrays or structs as elements | all | a `const` of the module, because FXC fills an array in a function again in each call. It stays in the function when an unrolled loop gives it other values in each pass |
 | A constant table with more than 2,047 elements or more than 32 KiB, read only with an index | all | several `const` tables, and a function that reads the right one. WGSL promises at most 2,047 elements in one list of values, and Tint reads a constant with a computed index only up to 32 KiB |
 | A uniform that the shader writes | `d3d9` | a private copy that starts with the value of the host |
 | Bit fields | `modern` | bits of an integer that the fields share, in the order of DXC. A conversion of such a struct is an error, except `(S)0` and a list with a number for each field |
@@ -244,10 +244,10 @@ WGSL has no variables for textures, samplers and buffers, so wgslift has to know
 resource each use names:
 
 - An `if` or a `?:` that chooses between two resources needs a constant condition: numbers,
-  `true`, `false`, `static const` globals, and locals with such a value that get no second one. An
-  argument is not a constant here, also not in `get(true)`. In the value of a global variable,
-  only numbers and `static const` globals are constants. `switch` cannot choose between two
-  resources, also not with a constant.
+  `true`, `false`, `static const` globals, and local scalars and vectors with such a value that
+  get no second one. An argument is not a constant here, also not in `get(true)`. In the value of
+  a global variable, only numbers and `static const` globals are constants. `switch` cannot choose
+  between two resources, also not with a constant.
 - A local array of resources needs a constant index. This can also be a variable with a constant
   value that gets no second one, such as a `const` local.
 - The counter of a loop is not a constant here yet, also not with `[unroll]`. So a
@@ -265,11 +265,14 @@ resource each use names:
   yet be a global variable, a member of a constant buffer, an element of an array or an input
   of the entry point.
 
-An array that lists more than 2,047 elements has to be a constant that functions read with an
-index. It is an error when the shader changes it, copies it as a whole, gives it to a function,
-or uses it in another constant, also with one element as in `static const int a = table[5];`. It
-is also an error inside of another array. A constant table with fewer elements but more than
-32 KiB stays in one piece in these cases, without a message.
+An array that lists more than 2,047 elements has to be a constant that the shader reads with an
+index. It is an error when the shader changes it, copies it as a whole, or gives it to a function,
+and inside of another array.
+
+Chrome also rejects a shader that copies any other value of more than 32 KiB, or that reads a
+constant of this size with a computed index. An example is an array of 1,000 matrices from a
+constant buffer as an argument of a function. wgslift gives a warning for it, except with
+`Target::Naga`.
 
 Dropped without a message, because the result is the same or Direct3D has them only as
 hints: `[unroll]`, `[loop]`, `[flatten]`, `[branch]`, `[fastopt]`, `[RootSignature]`, the

@@ -4,7 +4,7 @@
 mod interp;
 
 use interp::{Machine, S, scalars};
-use wgslift::{Dialect, Options, translate};
+use wgslift::{Dialect, Options, Target, translate};
 
 fn d3d9<'a>() -> Options<'a> {
     Options {
@@ -1930,6 +1930,47 @@ fn constant_tables_are_at_module_scope() {
     assert_eq!(count("let w: array<i32, 5>"), 2, "{}", output.wgsl);
     assert_eq!(count("\nconst "), 2, "{}", output.wgsl);
     assert_eq!(count("let small"), 1, "{}", output.wgsl);
+
+    // FXC fills also a short table again when its elements are large.
+    let rows = vec!["1"; 4 * 600].join(", ");
+    let source = format!(
+        "uint k; static const uint G[2500] = {{ {large} }}; static const uint one = G[2400];
+         float4 main() : SV_Target {{
+             const float2x2 m[2] = {{ 1, 2, 3, 4, 5, 6, 7, 8 }};
+             const float t[4][600] = {{ {rows} }};
+             return m[k][1].xyxy + t[k][k] + one + G[k];
+         }}"
+    );
+    let output = translate("test.hlsl", &source, Options::default()).expect("a translation");
+    let expected = [
+        "const one: u32 = 656u;",
+        "\nconst m: array<mat2x2<f32>, 2>",
+        "\nconst t: array<array<f32, 600>, 4>",
+    ];
+    for part in expected {
+        assert!(output.wgsl.contains(part), "{part}: {}", output.wgsl);
+    }
+    assert!(output.diagnostics.is_empty());
+
+    // Tint rejects a larger constant that is no array.
+    let rows = vec!["1, 2, 3, 4"; 4 * 600].join(", ");
+    let source = format!(
+        "struct S {{ float4x4 m[600]; }}; static const S T = {{ {rows} }};
+         float4 main(float4 p : SV_Position) : SV_Target {{ return T.m[(uint)p.x][0]; }}"
+    );
+    for (target, warnings) in [(Target::WebGpu, 1), (Target::Naga, 0)] {
+        let options = Options {
+            target,
+            ..Options::default()
+        };
+        let output = translate("test.hlsl", &source, options).expect("a translation");
+        assert_eq!(
+            output.diagnostics.len(),
+            warnings,
+            "{:?}",
+            output.diagnostics
+        );
+    }
 
     let whole = format!(
         "static const int G[2500] = {{ {large} }}; int at(int t[2500], int i) {{ return t[i]; }}

@@ -2,7 +2,7 @@
 
 use crate::Stage;
 use crate::interface::{Builtin, Slot};
-use crate::ir::{Block, Expr, ExprKind, Module, Space};
+use crate::ir::{Block, Expr, ExprKind, Function, Module, Root, Space};
 use crate::reflection::{
     Binding, BindingKind, Feature, IoBinding, RequiredLimit, StorageAccess, TextureFormat,
 };
@@ -159,6 +159,56 @@ pub(crate) fn limits(
             value,
         })
         .collect()
+}
+
+/// The most bytes of a value that Tint copies, or of a constant that it reads with a computed
+/// index.
+pub(crate) const MAX_VALUE_BYTES: u32 = 1 << 15;
+
+/// A function that copies a value which is too large for Tint, or reads one with a computed
+/// index.
+pub(crate) fn large_value(module: &Module) -> Option<&Function> {
+    let is_large = |ty: &Type| {
+        matches!(ty, Type::Array(..) | Type::Struct(_)) && size_of(ty, module).1 > MAX_VALUE_BYTES
+    };
+    let locals = module.functions.iter().flat_map(|f| &f.locals);
+    let mut types = locals
+        .map(|l| &l.ty)
+        .chain(module.globals.iter().map(|g| &g.ty));
+    if !types.any(is_large) {
+        return None;
+    }
+    module.functions.iter().find(|f| {
+        let (mut all, mut parts) = (0, 0);
+        visit_block(
+            &f.body,
+            &mut |e| {
+                all += u32::from(is_large(&e.ty));
+                // A part of a value in memory, or a known part of a constant.
+                let whole = match &e.kind {
+                    ExprKind::Field(x, _) => Some(x),
+                    ExprKind::Index(x, i)
+                        if matches!(i.kind, ExprKind::Literal(_)) || !is_constant(x, module) =>
+                    {
+                        Some(x)
+                    }
+                    _ => None,
+                };
+                parts += u32::from(whole.is_some_and(|x| is_large(&x.ty)));
+            },
+            &mut |_| {},
+        );
+        all > parts
+    })
+}
+
+/// `e` is a constant of the module, or a part of one.
+fn is_constant(e: &Expr, module: &Module) -> bool {
+    match &e.kind {
+        ExprKind::Field(x, _) | ExprKind::Index(x, _) => is_constant(x, module),
+        ExprKind::Var(Root::Global(g)) => module.globals[*g].space == Space::Const,
+        _ => false,
+    }
 }
 
 /// The alignment and the size of a type in WGSL.
