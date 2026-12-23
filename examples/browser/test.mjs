@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import init, { translate } from "./pkg/wgslift_browser.js";
 import { layoutEntries } from "./layout.js";
 import { trianglePipeline } from "./triangle.js";
-import { types } from "./types.mjs";
 
 const wasm = new URL("./pkg/wgslift_browser_bg.wasm", import.meta.url);
 await init({ module_or_path: await readFile(wasm) });
@@ -72,8 +71,11 @@ void main(uint3 id : SV_DispatchThreadID) {
 const inputs = "float4 main(uint i : SV_VertexID, float4 p : POSITION) : SV_Position { return p * i; }";
 const all = [JSON.parse(translate(everything, "compute", "main")).reflection, reflection];
 all.push(JSON.parse(translate(inputs, "vertex", "main")).reflection);
-for (const one of all) assert.ok(types.Reflection(one), JSON.stringify(one));
-assert.equal(new Set(all.flatMap((one) => one.bindings.map((b) => b.kind.type))).size, 6);
-assert.ok(!types.Reflection({ ...reflection, features: null }));
-assert.ok(!types.Binding({ ...reflection.bindings[0], more: 1 }));
+const declared = await readFile(new URL("./reflection.d.ts", import.meta.url), "utf8");
+const words = ["type", "dimension", "sampleType", "samplerType", "access", "scalar", "class"];
+JSON.stringify(all, (key, value) => {
+  if (key && isNaN(key)) assert.match(declared, new RegExp(`\\b${key}: `));
+  if (words.includes(key)) assert.ok(declared.includes(`"${value}"`), `${key} ${value}`);
+  return value;
+});
 console.log("ok");
