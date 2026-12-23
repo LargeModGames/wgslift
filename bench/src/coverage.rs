@@ -1,6 +1,6 @@
 //! Which shaders each pipeline translates, and which results the validators accept.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -78,16 +78,20 @@ pub struct Row {
 }
 
 pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
+    let pipelines = chosen(tools.pipelines().collect(), &options.only)?;
     let mut shaders = shaders::read(&options.shaders, &tools.manifest.project)?;
     let holdout = shaders.iter().any(|s| s.holdout);
-    if holdout && (options.limit.is_some() || !options.only.is_empty()) {
-        return Err("the held-out set runs once, with every shader and pipeline".to_string());
+    if holdout && options.limit.is_some() {
+        return Err("the held-out set runs once, with every shader".to_string());
     }
     shaders.sort_by(|a, b| a.id.cmp(&b.id));
     shaders.truncate(options.limit.unwrap_or(usize::MAX));
-    let totals_file = options.results.join("holdout-totals.json");
-    if holdout && totals_file.is_file() {
-        return Err("the held-out set has its result already".to_string());
+    let earlier = match holdout {
+        true => held_out(&options.results)?,
+        false => Vec::new(),
+    };
+    for (_, part) in &earlier {
+        no_second_run(&pipelines, part)?;
     }
     let development = match holdout {
         true => {
@@ -105,8 +109,6 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
     let run = Run::open(&folder, tools, &options.note)?;
     let listed = classify(tools, &mut shaders, &folder, options)?;
 
-    let known = |p: &&Pipeline| options.only.is_empty() || options.only.contains(&p.name);
-    let pipelines: Vec<&Pipeline> = tools.pipelines().filter(known).collect();
     let file = folder.join("coverage.jsonl");
     let done: HashSet<(String, String)> = match file.is_file() {
         true => shaders::lines::<Row>(&file)?
@@ -131,14 +133,18 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
         })
     })?;
     if holdout {
-        let rows: Vec<Row> = shaders::lines(&file)?;
+        let mut rows: Vec<Row> = shaders::lines(&file)?;
+        rows.retain(|r| pipelines.iter().any(|p| p.name == r.tool));
         let unshared = shaders::unshared(&listed, &development);
         let totals = Holdout {
             all: totals::totals(tools, &listed, &rows),
             unshared: totals::totals(tools, &unshared, &rows),
         };
-        std::fs::create_dir_all(&options.results).map_err(|e| e.to_string())?;
-        log::write(&options.results.join("holdout-run.json"), &run)?;
+        if let Some((_, first)) = earlier.first() {
+            same_shaders(first, &totals)?;
+        }
+        let (run_file, totals_file) = held_out_files(&options.results, earlier.len());
+        log::write(&run_file, &run)?;
         log::write(&totals_file, &totals)?;
         drop(log);
         std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
@@ -178,6 +184,60 @@ fn each<T: Sync>(
         let ends = threads.into_iter().map(|t| t.join().expect("no panic"));
         ends.collect::<Result<Vec<()>, String>>().map(|_| ())
     })
+}
+
+/// Each pipeline has one held-out run. A pipeline that came later has its own files.
+fn held_out_files(results: &Path, earlier: usize) -> (PathBuf, PathBuf) {
+    let end = match earlier {
+        0 => String::new(),
+        n => format!("-{}", n + 1),
+    };
+    let file = |name: &str| results.join(format!("holdout-{name}{end}.json"));
+    (file("run"), file("totals"))
+}
+
+/// The held-out runs in a folder of results.
+pub fn held_out(results: &Path) -> Result<Vec<(Run, Holdout)>, String> {
+    let mut out = Vec::new();
+    loop {
+        let (run, totals) = held_out_files(results, out.len());
+        if !totals.is_file() {
+            return Ok(out);
+        }
+        out.push((log::read(&run)?, log::read(&totals)?));
+    }
+}
+
+/// The pipelines of `--only`, or all.
+fn chosen<'a>(ready: Vec<&'a Pipeline>, only: &[String]) -> Result<Vec<&'a Pipeline>, String> {
+    if let Some(name) = only.iter().find(|n| !ready.iter().any(|p| p.name == **n)) {
+        return Err(format!("no pipeline {name}, or no program for it"));
+    }
+    let own = |p: &&Pipeline| only.is_empty() || only.contains(&p.name);
+    Ok(ready.into_iter().filter(own).collect())
+}
+
+fn no_second_run(pipelines: &[&Pipeline], earlier: &Holdout) -> Result<(), String> {
+    let done = |p: &&&Pipeline| earlier.all.iter().any(|t| t.tool == p.name);
+    match pipelines.iter().find(done) {
+        Some(p) => Err(format!("{} has its held-out result already", p.name)),
+        None => Ok(()),
+    }
+}
+
+fn same_shaders(first: &Holdout, new: &Holdout) -> Result<(), String> {
+    fn counts(totals: &[Total]) -> BTreeMap<&str, usize> {
+        let count = |t: &Total| t.rates["strict both"].shaders;
+        totals
+            .iter()
+            .map(|t| (t.group.as_str(), count(t)))
+            .collect()
+    }
+    match counts(&first.all) == counts(&new.all) && counts(&first.unshared) == counts(&new.unshared)
+    {
+        true => Ok(()),
+        false => Err("the first held-out run had other shaders".to_string()),
+    }
 }
 
 /// Finds the language of every shader with DXC. This keeps what is in `shaders.jsonl`.
@@ -498,6 +558,8 @@ fn print(totals: &[Total]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::Manifest;
+    use crate::totals::Rate;
 
     #[test]
     fn a_message_has_no_folder_and_no_color() {
@@ -506,6 +568,52 @@ mod tests {
         assert_eq!(without_folders(line), "panicked at mod.rs:3189:21:");
         let line = "see https://example.org/a/b";
         assert_eq!(without_folders(line), line);
+    }
+
+    #[test]
+    fn a_name_in_only_needs_a_program() {
+        let manifest = Manifest::read().unwrap();
+        let ready = || manifest.pipeline.iter().take(2).collect::<Vec<_>>();
+        let names = |only: &[&str]| {
+            let only: Vec<String> = only.iter().map(|n| n.to_string()).collect();
+            chosen(ready(), &only).map(|p| p.len())
+        };
+        assert_eq!(names(&[]), Ok(2));
+        assert_eq!(names(&["slang"]), Ok(1));
+        assert!(names(&["slang", "slangg"]).is_err());
+        // It is in the manifest, but its program is not here.
+        assert!(names(&["oneshader"]).is_err());
+    }
+
+    #[test]
+    fn a_pipeline_has_one_held_out_run_with_the_same_shaders() {
+        let total = |tool: &str, shaders: usize| Total {
+            tool: tool.to_string(),
+            group: "modern".to_string(),
+            in_scope: true,
+            rates: [(
+                "strict both".to_string(),
+                Rate {
+                    shaders,
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            with_repeats: BTreeMap::new(),
+            classes: BTreeMap::new(),
+        };
+        let part = |tool: &str, all: usize, unshared: usize| Holdout {
+            all: vec![total(tool, all)],
+            unshared: vec![total(tool, unshared)],
+        };
+        let first = part("wgslift", 9, 5);
+        let manifest = Manifest::read().unwrap();
+        let pipelines: Vec<&Pipeline> = manifest.pipeline.iter().collect();
+        assert!(no_second_run(&pipelines, &first).is_err());
+        assert!(no_second_run(&pipelines[1..], &first).is_ok());
+        assert!(same_shaders(&first, &part("slang", 9, 5)).is_ok());
+        assert!(same_shaders(&first, &part("slang", 8, 5)).is_err());
+        assert!(same_shaders(&first, &part("slang", 9, 4)).is_err());
     }
 
     #[test]

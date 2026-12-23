@@ -104,6 +104,12 @@ fn own_program() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| e.to_string())
 }
 
+pub fn read<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T, String> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
+}
+
 pub fn write<T: Serialize>(file: &Path, value: &T) -> Result<(), String> {
     let text = serde_json::to_string_pretty(value).expect("a plain struct");
     std::fs::write(file, text + "\n").map_err(|e| format!("cannot write {}: {e}", file.display()))

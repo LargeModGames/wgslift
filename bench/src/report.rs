@@ -5,10 +5,10 @@ use std::fmt::Write;
 use std::path::Path;
 
 use crate::chart::{self, Bar, Curve, Range};
-use crate::coverage::{Row, Storage};
+use crate::coverage::{Row, Storage, held_out};
 use crate::execute;
 use crate::gpu::{BACKENDS, Card, SLOW, UNCHECKED};
-use crate::log::Run;
+use crate::log::{Run, read as json};
 use crate::shaders::{self, Listed, by_id};
 use crate::speed::{PAIRS, Sample, THREADS, TIMED, Window};
 use crate::stats::{median, quantile, sorted};
@@ -73,15 +73,22 @@ pub fn run(
     fill(&mut text, "common", &common_sets(tools, &rows))?;
     fill(&mut text, "sizes", &sizes(tools, &rows))?;
 
-    let holdout = results.join("holdout-totals.json");
-    if holdout.is_file() {
-        let run: Run = json(&results.join("holdout-run.json"))?;
-        let holdout: Holdout = json(&holdout)?;
+    let mut runs = String::new();
+    let mut holdout = Holdout {
+        all: Vec::new(),
+        unshared: Vec::new(),
+    };
+    for (run, part) in held_out(results)? {
+        let names = modern(&part.all).map(|t| title(tools, &t.tool));
+        let names = names.collect::<Vec<_>>().join(", ");
+        let _ = writeln!(runs, "- {names}: commit `{}`, {}.", run.commit, run.date);
+        holdout.all.extend(part.all);
+        holdout.unshared.extend(part.unshared);
+    }
+    if !holdout.all.is_empty() {
         let part = format!(
-            "Commit `{}`, {}.\n\n#### Every held-out shader\n\n{}#### Without names of the \
+            "{runs}\n#### Every held-out shader\n\n{}#### Without names of the \
              development part\n\n{}",
-            run.commit,
-            run.date,
             coverage(tools, &holdout.all),
             coverage(tools, &holdout.unshared)
         );
@@ -157,12 +164,6 @@ pub fn run(
 
 fn write(file: &Path, text: &str) -> Result<(), String> {
     std::fs::write(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))
-}
-
-fn json<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T, String> {
-    let text = std::fs::read_to_string(file)
-        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// Replaces the text between `<!-- bench:name -->` and `<!-- /bench:name -->`.

@@ -46,7 +46,9 @@ again.
 
 Run it once, after the flags in `tools.toml` are final, and into the results of the development
 part, because one of its two results leaves out the names of that part. It prints totals only, it
-deletes the rows of the single shaders, and it refuses to run a second time into the same results.
+deletes the rows of the single shaders, and it refuses to run a pipeline a second time into the same
+results. A pipeline that comes later runs once with `--only`, and its totals go to files of their
+own.
 
 ```
 cargo run --release -- export --holdout --out ../bench/work/holdout-set --reference   (in corpus)

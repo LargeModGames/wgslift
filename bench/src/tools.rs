@@ -203,7 +203,7 @@ pub struct Tools {
 }
 
 impl Manifest {
-    fn read() -> Result<Manifest, String> {
+    pub fn read() -> Result<Manifest, String> {
         let manifest: Manifest =
             toml::from_str(MANIFEST).map_err(|e| format!("tools.toml: {e}"))?;
         for pipeline in &manifest.pipeline {
