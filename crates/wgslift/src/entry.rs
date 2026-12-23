@@ -82,24 +82,47 @@ impl<'a> Types<'a> {
         }
     }
 
+    /// The scope that has the type `name`, from `scope` outwards.
+    fn find<'s>(&self, mut scope: &'s str, name: &str) -> &'s str {
+        loop {
+            let full = format!("{scope}{name}");
+            let outer = scope.trim_end_matches("::");
+            if outer.is_empty()
+                || self.structs.contains_key(&full)
+                || self.typedefs.contains_key(&full)
+            {
+                return scope;
+            }
+            scope = &scope[..outer.rfind("::").map_or(0, |at| at + 2)];
+        }
+    }
+
     /// The semantics in the struct `name`, its bases and the structs in it, in upper case.
     fn semantics(&self, name: &'a str) -> Vec<String> {
         let mut all = Vec::new();
-        let (mut names, mut seen) = (vec![name], HashSet::new());
-        while let Some(name) = names.pop() {
-            if !seen.insert(name) {
+        let mut names = vec![(String::new(), name)];
+        let mut seen = HashSet::new();
+        while let Some((scope, name)) = names.pop() {
+            let full = format!("{}{name}", self.find(&scope, name));
+            if !seen.insert(full.clone()) {
                 continue;
             }
-            names.extend(self.typedefs.get(name));
-            let Some(s) = self.structs.get(name) else {
+            let scope = &full[..full.rfind("::").map_or(0, |at| at + 2)];
+            let mut add = |name| names.push((scope.to_string(), name));
+            if let Some(ty) = self.typedefs.get(&full) {
+                add(ty);
+            }
+            let Some(s) = self.structs.get(&full) else {
                 continue;
             };
-            names.extend(s.bases.first().map(|base| base.name.name.as_str()));
+            if let Some(base) = s.bases.first() {
+                add(&base.name.name);
+            }
             for f in &s.fields {
                 for d in &f.declarators {
                     match &d.bindings.semantic {
                         Some(s) => all.push(s.name.to_ascii_uppercase()),
-                        None => names.push(&f.ty.name.name),
+                        None => add(&f.ty.name.name),
                     }
                 }
             }
@@ -242,6 +265,11 @@ mod tests {
             (
                 "namespace N { struct O { V v; }; } N::O f() { return (N::O)0; }",
                 Some(Stage::Vertex),
+            ),
+            (
+                "namespace N { struct T { V v; }; struct V { float4 p : SV_Target; };
+                 struct B { V v; }; struct O : B {}; typedef O W; } N::W f() { return (N::W)0; }",
+                Some(Stage::Fragment),
             ),
             (
                 "void f(inout float4 p : SV_Position) { p *= 2; }",
