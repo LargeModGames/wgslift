@@ -20,8 +20,17 @@ and Tint are required, because they check every result.
 cargo run --release -- check
 ```
 
-CrossTL and OneShader have commands in `tools.toml`, which are from their documentation and not
-tested. Their hashes are missing: add them to `files` after you installed the programs.
+CrossTL is a Python package and OneShader is a .NET tool, so you install them:
+
+```
+$tools = $env:WGSLIFT_BENCH_TOOLS
+py -3.12 -m venv $tools/crosstl-3.9.1/venv
+& $tools/crosstl-3.9.1/venv/Scripts/pip install gast==0.7.0 $tools/crosstl-3.9.1/crosstl-3.9.1-py3-none-any.whl
+dotnet tool install RecursiveAI.OneShader.Tool --version 1.7.3 --tool-path $tools/oneshader-net-1.7.3
+```
+
+The wheel is the one from the link in `tools.toml`. The results are from Python 3.12.10 and the .NET
+runtime 10.0.16, and `bench check` does not compare these two.
 
 ## Coverage
 
@@ -70,7 +79,7 @@ results/dev/programs/bench.exe @speed --seed 1
 results/dev/programs/bench.exe @speed --seed 2
 ```
 
-These are two windows with another random order, about 12 minutes each. Leave at least an hour between
+These are two windows with another random order, about 17 minutes each. Leave at least an hour between
 them. The report compares them: use the numbers only when they agree within 5 %. `--table` runs one
 of the four measurements. `--busy --rounds 2 --limit 10` is a trial: the report marks it.
 

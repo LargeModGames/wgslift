@@ -111,6 +111,9 @@ pub struct Command {
     define: String,
     #[serde(default)]
     project: String,
+    /// One argument.
+    #[serde(default)]
+    register: String,
     #[serde(default)]
     stages: BTreeMap<String, String>,
     #[serde(default)]
@@ -145,6 +148,15 @@ impl Files {
     }
 }
 
+/// The shift of each kind of register, the same for every pipeline, and how many registers
+/// `{registers}` names.
+const REGISTERS: [(char, u32, u32); 4] = [
+    ('b', 0, 16),
+    ('t', 100, 128),
+    ('s', 300, 32),
+    ('u', 500, 64),
+];
+
 impl Command {
     /// The arguments for one shader. `more` has the flags of the step.
     pub fn line(&self, shader: &Shader, more: &str, files: &Files) -> Vec<OsString> {
@@ -160,6 +172,15 @@ impl Command {
                 "{more}" => words(&mut out, more),
                 "{project}" if shader.half => words(&mut out, &self.project),
                 "{project}" => {}
+                "{registers}" => {
+                    for (letter, shift, count) in REGISTERS {
+                        out.extend((0..count).map(|n| {
+                            let from = self.register.replace("{from}", &format!("{letter}{n}"));
+                            let to = format!("{letter}{}", shift + n);
+                            from.replace("{to}", &to).into()
+                        }));
+                    }
+                }
                 "{when}" => {
                     for key in [shader.stage.as_str(), &shader.language] {
                         words(&mut out, self.when.get(key).map_or("", String::as_str));
