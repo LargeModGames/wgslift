@@ -65,7 +65,9 @@ struct Material_buffer {
 The size of a uniform buffer is rounded up to a multiple of 16 bytes, here to 224. It is `size` in
 the reflection. Make the buffer at least that large, also when the struct in the host ends at 212.
 
-`packoffset(c4.y)` works as in Direct3D.
+`packoffset(c4.y)` works as in Direct3D. One form is an error: a member in the free bytes between
+the elements of an array or the lines of a matrix, such as `float m[3] : packoffset(c0);` with
+`float2 b : packoffset(c1.y);`.
 
 ### The struct in the host
 
