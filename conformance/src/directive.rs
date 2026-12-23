@@ -533,6 +533,7 @@ fn value(scalar: Scalar, word: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::case::DEFAULT_INPUT;
 
     fn case(text: &str) -> Result<Case> {
         parse("test", text, &|file| Ok(format!("// {file}")))
@@ -613,6 +614,15 @@ mod tests {
         let value = case.input("texcoord1").map(|r| r.at(0.25, 0.5));
         assert_eq!(value, [-0.5, 3.0, 3.0, 1.0]);
         assert_eq!(case.input("COLOR0")[0], Ramp::U(0.0, 1.0));
+    }
+
+    #[test]
+    fn an_input_without_a_number_is_the_first_one() {
+        let header = "//! pixel 4x4\n//! input NORMAL0: 3\n//! input TANGENT: 4\n";
+        let case = case(&format!("{header}//! input TEXCOORD10: 5")).expect("the case is right");
+        assert_ne!(case.input("NORMAL"), DEFAULT_INPUT);
+        assert_ne!(case.input("TANGENT0"), DEFAULT_INPUT);
+        assert_eq!(case.input("TEXCOORD1"), DEFAULT_INPUT);
     }
 
     #[test]

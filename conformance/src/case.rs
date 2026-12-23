@@ -408,11 +408,15 @@ impl Case {
             .map_or(self.tolerance, |(_, t)| *t)
     }
 
-    /// The value of the pixel shader input `semantic`.
+    /// The value of the pixel shader input `semantic`. `NORMAL` is `NORMAL0`.
     pub fn input(&self, semantic: &str) -> [Ramp; 4] {
+        let full = |name: &str| {
+            let numbered = name.ends_with(|c: char| c.is_ascii_digit());
+            name.to_ascii_uppercase() + if numbered { "" } else { "0" }
+        };
         self.inputs
             .iter()
-            .find(|i| i.semantic.eq_ignore_ascii_case(semantic))
+            .find(|i| full(&i.semantic) == full(semantic))
             .map_or(DEFAULT_INPUT, |i| i.value)
     }
 
