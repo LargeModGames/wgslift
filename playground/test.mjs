@@ -108,6 +108,13 @@ const prepare = (mode, storage) => `{
   }
   addEventListener("securitypolicyviolation", (e) =>
     console.error(e.violatedDirective, e.sourceFile, e.lineNumber, e.columnNumber, e.sample, e.target.outerHTML));
+  if (globalThis.GPUQueue) {
+    const { onSubmittedWorkDone } = GPUQueue.prototype;
+    GPUQueue.prototype.onSubmittedWorkDone = async function () {
+      await onSubmittedWorkDone.call(this);
+      if (globalThis.slow) await new Promise((done) => setTimeout(done, 1500));
+    };
+  }
   globalThis.$ = (selector) => document.querySelector(selector);
   globalThis.texts = (selector) => [...document.querySelectorAll(selector)].map((e) => e.value ?? e.textContent);
   globalThis.shown = (selector) => !!$(selector)?.checkVisibility();
@@ -126,13 +133,6 @@ const difference = async (png) => {
   }));
 };
 
-// The pairs of colors with a contrast below 4.5 for a text, or below 3 for a mark.
-const contrast = () => {
-  const context = new OffscreenCanvas(1, 1).getContext("2d");
-  const light = (name) => {
-    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`);
-    context.fillRect(0, 0, 1, 1);
-    const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((x) => x / 255)
 // What the line under the picture cuts, now and with its longest text.
 const strip = () => {
   const [notice, transport] = [$("#notice"), $("#transport")];
@@ -154,6 +154,13 @@ const strip = () => {
   return list;
 };
 
+// The pairs of colors with a contrast below 4.5 for a text, or below 3 for a mark.
+const contrast = () => {
+  const context = new OffscreenCanvas(1, 1).getContext("2d");
+  const light = (name) => {
+    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`);
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((x) => x / 255)
       .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
@@ -267,6 +274,8 @@ async function test({ send, run }) {
       await run(`$("#${tabs[0]}").checkVisibility() && $("#${tabs[0]}").click()`);
       await sleep(200);
       await shot(`${width}-${layout}`);
+      const cut = await run(`(${strip})()`);
+      if (cut.length) problem(`${width} ${layout}: the line under the picture cuts ${cut.join(" and ")}`);
     }
   }
   await size(1440, 900);
@@ -274,8 +283,6 @@ async function test({ send, run }) {
   // The colors of both themes.
   for (const theme of ["dark", "light"]) {
     await open("", { storage: { look: { theme } } });
-      const cut = await run(`(${strip})()`);
-      if (cut.length) problem(`${width} ${layout}: the line under the picture cuts ${cut.join(" and ")}`);
     for (const [text, ground, ratio] of await run(`(${contrast})()`)) {
       problem(`${theme}: --${text} on --${ground} has a contrast of ${ratio}`);
     }
@@ -409,6 +416,46 @@ async function test({ send, run }) {
   const totals = (await run(`texts("[data-name=totals] .numbers td:nth-child(2)")`)).map(Number);
   if (!totals.at(-1) || totals.some((n, i) => n < (totals[i - 1] ?? 0))) problem(`the running totals are ${totals}`);
   await shot("numbers");
+
+  // A change that is too slow does not take the place of the program before it.
+  if (gpu) {
+    await open("#own", { storage: { own: free(`float4 main(float2 uv : TEXCOORD0) : SV_Target
+{
+#ifdef CHANGED
+    return float4(uv, 0, 1);
+#endif
+    return 0.5;
+}`, {}) } });
+    await until("the first text", runs);
+    await run(`$("#play").click()`);
+    await sleep(500);
+    await run("slow = true");
+    await write("#define CHANGED\n");
+    const refused = `$("#notice").innerText.includes("so the change does not run")`;
+    await until("a slow change", refused);
+    if (await run(`(${difference})("${await picture()}")`) >= 32) problem("a slow change takes the place of the program before it");
+    await run("slow = false");
+    await run(`$("#notice button").click()`);
+    await until("the change", `!shown("#notice") && ${good}`);
+    await sleep(500);
+    if (await run(`(${difference})("${await picture()}")`) < 32) problem("Run again does not run the change");
+  }
+
+  // HLSL that WGSL cannot express is no mistake of the user.
+  await open("#own", { storage: { own: free(`Texture2D t; SamplerState s;
+float4 main(float2 uv : TEXCOORD0) : SV_Target { uint status; return t.Sample(s, uv, int2(0, 0), 0.5, status); }`, {}) } });
+  await until("not supported", `$("#translated").className === "doubt" && shown("#strip")`);
+  same("the label", await run(`[$("#translated").textContent, $("#problem b").textContent.split(", ")[1], !!$("#files .wrong")]`),
+    ["1 not supported", "not supported", false]);
+
+  // The user chooses the format of a texture that the shader writes.
+  await open("#own", { storage: { own: free(compute("RWTexture2D<float4> image", "image[id.xy] = float4(id.xy / 64.0, 0, 1);"), {}) } });
+  await until("a texture", runs);
+  await run(`$("#tab-bindings").click()`);
+  await run(`$("#panel-bindings select").value = "rgba16float"; $("#panel-bindings select").onchange()`);
+  await until("a format", `$("#output").shadowRoot.textContent.includes("rgba16float") && ${good}`);
+  await sleep(500);
+  same("the format", await run(`[$("#panel-bindings select")?.value, shown("#notice")]`), ["rgba16float", false]);
 
   // The numbers of a compute shader, exact.
   await open("#own", { storage: { own: free(compute("uint big = 4294967295; RWStructuredBuffer<float> o",
