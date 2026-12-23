@@ -5,6 +5,10 @@ reports: DXC for `modern`, the default, and FXC for `d3d11`. When your host fill
 a `StructuredBuffer` by these offsets today, it uploads the same bytes to WebGPU. Take the
 dialect of your compiler, because FXC and DXC [differ in a few types](#where-fxc-and-dxc-differ).
 
+A typed buffer, `Buffer<T>` or `RWBuffer<T>`, is the exception. In Direct3D its view has a
+format, and WebGPU has no such views. In WGSL each component has 32 bits, so data in another
+format, such as RGBA8, needs a conversion before the upload.
+
 The dialect `d3d9` has other rules: see [Direct3D 9 effects](direct3d9.md#uniforms).
 
 ## Constant buffers

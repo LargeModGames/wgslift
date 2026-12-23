@@ -84,6 +84,8 @@ each feature, and a test checks every row.
 - **Some HLSL that FXC or DXC accepts:** global structs with textures or buffers in them, values
   of an interface type, and 16-bit or 64-bit members in buffers. Outside of buffers, such
   numbers become 32-bit values, with a warning.
+- **Formats of typed buffers.** WebGPU has none, so a `Buffer<float4>` becomes a storage buffer
+  of 32-bit floats. Convert RGBA8 or other packed data before you upload it. A warning says so.
 - **The uniformity check of WebGPU.** It rejects texture samples in a branch that only some
   pixels take. HLSL accepts them, with an undefined mip level, so the WGSL switches the check
   off. `--uniformity-check` keeps it.
