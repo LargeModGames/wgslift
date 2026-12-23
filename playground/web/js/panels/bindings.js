@@ -1,5 +1,5 @@
 import { $, count, element } from "../dom.js";
-import { table } from "./values.js";
+import { numbers, table } from "./values.js";
 
 const box = $("panel-bindings");
 
@@ -63,7 +63,7 @@ function memberTable(kind) {
 let shown = "";
 let views = [];
 
-// `actions`: light(name or null), read(name), format(name, format) or null, json().
+// `actions`: light(name or null), format(name, format) or null, json(), refresh().
 export function showBindings(pass, actions) {
   const reflection = pass?.result.reflection;
   if (!reflection) {
@@ -76,7 +76,7 @@ export function showBindings(pass, actions) {
   if (now === shown) return;
   shown = now;
   views = [];
-  const open = new Set([...box.querySelectorAll("details[open]")].map((d) => d.parentNode.dataset.name));
+  const open = new Set([...box.querySelectorAll("details[open]")].map((d) => d.parentNode.dataset.name + d.className));
   const bound = new Map((pass.bindings ?? []).map((b) => [`${b.group} ${b.binding}`, b]));
 
   const rows = reflection.bindings.map((binding) => {
@@ -105,12 +105,18 @@ export function showBindings(pass, actions) {
     if (kind.type === "sampler") text.append(`, ${resource}`);
     else if (kind.type !== "uniform-buffer" && resource && resource !== name) text.append(`. Bound: ${resource}`);
     if (given.madeByPage) text.append(". Made by the page");
+    const values = [];
+    if (kind.type === "storage-buffer" && resource) {
+      values.push(element("details", { className: "numbers", ontoggle: actions.refresh },
+        element("summary", { textContent: "Numbers" }), element("div", { className: "scroll" })));
+      views.push([resource.split(".")[0], values[0]]);
+    }
     const row = element("div", { className: "binding" }, view, element("div", {},
       element("div", { className: "names mono" }, element("b", { textContent: name }),
         element("span", { textContent: registerName(register) }),
-        element("span", { textContent: `@group(${group}) @binding(${number})` })), text), ...memberTable(kind));
+        element("span", { textContent: `@group(${group}) @binding(${number})` })), text), ...memberTable(kind), ...values);
     row.dataset.name = name;
-    if (open.has(name)) row.querySelector("details").open = true;
+    for (const d of row.querySelectorAll("details")) d.open = open.has(name + d.className);
     row.addEventListener("pointerenter", () => {
       row.classList.add("lit");
       actions.light(binding.name);
@@ -150,14 +156,20 @@ export function showBindings(pass, actions) {
   );
 }
 
-// Draws what the textures hold now.
+// Shows what the textures and the open buffers hold now.
 export async function refreshViews(read) {
-  for (const [resource, canvas] of views) {
-    if (box.hidden || !canvas.isConnected) return;
+  for (const [resource, view] of views) {
+    if (box.hidden || !view.isConnected) return;
+    if (view.open === false) continue;
     const result = await read(resource).catch(() => null);
+    if (result?.kind === "buffer") {
+      const text = JSON.stringify(result.rows);
+      if (view.dataset.text !== text) view.lastElementChild.replaceChildren(...numbers(result));
+      view.dataset.text = text;
+    }
     if (result?.kind !== "texture") continue;
-    const context = canvas.getContext("2d");
-    const { width, height } = canvas;
+    const context = view.getContext("2d");
+    const { width, height } = view;
     const scale = Math.min(width / result.image.width, height / result.image.height);
     const [w, h] = [result.image.width * scale, Math.max(8, result.image.height * scale)];
     context.clearRect(0, 0, width, height);

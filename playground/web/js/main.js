@@ -302,7 +302,7 @@ function showOutput(flash) {
       options.formats = { ...options.formats, [name]: format };
       compile();
     } : null,
-    json: (button, text) => copy(button, text),
+    json: (button, text) => copy(button, text), refresh: showViews,
   });
   $("open-options").firstElementChild.textContent = `${DIALECTS[options.dialect]}${now ? `, ${now.stage}` : ""}`;
 }

@@ -271,6 +271,8 @@ input[type="range"]:focus-visible { outline-offset: 0; }
 summary { width: fit-content; color: var(--muted); cursor: pointer; }
 @media (hover: hover) { summary:hover { color: var(--text); } }
 .scroll { overflow-x: auto; }
+.numbers .scroll { max-height: 240px; overflow: auto; }
+.numbers :is(td:first-child, p) { color: var(--muted); }
 .links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
 
 /* ---- Gallery, options, help ---- */

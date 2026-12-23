@@ -378,6 +378,15 @@ async function test({ send, run }) {
   same("7 steps of 1/60 s", await time(), "00:00.1");
   if (await restart() !== first) problem("restart gives another picture");
 
+  // The numbers of a buffer in the Bindings panel.
+  await open("#e=prefix-sum");
+  await until("prefix-sum", runs);
+  await run(`$("#tab-bindings").click(); $("[data-name=totals] .numbers summary").click()`);
+  await until("the numbers of a buffer", `texts("[data-name=totals] .numbers tbody tr").length === 64`);
+  const totals = (await run(`texts("[data-name=totals] .numbers td:nth-child(2)")`)).map(Number);
+  if (!totals.at(-1) || totals.some((n, i) => n < (totals[i - 1] ?? 0))) problem(`the running totals are ${totals}`);
+  await shot("numbers");
+
   // The numbers of a compute shader, exact.
   await open("#own", { storage: { own: free(compute("uint big = 4294967295; RWStructuredBuffer<float> o",
     "o[0] = 1234567; o[1] = 0.1; o[2] = big == 4294967295;"), {}) } });
