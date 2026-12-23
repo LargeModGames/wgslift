@@ -110,6 +110,38 @@ fn functions_are_copied_for_an_offset() {
 }
 
 #[test]
+fn a_loop_is_unrolled_for_an_offset_in_a_function() {
+    let globals = "float4 at(float2 uv, float w, int2 k) {
+            for (int i = 0; i < 2; i++) { if (w < i) break; w += t.Sample(s, uv, k).x; }
+            return w;
+        }
+        float4 row(float2 uv, int y) {
+            float4 o = 0;
+            for (int x = -1; x < 2; x += 2) o += at(uv, x * uv.x, int2(x, y));
+            return o;
+        }";
+    for (body, expected) in [
+        (
+            "for (int i = 0; i < 2; i++) o += at(uv, i, int2(i, 3));",
+            &["0i, 3i", "1i, 3i"][..],
+        ),
+        (
+            "for (int y = 1; y < 3; y++) o += row(uv, y);",
+            &["-1i, 1i", "-1i, 2i", "1i", "1i, 2i"],
+        ),
+        (
+            "for (int i = 0; i < n; i++) o += at(uv, uv.y * i, 2);",
+            &["2i"],
+        ),
+    ] {
+        let wgsl = shader(&format!("int n; {globals}"), body).unwrap();
+        let mut found = offsets(&wgsl);
+        found.sort_unstable();
+        assert_eq!(found, expected, "{wgsl}");
+    }
+}
+
+#[test]
 fn a_break_that_is_not_constant_leaves_the_passes() {
     let body = "for (int i = 0; i < 3; i++) {
         o += t.Sample(s, uv, int2(i, 0) + 1);
@@ -153,6 +185,10 @@ fn an_offset_that_is_not_constant_is_an_error() {
         ),
         (at, "o = at(uv, 1) + at(uv, int2(uv));"),
         (at, "for (int i = 0; i < 2000; i++) o += at(uv, i);"),
+        (
+            at,
+            "for (int i = 0; i < 2; i++) o += at(uv, int2(i, uv.x));",
+        ),
     ] {
         let error = shader(globals, body).unwrap_err();
         assert!(error.contains("an offset must be a constant"), "{error}");

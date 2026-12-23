@@ -31,6 +31,9 @@ type Problem = (Span, String);
 /// The locals with a known value. It is never `None`.
 type Env = HashMap<usize, Option<Value>>;
 
+/// A function and the values of its known parameters.
+type Key = (usize, String);
+
 /// How a list of statements ends.
 #[derive(PartialEq)]
 enum End {
@@ -43,13 +46,15 @@ enum End {
 struct Unroller<'m> {
     module: &'m mut Module,
     /// The functions before the pass.
-    sources: Vec<Function>,
+    sources: &'m [Function],
     /// The locals of each function that an offset depends on.
-    needed: Vec<HashSet<usize>>,
+    needed: &'m [HashSet<usize>],
     /// The first offset that each function needs.
-    sites: Vec<Option<Span>>,
-    /// The functions for constant arguments, by the function and the arguments.
-    copies: HashMap<(usize, String), usize>,
+    sites: &'m [Option<Span>],
+    /// The copies with an offset that is not constant, and that offset.
+    bad: &'m mut HashMap<Key, Span>,
+    /// The functions for constant arguments.
+    copies: HashMap<Key, usize>,
     /// The functions to walk: the new one, its source and the known parameters.
     queue: Vec<(usize, usize, Env)>,
     /// The needed locals of the current function.
@@ -66,43 +71,35 @@ pub(super) fn unroll(module: &mut Module) -> Result<(), Vec<Problem>> {
     if sites.iter().all(Option::is_none) {
         return Ok(());
     }
-    let mut u = Unroller {
-        sources: module.functions.clone(),
-        needed: needed(module),
-        sites,
-        copies: HashMap::new(),
-        queue: Vec::new(),
-        current: HashSet::new(),
-        types: Vec::new(),
-        steps: 0,
-        problems: Vec::new(),
-        module,
-    };
-    let mut values: Vec<&mut Expr> = Vec::new();
-    let mut globals = std::mem::take(&mut u.module.globals);
-    for g in &mut globals {
-        values.extend(g.init.iter_mut().chain(&mut g.entry_init));
-    }
-    for value in values {
-        u.expr(value, &mut Env::new());
-    }
-    u.module.globals = globals;
-    let entry = u.module.entry;
-    u.request(entry, Env::new());
-    while let Some((target, source, mut env)) = u.queue.pop() {
-        u.function(target, source, &mut env);
-    }
-    if u.steps > MAX_STEPS {
-        let site = u.sites.iter().flatten().next().copied();
-        let message = "the loops around the offsets have too many passes to unroll";
-        u.problems
-            .extend(site.map(|site| (site, message.to_string())));
-    }
-    u.problems.sort_by_key(|(span, _)| (span.file, span.start));
-    u.problems.dedup();
-    match u.problems.is_empty() {
-        true => Ok(()),
-        false => Err(u.problems),
+    let needed = needed(module);
+    let (sources, globals) = (module.functions.clone(), module.globals.clone());
+    let mut bad = HashMap::new();
+    let mut runs = 0..sources.len();
+    loop {
+        let known = bad.len();
+        let u = Unroller {
+            sources: &sources,
+            needed: &needed,
+            sites: &sites,
+            bad: &mut bad,
+            copies: HashMap::new(),
+            queue: Vec::new(),
+            current: HashSet::new(),
+            types: Vec::new(),
+            steps: 0,
+            problems: Vec::new(),
+            module,
+        };
+        let problems = u.walk();
+        if problems.is_empty() {
+            return Ok(());
+        }
+        // The next run unrolls the loops around the calls of the bad copies.
+        if bad.len() == known || runs.next().is_none() {
+            return Err(problems);
+        }
+        module.functions.clone_from(&sources);
+        module.globals.clone_from(&globals);
     }
 }
 
@@ -358,18 +355,55 @@ fn bits(l: Literal) -> (u8, u32) {
     }
 }
 
+fn key(f: usize, env: &Env) -> Key {
+    let mut key: Vec<_> = env
+        .iter()
+        .map(|(id, v)| {
+            let v = v.iter().flat_map(|v| v.iter().map(|l| bits(*l)));
+            (*id, v.collect::<Vec<_>>())
+        })
+        .collect();
+    key.sort_unstable();
+    (f, format!("{key:?}"))
+}
+
 impl Unroller<'_> {
+    /// Walks the program and returns the offsets that are not constant.
+    fn walk(mut self) -> Vec<Problem> {
+        let mut values: Vec<&mut Expr> = Vec::new();
+        let mut globals = std::mem::take(&mut self.module.globals);
+        for g in &mut globals {
+            values.extend(g.init.iter_mut().chain(&mut g.entry_init));
+        }
+        for value in values {
+            self.expr(value, &mut Env::new());
+        }
+        self.module.globals = globals;
+        let entry = self.module.entry;
+        self.request(entry, Env::new());
+        while let Some((target, source, mut env)) = self.queue.pop() {
+            let key = key(source, &env);
+            let problems = self.problems.len();
+            self.function(target, source, &mut env);
+            if let Some((span, _)) = self.problems.get(problems) {
+                self.bad.insert(key, *span);
+            }
+        }
+        if self.steps > MAX_STEPS {
+            let site = self.sites.iter().flatten().next().copied();
+            let message = "the loops around the offsets have too many passes to unroll";
+            self.problems
+                .extend(site.map(|site| (site, message.to_string())));
+        }
+        self.problems
+            .sort_by_key(|(span, _)| (span.file, span.start));
+        self.problems.dedup();
+        self.problems
+    }
+
     /// The function `f` for the constant parameters `env`.
     fn request(&mut self, f: usize, env: Env) -> usize {
-        let mut key: Vec<_> = env
-            .iter()
-            .map(|(id, v)| {
-                let v = v.iter().flat_map(|v| v.iter().map(|l| bits(*l)));
-                (*id, v.collect::<Vec<_>>())
-            })
-            .collect();
-        key.sort_unstable();
-        let key = (f, format!("{key:?}"));
+        let key = key(f, &env);
         if let Some(&copy) = self.copies.get(&key) {
             return copy;
         }
@@ -806,6 +840,9 @@ impl Unroller<'_> {
             {
                 known.insert(p.local, Some(value));
             }
+        }
+        if let Some(&span) = self.bad.get(&key(*f, &known)) {
+            return self.report(span);
         }
         if self.module.functions.len() >= self.sources.len() + MAX_COPIES {
             return self.report(site);
