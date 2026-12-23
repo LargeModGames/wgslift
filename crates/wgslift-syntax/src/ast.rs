@@ -230,7 +230,7 @@ pub struct Bindings {
     pub access: Vec<Attribute>,
 }
 
-/// One declaration statement: modifiers, a type and one or more names.
+/// One declaration statement: modifiers, a type and its names. `float;` has none.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VarDecl {
     /// Attributes before the declaration, for example `[[vk::binding(0)]]`.

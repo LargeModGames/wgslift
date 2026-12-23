@@ -245,7 +245,7 @@ fn a_struct_definition_is_a_type() {
         ("enum E { A } e = A; enum E f;", "enum E {A}; E e=A; E f"),
         ("enum : uint { A } e;", "enum  {A}; uint e"),
         ("enum struct E { A };", "enum E {A}"),
-        ("float const a = 1, b; float;", "const float a=1,b"),
+        ("float const a = 1, b; float;", "const float a=1,b; float "),
         ("::S f(::N::T x);", "::S f(::N::T x)"),
         (
             "unsigned int2 a; unsigned int b; unsigned int3x3 c;",

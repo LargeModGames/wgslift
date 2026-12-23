@@ -154,6 +154,7 @@ impl Parser<'_> {
             return self.conversion(start, attributes, modifiers, template, items);
         }
         let first = items.len();
+        let forward = self.at_word("struct") || self.at_word("class");
         let ty = self.declared_type(items)?;
         let variable = VarDecl {
             attributes,
@@ -163,6 +164,11 @@ impl Parser<'_> {
             span: start,
         };
         let defines_type = items.len() > first;
+        if !defines_type && !forward && template.is_none() && self.eat(Punct::Semi) {
+            // It declares nothing, but its type can be a mistake.
+            items.push(Item::Variable(variable));
+            return Ok(());
+        }
         self.declared(variable, template, defines_type, items)
     }
 

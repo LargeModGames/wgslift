@@ -417,6 +417,7 @@ impl Analyzer<'_> {
                         |m: &Modifier| matches!(m, Modifier::Uniform | Modifier::Groupshared);
                     let is_const = v.modifiers.contains(&Modifier::Const);
                     let all = std::mem::take(&mut v.declarators);
+                    let nameless = all.is_empty();
                     for mut d in all {
                         let Some((outer, name)) = written_outside(&flat.scope, &d.name.name) else {
                             if structs.contains(&flat.scope) {
@@ -457,7 +458,7 @@ impl Analyzer<'_> {
                         };
                         self.error(d.span, format!("`{name}` {message}"));
                     }
-                    if v.declarators.is_empty() {
+                    if v.declarators.is_empty() && !nameless {
                         continue;
                     }
                     Item::Variable(v)

@@ -1217,6 +1217,32 @@ fn an_operand_of_a_logical_operator_is_tested_in_its_own_type() {
 }
 
 #[test]
+fn a_type_name_alone_must_exist() {
+    let main = "float4 main() : COLOR0 { return 1; }";
+    for declaration in [
+        "nope;",
+        "extern nope;",
+        "cbuffer C { nope; }",
+        "namespace n { nope; }",
+        "struct S { nope; }; S s;",
+    ] {
+        for dialect in [Dialect::modern(), Dialect::d3d11(), Dialect::d3d9_legacy()] {
+            let options = Options {
+                dialect,
+                ..Options::default()
+            };
+            let source = format!("{main} {declaration}");
+            let error = translate("test.hlsl", &source, options)
+                .expect_err("an error")
+                .to_string();
+            assert!(error.contains("unknown type `nope`"), "{error}");
+        }
+    }
+    let declared = format!("struct T; struct S {{ float a; }}; S; float; {main}");
+    translate("test.hlsl", &declared, Options::default()).expect("a translation");
+}
+
+#[test]
 fn a_definition_outside_must_match_its_declaration() {
     for (definition, message) in [
         (
