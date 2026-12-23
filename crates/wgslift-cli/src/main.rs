@@ -373,7 +373,9 @@ fn validate(wgsl: &str) -> Result<(), String> {
         Capabilities, ShaderStages, SubgroupOperationSet, ValidationFlags, Validator,
     };
 
-    let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
+    let parsed = std::panic::catch_unwind(|| naga::front::wgsl::parse_str(wgsl));
+    let parsed = parsed.map_err(|_| "naga panicked while it read the WGSL".to_string())?;
+    let module = parsed.map_err(|e| e.emit_to_string(wgsl))?;
     let features = Capabilities::SUBGROUP
         | Capabilities::PRIMITIVE_INDEX
         | Capabilities::CLIP_DISTANCES

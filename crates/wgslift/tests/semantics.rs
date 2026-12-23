@@ -2157,3 +2157,24 @@ fn dxc_can_call_a_static_method_on_an_object() {
     let failed = translate("test.hlsl", &source, options).unwrap_err();
     assert!(failed.to_string().contains("has no method `f`"), "{failed}");
 }
+
+// naga cannot compute a constant `select` with a constructor in a constructor.
+#[test]
+fn a_constant_choice_leaves_no_select() {
+    let globals = "static const float2 D = float2(0.5, 0.25);
+        static const float4 K = 2 > 1 ? float4(D, D) : float4(D, 0, 0);";
+    check_with(
+        globals,
+        &[
+            ("return K;", [0.5, 0.25, 0.5, 0.25]),
+            (
+                "return 0 ? float4(1, 1, 1, 1) : float4(float3(D, 0.75), 1);",
+                [0.5, 0.25, 0.75, 1.0],
+            ),
+            (
+                "return float4(bool2(true, false) ? D : float2(2, 3), 0, 1);",
+                [0.5, 3.0, 0.0, 1.0],
+            ),
+        ],
+    );
+}

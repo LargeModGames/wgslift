@@ -330,6 +330,14 @@ impl Folder<'_> {
             special |= folded.special;
             parts.push(folded.value);
         });
+        let chosen = match (&e.kind, parts.first()) {
+            (ExprKind::Select { cond, .. }, Some(Some(value)))
+                if matches!(cond.ty, Type::Scalar(_)) =>
+            {
+                value.first().copied()
+            }
+            _ => None,
+        };
         let Some(value) = self.apply(e, parts, &mut special, &mut valid) else {
             return Folded {
                 value: None,
@@ -345,6 +353,14 @@ impl Folder<'_> {
             special = false;
         }
         special |= value.iter().any(not_finite);
+        // naga cannot compute every constant `select`.
+        if let ExprKind::Select { accept, reject, .. } = &e.kind {
+            *e = match chosen {
+                Some(Literal::Bool(true)) => (**accept).clone(),
+                Some(_) => (**reject).clone(),
+                None => literal(&value, &e.ty, self.structs),
+            };
+        }
         Folded {
             value: Some(value),
             special,
@@ -466,9 +482,7 @@ impl Folder<'_> {
             ExprKind::Select { .. } => {
                 let (cond, accept, reject) = (part()?, part(), part());
                 // The value of a global has no effects, so the other side is not needed.
-                if self.in_global {
-                    *valid &= accept.is_some() && reject.is_some();
-                } else if accept.is_none() || reject.is_none() {
+                if !self.in_global && (accept.is_none() || reject.is_none()) {
                     return None;
                 }
                 let pick = |i| match cond.at(i)? {
