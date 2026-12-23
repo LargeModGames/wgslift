@@ -244,8 +244,8 @@ resource each use names:
 - A local array of resources needs a constant index of the same kind.
 - The counter of a loop is not a constant here yet, also not with `[unroll]`. So a
   local variable cannot name another resource in the next pass of a loop.
-- FXC and DXC accept more: a condition or an index that is constant after they unroll the loops
-  and inline the functions.
+- FXC and DXC accept all of these when the condition or the index is constant after they unroll
+  the loops and inline the functions.
 - A global array can have a computed index, also in another block or function than the use:
   `Texture2D get(uint i) { return textures[i & 3]; }`. The index can depend on constants,
   uniforms, read-only buffers, arguments and variables that get no second value. Any other
