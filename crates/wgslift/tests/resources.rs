@@ -721,7 +721,7 @@ fn a_wrong_compute_shader_is_an_error() {
         ),
         (
             "StructuredBuffer<float> b; [numthreads(1, 1, 1)] void main() { b[0] = 1; }".to_string(),
-            "`b` cannot be written",
+            "`b` is a resource and cannot be written",
         ),
         (
             "struct S { float16_t h; }; StructuredBuffer<S> b; [numthreads(1, 1, 1)] void main() { b[0]; }".to_string(),

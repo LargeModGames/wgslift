@@ -1655,15 +1655,6 @@ impl Analyzer<'_> {
                 global.space = Space::Private;
             }
             let is_uniform = global.space == Space::Uniform;
-            if is_written
-                && !(is_uniform && self.dialect.writable_globals)
-                && matches!(global.space, Space::Uniform | Space::Const)
-            {
-                self.error(
-                    d.span,
-                    format!("`{name}` is written, but it is a uniform or a constant"),
-                );
-            }
             let Some(index) = self.add_global(global) else {
                 continue;
             };

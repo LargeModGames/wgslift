@@ -1150,7 +1150,7 @@ fn a_method_that_writes_its_object_needs_a_writable_one() {
     for (body, message) in [
         (
             "fixed.add(1); return 0;",
-            "`fixed` is written, but it is a uniform or a constant",
+            "`fixed` is a uniform and cannot be written",
         ),
         (
             "return Counter::get();",

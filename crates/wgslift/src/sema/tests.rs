@@ -302,7 +302,7 @@ fn errors_name_the_problem() {
         ),
         (
             "static const float u = 1;\nfloat main() : COLOR { u = 2; return u; }",
-            "is written, but it is a uniform or a constant",
+            "`u` is a constant and cannot be written",
         ),
         ("float other() { return 1; }", "no entry point"),
     ];

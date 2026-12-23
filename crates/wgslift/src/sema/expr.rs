@@ -2791,7 +2791,13 @@ impl Analyzer<'_> {
                 } else if let Some(g) = global {
                     let global = &self.module.globals[g];
                     if global.space != Space::Private && !is_shared(global) {
-                        return Err(self.error(e.span, format!("`{name}` cannot be written")));
+                        let what = match global.space {
+                            Space::Uniform => "a uniform",
+                            Space::Const => "a constant",
+                            _ => "a resource",
+                        };
+                        let message = format!("`{name}` is {what} and cannot be written");
+                        return Err(self.error(e.span, message));
                     }
                     Target {
                         place: Place {

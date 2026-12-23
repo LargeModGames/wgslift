@@ -490,6 +490,19 @@ fn a_remainder_by_zero_is_zero_in_direct3d_9() {
 }
 
 #[test]
+fn only_the_overload_that_a_call_takes_writes_its_argument() {
+    check_with(
+        "static const float4 K = float4(1, 2, 3, 4);
+        float f(float2 v) { return v.x + v.y; }
+        float f(out int v) { v = 7; return 0.5; }",
+        &[(
+            "int a; float b = f(a); return float4(f(K.zz), a, b, 0);",
+            [6., 7., 0.5, 0.],
+        )],
+    );
+}
+
+#[test]
 fn infinity_and_nan_are_values() {
     let globals = "static const int N = 0; static const float X = 1.0 / N; static const float T[2] = { X, 3 };";
     for dialect in [Dialect::d3d11(), Dialect::modern()] {
