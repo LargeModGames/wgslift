@@ -16,6 +16,7 @@
 # that a program does not have. The steps were chosen on the development part of the corpus and
 # then frozen. Every pipeline gets the same bindings: one group,
 # b + 0, t + 100, s + 300, u + 500, and matrices in column-major order, the default of HLSL.
+# Only wgslift has a flag for the place of a counter.
 
 [[tool]]
 name = "wgslift"

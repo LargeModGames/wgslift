@@ -314,6 +314,9 @@ part. To be fair to the others:
 - naga keeps the coordinates as they are. By default it flips y in vertex shaders.
 - Every pipeline gets the same offsets for each kind of resource, and column-major matrices. A
   resource without a `register` gets its number from the compiler, and they choose different ones.
+- The counter of a buffer has no register. wgslift gets an offset for it. DXC and glslang choose a
+  free number. Slang takes the next register, which can be the place of another buffer, and has no
+  flag to change that. No shader of the development part fails because of it.
 
 An independent check tried other documented flags on failed shaders of each pipeline, except Slang
 (SPIR-V) + Tint. Only glslang gained from them, and it has these flags now. A process has 30
