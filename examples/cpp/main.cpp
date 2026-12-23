@@ -23,7 +23,7 @@ std::string describe(const json& kind) {
         return kind.at("format").get<std::string>() + " storage texture, "
              + kind.at("access").get<std::string>();
     if (type == "sampler")
-        return kind.at("comparison") ? "comparison sampler" : "filtering sampler";
+        return kind.at("samplerType").get<std::string>() + " sampler";
     return type;
 }
 
