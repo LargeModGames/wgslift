@@ -1048,7 +1048,7 @@ addEventListener("pagehide", () => keepTimer && keepNow());
 // ---- Start ----
 
 arrange();
-const patience = setTimeout(() => say("", "Loading the compiler, 0.7 MB"), 400);
+const patience = setTimeout(() => say("", "Loading the compiler, 0.8 MB"), 400);
 const compiler = loadCompiler();
 try {
   index = await fetchIndex();
