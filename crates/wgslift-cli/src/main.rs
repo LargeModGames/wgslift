@@ -201,9 +201,13 @@ impl Session {
             (false, _, [only]) if args.entry.is_none() => Ok(vec![pair(only)]),
             (false, _, []) => Err(format!("{name} has no function `{main}`")),
             (false, ..) => {
-                let names = found
-                    .iter()
-                    .map(|e| format!("`{}` ({})", e.name, name_of(e.stage)));
+                let names = found.iter().map(|e| {
+                    let stage = match e.stage {
+                        Stage::Fragment => "pixel",
+                        stage => name_of(stage),
+                    };
+                    format!("`{}` ({stage})", e.name)
+                });
                 Err(format!(
                     "{name} has no function `{main}`; choose one with --entry: {}",
                     names.collect::<Vec<_>>().join(", ")
@@ -478,7 +482,7 @@ mod tests {
             Ok(vec![vs])
         );
         let error = entries(|_| (), TWO).unwrap_err();
-        assert!(error.contains("`vs` (vertex), `ps` (fragment)"), "{error}");
+        assert!(error.contains("`vs` (vertex), `ps` (pixel)"), "{error}");
         assert!(entries(|a| a.entry = Some("x".into()), TWO).is_err());
         assert_eq!(entries(|_| (), "float4 main( {"), main(Stage::Fragment));
     }
