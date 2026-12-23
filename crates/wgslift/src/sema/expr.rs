@@ -1225,8 +1225,9 @@ impl Analyzer<'_> {
         match (v.ty.clone(), to) {
             (Type::Sampler(SamplerDim::Any), Type::Sampler(_)) => v,
             (Type::Sampler(SamplerDim::Any), Type::Resource(r))
-                if let Resource::Sampler { comparison } = **r =>
+                if matches!(**r, Resource::Sampler { .. }) =>
             {
+                let comparison = matches!(**r, Resource::Sampler { comparison: true });
                 self.sampler(v.clone(), comparison, span).unwrap_or(v)
             }
             (Type::Scalar(_), Type::Scalar(t)) => self.scalar_convert(v, *t),

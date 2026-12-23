@@ -1649,20 +1649,22 @@ impl Analyzer<'_> {
                 format: self.texture_format(v),
                 ..ir::Global::new(name.clone(), ty.clone(), space, d.span)
             };
+            // A `static` resource can be another name of a global one.
+            if is_static
+                && space == Space::Resource
+                && let Some(ast::Initializer::Expr(e)) = &d.init
+                && let Ok(Expr {
+                    kind: ExprKind::Var(Root::Global(g)),
+                    ty: other,
+                }) = self.expr(e)
+                && other == ty
+            {
+                self.globals.insert(name, g);
+                continue;
+            }
             let mut default = None;
             match (&d.init, space) {
                 (Some(ast::Initializer::SamplerState(..)), Space::Resource) | (None, _) => {}
-                (Some(ast::Initializer::Expr(e)), Space::Resource)
-                    if is_static
-                        && let Ok(Expr {
-                            kind: ExprKind::Var(Root::Global(g)),
-                            ty: other,
-                        }) = self.expr(e)
-                        && other == ty =>
-                {
-                    self.globals.insert(name, g);
-                    continue;
-                }
                 (Some(_), Space::Resource) if is_static => {
                     let message = "a `static` resource that names another one is not supported yet";
                     self.unsupported(d.span, message);

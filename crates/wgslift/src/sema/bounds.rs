@@ -394,19 +394,19 @@ impl Follower<'_> {
                 }
                 self.expr(sampler, bounds)
             }
-            // A value between two finite ones, also for a NaN: `max(NaN, low)` is `low`.
-            ExprKind::Builtin(outer @ ("min" | "max"), args)
-                if let [x, high] = args.as_slice()
-                    && let ExprKind::Builtin(inner @ ("min" | "max"), args) = &x.kind
-                    && let [x, low] = args.as_slice()
-                    && outer != inner =>
-            {
-                let either = self.expr(x, bounds).min(self.expr(low, bounds));
-                either.max(self.expr(high, bounds))
-            }
             ExprKind::Builtin(name, args) => {
-                let values: Vec<f64> = args.iter().map(|x| self.expr(x, bounds)).collect();
-                builtin(name, args, &values)
+                // A value between two finite ones, also for a NaN: `max(NaN, low)` is `low`.
+                if let [x, high] = args.as_slice()
+                    && let ExprKind::Builtin(inner, args) = &x.kind
+                    && let [x, low] = args.as_slice()
+                    && matches!((*name, *inner), ("min", "max") | ("max", "min"))
+                {
+                    let either = self.expr(x, bounds).min(self.expr(low, bounds));
+                    either.max(self.expr(high, bounds))
+                } else {
+                    let values: Vec<f64> = args.iter().map(|x| self.expr(x, bounds)).collect();
+                    builtin(name, args, &values)
+                }
             }
         };
         match e.ty.scalar() {
