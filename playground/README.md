@@ -60,12 +60,12 @@ graphics device. It needs `site/pkg`, and no browser.
 
 `test.mjs` needs Node.js 22 or later and Chrome, and no packages. It starts a headless
 Chrome with a profile of its own, opens `site/` and uses the page as a visitor does:
-seven window sizes, both themes, all examples, an error, the keyboard, links, a slow
-change, a lost device and a browser without WebGPU. It fails on an error in the console,
-a request to another host, a text with a contrast below 4.5, and more than 40 KB of
-JavaScript for the page without the engine and the editor. Set `CHROME` when the browser
-is not in its usual place, and `SHOTS` to a folder for pictures of the page. Its
-arguments go to Chrome:
+seven window sizes, both themes, all examples, an error, the keyboard, links, an own
+shader, a slow change, a lost device and a browser without WebGPU. It fails on an error
+in the console, a request to another host, a text with a contrast below 4.5, and more
+than 40 KB of JavaScript for the page without the engine and the editor. Set `CHROME`
+when the browser is not in its usual place, and `SHOTS` to a folder for pictures of the
+page. Its arguments go to Chrome:
 
 ```bash
 # Without a graphics card

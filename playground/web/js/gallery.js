@@ -10,19 +10,20 @@ const row = (e) => element("a", { href: `#e=${e.id}` }, picture(e), element("spa
   element("b", { textContent: e.title }), element("span", { textContent: e.summary }),
   element("small", { className: "tokens", textContent: (e.shows ?? []).join(", ") })));
 
-// `own`: the names of the empty shaders, each with a function that opens it.
+// `own()` gives the names of the own shaders, each with a function that opens it.
 export function fillGallery(examples, own) {
   const groups = Map.groupBy(examples, (e) => e.group);
+  const mine = element("div", { className: "own" });
+  // There can be others each time.
+  box.onbeforetoggle = ({ newState }) => newState === "open" && mine.replaceChildren(
+    element("p", { textContent: "Your own HLSL" }),
+    ...Object.entries(own()).map(([textContent, open]) => element("button", { type: "button", textContent, onclick() {
+      box.hidePopover();
+      open();
+    } })),
+  );
   box.replaceChildren(
-    element("div", { className: "own" }, element("p", { textContent: "Your own HLSL" }),
-      ...Object.entries(own).map(([textContent, open]) => {
-        const button = element("button", { type: "button", textContent });
-        button.onclick = () => {
-          box.hidePopover();
-          open();
-        };
-        return button;
-      })),
+    mine,
     ...[...groups].flatMap(([group, list]) => [element("h2", { textContent: group }), ...list.map(row)]),
   );
 }

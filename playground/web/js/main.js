@@ -10,7 +10,8 @@ import { showOptions } from "./panels/options.js";
 import { showValues } from "./panels/values.js";
 import { createSeam } from "./seam.js";
 import {
-  BLANK, changedFiles, exampleOf, fetchExample, fetchIndex, isChanged, keep, linkOf, openExample, openFree, openOwn,
+  BLANK, changedFiles, exampleOf, fetchExample, fetchIndex, isChanged, keep, linkOf, makeRoom, openExample, openFree, openOwn,
+  swapOwn,
 } from "./session.js";
 import { DIALECTS, readLink } from "./share.js";
 import { splitter } from "./splitter.js";
@@ -103,6 +104,7 @@ function open(next) {
   output.output("", false);
   $("no-wgsl").hidden = true;
   $("pick").firstElementChild.textContent = example.title;
+  $("mine").hidden = isMine();
   document.title = `${example.title}, wgslift playground`;
   $("canvas").setAttribute("aria-label", `The picture of ${example.title}`);
   markExample(example.id);
@@ -147,10 +149,32 @@ async function openAddress() {
   if (problem) say("bad", problem);
 }
 
-const startFree = (files, options) => {
-  history.pushState(null, "", "#own");
-  return open(openFree(files, options));
-};
+const isMine = () => session?.free && session.home === "local";
+
+// Opens an own shader. The text of the page is selected, so a paste takes its place.
+function openMine(next) {
+  if (location.hash !== "#own") history.pushState(null, "", "#own");
+  open(next);
+  if (narrow.matches) showTab("hlsl");
+  else source.go(0, Object.values(BLANK).includes(source.text) ? source.text.length : 0);
+}
+
+function startFree(files, options) {
+  if (keepTimer) keepNow();
+  makeRoom();
+  openMine(openFree(files, options));
+}
+
+const ownShaders = () => ({
+  ...(load("own") && !isMine() && { "Continue your last one": () => openMine(openOwn()) }),
+  ...(load("own-before") && { "Continue the one before": () => {
+    if (keepTimer) keepNow();
+    swapOwn();
+    openMine(openOwn());
+  } }),
+  "New pixel shader": () => startFree({ "shader.hlsl": BLANK.pixel }, { stage: "pixel" }),
+  "New compute shader": () => startFree({ "shader.hlsl": BLANK.compute }, { stage: "compute" }),
+});
 
 // ---- Translation ----
 
@@ -976,6 +1000,7 @@ $("run").addEventListener("click", async () => {
   $("canvas").focus();
   run();
 });
+$("mine").addEventListener("click", () => openMine(openOwn()));
 $("share").addEventListener("click", share);
 $("reset").addEventListener("click", reset);
 $("play").addEventListener("click", () => press("play"));
@@ -1101,11 +1126,7 @@ const patience = setTimeout(() => say("", "Loading the compiler, 0.8 MB"), 400);
 const compiler = loadCompiler();
 try {
   index = await fetchIndex();
-  fillGallery(index, {
-    "Pixel shader": () => startFree({ "shader.hlsl": BLANK.pixel }, { stage: "pixel" }),
-    "Compute shader": () => startFree({ "shader.hlsl": BLANK.compute }, { stage: "compute" }),
-    ...(load("own") && { "Continue your last one": () => (location.hash = "#own") }),
-  });
+  fillGallery(index, ownShaders);
   await compiler.finally(() => clearTimeout(patience));
   await openAddress();
 } catch (error) {

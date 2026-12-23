@@ -201,6 +201,9 @@ function weigh() {
 const pack = (value) => deflateRawSync(JSON.stringify(value)).toString("base64url");
 const free = (source, options) => ({ files: { "shader.hlsl": source }, values: {}, options });
 const PIXEL = "float4 main(float4 p : SV_Position) : SV_Target { return float4(frac(p.xy / 64), 0.5, 1); }";
+const PAIR = `struct V { float4 p : SV_Position; float2 uv : TEXCOORD0; };
+V VSMain(float3 p : POSITION, float2 uv : TEXCOORD0) { V v; v.p = float4(p, 1); v.uv = uv; return v; }
+float4 PSMain(V v) : SV_Target { return float4(v.uv, 0, 1); }`;
 const compute = (globals, code) =>
   `${globals}; [numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) { ${code} }`;
 
@@ -244,6 +247,11 @@ async function test({ send, run }) {
     await run(`$("#source").shadowRoot.querySelector(".cm-content").focus()`);
     await send("Input.insertText", { text });
   };
+  const paste = (text) => run(`{
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", ${JSON.stringify(text)});
+    $("#source").shadowRoot.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }`);
   const good = `$("#translated").className === "good"`;
   const runs = `!$("#canvas").matches(".waiting") && shown("#transport") && $("#time").textContent !== "00:00.0"`;
 
@@ -333,7 +341,8 @@ async function test({ send, run }) {
   await write("nope nope;");
   await until("an error", `$("#translated").className === "bad" && shown("#strip")`);
   same("the place of an error", await run(`$("#problem b").textContent.split(":")[0]`), "1");
-  same("the old WGSL", await run(`!!$("#output").shadowRoot.querySelector(".stale")`), true);
+  same("the old WGSL", await run(`[!!$("#output").shadowRoot.querySelector(".stale"), $("#length").textContent, $("#copy").disabled]`),
+    [true, "last good WGSL", true]);
   if (gpu) {
     same("last good frame", await run(`shown("#held")`), true);
     if (await run(`(${difference})("${await picture()}")`) < 32) problem("an error clears the picture");
@@ -384,6 +393,24 @@ async function test({ send, run }) {
     [false, `#e=${examples[1]}`]);
   await open("#s=q64FAA");
   same("a wrong link", await run(`$("#translated").textContent`), "There is no shader in this link, so this is an example.");
+
+  // A paste takes the place of the template, and a new shader does not take the paste away.
+  await open();
+  await run(`$("#mine").click()`);
+  await until("Your HLSL", `location.hash === "#own" && ${good}`);
+  await paste(PAIR);
+  const pair = `$("#translated").textContent.startsWith("Translated 2 entry points")`;
+  await until("a vertex and a pixel shader", pair);
+  if (gpu) await until("the two run together", `$("#browser").textContent.startsWith("WebGPU built it")`);
+  await shot("pair");
+  for (const [name, state] of [["New pixel shader", `${good} && !${pair}`], ["Continue the one before", pair]]) {
+    await run(`$("#pick").click(); [...document.querySelectorAll(".own button")].find((b) => b.textContent === "${name}").click()`);
+    await until(name, state);
+  }
+  await press("a", CTRL, "KeyA");
+  await paste(PAIR.replace("PSMain(V v)", "PSMain(float4 v : COLOR)").replace("float4(v.uv, 0, 1)", "v"));
+  await until("two that do not fit", `${good} && !${pair}`);
+  same("the pixel shader goes first", await run(`[$("#pass").options.length, $("#pass").selectedOptions[0].text]`), [2, "PSMain"]);
 
   // HLSL that WGSL cannot express is no mistake of the user.
   await open("#own", { storage: { own: free(`Texture2D t; SamplerState s;

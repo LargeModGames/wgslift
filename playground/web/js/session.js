@@ -124,6 +124,19 @@ export async function linkOf(opened) {
   return opened.free ? `#s=${data}` : `#e=${opened.example.id}&d=${data}`;
 }
 
+// A new own shader takes the place of the last one. If the user changed that, it moves to a second place.
+export function makeRoom() {
+  if (load("own") && isChanged(openOwn())) save("own-before", load("own"));
+}
+
+// The last own shader and the one before it change places.
+export function swapOwn() {
+  const own = load("own-before");
+  save("own-before", null);
+  makeRoom();
+  save("own", own);
+}
+
 // Keeps the changes of a local session. Gives false when this browser keeps nothing.
 export const keep = (opened) => (opened.free ? save("own", changes(opened))
   : save(`e:${opened.example.id}`, isChanged(opened) ? changes(opened) : null));

@@ -379,9 +379,11 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
       "l" auto
       / minmax(0, 1fr);
   }
-  .top { gap: 0; }
-  .pick { height: 32px; }
-  .layouts, .seam, .lift { display: none; }
+  .top { gap: 0; padding: 0 4px 0 12px; }
+  .top button { padding: 0 8px; }
+  .top .pick { flex: 0 1 auto; min-width: 0; height: 32px; }
+  #mine { height: 32px; }
+  .layouts, .source, .seam, .lift { display: none; }
   .hlsl { display: contents; }
   .hlsl .code { grid-area: w; background: var(--bench); }
   .hlsl .strip { grid-area: e; }
@@ -401,16 +403,21 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
   .options .row { min-height: 44px; }
   .options select, .options input:not([type]) { height: 36px; }
   .gallery { border: 0; width: 100vw; }
+  .gallery .own p { flex-basis: 100%; }
+  .gallery .own button { height: 36px; }
 }
 
 @media (max-width: 599px) {
   .tabs button { padding: 0 11px; }
   #reset { display: none; }
+  .mark { margin-right: 8px; }
   .gallery a { grid-template-columns: 128px minmax(0, 1fr); gap: 12px; }
   .gallery img, .gallery .none { width: 128px; height: 72px; }
   .help dl { grid-template-columns: 120px minmax(0, 1fr); }
   .notice p { flex-basis: 100%; }
 }
+
+@media (max-width: 349px) { #share { display: none; } }
 
 /* A phone on its side: the picture on the left. */
 @media (max-width: 1000px) and (max-height: 500px) {
