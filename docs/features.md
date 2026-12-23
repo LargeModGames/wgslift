@@ -28,8 +28,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | State | Rows |
 | --- | --- |
 | Translates, and a case compares it with Direct3D | 116 |
-| Translates, and naga validates it | 128 |
-| Not yet | 29 |
+| Translates, and naga validates it | 144 |
+| Not yet | 15 |
 | No equivalent | 57 |
 
 ## Stages
@@ -58,7 +58,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `SV_StartInstanceLocation` | modern | vertex | yes | **no equivalent**: `v` with the semantic SV_StartInstanceLocation has no equivalent in WebGPU | | |
 | `SV_Position` of a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
 | `SV_ClipDistance` and `SV_ClipDistance1` of a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
-| `SV_ClipDistance` of a pixel shader | d3d11, modern | pixel | yes | **no equivalent**: `c` with the semantic SV_ClipDistance has no equivalent in WebGPU | | |
+| `SV_ClipDistance` of a pixel shader | d3d11, modern | pixel | yes | **no equivalent**: `c` with the semantic SV_ClipDistance is not an input of a pixel shader | | |
 | `SV_RenderTargetArrayIndex` | d3d11, modern | vertex | yes | **no equivalent**: `v` with the semantic SV_RenderTargetArrayIndex has no equivalent in WebGPU | | |
 | `SV_ViewportArrayIndex` | d3d11, modern | vertex | yes | **no equivalent**: `v` with the semantic SV_ViewportArrayIndex has no equivalent in WebGPU | | |
 | `SV_CullDistance` | d3d11, modern | vertex | yes | **no equivalent**: `v` with the semantic SV_CullDistance has no equivalent in WebGPU | | |
@@ -108,21 +108,22 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `float16_t`, `int16_t`, `uint16_t`, with 32 bits | modern | pixel | yes | yes, with a warning: `float16_t` is 32-bit in WGSL | yes | [modern/half_bits](../conformance/cases/modern/half_bits.hlsl) |
 | `double`, with 32 bits | d3d11, modern | pixel | yes | yes, with a warning: `double` is 32-bit in WGSL | yes | no |
 | `int64_t`, `uint64_t`, with 32 bits | modern | pixel | yes | yes, with a warning: `int64_t` is 32-bit in WGSL | yes | no |
-| `uint8_t4_packed` | modern | pixel | yes | **not yet**: unknown type `uint8_t4_packed` | | |
-| `int8_t4_packed` | modern | pixel | yes | **not yet**: unknown type `int8_t4_packed` | | |
+| `uint8_t4_packed` | modern | pixel | yes | yes | yes | no |
+| `int8_t4_packed` | modern | pixel | yes | yes | yes | no |
 | Arrays, also of arrays | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/arrays](../conformance/cases/d3d9/arrays.hlsl), [modern/arrays](../conformance/cases/modern/arrays.hlsl) |
 | Arrays with the size of their value | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Structs and nested structs | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/structs](../conformance/cases/d3d9/structs.hlsl), [compute/buffer_layouts](../conformance/cases/compute/buffer_layouts.hlsl) |
 | Structs without a name | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Struct inheritance | d3d11, modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
+| Fields and methods through the name of a base | modern | pixel | yes | yes | yes | no |
 | Classes | d3d11, modern | pixel | yes | yes | yes | no |
 | Interfaces | d3d11, modern | pixel | yes | **not yet**: interfaces are not supported yet | | |
 | Enums, `enum class` and the type of an enum | modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | `typedef` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `using Color = float4;` | modern | pixel | yes | yes | yes | no |
-| Struct templates and their specializations | modern | pixel | yes | **not yet**: struct templates are not supported yet | | |
-| Alias templates | modern | pixel | yes | **not yet**: alias templates are not supported yet | | |
-| Bit fields | modern | pixel | yes | **not yet**: bit fields are not supported yet | | |
+| Struct templates and their specializations | modern | pixel | yes | yes | yes | no |
+| Alias templates | modern | pixel | yes | yes | yes | no |
+| Bit fields | modern | pixel | yes | yes | yes | no |
 | Resources in structs | d3d11, modern | pixel | yes | **not yet**: resources in structs are not supported yet | | |
 
 ## Expressions
@@ -157,8 +158,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Initializer lists | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/arrays](../conformance/cases/modern/arrays.hlsl) |
 | Hexadecimal and octal numbers and suffixes | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Binary numbers, `1ull` and `1.5L` | modern | pixel | yes | yes | yes | no |
-| `Length` of an array | d3d9, d3d11 | pixel | yes | **not yet**: float[3] has no members | | |
-| `sizeof` | modern | pixel | yes | **not yet**: this expression is not supported yet | | |
+| `Length` of an array | d3d9, d3d11 | pixel | yes | yes | yes | no |
+| `sizeof` | modern | pixel | yes | yes | yes | no |
 
 ## Statements and attributes
 
@@ -174,7 +175,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `[unroll]`, needed for offsets that change in a loop | d3d11, modern | pixel | yes | yes | yes | [modern/offsets_in_loops](../conformance/cases/modern/offsets_in_loops.hlsl) |
 | `[loop]`, `[branch]`, `[flatten]`, `[fastopt]`, `[forcecase]`, `[call]`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
 | `precise`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
-| `[earlydepthstencil]`, dropped without a warning | d3d11, modern | pixel | yes | yes | yes | no |
+| `[earlydepthstencil]`, dropped without a warning | d3d11, modern | pixel | yes | yes, with a warning: `earlydepthstencil` has no effect: in WebGPU the depth test works as if it runs after the shader | yes | no |
 | `[RootSignature]` and `[shader("pixel")]`, without an effect | modern | pixel | yes | yes | yes | no |
 | `[WaveSize]`, without an effect | modern | compute | yes | yes, with a warning: `WaveSize` has no effect: WebGPU chooses the number of lanes | yes | no |
 | `[WaveSize]` with a range, without an effect | modern | compute | yes | yes, with a warning: `WaveSize` has no effect: WebGPU chooses the number of lanes | yes | no |
@@ -193,10 +194,10 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `groupshared` arrays as parameters | modern | compute | yes | yes | yes | no |
 | Default arguments | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl) |
 | Methods and `this` | d3d11, modern | pixel | yes | yes | yes | [compute/struct_functions](../conformance/cases/compute/struct_functions.hlsl), [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
-| Methods outside of the struct | d3d11, modern | pixel | yes | **not yet**: `f` is declared but has no body | | |
+| Methods outside of the struct | d3d11, modern | pixel | yes | yes | yes | no |
 | `static` methods and fields | d3d11, modern | pixel | yes | yes | yes | no |
-| Operators of a struct | modern | pixel | yes | **not yet**: cannot use `Add` on a struct and a struct | | |
-| Function templates | modern | pixel | yes | **not yet**: function templates are not supported yet | | |
+| Operators of a struct | modern | pixel | yes | yes | yes | no |
+| Function templates | modern | pixel | yes | yes | yes | no |
 | Namespaces | d3d11, modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | `using namespace A;` | modern | pixel | yes | **not yet**: `using namespace` is not supported yet; write the namespace before the names | | |
 | `using A::f;` | modern | pixel | yes | **not yet**: `using` of a name is not supported yet; write the namespace before the name | | |
@@ -204,7 +205,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Samplers and buffers as parameters, resources as local variables | d3d11, modern | pixel | yes | yes | yes | no |
 | `_Static_assert` | modern | pixel | yes | yes | yes | no |
 | `extern`, `shared`, `volatile`, `inline` and `export`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
-| A function that shares its name with an intrinsic | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
+| A function that shares its name with an intrinsic, as in FXC | d3d9, d3d11 | pixel | yes | yes | yes | no |
+| A function that shares its name with an intrinsic, as in DXC | modern | pixel | yes | yes, with a warning: this calls the intrinsic `mul` and not the function, as dxc does | yes | no |
 
 ## Preprocessor
 
@@ -218,10 +220,10 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `#line`, `__LINE__`, `#pragma warning` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `#pragma pack_matrix` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `__HLSL_VERSION`, `__hlsl_dx_compiler` | modern | pixel | yes | yes | yes | no |
-| `__SHADER_TARGET_STAGE` | modern | pixel | yes | **not yet**: unknown name `__SHADER_TARGET_STAGE` | | |
-| `__SHADER_TARGET_MAJOR` | modern | pixel | yes | **not yet**: unknown name `__SHADER_TARGET_MAJOR` | | |
-| `__SHADER_TARGET_MINOR` | modern | pixel | yes | **not yet**: unknown name `__SHADER_TARGET_MINOR` | | |
-| `__SHADER_STAGE_PIXEL` | modern | pixel | yes | **not yet**: unknown name `__SHADER_STAGE_PIXEL` | | |
+| `__SHADER_TARGET_STAGE` | modern | pixel | yes | yes | yes | no |
+| `__SHADER_TARGET_MAJOR` | modern | pixel | yes | yes | yes | no |
+| `__SHADER_TARGET_MINOR` | modern | pixel | yes | yes | yes | no |
+| `__SHADER_STAGE_PIXEL` | modern | pixel | yes | yes | yes | no |
 
 ## Uniforms and constant buffers
 
@@ -298,14 +300,14 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `Gather` on arrays and cubes | d3d11, modern | pixel | yes | yes | yes | no |
 | `Gather` with an offset or four offsets | d3d11, modern | pixel | yes | yes | yes | [modern/texture_methods](../conformance/cases/modern/texture_methods.hlsl) |
 | `GatherCmp`, `GatherCmpRed` | d3d11, modern | pixel | yes | yes | yes | [modern/texture_methods](../conformance/cases/modern/texture_methods.hlsl) |
-| `GatherRaw` | modern | pixel | yes | **not yet**: this object has no method `GatherRaw` | | |
+| `GatherRaw` | modern | pixel | yes | **not yet**: `GatherRaw` has no equivalent in WGSL | | |
 | `Load` with a level and an offset | d3d11, modern | pixel | yes | yes | yes | [modern/texture_methods](../conformance/cases/modern/texture_methods.hlsl) |
 | `Load` with a computed offset | modern | pixel | yes | yes | yes | no |
 | `Texture2DMS`: `Load` and `t.sample[i][p]` | d3d11, modern | pixel | yes | yes | yes | no |
 | `t[p]` and `t.mips[1][p]` | d3d11, modern | pixel | yes | yes | yes | [modern/texture_methods](../conformance/cases/modern/texture_methods.hlsl) |
 | `GetDimensions`, also with floats | d3d11, modern | pixel | yes | yes | yes | [modern/texture_methods](../conformance/cases/modern/texture_methods.hlsl) |
 | `GetDimensions` of a `Texture2DMS` | d3d11, modern | pixel | yes | yes | yes | no |
-| `GetSamplePosition` | d3d11, modern | pixel | yes | **no equivalent**: this object has no method `GetSamplePosition` | | |
+| `GetSamplePosition` | d3d11, modern | pixel | yes | **no equivalent**: `GetSamplePosition` has no equivalent in WGSL | | |
 | `CalculateLevelOfDetail` | d3d11, modern | pixel | yes | **no equivalent**: `CalculateLevelOfDetail` has no equivalent in WGSL | | |
 | `CalculateLevelOfDetailUnclamped` | d3d11, modern | pixel | yes | **no equivalent**: `CalculateLevelOfDetailUnclamped` has no equivalent in WGSL | | |
 | `SamplerState` with states, without their effect | d3d11, modern | pixel | yes | yes | yes | no |
@@ -343,8 +345,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Arrays of arrays of resources | d3d11, modern | pixel | yes | **not yet**: nested arrays of resources are not supported | | |
 | Computed indexes of resources and `NonUniformResourceIndex` | modern | pixel | yes | yes | yes | no |
 | Arrays of resources without a size | modern | pixel | yes | **no equivalent**: WebGPU has no resource arrays without a size | | |
-| `ResourceDescriptorHeap` | modern | pixel | yes | **no equivalent**: unknown name `ResourceDescriptorHeap` | | |
-| `SamplerDescriptorHeap` | modern | pixel | yes | **no equivalent**: unknown name `SamplerDescriptorHeap` | | |
+| `ResourceDescriptorHeap` | modern | pixel | yes | **no equivalent**: `ResourceDescriptorHeap` has no equivalent in WGSL | | |
+| `SamplerDescriptorHeap` | modern | pixel | yes | **no equivalent**: `SamplerDescriptorHeap` has no equivalent in WGSL | | |
 
 ## Compute
 
@@ -366,7 +368,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Signed `InterlockedMin` on an `RWByteAddressBuffer` | d3d11, modern | compute | yes | **not yet**: `InterlockedMin` with an int is not supported on this buffer | | |
 | Signed `InterlockedMax` on an `RWByteAddressBuffer` | d3d11, modern | compute | yes | **not yet**: `InterlockedMax` with an int is not supported on this buffer | | |
 | Atomics on textures | d3d11, modern | compute | yes | **no equivalent**: WGSL has no atomic operations on textures; use a buffer | | |
-| 64-bit atomics | modern | compute | yes | **no equivalent**: this object has no method `InterlockedAdd64` | | |
+| 64-bit atomics | modern | compute | yes | **no equivalent**: `InterlockedAdd64` has no equivalent in WGSL | | |
 
 ## Intrinsics
 
@@ -430,9 +432,9 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `QuadReadAcrossX`, `QuadReadAcrossY`, `QuadReadAcrossDiagonal`, `QuadReadLaneAt` | modern | compute | yes | yes | yes | [compute/waves](../conformance/cases/compute/waves.hlsl) |
 | `QuadAny`, `QuadAll` and wave functions in a pixel shader | modern | pixel | yes | yes | yes | no |
 | Wave functions in a vertex shader | modern | vertex | yes | **no equivalent**: `WaveActiveSum` does not work in a vertex shader | | |
-| `WaveMatch` | modern | compute | yes | **not yet**: unknown function `WaveMatch` with 1 arguments | | |
-| `WaveMultiPrefixSum` | modern | compute | yes | **not yet**: unknown function `WaveMultiPrefixSum` with 2 arguments | | |
-| `WaveMultiPrefixCountBits` | modern | compute | yes | **not yet**: unknown function `WaveMultiPrefixCountBits` with 2 arguments | | |
+| `WaveMatch` | modern | compute | yes | **not yet**: `WaveMatch` is not supported: WGSL has no operations for a mask of lanes | | |
+| `WaveMultiPrefixSum` | modern | compute | yes | **not yet**: `WaveMultiPrefixSum` is not supported: WGSL has no operations for a mask of lanes | | |
+| `WaveMultiPrefixCountBits` | modern | compute | yes | **not yet**: `WaveMultiPrefixCountBits` is not supported: WGSL has no operations for a mask of lanes | | |
 
 ## Ray tracing
 
@@ -440,7 +442,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | --- | --- | --- | --- | --- | --- | --- |
 | `RaytracingAccelerationStructure` | modern | compute | yes | **no equivalent**: `RaytracingAccelerationStructure` has no equivalent in WGSL | | |
 | `RayDesc` | modern | compute | yes | **no equivalent**: `RayDesc` has no equivalent in WGSL | | |
-| `RayQuery` | modern | compute | yes | **no equivalent**: unknown name `RayQuery` | | |
+| `RayQuery` | modern | compute | yes | **no equivalent**: `RayQuery` has no equivalent in WGSL | | |
 | Ray generation, hit and miss shaders | modern | other | yes | **no equivalent**: `DispatchRaysIndex` is not supported: WGSL has no ray tracing | | |
 
 ## Effect files
