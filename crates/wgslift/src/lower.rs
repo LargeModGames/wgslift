@@ -63,6 +63,7 @@ struct Lower {
     /// Checks each index into a resource.
     bounds_checks: bool,
     nan_differs: bool,
+    dxc: bool,
     /// The formats that the host gives to storage textures.
     formats: Vec<(String, TextureFormat)>,
     diagnostics: Vec<Diagnostic>,
@@ -78,6 +79,8 @@ pub(crate) struct LowerOptions {
     pub bounds_checks: bool,
     /// Make `!=` true for a NaN. WGSL compilers give false, but false for `==` as well.
     pub nan_differs: bool,
+    /// Place the members of constant buffers as DXC does, and not as FXC.
+    pub dxc: bool,
     /// The formats of storage textures, by name.
     pub formats: Vec<(String, TextureFormat)>,
 }
@@ -102,6 +105,7 @@ pub(crate) fn lower(
         counters: HashMap::new(),
         bounds_checks: options.bounds_checks,
         nan_differs: options.nan_differs,
+        dxc: options.dxc,
         formats: options.formats,
         diagnostics: Vec::new(),
         first_reader: module.functions.len(),
@@ -169,9 +173,9 @@ impl Lower {
     ) {
         let rule = match block.kind {
             BlockKind::Merged => Rule::Wgsl,
-            BlockKind::Buffer | BlockKind::Object => Rule::Registers,
+            BlockKind::Buffer | BlockKind::Object => Rule::Registers { dxc: self.dxc },
         };
-        let mut placer = Placer::new(rule);
+        let mut placer = Placer::new(rule, false);
         let members = block.members.iter().map(|m| (m, &globals[m.global]));
         let mut placed: Vec<(String, u32, Layout)> = members
             .clone()

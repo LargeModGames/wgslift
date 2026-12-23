@@ -402,6 +402,7 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         group,
         bounds_checks,
         nan_differs: dialect.constant_buffers,
+        dxc: !dialect.fxc,
         formats: texture_formats,
     };
     let (mut module, mut bindings) = lower::lower(module, options, &mut diagnostics);

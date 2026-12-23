@@ -1,4 +1,4 @@
-//! The layout of Direct3D 10 constant buffers, as FXC reports it.
+//! The layout of constant buffers, as FXC and DXC report it.
 
 use naga::TypeInner;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
@@ -11,7 +11,9 @@ const STRUCTS: &str = "struct S1{float a;}; struct S2{float2 a;float b;}; struct
     struct A1{float a;float2 b;}; struct A2{float3 a;float2 b;}; struct A3{float a;};
     struct A4{row_major float1x2 m;}; struct A5{row_major float1x2 m;float b;}; struct A6{float2 a;};
     struct A7{A3 t[2];float b;}; struct A8{float3 a[2];float b;};
-    struct P1{min16float a;}; struct P2{min16float a;float b;}; struct P3{P2 s;min16float c;};";
+    struct P1{min16float a;}; struct P2{min16float a;float b;}; struct P3{P2 s;min16float c;};
+    struct R1{float a;row_major float1x3 m;}; struct R2{float a;row_major float3x1 m;};
+    struct R3{float2 a;row_major float3x1 m;}; struct R4{float a;bool2x1 m;};";
 
 /// Members of a constant buffer that ends in `float zz;` (at c9 after a `packoffset`), and what FXC reports: the
 /// offset and size of each variable, and the offset of each field of a struct.
@@ -140,6 +142,23 @@ const ROWS: &[(&str, &str)] = &[
         "a@8:8 b@0:4 zz@144:4",
     ),
     ("float4x4 a:packoffset(c2);", "a@32:64 zz@144:4"),
+    ("R1 s;", "a@0 m@4 zz@16:4"),
+    ("R2 s;", "a@0 m@16 zz@52:4"),
+];
+
+/// The same for DXC, where it differs from FXC.
+const DXC_ROWS: &[(&str, &str)] = &[
+    ("R1 s;", "a@0 m@16 zz@28:4"),
+    ("R2 s;", "a@0 m@4 zz@40:4"),
+    ("R3 s;", "a@0 m@16 zz@52:4"),
+    ("R4 s;", "a@0 m@4 zz@12:4"),
+    ("float a;row_major float1x3 m;", "a@0:4 m@4:12 zz@16:4"),
+    ("float a;row_major float3x1 m;", "a@0:4 m@16:36 zz@52:4"),
+    ("float a;bool2x1 m;", "a@0:4 m@16:8 zz@32:4"),
+    ("bool1x1 m;bool1x1 n;", "m@0:4 n@4:4 zz@16:4"),
+    ("bool2x2 m;min16float b;", "m@0:24 b@24:4 zz@32:4"),
+    ("bool2x2 m[2];", "m[2]@0:56 zz@56:4"),
+    ("P1 s;", "a@0 zz@4:4"),
 ];
 
 /// The offset of the first component of each named value, with array lengths.
@@ -173,8 +192,17 @@ fn describe(m: &Member, base: u32, top: bool, out: &mut Vec<String>) {
 
 #[test]
 fn constant_buffers_have_the_layout_of_fxc() {
+    check_layouts(Dialect::d3d11(), ROWS);
+}
+
+#[test]
+fn constant_buffers_have_the_layout_of_dxc() {
+    check_layouts(Dialect::modern(), DXC_ROWS);
+}
+
+fn check_layouts(dialect: Dialect, rows: &[(&str, &str)]) {
     let mut wrong = Vec::new();
-    for (members, expected) in ROWS {
+    for (members, expected) in rows {
         let last = match members.contains("packoffset") {
             true => ":packoffset(c9)",
             false => "",
@@ -184,7 +212,7 @@ fn constant_buffers_have_the_layout_of_fxc() {
              float4 main() : SV_Target {{ return zz; }}"
         );
         let options = Options {
-            dialect: Dialect::d3d11(),
+            dialect: dialect.clone(),
             ..Options::default()
         };
         let out =

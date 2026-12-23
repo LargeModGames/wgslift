@@ -52,6 +52,7 @@ fn print_with(module: &Module, uniformity: Uniformity) -> (String, Reflection) {
         group: 0,
         bounds_checks: true,
         nan_differs: false,
+        dxc: true,
         formats: Vec::new(),
     };
     let (module, bindings) = crate::lower::lower(module, options, &mut Vec::new());

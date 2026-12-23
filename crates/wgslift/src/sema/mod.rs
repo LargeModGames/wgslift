@@ -1727,6 +1727,10 @@ impl Analyzer<'_> {
             let offset = self.member_offset(block, &d.bindings, register, &ty);
             let minimum = match &ty {
                 Type::Array(..) if !self.dialect.fxc => None,
+                // DXC places a matrix of `bool` as one of minimum precision.
+                Type::Matrix { scalar, .. } if !self.dialect.fxc && *scalar == Scalar::Bool => {
+                    Some(true)
+                }
                 ty => Some(self.ends_minimum(ty)),
             };
             self.module.blocks[block].members.push(BlockMember {

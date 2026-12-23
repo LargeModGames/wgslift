@@ -9,8 +9,9 @@ use crate::types::{Scalar, Type, round_up};
 pub(crate) enum Rule {
     /// The WGSL uniform address space.
     Wgsl,
-    /// The 16-byte registers of a Direct3D constant buffer.
-    Registers,
+    /// The 16-byte registers of a Direct3D constant buffer. DXC places some matrices with
+    /// one row or column at other offsets than FXC.
+    Registers { dxc: bool },
     /// A Direct3D structured buffer: no padding.
     Tight,
 }
@@ -71,12 +72,10 @@ impl Layout {
                 let stride = match rule {
                     Rule::Tight => line,
                     Rule::Wgsl if ty.is_wgsl_matrix() => vector_align(size),
-                    Rule::Wgsl | Rule::Registers => 16,
+                    Rule::Wgsl | Rule::Registers { .. } => 16,
                 };
-                // One register is placed as a vector.
                 let align = match rule {
-                    Rule::Registers if count == 1 => 4,
-                    Rule::Tight => 4,
+                    Rule::Registers { .. } | Rule::Tight => 4,
                     _ => stride,
                 };
                 debug_assert!(ty.scalar() == Some(*scalar));
@@ -101,7 +100,7 @@ impl Layout {
                 };
                 Layout {
                     size: match rule {
-                        Rule::Registers => stride * (len - 1) + element.size,
+                        Rule::Registers { .. } => stride * (len - 1) + element.size,
                         _ => stride * len,
                     },
                     align: match rule {
@@ -116,7 +115,7 @@ impl Layout {
                 }
             }
             Type::Struct(s) => {
-                let mut placer = Placer::new(rule);
+                let mut placer = Placer::new(rule, true);
                 let fields: Vec<(u32, Layout)> = structs[*s]
                     .fields
                     .iter()
@@ -128,7 +127,7 @@ impl Layout {
                     .collect();
                 Layout {
                     size: match rule {
-                        Rule::Registers => placer.end,
+                        Rule::Registers { .. } => placer.end,
                         _ => round_up(placer.end, placer.align),
                     },
                     align: match rule {
@@ -149,18 +148,6 @@ impl Layout {
                     shape: Shape::Vector(ty.scalar().unwrap_or(Scalar::Float), size),
                 }
             }
-        }
-    }
-
-    /// The value starts at a multiple of 16 in a uniform buffer.
-    pub fn starts_register(&self, rule: Rule) -> bool {
-        match &self.shape {
-            Shape::Vector(..) => false,
-            Shape::Matrix { ty, .. } if rule == Rule::Wgsl => !ty.is_wgsl_matrix(),
-            Shape::Matrix {
-                ty, column_major, ..
-            } => lines(ty, *column_major).0 > 1,
-            Shape::Array { .. } | Shape::Struct(..) => true,
         }
     }
 
@@ -282,6 +269,7 @@ impl Layout {
 /// Places the members of a struct or a buffer one after the other.
 pub(crate) struct Placer {
     rule: Rule,
+    in_struct: bool,
     /// The end of the last member.
     pub end: u32,
     /// The largest alignment of a member.
@@ -291,9 +279,11 @@ pub(crate) struct Placer {
 }
 
 impl Placer {
-    pub fn new(rule: Rule) -> Placer {
+    /// For the members of a struct, or of a buffer.
+    pub fn new(rule: Rule, in_struct: bool) -> Placer {
         Placer {
             rule,
+            in_struct,
             end: 0,
             align: 4,
             minimum: false,
@@ -302,7 +292,7 @@ impl Placer {
 
     /// Minimum-precision values do not share a register with other ones.
     pub fn precision(&mut self, minimum: bool) {
-        if self.rule == Rule::Registers && minimum != self.minimum {
+        if matches!(self.rule, Rule::Registers { .. }) && minimum != self.minimum {
             self.end = round_up(self.end, 16);
         }
         self.minimum = minimum;
@@ -311,19 +301,45 @@ impl Placer {
     /// The offset of the next member.
     pub fn place(&mut self, layout: &Layout) -> u32 {
         let start = round_up(self.end, layout.align);
-        let crosses = start / 16 != (start + layout.size.max(1) - 1) / 16;
-        let offset = match self.rule {
-            // A value that does not start a register stays inside one.
-            Rule::Registers if layout.starts_register(self.rule) || crosses => round_up(start, 16),
-            Rule::Wgsl if layout.starts_register(self.rule) => round_up(start, 16),
-            _ => start,
+        let starts_register = match self.rule {
+            Rule::Tight => false,
+            Rule::Wgsl => match &layout.shape {
+                Shape::Vector(..) => false,
+                Shape::Matrix { ty, .. } => !ty.is_wgsl_matrix(),
+                Shape::Array { .. } | Shape::Struct(..) => true,
+            },
+            // A value that does not start a register stays inside of one.
+            Rule::Registers { .. } => self
+                .in_one_register(layout)
+                .is_none_or(|size| start % 16 + size > 16),
+        };
+        let offset = if starts_register {
+            round_up(start, 16)
+        } else {
+            start
         };
         self.end = match self.rule {
-            Rule::Wgsl if layout.starts_register(self.rule) => offset + round_up(layout.size, 16),
+            Rule::Wgsl if starts_register => offset + round_up(layout.size, 16),
             _ => offset + layout.size,
         };
         self.align = self.align.max(layout.align);
         offset
+    }
+
+    /// The bytes that have to lie in one register, or `None` for a value that starts one.
+    fn in_one_register(&self, layout: &Layout) -> Option<u32> {
+        match &layout.shape {
+            Shape::Vector(..) => Some(layout.size),
+            Shape::Matrix {
+                ty, column_major, ..
+            } => {
+                // In a struct, DXC looks at the columns also when the rows lie in memory.
+                let dxc = self.in_struct && self.rule == Rule::Registers { dxc: true };
+                let (count, size) = lines(ty, *column_major || dxc);
+                (count == 1).then_some(u32::from(size) * 4)
+            }
+            Shape::Array { .. } | Shape::Struct(..) => None,
+        }
     }
 
     /// Puts a member at `offset`. The next one goes after all members so far.

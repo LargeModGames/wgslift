@@ -126,7 +126,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `ConstantBuffer<T>` as a parameter or a local variable | `modern` | a copy of the values |
 | All uniforms | `d3d9` | one uniform buffer with the offsets of WGSL. The reflection has each offset, and the `c` register of a source that names one |
 | `min16float` and the other minimum types in a constant buffer | `d3d11`, `modern` | 4 bytes for each component, as in FXC and in the reflection of DXC. A change between them and 32-bit types starts at the next 16 bytes. In FXC this also counts for arrays and structs, in DXC only for members outside of them. On Direct3D 12 the code of DXC read 16 bits for each component, against its own reflection: see [this case](../conformance/cases/modern/minimum_types_in_buffer.hlsl) |
-| A matrix in a buffer | `d3d11`, `modern` | columns, unless the source says `row_major` |
+| A matrix in a buffer | `d3d11`, `modern` | columns, unless the source says `row_major`. FXC and DXC put some matrices with one row or column, and matrices of `bool`, at other offsets. wgslift follows the compiler of the dialect |
 | A matrix in a buffer | `d3d9` | rows, unless the source says `column_major`. This is not the default of FXC |
 | `StructuredBuffer<float3>` | `d3d11`, `modern` | `array<array<f32, 3>>`, because a `vec3f` takes 16 bytes |
 | `ByteAddressBuffer` | `d3d11`, `modern` | `array<u32>` with the address divided by 4 |
@@ -213,9 +213,9 @@ Small differences that are left:
   a constant, with a warning. FXC makes it a uniform with a default value.
 - `a % b` on floats in `d3d9` and `d3d11`. FXC divides first and WGSL does not, so the last
   bits differ: by 2e-6 at most for numbers up to 16. `fmod` does not have this difference.
-- In `modern`, a `row_major` matrix with one column in a struct of a constant buffer. In
-  `struct S { float a; row_major float3x1 m; };`, DXC puts `m` at 4. wgslift puts it at 16, as
-  FXC does.
+- In `modern`, a matrix in a constant buffer that shares its first 16 bytes with other values,
+  such as `m` in `float a; float3x1 m;`. The reflection of DXC puts it at 4, but its code reads
+  from 0. wgslift uses 4 for both.
 - `smoothstep(y, 0, x)` with a `y` that is exactly 0 at run time, and `smoothstep` with
   minus infinity as both edges.
 - `isinf` is true in `ps_3_0` also above 2^126, where `rcp` gives 0. In wgslift it is true
