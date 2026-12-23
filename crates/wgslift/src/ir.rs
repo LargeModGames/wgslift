@@ -358,8 +358,8 @@ pub enum Stmt {
     Block(Block),
 }
 
-/// A literal value.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A literal value. Two floats are equal when they have the same bits.
+#[derive(Clone, Copy)]
 pub enum Literal {
     /// A bool.
     Bool(bool),
@@ -378,6 +378,34 @@ impl Literal {
             Literal::Int(i) => u32::try_from(i).ok(),
             Literal::Uint(u) => Some(u),
             _ => None,
+        }
+    }
+
+    /// Its kind and its bits.
+    pub fn bits(self) -> (u8, u32) {
+        match self {
+            Literal::Bool(b) => (0, u32::from(b)),
+            Literal::Int(i) => (1, i as u32),
+            Literal::Uint(u) => (2, u),
+            Literal::Float(f) => (3, f.to_bits()),
+        }
+    }
+}
+
+impl PartialEq for Literal {
+    fn eq(&self, other: &Literal) -> bool {
+        self.bits() == other.bits()
+    }
+}
+
+impl std::fmt::Debug for Literal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Literal::Bool(b) => write!(f, "Bool({b})"),
+            Literal::Int(i) => write!(f, "Int({i})"),
+            Literal::Uint(u) => write!(f, "Uint({u})"),
+            Literal::Float(x) if x.is_nan() => write!(f, "Float(NaN {:#x})", x.to_bits()),
+            Literal::Float(x) => write!(f, "Float({x:?})"),
         }
     }
 }

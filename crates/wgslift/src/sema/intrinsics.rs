@@ -792,7 +792,10 @@ fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     let abs = cx.dialect().abs_domain_math && !constant;
     let legacy = cx.dialect().legacy_multiply && !constant;
     // For fxc a constant 0 to any power is 0.
-    let zero_base = base.is_some_and(|x| x.iter().all(|c| *c == Literal::Float(0.0)));
+    let zero_base = base.is_some_and(|x| {
+        x.iter()
+            .all(|c| matches!(c, Literal::Float(f) if *f == 0.0))
+    });
     Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
         if legacy && zero_base {
             drop_value(cx, p.pop().unwrap());
@@ -821,13 +824,14 @@ fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
 /// A constant exponent that fxc turns into products, the same for all components.
 fn small_power(cx: &dyn Lowerer, e: &Expr) -> Option<i32> {
     let value = cx.constant(e)?;
-    let n = match value[0] {
-        Literal::Int(n) => n as f32,
-        Literal::Uint(n) => n as f32,
-        Literal::Float(f) => f,
-        Literal::Bool(_) => return None,
+    let number = |c: &Literal| match *c {
+        Literal::Int(n) => Some(n as f32),
+        Literal::Uint(n) => Some(n as f32),
+        Literal::Float(f) => Some(f),
+        Literal::Bool(_) => None,
     };
-    let whole = n.fract() == 0.0 && value.iter().all(|c| *c == value[0]);
+    let n = number(&value[0])?;
+    let whole = n.fract() == 0.0 && value.iter().all(|c| number(c) == Some(n));
     (whole && (-4.0..=8.0).contains(&n) && n != 7.0).then_some(n as i32)
 }
 

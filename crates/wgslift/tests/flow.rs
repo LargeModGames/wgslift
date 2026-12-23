@@ -391,6 +391,11 @@ fn a_resource_that_is_not_known_is_an_error() {
         ),
         (
             "",
+            "return (k > 0 ? many[asuint(0.0) >> 31] : many[asuint(-0.0) >> 31]).Sample(s, uv);",
+            "is not the same resource on every path",
+        ),
+        (
+            "",
             "Texture2D t; if (k > 0) t = a; else t = b; return t.Sample(s, uv);",
             "`t` is not the same resource on every path",
         ),
@@ -487,4 +492,18 @@ fn a_const_buffer_can_have_new_elements_in_dxc() {
     );
     let error = result(functions, body, Dialect::d3d11()).expect_err(body);
     assert!(error.contains("`x` is `const`"), "{error}");
+}
+
+#[test]
+fn functions_with_other_nan_values_are_not_shared() {
+    let functions = "uint f(Texture2D x, float v) { return asuint(v) + uint(x.Load(0).x); }";
+    let body = "uint n = 0; [unroll] for (int i = 0; i < 2; i++) {
+        float v = asfloat(0x7fc00001u + i);
+        n += f(many[k], v) + uint(a.SampleLevel(s, uv, 0, int2(i, asuint(v) & 1)).x);
+    } return n;";
+    let wgsl = result(functions, body, Dialect::modern()).expect("a translation");
+    assert!(
+        wgsl.contains("| 0x400001u") && wgsl.contains("| 0x400002u"),
+        "{wgsl}"
+    );
 }

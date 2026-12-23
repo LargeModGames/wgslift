@@ -337,29 +337,16 @@ fn ends_in_continue(block: &[Stmt]) -> bool {
     }
 }
 
-fn same(a: &Value, b: &Value) -> bool {
-    a.len() == b.len() && a.iter().zip(&**b).all(|(a, b)| bits(*a) == bits(*b))
-}
-
 /// `env` knows the value of local `id` as `v`.
 fn knows(env: &Env, id: usize, v: Option<&Value>) -> bool {
-    matches!((v, env.get(&id)), (Some(v), Some(Some(o))) if same(v, o))
-}
-
-fn bits(l: Literal) -> (u8, u32) {
-    match l {
-        Literal::Bool(b) => (0, u32::from(b)),
-        Literal::Int(i) => (1, i as u32),
-        Literal::Uint(u) => (2, u),
-        Literal::Float(f) => (3, f.to_bits()),
-    }
+    matches!((v, env.get(&id)), (Some(v), Some(Some(o))) if **v == **o)
 }
 
 fn key(f: usize, env: &Env) -> Key {
     let mut key: Vec<_> = env
         .iter()
         .map(|(id, v)| {
-            let v = v.iter().flat_map(|v| v.iter().map(|l| bits(*l)));
+            let v = v.iter().flat_map(|v| v.iter().map(|l| l.bits()));
             (*id, v.collect::<Vec<_>>())
         })
         .collect();

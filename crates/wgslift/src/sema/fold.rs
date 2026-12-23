@@ -564,12 +564,8 @@ pub(crate) fn literal(components: &[Literal], ty: &Type, structs: &[StructDef]) 
         kind: ExprKind::Literal(l),
         ty: Type::Scalar(ty.scalar().expect("a numeric type")),
     };
-    let same = |c: &Literal| match (c, components[0]) {
-        (Literal::Float(a), Literal::Float(b)) => a.to_bits() == b.to_bits(),
-        (a, b) => *a == b,
-    };
     match ty {
-        Type::Vector(..) if components.iter().all(same) => Expr {
+        Type::Vector(..) if components.iter().all(|c| *c == components[0]) => Expr {
             kind: ExprKind::Splat(Box::new(one(components[0]))),
             ty: ty.clone(),
         },
@@ -617,12 +613,7 @@ pub(super) fn convert(c: Literal, to: Scalar, valid: &mut bool) -> Literal {
 
 /// The bits of a component as another type.
 fn bits(c: Literal, to: Scalar) -> Literal {
-    let bits = match c {
-        Literal::Float(f) => f.to_bits(),
-        Literal::Int(i) => i as u32,
-        Literal::Uint(u) => u,
-        Literal::Bool(b) => u32::from(b),
-    };
+    let (_, bits) = c.bits();
     match to.base() {
         Scalar::Int => Literal::Int(bits as i32),
         Scalar::Uint | Scalar::Bool => Literal::Uint(bits),
