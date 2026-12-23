@@ -108,7 +108,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | A `case` that falls into the next one | `modern` | a copy of the code of the next `case`. FXC rejects this; wgslift accepts it in all dialects |
 | A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first |
 | A uniform that the shader writes | `d3d9` | a private copy that starts with the value of the host |
-| Bit fields | `modern` | bits of an integer that the fields share, in the order of DXC |
+| Bit fields | `modern` | bits of an integer that the fields share, in the order of DXC. A conversion of such a struct is an error, except `(S)0` and a list with a number for each field |
 | Swizzles as targets, `m._m00_m11 = v` | all | one assignment for each component |
 | Functions with resources as parameters | all | a copy of the function for each set of resources |
 | Matrices with one row or one column, and matrices of ints and bools | all | an array of rows |
@@ -119,6 +119,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | --- | --- | --- |
 | `cbuffer`, `ConstantBuffer<T>` and `$Globals` | `d3d11`, `modern` | a uniform buffer each. Every member lies at its Direct3D offset: members that share 16 bytes become one vector, and `bitcast` reads them |
 | All uniforms | `d3d9` | one uniform buffer with the offsets of WGSL. The reflection has each offset, and the `c` register of a source that names one |
+| `min16float` and the other minimum types in a constant buffer | `d3d11`, `modern` | 4 bytes for each component. A change between them and 32-bit types starts at the next 16 bytes. In FXC this also counts for arrays and structs, in DXC only for members outside of them |
 | A matrix in a buffer | `d3d11`, `modern` | columns, unless the source says `row_major` |
 | A matrix in a buffer | `d3d9` | rows, unless the source says `column_major`. This is not the default of FXC |
 | `StructuredBuffer<float3>` | `d3d11`, `modern` | `array<array<f32, 3>>`, because a `vec3f` takes 16 bytes |
@@ -205,6 +206,9 @@ Small differences that are left:
   a constant, with a warning. FXC makes it a uniform with a default value.
 - `a % b` on floats in `d3d9` and `d3d11`. FXC divides first and WGSL does not, so the last
   bits differ: by 2e-6 at most for numbers up to 16. `fmod` does not have this difference.
+- In `modern`, a `row_major` matrix with one column in a struct of a constant buffer. In
+  `struct S { float a; row_major float3x1 m; };`, DXC puts `m` at 4. wgslift puts it at 16, as
+  FXC does.
 - `smoothstep(y, 0, x)` with a `y` that is exactly 0 at run time, and `smoothstep` with
   minus infinity as both edges.
 - `isinf` is true in `ps_3_0` also above 2^126, where `rcp` gives 0. In wgslift it is true
@@ -303,7 +307,7 @@ request that from the adapter.
 | --- | --- | --- |
 | `bounds_checks` | `true` | Tests each index of a texture and a storage buffer. With `false` the module is shorter, and an index past the end reads or writes another element of the same resource, or does nothing |
 | `input_limit` | `None` | A promise about the uniforms, inputs and texels: none is a NaN or larger than the limit. `d3d9` then prints a plain `a * b` where the product of the limits cannot be infinite. A wrong promise brings back NaN where Direct3D 9 has 0. No effect in the other dialects |
-| `loop_limit` | `None` | The most loop passes of one invocation, summed over all loops. When they are used up, every loop ends and the shader goes on with the values that it has |
+| `loop_limit` | `None` | The most loop passes of one invocation, summed over all loops. When they are used up, every loop ends and the shader goes on with the values that it has. Loops that hold a barrier, also in a function that they call, share a second budget of the same size, because WGSL allows a barrier only in uniform control flow. So the total is at most twice the limit |
 | `target` | `WebGpu` | `Naga` leaves out `enable subgroups;`. With a `[numthreads(x, y, z)]` where `y` or `z` is above 1, naga has no index of the lane, so the shader counts the lanes that start, with a warning. This is the same when the wave is full |
 | `texture_formats` | none | The format of an `RWTexture`. A format with fewer bits rounds, as in Direct3D |
 | `locations`, `bindings`, `group` | | Only the numbers of the interface. The values stay the same |
