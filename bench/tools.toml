@@ -161,7 +161,7 @@ step = [{ name = "Direct3D layout", more = "" }]
 
 [[pipeline.command]]
 tool = "wgslift"
-args = "{input} -o {wgsl} --entry {entry} --stage {stage} {when} --target webgpu --bindings registers --shift b=0 --shift t=100 --shift s=300 --shift u=500 --shift counter=700 {includes} {defines}"
+args = "{input} -o {wgsl} --entry {entry} --stage {stage} {when} --target webgpu --bindings registers --shift b=0 --shift t=100 --shift s=300 --shift u=500 --shift counter=700 {more} {includes} {defines}"
 include = "-I {dir}"
 define = "-D {name}={value}"
 stages = { vertex = "vertex", pixel = "pixel", compute = "compute" }
@@ -324,7 +324,7 @@ step = [{ name = "defaults", more = "" }]
 # The program has no documented option for an entry point, a stage, a macro or an include folder.
 [[pipeline.command]]
 tool = "crosstl"
-args = "translate {input} --backend wgsl --output {wgsl}"
+args = "translate {input} --backend wgsl --output {wgsl} {more}"
 
 [[pipeline]]
 name = "oneshader"
@@ -334,7 +334,7 @@ step = [{ name = "defaults", more = "" }]
 
 [[pipeline.command]]
 tool = "oneshader"
-args = "-T {stage}_{model} -E {entry} --target wgsl -Zpc {when} {project} {includes} {defines} -Fo {wgsl} {input}"
+args = "-T {stage}_{model} -E {entry} --target wgsl -Zpc {when} {more} {project} {includes} {defines} -Fo {wgsl} {input}"
 project = "-enable-16bit-types"
 include = "-I {dir}"
 define = "-D {name}={value}"

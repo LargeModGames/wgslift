@@ -202,12 +202,28 @@ pub struct Tools {
     pub hashes: Vec<(String, String)>,
 }
 
+impl Manifest {
+    fn read() -> Result<Manifest, String> {
+        let manifest: Manifest =
+            toml::from_str(MANIFEST).map_err(|e| format!("tools.toml: {e}"))?;
+        for pipeline in &manifest.pipeline {
+            let takes = |c: &Command| c.args.split_whitespace().any(|w| w == "{more}");
+            if !pipeline.command.iter().any(takes) {
+                let name = &pipeline.name;
+                return Err(format!(
+                    "tools.toml: the flags of a step of `{name}` are lost"
+                ));
+            }
+        }
+        Ok(manifest)
+    }
+}
+
 impl Tools {
     /// Reads `tools.toml` and checks every file in it. Another hash is an error, but not for a
     /// program with `reports`.
     pub fn load(root: &Path, wgslift: &Path) -> Result<Tools, String> {
-        let manifest: Manifest =
-            toml::from_str(MANIFEST).map_err(|e| format!("tools.toml: {e}"))?;
+        let manifest = Manifest::read()?;
         let mut programs = BTreeMap::new();
         let mut skipped = Vec::new();
         for tool in &manifest.tool {
@@ -419,6 +435,11 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_pipeline_takes_the_flags_of_a_step() {
+        Manifest::read().unwrap();
+    }
 
     #[test]
     fn an_error_of_dxc_is_no_crash() {
