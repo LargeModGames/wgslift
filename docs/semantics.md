@@ -246,7 +246,9 @@ Dropped with a warning:
 - `[WaveSize]`: WebGPU chooses the number of lanes.
 - `[WaveOpsIncludeHelperLanes]`: the device decides if helper lanes count.
 - `[[vk::offset]]`: a member stays at its Direct3D offset.
-- `[[vk::push_constant]]` and `[[vk::constant_id]]`: the variable is in a uniform buffer.
+- `[[vk::push_constant]]`: the block is a uniform buffer.
+- `[[vk::constant_id]]`: the variable is no `override` of WGSL. Without `static` it is a uniform,
+  with `static` it keeps its value.
 - `[[vk::index(1)]]` for blending with two sources: every output has a `@location` and none
   has a `@blend_src`.
 - The value of a global variable that is a uniform, and of a `groupshared` variable.

@@ -67,8 +67,9 @@ for entry in wgslift::entry_points(&parsed.unit) {
 }
 ```
 
-wgslift does not print the `override` constants of WGSL. A `[[vk::constant_id]]` becomes a
-uniform, with a warning. Use a macro where the value has to be a constant.
+wgslift does not print the `override` constants of WGSL. A `[[vk::constant_id]]` gives a
+warning: without `static` the variable is a uniform, with `static` it keeps its value. Use a
+macro where the host has to choose a constant.
 
 ## Bind groups that several shaders share
 
