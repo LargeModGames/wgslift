@@ -954,3 +954,12 @@ fn a_direct3d_9_sampler_has_one_dimension() {
         assert!(found.contains(message), "{body}: {found}");
     }
 }
+
+#[test]
+fn a_sampler_parameter_can_be_a_sampler_state() {
+    let source = "sampler old; Texture2D t;
+        float4 f(sampler x, float2 uv) { return t.Sample(x, uv); }
+        float4 main(float2 uv : TEXCOORD0) : SV_Target { return f(old, uv); }";
+    let (output, _) = valid(source, options(Stage::Fragment));
+    assert!(output.wgsl.contains("textureSample(t, old, uv)"));
+}

@@ -2058,9 +2058,10 @@ impl Analyzer<'_> {
     }
 }
 
-/// Gives each plain `sampler` the dimension of the functions that use it.
+/// Gives each plain `sampler` the type of its uses: the dimension of the functions, or
+/// `SamplerState`.
 fn find_sampler_dims(module: &mut ir::Module, diagnostics: &mut Vec<Diagnostic>) -> Option<()> {
-    let mut uses = Vec::new();
+    let (mut uses, mut states) = (Vec::new(), Vec::new());
     visit_module(module, &mut |e| {
         if let ExprKind::Sample { sampler, .. } = &e.kind
             && let (ExprKind::Var(Root::Global(g)), Type::Sampler(dim)) =
@@ -2068,7 +2069,19 @@ fn find_sampler_dims(module: &mut ir::Module, diagnostics: &mut Vec<Diagnostic>)
         {
             uses.push((*g, *dim));
         }
+        if let (ExprKind::Var(Root::Global(g)), Some(Resource::Sampler { .. })) =
+            (&e.kind, e.ty.resource())
+        {
+            states.push((*g, e.ty.clone()));
+        }
     });
+    // A function can use its `sampler` parameter as a `SamplerState`.
+    for (g, ty) in states {
+        let global = &mut module.globals[g];
+        if global.ty == Type::Sampler(SamplerDim::Any) {
+            global.ty = ty;
+        }
+    }
     let before = diagnostics.len();
     for (g, dim) in uses {
         let global = &mut module.globals[g];
