@@ -303,5 +303,9 @@ some old ones changed:
 - `Namespace::name` is an `Ident`, and `BufferBlock::nested` holds the declarations inside of a
   buffer.
 - `syntax::Options` has the new field `fxc`. Set it to `true` for the preprocessor of FXC.
+  `pp::preprocess_files` and `parser::parse_tokens` have a new parameter for it.
+- Some structs have new fields, which code that builds them has to set: `template` and
+  `specialization` of `Function` and `StructDef`, `Typedef::template`, `Declarator::bits`,
+  `Bindings::access`, `StateAssignment::index` and `Token::row_major`.
 - `Parsed` is `#[non_exhaustive]`, and the constant `MAX_TREE_DEPTH` is gone.
 - `Diagnostic` is `#[non_exhaustive]`. Make one with `Diagnostic::error` or `Diagnostic::warning`.

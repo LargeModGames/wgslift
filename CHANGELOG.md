@@ -32,7 +32,8 @@ changes.
 - `wgslift-syntax`: `Namespace::name` is an `Ident`, `BufferBlock::nested` holds the
   declarations inside a buffer, a cast has the sizes of an array type, `StructDef::base` is
   `bases`, the constant `MAX_TREE_DEPTH` is gone, and `Diagnostic` and `Parsed` are
-  `#[non_exhaustive]`.
+  `#[non_exhaustive]`. `pp::preprocess_files` and `parser::parse_tokens` take `fxc`, and several
+  structs of the tree have new fields.
 - More invalid HLSL is an error, as in fxc and dxc: two declarations of a name in one scope,
   writes to `const`, vector conditions, a name before its declaration, reserved words as
   names, a function that does not always return a value, loops that never end, a register of
