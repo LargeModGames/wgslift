@@ -28,6 +28,9 @@ Not run yet.
 "Not run" means that the program was not installed when this run was made. It says nothing about
 the program.
 
+wgslift 0.3.0 is a later commit than the one above. It gives the same WGSL for all 3,333 shaders of
+the development part.
+
 ## Coverage
 
 ### Held-out part
