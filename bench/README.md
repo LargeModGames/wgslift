@@ -57,7 +57,8 @@ cargo run --release -- coverage --shaders work/holdout-set/shaders.jsonl --resul
 
 The computer must be quiet: close other programs, and start the run at normal priority. The run
 waits until others use less than 5 % of the processors, and measures a round again when they use
-more during it. It gives up after 10 minutes. It uses the shaders that the coverage run in the same
+more during it. In a round that starts programs they may use 10 %, because the work of Windows for
+each new process counts as theirs. It gives up after 10 minutes. It uses the shaders that the coverage run in the same
 results folder found.
 
 ```

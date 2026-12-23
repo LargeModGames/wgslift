@@ -975,11 +975,15 @@ impl<'a> Speed<'a> {
     fn method(&self) -> String {
         let rounds = |table: &str| self.table(table).map(|s| s.round + 1).max().unwrap_or(0);
         let window = self.window;
-        let others = self.samples.iter().map(|s| s.others).fold(0.0, f64::max);
+        let others = |tables: [&str; 2]| {
+            let own = tables.iter().flat_map(|t| self.table(t));
+            100.0 * own.map(|s| s.others).fold(0.0, f64::max)
+        };
         format!(
             "- Date {}, seed {}. {}.\n- In a warm process: {} rounds that do not count, then {}. Many \
              threads: {} rounds. Programs: {} starts. File to file: {} rounds.\n- The largest part of \
-             the processor time that other programs used during a round: {:.1} %.",
+             the processor time that other programs used during a round: {:.1} %, and {:.1} % in the \
+             rounds that start programs.",
             window.date,
             window.seed,
             window.note.trim_end_matches('.'),
@@ -988,7 +992,8 @@ impl<'a> Speed<'a> {
             rounds("batch"),
             rounds("start"),
             rounds("pipeline"),
-            100.0 * others
+            others(["process", "batch"]),
+            others(["start", "pipeline"])
         )
     }
 

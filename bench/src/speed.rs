@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use crate::coverage::{LIMIT, Row};
 use crate::inproc::{Compiler, Job, Kind};
 use crate::log::{Lines, Run, today};
-use crate::quiet::Quiet;
+use crate::quiet::{BUSY, BUSY_WITH_STARTS, Quiet};
 use crate::shaders::{self, Listed, Shader};
 use crate::stats::{Random, SEED};
 use crate::tools::{Command, End, Files, Finished, Pipeline, Tools};
@@ -318,7 +318,7 @@ impl Bench<'_> {
                 !self.is_done("process", kind.name(), id, round)
             };
             let open: Vec<_> = jobs.iter().filter(open).collect();
-            self.round(open.len(), || {
+            self.round(open.len(), BUSY, || {
                 let mut samples = Vec::new();
                 for (kind, id, job) in &open {
                     let start = Instant::now();
@@ -352,7 +352,7 @@ impl Bench<'_> {
             for (kind, threads, times) in &runs {
                 let shader = threads.to_string();
                 let open = !self.is_done("batch", kind.name(), &shader, round);
-                self.round(usize::from(open), || {
+                self.round(usize::from(open), BUSY, || {
                     let time = self.threads(*kind, *threads, *times)?;
                     Ok(vec![Sample {
                         count: times * self.sets.all.ids.len(),
@@ -440,7 +440,7 @@ impl Bench<'_> {
                     .filter(|r| !self.is_done("start", r.0, "", round));
                 open.extend(new.map(|r| (round, *r)));
             }
-            self.round(open.len(), || {
+            self.round(open.len(), BUSY_WITH_STARTS, || {
                 let mut samples = Vec::new();
                 for (round, (tool, command, more)) in &open {
                     let done = self.run_program(command, &shader, more, &files)?;
@@ -484,7 +484,7 @@ impl Bench<'_> {
             let open =
                 |(p, s): &&(&Pipeline, &Shader)| !self.is_done("pipeline", &p.name, &s.id, round);
             let open: Vec<_> = runs.iter().filter(open).collect();
-            self.round(open.len(), || {
+            self.round(open.len(), BUSY_WITH_STARTS, || {
                 let mut samples = Vec::new();
                 for (pipeline, shader) in &open {
                     files.clear();
@@ -514,12 +514,13 @@ impl Bench<'_> {
     fn round(
         &self,
         open: usize,
+        most: f64,
         measure: impl FnMut() -> Result<Vec<Sample>, String>,
     ) -> Result<(), String> {
         if open == 0 {
             return Ok(());
         }
-        let (samples, load) = self.quiet.round(measure)?;
+        let (samples, load) = self.quiet.round(most, measure)?;
         for sample in samples {
             self.log.add(&Sample {
                 others: load.others,

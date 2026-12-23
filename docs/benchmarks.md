@@ -376,7 +376,8 @@ Not run yet.
 - The programs run at normal priority.
 - The runner waits until other programs use less than 5 % of the processors. When they use more
   during a round, the whole round is thrown away and measured again. No time has an influence on
-  this.
+  this. For the rounds that start programs the limit is 10 %: Windows and the virus scanner work for
+  each new process, and that counts as the work of others.
 - The time of a shader is the median of its rounds. Ratios are geometric means over the shaders.
 - No sample is removed as an outlier. The tables show how many are far from the median.
 - One sample of the table with threads takes at least a second: the set runs as often as this needs.

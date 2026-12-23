@@ -7,7 +7,10 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetSystemTimes};
 
 /// The part of the processor time that others may use.
-const BUSY: f64 = 0.05;
+pub const BUSY: f64 = 0.05;
+/// The same during a round that starts programs. Windows and the virus scanner work for each new
+/// process, and that counts as the work of others: 5 to 7 % on a machine that does nothing else.
+pub const BUSY_WITH_STARTS: f64 = 0.10;
 const PATIENCE: Duration = Duration::from_secs(600);
 const TOO_BUSY: &str = "the computer is busy: close other programs and start again";
 
@@ -29,10 +32,11 @@ pub struct Load {
 }
 
 impl Quiet {
-    /// Measures one round on a quiet machine. When other programs were busy during the round,
-    /// all of it is thrown away and measured again.
+    /// Measures one round on a quiet machine. When other programs used more than `most` during
+    /// the round, all of it is thrown away and measured again.
     pub fn round<T>(
         &self,
+        most: f64,
         mut measure: impl FnMut() -> Result<T, String>,
     ) -> Result<(T, Load), String> {
         let start = Instant::now();
@@ -45,7 +49,7 @@ impl Quiet {
             let (idle, all) = (after.0 - load.0, (after.1 - load.1).max(1));
             let own = own_time() - own + self.children.load(Ordering::Relaxed);
             let others = all.saturating_sub(idle + own) as f64 / all as f64;
-            let quiet = before && others <= BUSY;
+            let quiet = before && others <= most;
             if quiet || self.busy {
                 return Ok((result, Load { others, quiet }));
             }

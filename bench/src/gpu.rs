@@ -10,7 +10,7 @@ use wgpu::util::DeviceExt;
 
 use crate::coverage::{LIMIT, Row};
 use crate::log::{Run, today};
-use crate::quiet::Quiet;
+use crate::quiet::{BUSY, Quiet};
 use crate::shaders::{self, Listed, Shader};
 use crate::stats::{Random, SEED};
 use crate::tools::{End, Files, Pipeline, Tools};
@@ -176,7 +176,7 @@ fn create(
     let mut used = Duration::ZERO;
     for round in 0..WARM_UP + options.rounds.unwrap_or(8) {
         Random(SEED + round as u64).shuffle(&mut texts);
-        let (new, now) = quiet.round(|| {
+        let (new, now) = quiet.round(BUSY, || {
             let start = Instant::now();
             let gpu = Gpu::new(tools, options)?;
             info = Some(gpu.info.clone());
