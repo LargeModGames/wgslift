@@ -471,9 +471,11 @@ function showPicture() {
   if (trusted && gpuProblem) notice(recorded + REASONS[gpuProblem]);
   else if (trusted && stopped) {
     const slow = stopped.reason === "slow";
-    const text = slow ? `One frame took ${(stopped.milliseconds / 1000).toFixed(1)} s, so it stopped.`
-      : stopped.reason === "lost" ? `The graphics device was lost.${recorded && " This is a recorded picture."}` : `The browser stopped the shader. ${stopped.message ?? ""}`;
-    notice(text, ...(slow ? [["Run at half size", () => {
+    const { refused } = stopped;
+    const text = slow ? `One frame took ${(stopped.milliseconds / 1000).toFixed(1)} s, so ${
+      refused && programSession === session ? "the change does not run" : "it stopped"}.`
+      : stopped.reason === "lost" ? `The graphics device was lost.${recorded && " This is a recorded picture."}` : `The browser stopped the shader. ${(stopped.message ?? "").split("\n")[0]}`;
+    notice(text, ...(slow && !refused ? [["Run at half size", () => {
       setScale("0.5");
       again();
     }]] : []), ["Run again", again]);
@@ -655,10 +657,12 @@ function again() {
   acted = true;
   stopped = null;
   gpuProblem = null;
-  if (programSession !== session) return compile();
+  if (isOther) return compile();
   player.restart();
   player.play();
   showPicture();
+  // The player still has the program before a change that it refused.
+  const isOther = programSession !== session || stopped?.refused;
   showPlaying();
 }
 
