@@ -5,7 +5,9 @@ Compares wgslift with other ways to turn HLSL into WGSL. The results and the met
 
 The crate is not part of the main workspace and is not published. It needs Windows, because DXC,
 FXC and the times of processes are used there. It downloads nothing: you get the other programs
-yourself, and it runs a program only when its hash is the one in `tools.toml`.
+yourself, and it runs a program only when its hash is the one in `tools.toml`. naga has no download:
+build it with `cargo install naga-cli --version 31.0.1 --locked --root <folder>`. Your build has
+another hash and is accepted by its version.
 
 ## Programs
 
@@ -34,19 +36,11 @@ cargo run --release -- coverage --shaders work/dev/shaders.jsonl --results resul
 ```
 
 A run that stopped goes on when you start it again. It refuses to go on after a change of the
-compiler, of this program, of another tool or of the flags. The paths of the shaders must be short:
+compiler, of this program, of another tool or of the flags. `run.json` has the hash of each program,
+and the folder `programs` in the results keeps `bench.exe` and `wgslift.exe`. Go on with these two
+after you changed the sources. The paths of the shaders must be short:
 when `coverage` says that one is too long, set `WGSLIFT_CORPUS_DIR` to a short folder and export
 again.
-
-The results of the other programs do not depend on wgslift. When only `crates/` changed since the
-last run, take their rows into a new folder, and the run makes only the rows of wgslift:
-
-```
-mkdir results/new
-cp results/dev/shaders.jsonl results/new/
-grep -v '"tool":"wgslift"' results/dev/coverage.jsonl > results/new/coverage.jsonl
-cargo run --release -- coverage --shaders work/dev/shaders.jsonl --results results/new
-```
 
 ### The held-out part
 
@@ -61,14 +55,18 @@ cargo run --release -- coverage --shaders work/holdout-set/shaders.jsonl --resul
 ## Speed
 
 The computer must be quiet: close other programs. The run waits until others use less than 5 % of
-the processors, and stops after 10 minutes of waiting. It uses the shaders that the coverage run in
-the same results folder found.
+the processors, and measures a round again when they use more during it. It gives up after 10
+minutes. It uses the shaders that the coverage run in the same results folder found.
 
 ```
-cargo run --release -- speed --shaders work/dev/shaders.jsonl --results results/dev --note "power plan, graphics card"
+$speed = "speed", "--shaders", "work/dev/shaders.jsonl", "--results", "results/dev",
+    "--wgslift", "results/dev/programs/wgslift.exe", "--note", "power plan, graphics card"
+results/dev/programs/bench.exe @speed --seed 1
+results/dev/programs/bench.exe @speed --seed 2
 ```
 
-Run it on two days, and use the numbers only when the medians agree within 5 %. `--table` runs one
+These are two windows with another random order, about 12 minutes each. Leave some hours between
+them. The report compares them: use the numbers only when they agree within 5 %. `--table` runs one
 of the four measurements. `--busy --rounds 2 --limit 10` is a trial: the report marks it.
 
 ## Execution
@@ -94,6 +92,18 @@ value, because wgpu translates the WGSL again and has defects of its own.
 A result "differs" is first of all a suspicion against this program. Check it a second way before
 you tell anybody: read the WGSL, try another WebGPU, and try the newest release of the tool.
 
+## Graphics card
+
+```
+cargo run --release -- gpu --results results/dev --table create --shaders work/dev/shaders.jsonl --backend dx12
+cargo run --release -- gpu --results results/dev --table run --backend dx12
+```
+
+`create` makes pipeline objects from the WGSL of each pipeline and does not run them. `run` has
+three shaders of ours, for a few milliseconds each, and checks their result first. Do the same with
+`--backend vulkan`. Each command stops after 4.5 minutes, and at once when the device is lost.
+Nothing else may use the card. `--warp` is a trial without it.
+
 ## Report
 
 ```
@@ -101,4 +111,5 @@ cargo run --release -- report --results results/dev
 ```
 
 This writes the tables into `docs/benchmarks.md` between its markers, and the charts into
-`charts/`.
+`charts/`. It also writes `coverage.csv` and `speed.csv` next to the results. The page says how each
+table is made.

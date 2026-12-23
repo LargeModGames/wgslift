@@ -9,9 +9,13 @@ Read this first:
 
 - wgslift is written for this one task. Slang is a language of its own that accepts most HLSL.
   DXC and glslang make SPIR-V for Vulkan, and Tint or naga then turns that into WGSL.
-- The HLSL front end of glslang is deprecated since April 2026.
+- The HLSL front end of glslang is
+  [deprecated since April 2026](https://github.com/KhronosGroup/glslang/issues/4210). It still got
+  bug fixes in 16.7.0, the version here.
 - wgslift was improved with the development part of the corpus. Its rate there is a training
   score. The held-out part is the fair number for coverage.
+- No single number says how much faster one program is. It depends on the size of the shader and on
+  the work that a program does. See [speed](#speed).
 - A shader counts when naga and Tint accept the WGSL. That does not prove that the WGSL is right.
   See [execution](#execution).
 
@@ -50,9 +54,13 @@ Not run yet.
 - **Edited** may also change directives at the top of the WGSL, the same way for every pipeline:
   it turns off the uniformity checks for derivatives and subgroups, and it adds
   `enable subgroups;` for Tint and removes it for naga. naga 31.0.1 rejects that line, and Tint
-  needs it.
+  needs it. This is the fairest column, because only some pipelines write such directives
+  themselves (see [checks that are off](#checks-that-are-off)).
+- **naga alone** and **Tint alone** need only one validator. An application with wgpu needs naga,
+  and a page in Chrome needs Tint. DXC + naga loses the most when both have to accept.
 - The numbers in brackets are a 95 % interval. It comes from drawing whole projects again, because
-  the shaders of one project are alike. It is missing when all projects have the same rate.
+  the shaders of one project are alike. It is missing when all projects have the same rate, and for
+  fewer than 5 projects.
 - The last two columns are for the adapted flags. In the mean of the projects each project counts
   the same. In the mean of the entry points all macro variants of one entry point count once.
 - "Out of its scope" means that the documentation of the program does not claim such shaders. Slang
@@ -84,28 +92,76 @@ need other bytes in its buffers.
 
 ### By project
 
-The adapted rate in percent.
+The adapted rate in percent. `directxtk` is DirectXTK, DirectXTK12 and the copies of both in
+`xbox-atg-samples`.
 
 <!-- bench:projects -->
 Not run yet.
 <!-- /bench:projects -->
 
+One project and one kind of file decide much of the differences:
+
+<!-- bench:without -->
+Not run yet.
+<!-- /bench:without -->
+
+Wicked Engine uses arrays of resources without a size, and templates. `.fx` files are effect files:
+they hold techniques and states next to the shaders. Two reasons for the low rate of Slang, which
+we repeated with files of a few lines:
+
+- It reports a cyclic include for Wicked Engine, whose file has an include guard. This is not the
+  only reason: with all includes in one file, 40 of 40 such shaders failed because of the syntax.
+- It does not accept `SV_Position` as an input of a vertex shader. DirectXTK does this in many of
+  its vertex shaders.
+
+### Checks that are off
+
+HLSL allows a derivative in non-uniform control flow, and WGSL does not. A directive in the WGSL
+turns that check off. wgslift writes `diagnostic(off, derivative_uniformity);` into every module.
+Tint writes the same line and the one for subgroups, because we give it the two flags for SPIR-V
+with such code. Slang and naga write none.
+
+<!-- bench:checks -->
+Not run yet.
+<!-- /bench:checks -->
+
 ## Speed
 
 Only shaders that every compared compiler translates with its strict flags are timed. The easy
-shaders are over-represented in such a set, so its size is printed.
+shaders are over-represented in such a set, so its size is printed. These sets are a part of "HLSL
+that DXC accepts".
 
 <!-- bench:common -->
 Not run yet.
 <!-- /bench:common -->
 
-The three measurements below answer different questions. Do not subtract one from another.
+The three measurements below answer different questions. Do not subtract one from another. The
+programs do not do the same work either:
+
+| table | who does more |
+| --- | --- |
+| warm process, many threads | DXC optimizes with `-O3`, and it validates its SPIR-V without `-Vd`. DXC + naga validates a second time in naga. Slang reads its command line in each call. wgslift does not optimize and does not validate. "wgslift + naga validation" also reads its WGSL with naga and validates it. |
+| start of a program | naga and Tint read the SPIR-V of the shader, the others the HLSL. |
+| file to file | naga and DXC validate, wgslift does not. The time between two programs is not counted, which favors the pipelines with two programs a little. |
+
+<!-- bench:windows -->
+Not run yet.
+<!-- /bench:windows -->
 
 ### In a warm process
 
 One call reads the HLSL file and gives the output in memory. The compiler is loaded and has run
-before. Tint and glslang are missing here, because their programs have no stable library. DXC to
-SPIR-V is only half of a pipeline. DXC optimizes the SPIR-V. wgslift does not optimize.
+before. Tint and glslang are missing here, because we did not build them as libraries. DXC to SPIR-V
+is only half of a pipeline.
+
+The time compared with wgslift, which gets smaller for larger shaders:
+
+<!-- bench:sizes-of-shaders -->
+Not run yet.
+<!-- /bench:sizes-of-shaders -->
+
+Each shader counts once, with its median time. "p90" is the time below which 90 % of the shaders
+are. It is not the time of a slow run of one shader.
 
 ![Shaders done within a time](../bench/charts/process.svg)
 
@@ -140,6 +196,55 @@ shaders this shows mostly the start of the programs.
 Not run yet.
 <!-- /bench:pipeline -->
 
+### Size of the output
+
+The WGSL of the strict flags as text, for the shaders that every pipeline translates. No program
+made it smaller. The bounds checks of wgslift are in its size. Its command line has
+`--no-bounds-checks`.
+
+<!-- bench:sizes -->
+Not run yet.
+<!-- /bench:sizes -->
+
+### Files and memory
+
+Only the files that the pipeline needs, not the whole download. The memory is the largest of the
+processes of a pipeline, for the shaders of "from file to file".
+
+<!-- bench:footprint -->
+Not run yet.
+<!-- /bench:footprint -->
+
+### Making a pipeline object
+
+The time that wgpu needs for the WGSL: to read and validate it (`create_shader_module`), and to
+make a compute pipeline with an automatic layout. wgpu turns the WGSL into HLSL and calls DXC for
+Direct3D 12, or into SPIR-V for Vulkan, and the driver compiles that. Each round has a new device
+and new names for the entry points, so that the driver does not find an old result in its cache.
+Only compute shaders that every pipeline translates are here, and only the ones that wgpu accepts
+from all of them count for the time.
+
+<!-- bench:gpu-create -->
+Not run yet.
+<!-- /bench:gpu-create -->
+
+### Time on the graphics card
+
+Three compute shaders of ours from `demos/shaders/compute`, with the same data for every pipeline:
+a filter over 1920 x 1080 texels, a product of two matrices with 512 x 512 elements, and a histogram
+of 64 MiB. The result has to be right before the time counts. The times are the timestamps of the
+card around one compute pass, and the pipelines take turns in a random order. Each pipeline has the
+first set of its adapted flags that gives a right result. "No result" means that wgpu rejects the
+WGSL or that values are wrong. That can also be a defect of wgpu.
+
+wgslift clamps the index of a read or a write in the WGSL itself, unless `--no-bounds-checks` is
+given. wgpu adds its own checks to the code of every pipeline. A difference of a few percent says
+nothing about other shaders.
+
+<!-- bench:gpu-run -->
+Not run yet.
+<!-- /bench:gpu-run -->
+
 ## Execution
 
 Each case is a small shader for one documented rule of HLSL. It runs as HLSL in Direct3D 11 and 12,
@@ -171,7 +276,16 @@ number of matches is not a score.
 
 The corpus is the one of [`corpus/`](../corpus/README.md): open source projects at fixed revisions.
 A shader is in the benchmark when FXC or DXC accepts it. Shaders with the same tokens after the
-preprocessor count once. The parts of the corpus are never added up into one number:
+preprocessor count once.
+
+Projects also copy files from each other and change them. DirectXTK is in the corpus three times.
+So shaders with the same file name, entry point and stage in more than one project count once, in
+every number, interval and set of this page. The one with the lowest hash counts: no result has an
+influence on this choice. Entry points with the name `main` are left out of this rule, because they
+say too little about the shader. The three versions of DirectXTK are one project in the intervals
+and in the mean of the projects. The result files also have the numbers with all repeats.
+
+The parts of the corpus are never added up into one number:
 
 - HLSL that the pinned DXC accepts as HLSL 2021 or 2018. This choice favors the pipelines with DXC.
 - Shaders of model 4 and 5 that only FXC accepts. Most of them are effect files of Direct3D 10, a
@@ -187,34 +301,67 @@ them.
 [`bench/tools.toml`](../bench/tools.toml) has every flag. The flags were chosen on the development
 part. To be fair to the others:
 
-- Slang gets macros for types that it does not have, such as `sampler`, glslang one for `select`.
-- Tint may read SPIR-V that samples in non-uniform control flow. WGSL has the same rule for text,
-  and "edited" turns it off for every pipeline.
+- Slang gets macros for types that it does not have, such as `sampler`. glslang gets one for
+  `select` and, in its last step, for `float32_t` and the like. That step also uses `-Os`.
+- Tint may read SPIR-V that samples in non-uniform control flow. "Edited" turns this check off for
+  every pipeline.
 - naga keeps the coordinates as they are. By default it flips y in vertex shaders.
-- Every pipeline gets the same bindings and column-major matrices.
+- Every pipeline gets the same offsets for each kind of resource, and column-major matrices. A
+  resource without a `register` gets its number from the compiler, and they choose different ones.
 
-A process has 30 seconds. A timeout counts as a failure.
+An independent check tried other documented flags on failed shaders of each pipeline, except Slang
+(SPIR-V) + Tint. Only glslang gained from them, and it has these flags now. A process has 30
+seconds. A timeout counts as a failure.
 
 ### Times
 
-- The order of all pairs of compiler and shader is new and random in every round, with a fixed seed.
-- In a warm process: 5 rounds that do not count, then 30. Programs: 100 starts. File to file: 20
-  rounds.
-- The runner waits until other programs use less than 5 % of the processors, and stops when that
-  does not happen.
+<!-- bench:times -->
+Not run yet.
+<!-- /bench:times -->
+
+- The order of all pairs of compiler and shader is new and random in every round. The seed decides
+  it, and a second window has another one.
+- The runner waits until other programs use less than 5 % of the processors. When they use more
+  during a round, the whole round is thrown away and measured again. No time has an influence on
+  this.
 - The time of a shader is the median of its rounds. Ratios are geometric means over the shaders.
-- No sample is removed as an outlier. The table shows how many are far from the median.
+- No sample is removed as an outlier. The tables show how many are far from the median.
+- One sample of the table with threads takes at least a second: the set runs as often as this needs.
+
+### Result files
+
+`report` makes every table from the files of a run. `coverage.csv` has one line for each shader:
+which validators accept the strict, the adapted and the edited result of each pipeline. `counted_in`
+names the parts of the corpus in which the shader counts. `speed.csv` has the median and the
+quartiles for each program and shader.
+
+| table | how it is made |
+| --- | --- |
+| coverage, by project, without | accepted shaders divided by all shaders that count |
+| what happens, which step helps | the first step that both validators accept, else the best result of any step |
+| warm process, file to file | median over the rounds for each shader, then the quantiles over the shaders |
+| time compared with wgslift | ratio of the medians for each shader, then the geometric mean of each quarter |
+| many threads | shaders divided by the time of a round, then the median of the rounds |
+| start of a program | quantiles over all starts |
+| making a pipeline object | median over the rounds for each shader, then the median over the shaders |
+| time on the graphics card | quantiles over all passes |
+| size of the output | bytes without `\r`, for each shader; the ratio is a geometric mean |
+| files and memory | the files in `tools.toml`, and the largest working set of each process |
 
 ## Limits
 
 - The validators decide what counts. A newer version can decide differently.
-- wgslift turns off the uniformity checks in its own output where HLSL allows more than WGSL. Others
-  leave the checks on, and lose such shaders in "strict" and "adapted" but not in "edited".
+- A validator is not a WebGPU implementation. The command line of Tint accepts a texture of the
+  format `rgba32float` that is read and written, for example, which core WebGPU does not have.
+  "Valid" does not mean that somebody made a pipeline object from the WGSL. That was done only for
+  the compute shaders of [making a pipeline object](#making-a-pipeline-object).
 - glslang says that it is no validator of HLSL. It can accept a shader and mean something else.
-- The time does not show the quality of the output. The size and the speed of the shaders on a
-  graphics card are not compared.
-- "In a warm process" compares different amounts of work: wgslift, Slang and DXC with naga write
-  WGSL, DXC alone writes SPIR-V.
+- The time to translate does not show the quality of the output. The speed on a graphics card is
+  compared for three shaders on one card only.
+- The timed shaders are smaller than the ones of the corpus, and many come from one project.
+- A new process starts slower with a virus scanner. The one of Windows was on. The time to load a
+  library comes from one process only.
+- Slang was measured through its older functions for compile requests, not through sessions.
 
 ## Run it again
 
