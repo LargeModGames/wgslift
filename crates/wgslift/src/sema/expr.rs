@@ -754,7 +754,7 @@ fn common_scalar(a: Scalar, b: Scalar, fxc: bool) -> Scalar {
 }
 
 /// The indexes in a path of fields and elements.
-fn path_indexes(path: &mut Expr) -> Vec<&mut Expr> {
+pub(super) fn path_indexes(path: &mut Expr) -> Vec<&mut Expr> {
     let mut indexes = Vec::new();
     let mut next = Some(path);
     while let Some(e) = next {
@@ -1071,7 +1071,7 @@ impl Analyzer<'_> {
     /// Warns when the values of the arguments depend on the order in which they run: the
     /// outputs of dxc for DXIL and SPIR-V differ then. Each argument has its values and the
     /// number of pending statements after it.
-    fn warn_order(&mut self, start: usize, args: Vec<(Vec<&Expr>, usize)>, span: Span) {
+    pub fn warn_order(&mut self, start: usize, args: Vec<(Vec<&Expr>, usize)>, span: Span) {
         let Some(state) = self.func.as_ref().filter(|_| !self.dialect.fxc) else {
             return;
         };
@@ -1141,11 +1141,6 @@ impl Analyzer<'_> {
             let names = |id: usize| self.holds_resource(&state.locals[id].ty) == Some(true);
             effects.widen(&self.module, names);
         }
-    }
-
-    /// Keeps the indexes in the path `path` as they were at `mark`.
-    pub fn settle_indexes(&mut self, path: &mut Expr, mark: usize) {
-        self.settle(path_indexes(path).into_iter().map(|i| (i, mark)));
     }
 
     /// Keeps the indexes in the path `object` that `args`, which run after it, can change.

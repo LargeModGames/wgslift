@@ -295,7 +295,8 @@ Do not depend on these: the two Direct3D compilers, or two GPUs, can already dif
 | --- | --- |
 | Float to int conversion of a NaN or of a value out of range. Direct3D 11 and 12 give 0 and the nearest int | `i32(x)`; on wgpu the largest value was 2147483520, and a NaN gave -2147483648 |
 | `a / b` and `a % b` on ints with `b == 0` | the WGSL operator, which gives `a` and 0. A constant 0 gives a warning |
-| The order of the arguments of a call. FXC goes from left to right. DXC goes from right to left for DXIL and from left to right for SPIR-V | from left to right. In `modern`, a warning where the order matters |
+| The order of the arguments of a call, also of `InterlockedAdd` and the others. FXC goes from left to right. DXC goes from right to left for DXIL and from left to right for SPIR-V | from left to right. In `modern`, a warning where the order matters |
+| An index with a side effect in the target of `+=` and similar, or in an `inout` argument. FXC runs the `i++` in `b[i++] += f(x)` twice when `f` is a function of the shader, and in `f(b[i++])` always. DXC runs it twice for an `inout` element of a local array. FXC also runs the `i++` in an `out` argument `b[i++]` after the other arguments | once, in its place in the row of the arguments |
 | A variable without a value, also `groupshared` | WGSL sets it to 0 |
 | Derivatives, and samples without a level, in a branch that only some pixels of a quad take | the same freedom. See `uniformity` below |
 | `atan2(0, 0)` | `atan2`, which gave 0, pi/2 or NaN on different back ends |

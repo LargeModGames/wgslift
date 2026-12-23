@@ -1038,6 +1038,31 @@ fn a_constant_index_can_be_far_outside_of_a_buffer() {
 }
 
 #[test]
+fn modern_warns_when_the_order_of_an_atomic_matters() {
+    for (call, count) in [
+        ("InterlockedAdd(b[i], i++, old);", 1),
+        ("InterlockedAdd(b[next(1)], next(2), old);", 1),
+        ("w.InterlockedAdd(i * 4, i++ + 5);", 1),
+        ("InterlockedAdd(b[i], i, i);", 0),
+        ("InterlockedAdd(b[i++], 5, old);", 0),
+    ] {
+        let source = format!(
+            "RWStructuredBuffer<uint> b; RWByteAddressBuffer w; static uint n;
+             uint next(uint k) {{ n += k; return n; }}
+             [numthreads(1, 1, 1)] void main(uint i : SV_GroupIndex) {{ uint old; {call} }}"
+        );
+        for (dialect, count) in [(Dialect::modern(), count), (Dialect::d3d11(), 0)] {
+            let options = Options {
+                dialect,
+                ..options(Stage::Compute)
+            };
+            let diagnostics = valid(&source, options).0.diagnostics;
+            assert_eq!(diagnostics.len(), count, "{call} {diagnostics:?}");
+        }
+    }
+}
+
+#[test]
 fn the_dialect_decides_the_order_of_the_indexes() {
     let globals = "Texture2D t[2]; RWStructuredBuffer<uint> b[2]; RWStructuredBuffer<float4> o;";
     let body = "uint i = id.x; o[0] = t[i][uint2(i++, 0)]; i = id.y; o[1] = b[i][i++];";

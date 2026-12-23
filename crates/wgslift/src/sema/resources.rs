@@ -9,7 +9,7 @@
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Modifier, TypeArg};
 
-use super::expr::{Target, arguments, path_root, type_name, void};
+use super::expr::{Target, arguments, path_indexes, path_root, type_name, void};
 use super::{Analyzer, Named, R};
 use crate::Stage;
 use crate::ir::{Access, BinaryOp, Expr, ExprKind, Global, Literal, Place, Root, Space, Stmt};
@@ -1029,6 +1029,7 @@ impl Analyzer<'_> {
             let Some((at, rest)) = args.split_first() else {
                 return Err(self.count_error(0, span));
             };
+            let start = self.pending_len();
             let address = self.expr(at)?;
             let address = self.convert(address, &Type::UINT, at.span, false);
             let address = self.reuse_simple(address);
@@ -1038,7 +1039,7 @@ impl Analyzer<'_> {
                 | "InterlockedCompareStoreFloatBitwise" => Type::FLOAT,
                 _ => Type::UINT,
             };
-            return self.interlocked(name, part(address, ty), rest, span);
+            return self.interlocked(name, (part(address, ty), start), rest, span);
         }
         Ok(None)
     }
@@ -1124,6 +1125,7 @@ impl Analyzer<'_> {
             let Some((destination, rest)) = args.split_first() else {
                 return Err(self.count_error(0, span));
             };
+            let start = self.pending_len();
             let target = self.place(destination)?;
             if target.bits.is_some() {
                 let message = "an atomic operation cannot use a bit field";
@@ -1143,7 +1145,7 @@ impl Analyzer<'_> {
                 let message = "an atomic operation needs a `groupshared` variable or an RW buffer";
                 return Err(self.error(destination.span, message));
             }
-            return self.interlocked(name, part, rest, span);
+            return self.interlocked(name, (part, start), rest, span);
         }
         let (kind, sync) = match name.strip_suffix("WithGroupSync") {
             Some(kind) => (kind, true),
@@ -1176,11 +1178,12 @@ impl Analyzer<'_> {
         Ok(Some(void()))
     }
 
-    /// The atomic operation `name` on `part` of a buffer or of `groupshared` memory.
+    /// The atomic operation `name` on `part` of a buffer or of `groupshared` memory. The
+    /// statements from `start` on belong to `part`.
     fn interlocked(
         &mut self,
         name: &str,
-        part: Expr,
+        (mut part, start): (Expr, usize),
         args: &[ast::Expr],
         span: Span,
     ) -> R<Option<Expr>> {
@@ -1218,8 +1221,17 @@ impl Analyzer<'_> {
             }
         }
         let mark = self.pending_len();
-        let mut part = part;
-        let operands = self.operands(&args[..values].iter().collect::<Vec<_>>())?;
+        let mut operands = Vec::new();
+        for e in &args[..values] {
+            operands.push((self.expr(e)?, self.pending_len()));
+        }
+        let indexes = path_indexes(&mut part).into_iter().map(|i| &*i).collect();
+        let mut runs = vec![(indexes, mark)];
+        runs.extend(operands.iter().map(|(v, mark)| (vec![v], *mark)));
+        self.warn_order(start, runs, span);
+        let indexes = path_indexes(&mut part).into_iter().map(|i| (i, mark));
+        self.settle(indexes.chain(operands.iter_mut().map(|(v, mark)| (v, *mark))));
+        let operands: Vec<Expr> = operands.into_iter().map(|(v, _)| v).collect();
         // A plain number without a minus sign is a uint in dxc, and an int in fxc.
         let unsigned = !self.dialect.fxc
             && self.literal_type(&args[0]) == Some(Scalar::Int)
@@ -1229,7 +1241,6 @@ impl Analyzer<'_> {
             let message = format!("`{name}` with an int is not supported on this buffer");
             return Err(self.unsupported(span, message));
         }
-        self.settle_indexes(&mut part, mark);
         let mut call = vec![address(part)];
         for (v, a) in operands.into_iter().zip(args) {
             call.push(self.convert(v, &ty, a.span, false));
