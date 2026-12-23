@@ -854,9 +854,10 @@ fn the_interface_follows_the_semantics_and_modifiers() {
 
 #[test]
 fn two_semantics_do_not_share_a_location() {
-    let source = "void main(float4 v : POSITION, out float4 p : SV_Position, out float4 c : COLOR0, out float4 t : TEXCOORD8) { p = c = t = v; }";
+    let source = "void main(float4 v : POSITION, out float4 p : POSITION, out float4 c : COLOR0, out float4 t : TEXCOORD8) { p = c = t = v; }";
     let places = |locations| {
         let options = Options {
+            dialect: Dialect::d3d9_legacy(),
             locations,
             ..options(Stage::Vertex)
         };
@@ -888,10 +889,38 @@ fn the_host_can_set_the_locations() {
         locations,
         [
             ("NORMAL", Some(7)),
-            ("TEXCOORD1", Some(1)),
+            ("TEXCOORD1", Some(0)),
             ("TANGENT0", Some(2))
         ]
     );
+}
+
+#[test]
+fn a_pixel_shader_can_leave_out_the_last_values() {
+    let shared =
+        "float4 p : SV_Position; float3 w : WORLDPOS; float4 c : COLOR0; float2 uv : TEXCOORD0;";
+    let source = format!(
+        "struct Out {{ {shared} float3 fog : TEXCOORD1; }}; struct In {{ {shared} }};
+        Out vs(float4 v : POSITION) {{ Out o = (Out)0; o.p = v; return o; }}
+        float4 ps(In i) : SV_Target {{ return i.uv.x + i.c; }}"
+    );
+    let entry = |name: &str, stage| Options {
+        entry_point: name.to_string(),
+        ..options(stage)
+    };
+    let (vs, _) = valid(&source, entry("vs", Stage::Vertex));
+    let (ps, _) = valid(&source, entry("ps", Stage::Fragment));
+    let locations = |values: &[wgslift::reflection::IoBinding]| -> Vec<_> {
+        let mut values: Vec<_> = values
+            .iter()
+            .map(|v| (v.semantic.clone(), v.location))
+            .collect();
+        values.retain(|(_, location)| location.is_some());
+        values
+    };
+    let outputs = locations(&vs.reflection.outputs);
+    assert_eq!(outputs[..3], locations(&ps.reflection.inputs)[..]);
+    assert_eq!(outputs[3], ("TEXCOORD1".to_string(), Some(3)));
 }
 
 #[test]

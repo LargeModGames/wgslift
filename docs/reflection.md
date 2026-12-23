@@ -90,10 +90,10 @@ Two resources in one place are an error.
   `rgba32float`. `RWTexture2D<float2>` is `rg32float`, or `rgba32float` when the shader reads and
   writes it. Name another with `--format image=rgba8unorm`, `Options::texture_formats` or
   `[[vk::image_format("rgba8")]]`. `unorm` in the type also counts.
-- **The `@location` between the stages.** `TEXCOORDn` takes n, `COLORn` takes n + 8, and the
-  others the first free number in the order of the source. When the vertex shader and the pixel
-  shader have different structs, set the number in both with `--location NORMAL=3` or
-  `Options::locations`.
+- **The `@location` between the stages.** The values take 0, 1, 2 and so on in the order of the
+  source, so a pixel shader can leave out only the last values of the vertex shader. In `d3d9`,
+  `TEXCOORDn` takes n and `COLORn` takes n + 8. When the two shaders declare something else, set
+  the number in both with `--location NORMAL=3` or `Options::locations`.
 
 The reflection has the result: `inputs` and `outputs` with the semantic and the location.
 

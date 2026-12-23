@@ -190,8 +190,8 @@ pub struct Options<'a> {
     /// How the resources get their bindings.
     pub bindings: Bindings<'a>,
     /// The `@location` of semantics, for vertex outputs and pixel inputs, such as
-    /// `("NORMAL", 3)`. Without one, `TEXCOORD0` takes 0, `COLOR0` takes 8, and each
-    /// other semantic takes the first free one, in the order of the declarations.
+    /// `("NORMAL", 3)`. The others take the first free ones, in the order of the
+    /// declarations. In the dialect of Direct3D 9, `TEXCOORD0` takes 0 and `COLOR0` 8.
     pub locations: Vec<(String, u32)>,
     /// A read outside of a texture or a storage buffer gives 0, and a write there does
     /// nothing, as in Direct3D. Without the checks, WebGPU can read or write any other

@@ -251,8 +251,9 @@ Direct3D; [semantics.md](semantics.md) has the details.
 | `x % 0.0` | Direct3D 9 | the WGSL operator, a NaN | 0 |
 | A read outside of a texture with `tex.Load` or `[]` | | not supported | 0, see `Options::bounds_checks` |
 
-The `@location` of a vertex output or a pixel input did not change in the shaders that we
-compared: `TEXCOORDn` has n, `COLORn` has n + 8. `Options::locations` can set each one.
+The `@location` of a vertex output or a pixel input did not change in the `d3d9` dialect:
+`TEXCOORDn` has n, `COLORn` has n + 8. In `d3d11` and `modern` they take 0, 1, 2 and so on, in the
+order of the source. `Options::locations` can set each one.
 
 ## HLSL that is an error now
 

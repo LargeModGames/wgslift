@@ -166,16 +166,21 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `linear`, `centroid`, `sample`, `noperspective`, `nointerpolation` | `d3d11`, `modern` | `@interpolate` |
 
 The attributes of a vertex shader take the locations 0, 1, 2 and so on, in the order of
-the declarations. Between a vertex and a pixel shader, `TEXCOORDn` has `@location(n)` and
-`COLORn` has `@location(n + 8)`, so two shaders that are translated on their own fit
-together. Every other semantic takes the first free location, in the order of the
-declarations. So does `COLOR0` in a shader that also has `TEXCOORD8`, with a warning. When
-the two stages declare those in another order, set `Options::locations` in both. In a
-vertex shader an entry sets the attribute and the output with that semantic.
+the declarations. The values between a vertex and a pixel shader depend on the dialect:
 
-WebGPU promises the locations 0 to 15. `TEXCOORD16` has location 16, and
-`Reflection::limits` then asks for more `maxInterStageShaderVariables`. Where the adapter
-does not have that, set a lower number in `Options::locations`.
+- `d3d11` and `modern`: 0, 1, 2 and so on too, whatever the names are. Two shaders that are
+  translated on their own fit together when the pixel shader declares the values in the order
+  of the vertex shader. It can leave out the last ones. Direct3D 11 and 12 need the same order.
+- `d3d9`: the names connect the stages. `TEXCOORDn` has location n, `COLORn` has n + 8, and
+  every other semantic takes the first free location. So does `COLOR0` in a shader that also
+  has `TEXCOORD8`, with a warning.
+
+When the two stages differ in another way, set `Options::locations` in both. In a vertex
+shader an entry sets the attribute and the output with that semantic.
+
+WebGPU promises the locations 0 to 15. For a higher one, such as `TEXCOORD16` in `d3d9`,
+`Reflection::limits` asks for more `maxInterStageShaderVariables`. Where the adapter does not
+have that, set a lower number in `Options::locations`.
 
 ### Compute
 

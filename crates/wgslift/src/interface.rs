@@ -403,8 +403,9 @@ impl Mapper<'_> {
             };
         }
         match base.as_str() {
-            "TEXCOORD" => Ok(Slot::Location(u32::try_from(semantic.index).ok())),
-            "COLOR" => Ok(Slot::Location(u32::try_from(semantic.index + 8).ok())),
+            // Direct3D 9 connects the stages by the names, and the later ones by the order.
+            "TEXCOORD" if self.legacy => Ok(Slot::Location(u32::try_from(semantic.index).ok())),
+            "COLOR" if self.legacy => Ok(Slot::Location(u32::try_from(semantic.index + 8).ok())),
             "SV_INSTANCEID" | "SV_VERTEXID" => Ok(Slot::Location(None)),
             "SV_CLIPDISTANCE" => Err(NO_EQUIVALENT.to_string()),
             _ if base.starts_with("SV_") => Err(no_value()),
