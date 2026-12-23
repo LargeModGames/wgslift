@@ -1128,3 +1128,27 @@ fn the_dialect_decides_the_order_of_the_indexes() {
     assert!(fxc.contains("t_at(v_1, vec2<u32>(v, 0u))"), "{fxc}");
     assert!(fxc.contains("b_at(i, v_2)"), "{fxc}");
 }
+
+#[test]
+fn a_non_uniform_index_keeps_the_mip_level() {
+    let count = |output: &Output, text: &str| output.wgsl.matches(text).count();
+    let resources = "Texture2D t[2]; Texture2D u;";
+    let output = pixel(
+        resources,
+        "t[NonUniformResourceIndex(i.x)].Sample(s, uv.xy) + u.Sample(s, uv.xy)
+            + t[i.x].SampleBias(s, uv.xy, uv.z) + t[1].Sample(s, uv.xy)",
+    );
+    assert_eq!(count(&output, "textureSampleGrad(t"), 4, "{}", output.wgsl);
+    assert_eq!(count(&output, "textureSample("), 2, "{}", output.wgsl);
+    assert_eq!(count(&output, "exp2("), 1, "{}", output.wgsl);
+    assert!(output.diagnostics.is_empty());
+    let output = pixel(resources, "t[i.x].Sample(s, uv.xy)");
+    assert_eq!(count(&output, "textureSample(t"), 2, "{}", output.wgsl);
+    let value = "t[NonUniformResourceIndex(i.x)].SampleCmp(c, uv.xy, uv.z)";
+    let output = pixel("Texture2D<float> t[2];", value);
+    let warning = output.diagnostics[0].to_owned();
+    assert!(
+        warning.message.contains("SampleCmpLevelZero"),
+        "{warning:?}"
+    );
+}

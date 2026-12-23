@@ -117,19 +117,26 @@ impl Reflection {
                 let mut bind = D3D12_SHADER_INPUT_BIND_DESC::default();
                 from.GetResourceBindingDesc(i, &mut bind).map_err(fail)?;
                 let name = text(bind.Name);
-                if bind.BindCount != 1 {
+                let buffers = bind.Type == D3D_SIT_CBUFFER;
+                if bind.BindCount == 0 || bind.BindCount > 1 && buffers {
                     return Err(format!("`{name}` is an array of resources"));
                 }
-                if bind.Type == D3D_SIT_CBUFFER {
+                if buffers {
                     result.constants.push(constant_buffer(from, &name, &bind)?);
                     continue;
                 }
-                result.resources.push(Resource {
-                    kind: kind(&bind).ok_or(format!("the kind of `{name}` is not supported"))?,
-                    slot: bind.BindPoint,
-                    space: bind.Space,
-                    name,
-                });
+                let kind = kind(&bind).ok_or(format!("the kind of `{name}` is not supported"))?;
+                for i in 0..bind.BindCount {
+                    result.resources.push(Resource {
+                        kind,
+                        slot: bind.BindPoint + i,
+                        space: bind.Space,
+                        name: match bind.BindCount {
+                            1 => name.clone(),
+                            _ => format!("{name}[{i}]"),
+                        },
+                    });
+                }
             }
             let mut inputs = Vec::new();
             for i in 0..shader.InputParameters {

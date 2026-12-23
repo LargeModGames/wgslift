@@ -371,6 +371,8 @@ pub(crate) struct FnState {
     pub consts: HashMap<usize, Option<fold::Value>>,
     /// The locals that name another resource later.
     pub renamed: HashSet<usize>,
+    /// It has a `NonUniformResourceIndex`.
+    pub non_uniform: bool,
     /// It has a part that wgslift cannot translate, so later errors can follow from it.
     pub unsupported: bool,
     /// The locals whose declaration has an error.
@@ -1915,6 +1917,7 @@ impl Analyzer<'_> {
             local_names: Vec::new(),
             consts: HashMap::new(),
             renamed: HashSet::new(),
+            non_uniform: false,
             unsupported: false,
             failed: HashSet::new(),
         };

@@ -353,7 +353,16 @@ impl D3d12 {
                 }
             };
             views += 1;
-            run.ranges.push(range(kind, slot, space));
+            match run.ranges.last_mut() {
+                // An array of textures needs one range.
+                Some(r)
+                    if (r.RangeType, r.RegisterSpace) == (kind, space)
+                        && r.BaseShaderRegister + r.NumDescriptors == slot =>
+                {
+                    r.NumDescriptors += 1;
+                }
+                _ => run.ranges.push(range(kind, slot, space)),
+            }
         }
         Ok(())
     }

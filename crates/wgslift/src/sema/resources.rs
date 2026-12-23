@@ -559,8 +559,26 @@ impl Analyzer<'_> {
                 format!("`{name}` works only in a pixel shader; use one with a mip level"),
             );
         }
+        let one_of_several = match &object.kind {
+            ExprKind::Index(_, i) => self.value_of(i).is_none(),
+            _ => matches!(object.kind, ExprKind::Var(Root::Local(_))),
+        };
         let mut call = self.sampled(object, t, comparison, args, &types, span)?;
         let mut function = function;
+        // The four pixels that make a derivative can take different ways through the `switch`
+        // over the textures.
+        if implicit && one_of_several && self.state().non_uniform {
+            if comparison {
+                self.warning(
+                    span,
+                    "WGSL does not define the mip level of `SampleCmp` where the index of the \
+                     texture changes from pixel to pixel; `SampleCmpLevelZero` reads level 0",
+                );
+            } else if t.shape != TextureShape::D1 || t.array {
+                self.explicit_gradients(&mut call);
+                function = "textureSampleGrad";
+            }
+        }
         if t.shape == TextureShape::D1 {
             if comparison {
                 let message = "WGSL cannot compare the texels of a 1D texture";
@@ -592,6 +610,25 @@ impl Analyzer<'_> {
         }
         let value = Expr::builtin(function, args, Type::Vector(Scalar::Float, 4));
         Ok(Some(texel(value, &t.texel)))
+    }
+
+    /// Replaces the bias of `call`, if it has one, by the derivatives of the position.
+    fn explicit_gradients(&mut self, call: &mut Call) {
+        let position = self.reuse_simple(call.position.clone());
+        let ty = position.ty.clone();
+        let scale = call.extra.pop().map(|bias| {
+            let scale = Expr::builtin("exp2", vec![bias], Type::FLOAT);
+            self.reuse_simple(scale)
+        });
+        for function in ["dpdxCoarse", "dpdyCoarse"] {
+            let mut gradient = Expr::builtin(function, vec![position.clone()], ty.clone());
+            if let Some(scale) = &scale {
+                gradient = Expr::binary(BinaryOp::Mul, gradient, scale.clone(), ty.clone());
+            }
+            // Before the call of the function with the `switch`.
+            call.extra.push(gradient);
+        }
+        call.position = position;
     }
 
     /// The arguments of a sampling method: a sampler, a position, values of `types`, and

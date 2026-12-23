@@ -3442,6 +3442,9 @@ impl Analyzer<'_> {
             }
         }
         args.iter_mut().for_each(|a| a.value.ty.erase());
+        if let ("NonUniformResourceIndex", Some(state)) = (name, &mut self.func) {
+            state.non_uniform = true;
+        }
         match intrinsics::lower(self, name, args, span) {
             Lowered::Done(mut e) => {
                 restore(&mut e.ty, intrinsic_scalar(name, scalar));

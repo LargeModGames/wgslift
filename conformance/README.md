@@ -199,7 +199,7 @@ NaN, denormals, the limits and more) or `special_outer`. Two buffers with `speci
 **Textures** are `1d`, `2d`, `3d` (`8x8x4`), `cube` (`8`) or `2darray` (`8x8x3`). The
 formats are `rgba8`, `rgba16f`, `rgba32f`, `rg32f`, `r32f`, `rgba32u`, `rgba32i`, `r32u`,
 `r32i` and `depth32f`. The content is `noise(seed)`, `range(seed,low,high)`, `gradient`,
-`checker`, `special` or `solid(r,g,b,a)`.
+`checker`, `special` or `solid(r,g,b,a)`. An element of an array has the name `t[0]`.
 
 **Samplers** take `linear` or `point`, `wrap`, `clamp` or `mirror`, and for a comparison
 sampler `less`, `less_equal`, `greater` or `greater_equal`.

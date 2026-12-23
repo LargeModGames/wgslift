@@ -108,7 +108,11 @@ fn translate_stage(case: &Case, stage: wgslift::Stage, group: u32) -> Result<Pro
                 leaves,
             });
         } else {
-            names.insert((b.group, b.binding), b.name.clone());
+            let name = match b.array_index {
+                Some(i) => format!("{}[{i}]", b.name),
+                None => b.name.clone(),
+            };
+            names.insert((b.group, b.binding), name);
         }
     }
     let diagnostics: Vec<String> = output
