@@ -60,6 +60,26 @@ cargo run --release -- speed --shaders work/dev/shaders.jsonl --results results/
 Run it on two days, and use the numbers only when the medians agree within 5 %. `--table` runs one
 of the four measurements. `--busy --rounds 2 --limit 10` is a trial: the report marks it.
 
+## Execution
+
+```
+cargo run --release -- execute --results results/dev --warp
+cargo run --release -- execute --results results/dev --backend dx12
+cargo run --release -- execute --results results/dev --backend vulkan
+```
+
+Each file in `cases/` is a small shader for one documented rule of HLSL, in the format of
+[`conformance/`](../conformance/README.md). The rules come from the documentation and not from the
+tests of wgslift. Every resource needs a `register`, because the program finds a binding by its
+number. Inputs of a pixel shader are `TEXCOORD0`, `TEXCOORD1` and so on, in this order. Give each
+loop a bound: a loop that does not end makes Windows reset the graphics card.
+
+FXC and DXC have to agree on the values, or the case is inconclusive. Set `WGSLIFT_DXC_DIR` to the
+folder of the pinned `dxcompiler.dll`.
+
+A result "differs" is first of all a suspicion against this program. Check it a second way before
+you tell anybody: with another backend, by hand, and with the newest release of the tool.
+
 ## Report
 
 ```

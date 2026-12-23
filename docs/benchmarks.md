@@ -9,6 +9,7 @@ Read this first:
 
 - wgslift is written for this one task. Slang is a language of its own that accepts most HLSL.
   DXC and glslang make SPIR-V for Vulkan, and Tint or naga then turns that into WGSL.
+- The HLSL front end of glslang is deprecated since April 2026.
 - wgslift was improved with the development part of the corpus. Its rate there is a training
   score. The held-out part is the fair number for coverage.
 - A shader counts when naga and Tint accept the WGSL. That does not prove that the WGSL is right.
@@ -54,7 +55,9 @@ Not run yet.
   the shaders of one project are alike.
 - The last two columns are for the adapted flags. In the mean of the projects each project counts
   the same. In the mean of the entry points all macro variants of one entry point count once.
-- "Out of its scope" means that the documentation of the program does not claim such shaders.
+- "Out of its scope" means that the documentation of the program does not claim such shaders. Slang
+  has generics in place of the templates of HLSL 2021. glslang lists the textures of Direct3D 9 and
+  most of shader model 6 as not implemented.
 
 ### What happens to the shaders
 
@@ -139,8 +142,9 @@ Not run yet.
 
 ## Execution
 
-Each case runs once as HLSL in Direct3D 12 and once as the WGSL of each pipeline in wgpu, with the
-same inputs. The buffers are bound by their numbers.
+Each case is a small shader for one documented rule of HLSL. It runs as HLSL in Direct3D 11 and 12,
+which have to agree, and as the WGSL of each pipeline in wgpu, with the same inputs. The buffers are
+bound by their numbers.
 
 <!-- bench:execute -->
 Not run yet.
@@ -149,10 +153,17 @@ Not run yet.
 - **Match:** the same values with the same bytes in the buffers.
 - **Layout only:** the same values, but only when the buffers use the layout that the WGSL
   declares. A host that was written for Direct3D has to change its data.
-- **Differs:** other values in both.
+- **Differs:** other values in both, on every backend. wgpu translates the WGSL again and can make
+  a mistake of its own, so one backend is not enough.
+- **Out of scope:** the case needs HLSL 2021, and the program does not claim it.
+- **Not run:** Tint accepts the WGSL and naga does not. wgpu uses naga.
+- **Inconclusive:** the harness has no answer.
 
-A difference is not always a defect of a program. Some rules of Direct3D, such as the result of an
-integer division by zero, are not rules of SPIR-V or of WGSL.
+A difference is not always a defect of a program. Some rules of Direct3D are not rules of SPIR-V or
+of WGSL: the result of an integer division by zero, or of a float that is too large for an integer.
+
+We wrote the cases from the documentation of HLSL. They are not a sample of real shaders, so the
+number of matches is not a score.
 
 ## Method
 
