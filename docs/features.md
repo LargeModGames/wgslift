@@ -27,8 +27,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 
 | State | Rows |
 | --- | --- |
-| Translates, and a case compares it with Direct3D | 150 |
-| Translates, and naga validates it | 126 |
+| Translates, and a case compares it with Direct3D | 154 |
+| Translates, and naga validates it | 124 |
 | Not yet | 18 |
 | No equivalent | 58 |
 
@@ -112,10 +112,11 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `int8_t4_packed` | modern | pixel | yes | yes | yes | [compute/packed_types](../conformance/cases/compute/packed_types.hlsl) |
 | Arrays, also of arrays | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/arrays](../conformance/cases/d3d9/arrays.hlsl), [modern/arrays](../conformance/cases/modern/arrays.hlsl) |
 | Arrays with the size of their value | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
+| Constant tables with more than 2,047 values | d3d11, modern | pixel | yes | yes | yes | [modern/constant_tables](../conformance/cases/modern/constant_tables.hlsl) |
 | Structs and nested structs | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/structs](../conformance/cases/d3d9/structs.hlsl), [compute/buffer_layouts](../conformance/cases/compute/buffer_layouts.hlsl) |
 | Structs without a name | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Struct inheritance | d3d11, modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
-| Fields and methods through the name of a base | modern | pixel | yes | yes | yes | no |
+| Fields and methods through the name of a base, also as `s.B::a` and `s.B::f()` | modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | Classes | d3d11, modern | pixel | yes | yes | yes | no |
 | Structs and classes that implement interfaces | d3d11, modern | pixel | yes | yes | yes | no |
 | Values of an interface type | d3d11 | pixel | yes | **not yet**: a value of an interface type is not supported yet | | |
@@ -199,7 +200,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Methods and `this` | d3d11, modern | pixel | yes | yes | yes | [compute/struct_functions](../conformance/cases/compute/struct_functions.hlsl), [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | Methods outside of the struct | d3d11, modern | pixel | yes | yes | yes | no |
 | `static` methods and fields | d3d11, modern | pixel | yes | yes | yes | no |
-| A `static` method that is called on an object | modern | pixel | yes | yes | yes | no |
+| A `static` method that is called on an object | modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | Operators of a struct | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
 | Function templates | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
 | Namespaces | d3d11, modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
@@ -209,10 +210,10 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Samplers and buffers as parameters, resources as local variables | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl), [modern/buffers_with_two_names](../conformance/cases/modern/buffers_with_two_names.hlsl) |
 | Resources as the result of a function and in `out` parameters | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl), [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
 | `get()[p]` on a resource that a function returns | d3d11, modern | pixel | yes | yes | yes | [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
-| `get()[p] = 1` on a resource that a function returns | modern | compute | yes | yes | yes | [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
+| Writes to a buffer that a function or `?:` gives, also to a part as in `get()[1].x = 2` | modern | compute | yes | yes | yes | [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
 | Local resources that get their value later | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | Resource parameters that the function gives another value | d3d11 | pixel | yes | yes | yes | [d3d11/parameters_with_resources](../conformance/cases/d3d11/parameters_with_resources.hlsl) |
-| A resource that `if` or `?:` chooses with a constant condition | d3d11, modern | pixel | yes | yes | yes | no |
+| A resource that `if` or `?:` chooses with a constant or a constant local | d3d11, modern | pixel | yes | yes | yes | [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
 | A resource that a constant argument chooses | d3d11, modern | pixel | yes | **not yet**: `a` is not the same resource on every path to this place, or its index is not known here | | |
 | Local arrays of resources | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | `static const` names for a resource | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
@@ -254,6 +255,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Arrays of `ConstantBuffer<T>` | modern | pixel | yes | **not yet**: arrays of constant buffers are not supported yet | | |
 | `tbuffer` | d3d11, modern | pixel | yes | yes | yes | no |
 | `TextureBuffer<T>` | modern | pixel | yes | yes | yes | no |
+| `TextureBuffer<T>` as a parameter or a local variable | modern | pixel | yes | yes | yes | no |
 | `row_major` and `column_major` | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/matrix_layout](../conformance/cases/d3d9/matrix_layout.hlsl), [modern/cbuffer_matrices](../conformance/cases/modern/cbuffer_matrices.hlsl) |
 | `packoffset` | d3d11, modern | pixel | yes | yes | yes | [modern/cbuffer_matrices](../conformance/cases/modern/cbuffer_matrices.hlsl) |
 | 16-bit values in buffers | modern | pixel | yes | **not yet**: 16-bit and 64-bit values in buffers are not supported | | |
