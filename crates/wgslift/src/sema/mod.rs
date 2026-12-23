@@ -1861,7 +1861,9 @@ impl Analyzer<'_> {
                 written: false,
             });
             state.scopes[0].insert(name, Root::Local(local));
-            if f.params[i].modifiers.contains(&Modifier::Const) {
+            // DXC lets code write the elements of a `const` buffer.
+            let elements = !self.dialect.fxc && is_resource(&p.ty);
+            if f.params[i].modifiers.contains(&Modifier::Const) && !elements {
                 state.consts.insert(local, None);
             }
             let majority = blocks::majority(&f.params[i].modifiers);

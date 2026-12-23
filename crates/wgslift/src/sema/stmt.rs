@@ -434,8 +434,9 @@ impl Analyzer<'_> {
             }
             let (ty, init) = self.declared(&base, d)?;
             let value = init.as_ref().and_then(|v| self.value_of(v));
+            let elements = !self.dialect.fxc && super::is_resource(&ty);
             let id = self.new_local(&d.name.name, ty);
-            if v.modifiers.contains(&Modifier::Const) {
+            if v.modifiers.contains(&Modifier::Const) && !elements {
                 self.state().consts.insert(id, value);
             }
             out.extend(self.take_pre());

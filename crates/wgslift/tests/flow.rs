@@ -298,3 +298,16 @@ fn a_plain_sampler_in_a_struct_can_be_a_sampler_state() {
         &["textureSample(a, old, uv)"],
     )]);
 }
+
+#[test]
+fn a_const_buffer_can_have_new_elements_in_dxc() {
+    let functions = "void f(const RWStructuredBuffer<uint> x) { x[0] = 1; }";
+    let body = "const RWStructuredBuffer<uint> x = u; x[1] = 2; f(x); return 1;";
+    let wgsl = result(functions, body, Dialect::modern()).expect(body);
+    assert!(
+        wgsl.contains("u[0i] = 1u;") && wgsl.contains("u[1i] = 2u;"),
+        "{wgsl}"
+    );
+    let error = result(functions, body, Dialect::d3d11()).expect_err(body);
+    assert!(error.contains("`x` is `const`"), "{error}");
+}
