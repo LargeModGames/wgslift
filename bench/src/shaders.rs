@@ -167,15 +167,27 @@ pub fn listed(file: &Path, families: &[Family]) -> Result<Vec<Listed>, String> {
     Ok(all)
 }
 
+/// Projects copy files from each other and change them. Two shaders with the same name can be
+/// two versions of one.
+fn name(shader: &Listed) -> (String, &str, &str) {
+    let file = shader.file.rsplit('/').next().unwrap_or_default();
+    (file.to_lowercase(), &shader.entry, &shader.stage)
+}
+
+/// The shaders whose name is not in `known`, also when the entry point is `main`.
+pub fn unshared(shaders: &[Listed], known: &[Listed]) -> Vec<Listed> {
+    let known: HashSet<_> = known.iter().map(name).collect();
+    let new = shaders.iter().filter(|s| !known.contains(&name(s)));
+    new.cloned().collect()
+}
+
 /// The shaders without repeats. Projects copy files from each other and change them, so the
 /// same file name, entry point and stage in more than one project count as one shader: the
 /// one with the lowest hash, which no result decides. `main` says too little about a shader.
 pub fn distinct<'a>(shaders: impl Iterator<Item = &'a Listed>) -> HashSet<&'a str> {
     let mut groups: BTreeMap<_, Vec<&Listed>> = BTreeMap::new();
     for shader in shaders {
-        let file = shader.file.rsplit('/').next().unwrap_or_default();
-        let key = (file.to_lowercase(), &shader.entry, &shader.stage);
-        groups.entry(key).or_default().push(shader);
+        groups.entry(name(shader)).or_default().push(shader);
     }
     let mut out = HashSet::new();
     for ((_, entry, _), shaders) in groups {
@@ -223,5 +235,14 @@ mod tests {
         let mut ids: Vec<&str> = distinct(all.iter()).into_iter().collect();
         ids.sort();
         assert_eq!(ids, ["2", "4", "5", "6", "7"]);
+
+        let known = [
+            shader("8", "three", "x/SPRITE.fx", "PS"),
+            shader("9", "three", "d.hlsl", "main"),
+            shader("a", "three", "c.hlsl", "VS"),
+        ];
+        let new = unshared(&all, &known);
+        let ids: Vec<&str> = new.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["4", "5"]);
     }
 }

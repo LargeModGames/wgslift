@@ -13,7 +13,7 @@ use crate::shaders::{self, Listed, by_id};
 use crate::speed::{PAIRS, Sample, THREADS, TIMED, Window};
 use crate::stats::{median, quantile, sorted};
 use crate::tools::Tools;
-use crate::totals::{self, CLASSES, CONFIGS, GROUPS, Rate, Total, VALIDATORS, common};
+use crate::totals::{self, CLASSES, CONFIGS, GROUPS, Holdout, Rate, Total, VALIDATORS, common};
 
 /// Writes the parts of `document` between its markers, and the charts next to the results.
 pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Result<(), String> {
@@ -67,9 +67,16 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
     let holdout = results.join("holdout-totals.json");
     if holdout.is_file() {
         let run: Run = json(&results.join("holdout-run.json"))?;
-        let totals: Vec<Total> = json(&holdout)?;
-        let head = format!("Commit `{}`, {}.\n\n", run.commit, run.date);
-        fill(&mut text, "holdout", &(head + &coverage(tools, &totals)))?;
+        let totals: Holdout = json(&holdout)?;
+        let part = format!(
+            "Commit `{}`, {}.\n\n#### Every held-out shader\n\n{}#### Without names of the \
+             development part\n\n{}",
+            run.commit,
+            run.date,
+            coverage(tools, &totals.all),
+            coverage(tools, &totals.unshared)
+        );
+        fill(&mut text, "holdout", &part)?;
     }
     let mut windows: Vec<(Window, Vec<Sample>)> = Vec::new();
     for entry in std::fs::read_dir(results).map_err(|e| e.to_string())? {

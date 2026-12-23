@@ -44,8 +44,9 @@ again.
 
 ### The held-out part
 
-Run it once, after the flags in `tools.toml` are final. It prints totals only, it deletes the rows
-of the single shaders, and it refuses to run a second time into the same results.
+Run it once, after the flags in `tools.toml` are final, and into the results of the development
+part, because one of its two results leaves out the names of that part. It prints totals only, it
+deletes the rows of the single shaders, and it refuses to run a second time into the same results.
 
 ```
 cargo run --release -- export --holdout --out ../bench/work/holdout-set --reference   (in corpus)

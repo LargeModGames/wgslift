@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::log::{self, Lines, Run};
 use crate::shaders::{self, Listed, Shader};
 use crate::tools::{End, Files, Pipeline, Tools};
-use crate::totals::{self, Total};
+use crate::totals::{self, Holdout, Total};
 
 /// The time for one process.
 pub const LIMIT: Duration = Duration::from_secs(30);
@@ -76,6 +76,14 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
     if holdout && totals_file.is_file() {
         return Err("the held-out set has its result already".to_string());
     }
+    let development = match holdout {
+        true => {
+            let file = options.results.join("shaders.jsonl");
+            let read = shaders::listed(&file, &tools.manifest.family);
+            read.map_err(|e| format!("run the development part into these results first: {e}"))?
+        }
+        false => Vec::new(),
+    };
     // Nothing about a held-out shader leaves the work folder.
     let folder = match holdout {
         true => options.work.join("holdout"),
@@ -110,13 +118,21 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
         })
     })?;
     if holdout {
-        let totals = totals::totals(tools, &listed, &shaders::lines(&file)?);
+        let rows: Vec<Row> = shaders::lines(&file)?;
+        let unshared = shaders::unshared(&listed, &development);
+        let totals = Holdout {
+            all: totals::totals(tools, &listed, &rows),
+            unshared: totals::totals(tools, &unshared, &rows),
+        };
         std::fs::create_dir_all(&options.results).map_err(|e| e.to_string())?;
         log::write(&options.results.join("holdout-run.json"), &run)?;
         log::write(&totals_file, &totals)?;
         drop(log);
         std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
-        print(&totals);
+        println!("every held-out shader");
+        print(&totals.all);
+        println!("\nwithout names of the development part");
+        print(&totals.unshared);
     }
     Ok(())
 }

@@ -73,6 +73,14 @@ pub struct Total {
     pub classes: BTreeMap<String, usize>,
 }
 
+/// The two results of the held-out part.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Holdout {
+    pub all: Vec<Total>,
+    /// Without the shaders that share their name with one of the development part.
+    pub unshared: Vec<Total>,
+}
+
 /// Drawing fewer families again says nothing about the next one.
 const FAMILIES: usize = 5;
 

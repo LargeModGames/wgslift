@@ -35,6 +35,13 @@ the program.
 These projects were not used to improve wgslift or to choose the flags of any program. The run
 prints totals only, so that it stays usable.
 
+A held-out shader with the same tokens as one of the development part is not in this part at all.
+But projects also change the files that they copy. So there are two results: one for every held-out
+shader, and one without the shaders that have the same file name, entry point and stage as a shader
+of the development part. Upper and lower case make no difference in the file name. Entry points with
+the name `main` are no exception here, so this rule leaves out too many shaders rather than too few.
+We wrote the rule before the run.
+
 <!-- bench:holdout -->
 Not run yet.
 <!-- /bench:holdout -->
