@@ -80,8 +80,6 @@ type check, so a file with a syntax error does not show its unknown types.
 - The defines, the stubs in `stubs/` and the shader models are a reconstruction of each build.
   They were set until FXC or DXC accepted the shaders. About 3 % stay invalid: a file from
   another repository is missing, the shader needs DXC with SPIR-V, or it is an error on purpose.
-- Compute shaders count as unsupported while wgslift has no compute stage. Their files are
-  parsed.
 - Entry points are found by a token scan: `numthreads` and `shader` attributes, `technique`
   blocks, system-value semantics, and file names. A wrong guess is mostly an invalid source.
 - `demand` counts only the declarations that an entry point reaches, for vertex, pixel and
