@@ -8,6 +8,7 @@ use crate::chart::{self, Bar, Curve, Range};
 use crate::coverage::{Row, Storage, held_out};
 use crate::execute;
 use crate::gpu::{BACKENDS, Card, SLOW, UNCHECKED};
+use crate::inproc::Kind;
 use crate::log::{Run, read as json};
 use crate::shaders::{self, Listed, by_id};
 use crate::speed::{PAIRS, Sample, THREADS, TIMED, Window};
@@ -561,7 +562,9 @@ fn about(tools: &Tools, card: &Card) -> String {
     };
     format!(
         "**{backend}**, on {}, driver {}, {}.",
-        card.adapter, card.driver, card.date
+        card.adapter,
+        card.driver.trim_end(),
+        card.date
     )
 }
 
@@ -1288,7 +1291,9 @@ impl<'a> Speed<'a> {
     }
 
     fn process_chart(&self) -> String {
-        let curves = self.tools("process").into_iter().map(|tool| Curve {
+        let mut tools = self.tools("process");
+        tools.retain(|tool| ![Kind::DxcOd.name(), Kind::DxcOdVd.name()].contains(tool));
+        let curves = tools.into_iter().map(|tool| Curve {
             name: tool.to_string(),
             values: self.times(&self.process, tool, &self.window.all.ids),
         });

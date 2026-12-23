@@ -216,6 +216,7 @@ pub fn bars(title: &str, rows: &[Bar]) -> String {
 
 /// The part of the shaders that a compiler finishes within a time, on a logarithmic axis.
 pub fn curves(title: &str, curves: &[Curve]) -> String {
+    assert!(curves.len() <= COLORS.len(), "a curve has no color");
     let (left, top, bottom) = (64.0, 74.0, 354.0);
     let mut svg = Svg::new(title, 400.0);
     let series = curves
