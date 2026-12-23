@@ -594,6 +594,8 @@ fn dxc_can_return_the_call_of_a_void_function() {
     assert_eq!(run(globals, body, Dialect::modern()), [2., 9., 0., 0.]);
     let failed = translate("test.hlsl", &source, d3d9()).unwrap_err();
     assert!(failed.to_string().contains("this function returns nothing"));
+    let body = "(void)n; (void)set(3); return n;";
+    assert_eq!(run(globals, body, Dialect::modern()), [3., 3., 3., 3.]);
 }
 
 #[test]

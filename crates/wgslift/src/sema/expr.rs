@@ -1531,6 +1531,12 @@ impl Analyzer<'_> {
             K::Cast(t, dims, x) => {
                 let v = self.expr(x)?;
                 let ty = self.sized_type(t, dims)?;
+                if ty == Type::Void {
+                    if has_call(&v) {
+                        self.emit_stmt(Stmt::Eval(v), e.span);
+                    }
+                    return Ok(void());
+                }
                 Ok(self.convert(v, &ty, e.span, true))
             }
             K::SizeOfType(t, dims) => {
