@@ -173,8 +173,8 @@ title = "Slang"
 scope = ["hlsl-2018"]
 step = [
     { name = "std140 and std430 layout", more = "" },
-    { name = "std140 and std430 layout, macros", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6" },
-    { name = "std140 and std430 layout, macros, unchecked capabilities", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -ignore-capabilities" },
+    { name = "std140 and std430 layout, macros", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DFFX_NO_16_BIT_CAST" },
+    { name = "std140 and std430 layout, macros, unchecked capabilities", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -ignore-capabilities -DFFX_NO_16_BIT_CAST" },
 ]
 
 [[pipeline.command]]
@@ -194,6 +194,13 @@ step = [
     { name = "std140 and std430 layout", more = "" },
     { name = "Direct3D layout, macros", more = "-fvk-use-dx-layout -Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6" },
     { name = "Direct3D layout, macros, unchecked capabilities", more = "-fvk-use-dx-layout -Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -ignore-capabilities" },
+    # Tint rejects the capability DrawParameters, which Slang needs to subtract the first vertex and
+    # instance, and storage textures without a format, which get a format on the way through GLSL.
+    # That way always has the std140 and std430 layout, also with `-fvk-use-dx-layout`. It is not
+    # used with `-ignore-capabilities`, because then an SV_Position input is lost without an error.
+    { name = "Direct3D layout, macros, names", more = "-fvk-use-dx-layout -Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DSV_VertexID=SV_VulkanVertexID -DSV_VertexId=SV_VulkanVertexID -DSV_InstanceID=SV_VulkanInstanceID -DSV_InstanceId=SV_VulkanInstanceID -DFFX_NO_16_BIT_CAST" },
+    { name = "std140 and std430 layout, macros, names", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DSV_VertexID=SV_VulkanVertexID -DSV_VertexId=SV_VulkanVertexID -DSV_InstanceID=SV_VulkanInstanceID -DSV_InstanceId=SV_VulkanInstanceID -DFFX_NO_16_BIT_CAST" },
+    { name = "std140 and std430 layout, macros, names, through GLSL", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DSV_VertexID=SV_VulkanVertexID -DSV_VertexId=SV_VulkanVertexID -DSV_InstanceID=SV_VulkanInstanceID -DSV_InstanceId=SV_VulkanInstanceID -DFFX_NO_16_BIT_CAST -emit-spirv-via-glsl" },
 ]
 
 [[pipeline.command]]
