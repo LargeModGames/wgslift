@@ -196,7 +196,8 @@ impl Session {
         match (declared, args.stage, found.as_slice()) {
             (true, Some(stage), _) => Ok(vec![(main.to_string(), stage)]),
             (true, None, _) => Err(format!(
-                "cannot tell the stage of `{main}` in {name}; give it with --stage"
+                "cannot tell the stage of `{main}` in {name}: its result has no semantic such as \
+                 `SV_Target`; give the stage with --stage"
             )),
             (false, _, [only]) if args.entry.is_none() => Ok(vec![pair(only)]),
             (false, _, []) => Err(format!("{name} has no function `{main}`")),
