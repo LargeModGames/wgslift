@@ -6,9 +6,8 @@ use conformance::report::{Class, Report};
 
 /// Cases that show a known defect of naga, wgpu, a driver or DXC, or that HLSL leaves open.
 /// Remove a line when it gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 8] = [
+const KNOWN_FAILURES: [(&str, Class); 7] = [
     ("compute/float_to_int_out_of_range.hlsl", Class::Mismatch),
-    ("modern/constant_nested_vector.hlsl", Class::ExecutionError),
     ("modern/inout_struct_matrix.hlsl", Class::Mismatch),
     // Direct3D 12 reads 16 bits for each component, against the reflection of DXC.
     ("modern/minimum_types_in_buffer.hlsl", Class::Mismatch),

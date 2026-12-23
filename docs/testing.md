@@ -23,16 +23,16 @@ exact names its tolerance.
 The tool also makes [random programs](../conformance/README.md#find-new-differences) and compares
 them in the same way.
 
-169 cases run wgslift. In December 2026, with wgpu 30, this many gave the values of Direct3D, or
+170 cases run wgslift. In December 2026, with wgpu 30, this many gave the values of Direct3D, or
 stayed inside of their tolerance:
 
 | Direct3D | wgslift, wgpu on Vulkan | wgslift, wgpu on Direct3D 12 |
 | --- | --- | --- |
 | Direct3D 9, FXC | 37 of 37 | 37 of 37 |
-| Direct3D 11, FXC | 110 of 113 | 106 of 113 |
-| Direct3D 12, DXC | 115 of 119 | 111 of 119 |
+| Direct3D 11, FXC | 111 of 113 | 107 of 113 |
+| Direct3D 12, DXC | 117 of 120 | 113 of 120 |
 
-FXC and DXC agree with each other in 99 of the 100 cases that both compile. Together, 8 cases
+FXC and DXC agree with each other in 99 of the 100 cases that both compile. Together, 7 cases
 differ or fail somewhere. They show a defect of naga, wgpu, DXC or a driver, or a result that HLSL
 leaves open. [`cases.rs`](../conformance/tests/cases.rs) lists them, and a test fails when another
 case differs. Five more cases test the tool itself, with WGSL that is written by hand.
