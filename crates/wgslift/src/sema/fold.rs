@@ -11,7 +11,7 @@ use crate::ir::{
     Access, BinaryOp, Expr, ExprKind, Function, Global, Literal, Local, Module, Place, Root, Space,
     Stmt, StructDef, UnaryOp,
 };
-use crate::types::{Scalar, Type};
+use crate::types::{Resource, Scalar, Type};
 use crate::wgsl::written_locals;
 
 /// The scalar components of a constant, in HLSL order.
@@ -296,6 +296,7 @@ impl Folder<'_> {
         let len = match *ty {
             Type::Array(_, n) => n as usize,
             Type::Vector(_, n) | Type::Matrix { rows: n, .. } => usize::from(n),
+            Type::Resource(ref r) if matches!(**r, Resource::Buffer { .. }) => i32::MAX as usize,
             _ => return true,
         };
         let inside = len == 0 || index(at).is_some_and(|at| at < len);

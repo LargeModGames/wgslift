@@ -1024,6 +1024,19 @@ fn a_buffer_parameter_can_have_atomic_operations() {
         assert!(output.wgsl.contains(text), "{}", output.wgsl);
     }
 }
+
+#[test]
+fn a_constant_index_can_be_far_outside_of_a_buffer() {
+    for index in ["-1", "0xFFFFFFFF", "0x80000000u", "K"] {
+        let wgsl = compute(
+            "RWStructuredBuffer<float> u; static const int K = -5;",
+            &format!("u[{index}] = u[{index}] + 1;"),
+        )
+        .wgsl;
+        assert!(wgsl.contains(" < arrayLength(&u) {"), "{wgsl}");
+    }
+}
+
 #[test]
 fn the_dialect_decides_the_order_of_the_indexes() {
     let globals = "Texture2D t[2]; RWStructuredBuffer<uint> b[2]; RWStructuredBuffer<float4> o;";
