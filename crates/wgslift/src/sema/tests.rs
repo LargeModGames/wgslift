@@ -626,6 +626,7 @@ fn a_static_local_cannot_use_a_local_in_fxc() {
         "float4 main(float2 uv : TEXCOORD0) : COLOR { static float s = uv.x; return s; }",
         "float4 main() : COLOR { float k = 1; static float s = k * 2; return s; }",
         "float4 main() : COLOR { float x; static float s = (x = 1, 2); return s; }",
+        "float4 main() : COLOR { float x = 1; static const float s = x; return s; }",
     ];
     for src in cases {
         assert!(!errors(src).is_empty(), "{src}");

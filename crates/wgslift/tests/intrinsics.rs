@@ -590,6 +590,39 @@ fn the_value_of_a_global_can_change_another_one() {
 }
 
 #[test]
+fn a_static_local_gets_its_value_once() {
+    // fxc sets it when the shader starts, and dxc where the code comes to it.
+    for (body, fxc, dxc) in [
+        ("k = 5; static float s = k * 2; s += 1; return float4(s, k, 0, 0);", [3., 5.], [11., 5.]),
+        (
+            "float r = 0; for (int i = 0; i < 3; i++) { k += 1; static const float s = k * 2; r += s; }
+             return float4(r, k, 0, 0);",
+            [6., 4.],
+            [12., 4.],
+        ),
+        (
+            "float r = 0; for (int i = 0; i < 3; i++) { static const float s = next(); r += s; }
+             return float4(r, k, 0, 0);",
+            [6., 2.],
+            [6., 2.],
+        ),
+        ("if (k > 1) { static float s = next(); k = s; } return k;", [2., 2.], [1., 1.]),
+        ("static const float s[2] = { 3, 4 }; return float4(s[1], k, 0, 0);", [4., 1.], [4., 1.]),
+    ] {
+        let source = format!(
+            "static float k = 1; float next() {{ return k += 1; }}
+             float4 main() : SV_Target {{ {body} }}"
+        );
+        assert_eq!(fxc_and_dxc(&source), [fxc, dxc], "{body}");
+    }
+    let constants = "static const int a = 2; static const int b = 2 * a + 1; return b;";
+    for dialect in [Dialect::d3d11(), Dialect::modern()] {
+        let wgsl = shader(constants, dialect).unwrap();
+        assert!(!wgsl.contains("var<private>"), "{wgsl}");
+    }
+}
+
+#[test]
 fn a_global_can_hold_the_result_of_an_intrinsic() {
     // naga cannot evaluate these built-ins in the value of a global.
     for (value, expected) in [

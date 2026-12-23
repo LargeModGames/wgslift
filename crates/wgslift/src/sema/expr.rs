@@ -324,6 +324,10 @@ impl Overloads<'_> {
     }
 }
 
+fn is_old(root: &Root, first_new: usize) -> bool {
+    !matches!(root, Root::Local(id) if *id >= first_new)
+}
+
 /// Memory that other threads can write too.
 fn is_shared(global: &Global) -> bool {
     match super::element(&global.ty).resource() {
@@ -1962,7 +1966,7 @@ impl Analyzer<'_> {
     }
 
     /// A prefix operator, on each row of a matrix.
-    fn prefix(&mut self, op: UnaryOp, v: Expr) -> Expr {
+    pub fn prefix(&mut self, op: UnaryOp, v: Expr) -> Expr {
         if matches!(v.ty, Type::Matrix { .. }) {
             return self.by_rows(&[v], |a, mut row| a.prefix(op, row.remove(0)));
         }
@@ -2366,12 +2370,21 @@ impl Analyzer<'_> {
         let mut effects = Effects::of_value(&value, &self.module, &self.effects);
         effects.add_block(&pre, &self.module, &self.effects);
         self.widen(&mut effects);
-        let old = |r: &Root| !matches!(r, Root::Local(id) if *id >= first_new);
+        let old = |r: &Root| is_old(r, first_new);
         Ok(Branch {
             effects: effects.unknown || effects.discards || effects.writes.iter().any(old),
             value,
             pre,
         })
+    }
+
+    /// `value` after `pre` can be another one later, or it changes something. The locals
+    /// from `first_new` on are new in `pre`.
+    pub fn varies(&self, value: &Expr, pre: &[Stmt], first_new: usize) -> bool {
+        let mut effects = Effects::of_value(value, &self.module, &self.effects);
+        effects.add_block(pre, &self.module, &self.effects);
+        let mut roots = effects.reads.iter().chain(&effects.writes);
+        effects.unknown || effects.discards || roots.any(|r| is_old(r, first_new))
     }
 
     /// The statements that store the value of `branch` in the local `id`.

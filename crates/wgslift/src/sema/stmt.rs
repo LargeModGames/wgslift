@@ -8,7 +8,7 @@ use wgslift_syntax::ast::{self, Modifier, StmtKind as K};
 use super::expr::from_scalars;
 use super::unroll::has_jump;
 use super::{Analyzer, R, is_const_expr};
-use crate::ir::{self, Block, Expr, ExprKind, Root, Space, Stmt, UnaryOp};
+use crate::ir::{self, Block, Expr, ExprKind, Place, Root, Space, Stmt, UnaryOp};
 use crate::types::Type;
 
 /// The most statements that all `case`s together copy from the ones they fall into.
@@ -408,44 +408,110 @@ impl Analyzer<'_> {
         if base == Type::Void {
             return Err(self.error(v.ty.span, "a variable cannot have the type `void`"));
         }
-        // A `static` local keeps its value between calls: it is a private global.
-        let is_static =
-            v.modifiers.contains(&Modifier::Static) && !v.modifiers.contains(&Modifier::Const);
+        let is_static = v.modifiers.contains(&Modifier::Static);
+        let is_const = v.modifiers.contains(&Modifier::Const);
+        let holds_resource = self.holds_resource(&base).is_some();
         for d in &v.declarators {
             if !replaces || d.name.name == "this" {
                 self.check_new_name(&d.name.name, d.name.span)?;
             }
-            if is_static {
-                if self.holds_resource(&base).is_some() {
+            if is_static && !is_const {
+                if holds_resource {
                     let message = "a `static` local with a resource is not supported yet";
                     return Err(self.unsupported(d.span, message));
                 }
-                let (ty, value) = self.static_value(&base, d)?;
-                let (init, entry_init) = match value {
-                    Some(v) if !is_const_expr(&v, &self.module.globals) => (None, Some(v)),
-                    value => (value, None),
-                };
-                let g = self.module.globals.len();
-                self.module.globals.push(ir::Global {
-                    init,
-                    entry_init,
-                    ..ir::Global::new(d.name.name.clone(), ty, Space::Private, d.span)
-                });
-                let scope = self.state().scopes.last_mut().expect("one scope at least");
-                scope.insert(d.name.name.clone(), Root::Global(g));
-                continue;
+                if self.dialect.fxc {
+                    self.static_local(&base, d)?;
+                    continue;
+                }
             }
+            let (messages, doubts) = (self.diagnostics.len(), self.doubts.len());
+            let first_new = self.state().locals.len();
             let (ty, init) = self.declared(&base, d)?;
+            let pre = self.take_pre();
+            if is_static && !holds_resource {
+                let once = init.as_ref().is_some_and(|v| {
+                    let constant = is_const && pre.is_empty() && self.value_of(v).is_some();
+                    !constant && self.varies(v, &pre, first_new)
+                });
+                if once && !self.dialect.fxc {
+                    self.set_at_first(d, ty, init, pre, out);
+                    continue;
+                }
+                if once || !is_const {
+                    self.diagnostics.truncate(messages);
+                    self.doubts.truncate(doubts);
+                    self.static_local(&base, d)?;
+                    continue;
+                }
+            }
             let value = init.as_ref().and_then(|v| self.value_of(v));
             let elements = !self.dialect.fxc && super::is_resource(&ty);
             let id = self.new_local(&d.name.name, ty);
-            if v.modifiers.contains(&Modifier::Const) && !elements {
+            if is_const && !elements {
                 self.state().consts.insert(id, value);
             }
-            out.extend(self.take_pre());
+            out.extend(pre);
             out.push(Stmt::Local { id, init });
         }
         Ok(())
+    }
+
+    /// Declares the `static` local `d`. It keeps its value between calls, so it is a
+    /// private global, which gets its value when the shader starts.
+    fn static_local(&mut self, base: &Type, d: &ast::Declarator) -> R<()> {
+        let (ty, value) = self.static_value(base, d)?;
+        let (init, entry_init) = match value {
+            Some(v) if !is_const_expr(&v, &self.module.globals) => (None, Some(v)),
+            value => (value, None),
+        };
+        let g = self.private(d.name.name.clone(), ty, d.span);
+        (
+            self.module.globals[g].init,
+            self.module.globals[g].entry_init,
+        ) = (init, entry_init);
+        self.name_global(d, g);
+        Ok(())
+    }
+
+    /// Declares the `static` local `d`, which gets its value when the code first comes to
+    /// it, as in dxc.
+    fn set_at_first(
+        &mut self,
+        d: &ast::Declarator,
+        ty: Type,
+        value: Option<Expr>,
+        pre: Block,
+        out: &mut Block,
+    ) {
+        let name = &d.name.name;
+        let is_set = self.private(format!("{name}_is_set"), Type::BOOL, d.span);
+        let g = self.private(name.clone(), ty, d.span);
+        let store = |g, value| {
+            let place = Place {
+                root: Root::Global(g),
+                path: Vec::new(),
+            };
+            Stmt::Assign(place, value)
+        };
+        let mut then = pre;
+        then.extend(value.map(|v| store(g, v)));
+        then.push(store(is_set, Expr::bool(true)));
+        let is_set = Expr::var(Root::Global(is_set), Type::BOOL);
+        let first = self.prefix(UnaryOp::Not, is_set);
+        out.push(Stmt::If(first, then, Vec::new()));
+        self.name_global(d, g);
+    }
+
+    fn private(&mut self, name: String, ty: Type, span: Span) -> usize {
+        let global = ir::Global::new(name, ty, Space::Private, span);
+        self.module.globals.push(global);
+        self.module.globals.len() - 1
+    }
+
+    fn name_global(&mut self, d: &ast::Declarator, g: usize) {
+        let scope = self.state().scopes.last_mut().expect("one scope at least");
+        scope.insert(d.name.name.clone(), Root::Global(g));
     }
 
     /// The value of a `static` local. fxc sets it once, when the shader starts, so

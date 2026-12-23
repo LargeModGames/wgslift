@@ -175,7 +175,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `switch` | d3d11, modern | pixel | yes | yes | yes | [modern/switch_cases](../conformance/cases/modern/switch_cases.hlsl) |
 | A `case` that falls into the next one | modern | pixel | yes | yes | yes | no |
 | `discard` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
-| `static` and `const` locals | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl) |
+| `static` and `const` locals | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl), [modern/statics](../conformance/cases/modern/statics.hlsl), [d3d11/statics](../conformance/cases/d3d11/statics.hlsl) |
 | `[unroll]`, needed for offsets that change in a loop | d3d11, modern | pixel | yes | yes | yes | [modern/offsets_in_loops](../conformance/cases/modern/offsets_in_loops.hlsl) |
 | `[loop]`, `[branch]`, `[flatten]`, `[fastopt]`, `[forcecase]`, `[call]`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
 | `precise`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
@@ -247,7 +247,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Feature | Dialects | Stage | Parses | Translates | Validates | Compared with Direct3D |
 | --- | --- | --- | --- | --- | --- | --- |
 | Global uniforms | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/arithmetic](../conformance/cases/d3d9/arithmetic.hlsl), [modern/smoothstep_edges](../conformance/cases/modern/smoothstep_edges.hlsl) |
-| `static` and `static const` globals | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl) |
+| `static` and `static const` globals | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl), [modern/statics](../conformance/cases/modern/statics.hlsl), [d3d11/statics](../conformance/cases/d3d11/statics.hlsl) |
 | A write to a uniform | d3d9 | pixel | yes | yes | yes | [d3d9/written_global](../conformance/cases/d3d9/written_global.hlsl) |
 | `cbuffer` with the layout of Direct3D 10 | d3d11, modern | pixel | yes | yes | yes | [modern/constant_buffer_layout](../conformance/cases/modern/constant_buffer_layout.hlsl) |
 | Structs, arrays, matrices and bools in a `cbuffer` | d3d11, modern | pixel | yes | yes | yes | [modern/cbuffer_matrices](../conformance/cases/modern/cbuffer_matrices.hlsl), [modern/uniform_struct_alignment](../conformance/cases/modern/uniform_struct_alignment.hlsl), [modern/uniform_bool_matrix](../conformance/cases/modern/uniform_bool_matrix.hlsl) |

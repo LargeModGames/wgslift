@@ -332,7 +332,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             "float4 main(float4 t : TEXCOORD0) : SV_Target { switch ((int)t.x) { case 0: t.y = 1; case 1: t.z = 2; break; default: break; } return t; }"),
         row("`discard`", ALL, Pixel, Translated, "",
             "float4 main(float4 t : TEXCOORD0) : SV_Target { if (t.x < 0) discard; return t; }"),
-        row("`static` and `const` locals", ALL, Pixel, Translated, "modern/calls_in_globals",
+        row("`static` and `const` locals", ALL, Pixel, Translated, "modern/calls_in_globals modern/statics d3d11/statics",
             "float4 main(float4 t : TEXCOORD0) : SV_Target { static float s = 2; const float c = t.x; s += c; return s; }"),
         row("`[unroll]`, needed for offsets that change in a loop", D3D11_UP, Pixel, Translated, "modern/offsets_in_loops",
             "Texture2D t; SamplerState s; float4 main(float2 p : TEXCOORD0) : SV_Target { float4 c = 0; [unroll] for (int i = 0; i < 3; i++) c += t.SampleLevel(s, p, 0, int2(i, 0)); return c; }"),
@@ -452,7 +452,7 @@ const GROUPS: &[(&str, &[Row])] = &[
     ("Uniforms and constant buffers", &[
         row("Global uniforms", ALL, Pixel, Translated, "d3d9/arithmetic modern/smoothstep_edges",
             "float4 a; float b[3]; float4 main() : SV_Target { return a * b[1]; }"),
-        row("`static` and `static const` globals", ALL, Pixel, Translated, "modern/calls_in_globals",
+        row("`static` and `static const` globals", ALL, Pixel, Translated, "modern/calls_in_globals modern/statics d3d11/statics",
             "static const float K = 2; static float s = K * 3; float4 main() : SV_Target { s += 1; return s; }"),
         row("A write to a uniform", D3D9, Pixel, Translated, "d3d9/written_global",
             "float4 q; float4 main() : COLOR0 { q.x += 1; return q; }"),

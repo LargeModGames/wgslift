@@ -110,7 +110,9 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `out` and `inout` | all | pointers to a copy. The copies go back after the call, in the order of the parameters |
 | Overloads, default arguments, methods, namespaces | all that have them | functions with other names, and the arguments written out |
 | A `case` that falls into the next one | `modern` | a copy of the code of the next `case`. FXC rejects this; wgslift accepts it in all dialects |
-| A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first |
+| A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first. A value with a side effect comes from a function of its own |
+| A `static` local with a value that can change while the shader runs | `d3d9`, `d3d11` | `main` sets it first, as in FXC |
+| A `static` local with a value that can change while the shader runs | `modern` | set where the code first comes to it, as in DXC |
 | An array in a function that nothing changes, with only numbers in it, and with more than 4 elements or with matrices, arrays or structs as elements | all | a `const` of the module, because FXC fills an array in a function again in each call. It stays in the function when an unrolled loop gives it other values in each pass |
 | A constant table with more than 2,047 elements or more than 32 KiB, read only with an index | all | several `const` tables, and a function that reads the right one. WGSL promises at most 2,047 elements in one list of values, and Tint reads a constant with a computed index only up to 32 KiB |
 | A uniform that the shader writes | `d3d9` | a private copy that starts with the value of the host |
