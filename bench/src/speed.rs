@@ -267,6 +267,12 @@ impl Bench<'_> {
                 wanted.extend(set.ids.iter().map(|id| (*kind, id.as_str())));
             }
         }
+        // The first load is not a test of the disk or of a virus scanner.
+        for (tool, library) in [("slangc", "slang-compiler.dll"), ("dxc", "dxcompiler.dll")] {
+            let program = self.tools.program(tool).ok_or("a compiler is missing")?;
+            std::fs::read(program.with_file_name(library))
+                .map_err(|e| format!("{library}: {e}"))?;
+        }
         let mut compilers = HashMap::new();
         for kind in Kind::ALL {
             // wgslift and naga are a part of this program, and DXC is one library.

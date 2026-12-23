@@ -356,7 +356,7 @@ quartiles for each program and shader.
   compared for three shaders on one card only.
 - The timed shaders are smaller than the ones of the corpus, and many come from one project.
 - A new process starts slower with a virus scanner. The one of Windows was on. The time to load a
-  library comes from one process only.
+  library comes from one process only, with the file in the cache of the system.
 - Slang was measured through its older functions for compile requests, not through sessions.
 
 ## Run it again
