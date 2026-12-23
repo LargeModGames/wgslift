@@ -51,8 +51,12 @@ npm run build
 
 ```bash
 cargo test
+node tests/graph.mjs
 node test.mjs
 ```
+
+`tests/graph.mjs` runs two steps of each example in one frame, with a stand-in for the
+graphics device. It needs `site/pkg`, and no browser.
 
 `test.mjs` needs Node.js 22 or later and Chrome, and no packages. It starts a headless
 Chrome with a profile of its own, opens `site/` and uses the page as a visitor does:
