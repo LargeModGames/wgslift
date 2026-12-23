@@ -171,13 +171,16 @@ the declarations. The values between a vertex and a pixel shader depend on the d
 
 - `d3d11` and `modern`: 0, 1, 2 and so on too, whatever the names are. Two shaders that are
   translated on their own fit together when the pixel shader declares the values in the order
-  of the vertex shader. It can leave out the last ones. Direct3D 11 and 12 need the same order.
+  of the vertex shader. It can leave out the last ones. Direct3D 11 and 12 need the same order,
+  but they pack small values into one register, so there a pixel shader can sometimes leave out a
+  value in the middle too. Here that needs `Options::locations`.
 - `d3d9`: the names connect the stages. `TEXCOORDn` has location n, `COLORn` has n + 8, and
   every other semantic takes the first free location. So does `COLOR0` in a shader that also
   has `TEXCOORD8`, with a warning.
 
 When the two stages differ in another way, set `Options::locations` in both. In a vertex
-shader an entry sets the attribute and the output with that semantic.
+shader an entry sets the attribute and the output with that semantic. Give both stages the same
+list: a value without an entry takes no number of the list.
 
 WebGPU promises the locations 0 to 15. For a higher one, such as `TEXCOORD16` in `d3d9`,
 `Reflection::limits` asks for more `maxInterStageShaderVariables`. Where the adapter does not

@@ -965,6 +965,31 @@ fn a_point_size_does_not_move_the_values_after_it() {
 }
 
 #[test]
+fn two_stages_can_share_the_list_of_locations() {
+    let shared = "float4 p : SV_Position; float2 a : A; float2 b : B;";
+    let source = format!(
+        "struct Out {{ {shared} float2 c : C; }}; struct In {{ {shared} }};
+         Out vs(float3 p : POSITION) {{ Out o = (Out)0; o.p.xyz = p; return o; }}
+         float4 ps(In i) : SV_Target {{ return float4(i.a, i.b); }}"
+    );
+    let entry = |name: &str, stage| Options {
+        entry_point: name.to_string(),
+        locations: vec![("C".to_string(), 0)],
+        ..options(stage)
+    };
+    let (vs, _) = valid(&source, entry("vs", Stage::Vertex));
+    let (ps, _) = valid(&source, entry("ps", Stage::Fragment));
+    let locations = |values: &[wgslift::reflection::IoBinding]| -> Vec<u32> {
+        values.iter().filter_map(|v| v.location).collect()
+    };
+    assert_eq!(locations(&vs.reflection.outputs), [1, 2, 0]);
+    assert_eq!(locations(&ps.reflection.inputs), [1, 2]);
+    // The attributes and the color targets have numbers of their own.
+    assert_eq!(locations(&vs.reflection.inputs), [0]);
+    assert_eq!(locations(&ps.reflection.outputs), [0]);
+}
+
+#[test]
 fn a_precise_position_is_invariant() {
     let member = "struct V { precise float4 p : SV_Position; precise float4 t : TEXCOORD0; };
         V main(float4 p : POSITION) { V v; v.p = v.t = p; return v; }";

@@ -88,8 +88,8 @@ impl Members {
     }
 
     /// Keeps the first member at each location and gives every other member
-    /// the lowest free one.
-    fn assign_locations(&mut self) {
+    /// the lowest free one that is not in `given`.
+    fn assign_locations(&mut self, given: &[u32]) {
         let mut used = HashSet::new();
         for member in &mut self.members {
             if let Some(l) = member.location
@@ -98,6 +98,7 @@ impl Members {
                 member.location = None;
             }
         }
+        used.extend(given);
         let mut free = 0;
         for member in &mut self.members {
             if member.location.is_some() || member.builtin.is_some() {
@@ -444,8 +445,16 @@ pub(super) fn wrapper(
     for (tree, ty, var) in after {
         w.output(tree, ty, &var);
     }
-    w.inputs.assign_locations();
-    w.outputs.assign_locations();
+    // Vertex attributes and color targets have locations of their own.
+    let varying = |is: bool| {
+        if is {
+            module.interface.given.as_slice()
+        } else {
+            &[]
+        }
+    };
+    w.inputs.assign_locations(varying(stage == Stage::Fragment));
+    w.outputs.assign_locations(varying(stage == Stage::Vertex));
     let mut out = String::new();
     let has_outputs = !w.outputs.members.is_empty();
     if stage == Stage::Compute {

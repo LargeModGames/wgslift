@@ -136,6 +136,9 @@ pub(crate) struct Interface {
     /// For each parameter, where its value comes from and where it goes.
     pub params: Vec<(Option<Tree>, Option<Tree>)>,
     pub ret: Option<Tree>,
+    /// The locations that the host gives to values between the stages. Another stage can
+    /// have the ones that this stage does not have.
+    pub given: Vec<u32>,
 }
 
 /// A parameter or field with what its declaration says about the interface.
@@ -476,6 +479,7 @@ pub(crate) fn resolve(
             })
             .collect(),
         ret: None,
+        given: locations.iter().map(|(_, location)| *location).collect(),
     };
     if f.ret != Type::Void {
         let before = mapper.problems.len();
