@@ -131,10 +131,11 @@ fn percent_x(percent: f64) -> f64 {
     LEFT + (WIDTH - LEFT - RIGHT) * percent / 100.0
 }
 
-pub fn ranges(rows: &[Range]) -> String {
+pub fn ranges(part: &str, rows: &[Range]) -> String {
     let top = 74.0;
-    let title = "Shaders whose WGSL naga and Tint accept, for HLSL that DXC accepts";
-    let mut svg = Svg::new(title, top + ROW * rows.len() as f64 + 34.0);
+    let title =
+        format!("{part}: shaders whose WGSL naga and Tint accept, for HLSL that DXC accepts");
+    let mut svg = Svg::new(&title, top + ROW * rows.len() as f64 + 34.0);
     svg.dot(22.0, 46.0, PAPER, OTHER);
     svg.label(34.0, 50.0, "start", SOFT, "strict");
     svg.dot(92.0, 46.0, OTHER, PAPER);
@@ -171,7 +172,8 @@ pub fn stacks(rows: &[(String, [usize; 5])]) -> String {
         "crash or timeout",
     ];
     let top = 74.0;
-    let title = "What happens to each shader in the best step, for HLSL that DXC accepts";
+    let title =
+        "Development part: what happens to each shader in the best step, for HLSL that DXC accepts";
     let mut svg = Svg::new(title, top + ROW * rows.len() as f64 + 34.0);
     let series: Vec<(&str, &str)> = names.into_iter().zip(COLORS).collect();
     svg.legend(50.0, &series);
@@ -274,7 +276,7 @@ mod tests {
     #[test]
     fn a_chart_of_nothing_is_still_a_chart() {
         for svg in [
-            ranges(&[]),
+            ranges("a", &[]),
             stacks(&[]),
             bars("a & b", &[]),
             curves("c", &[]),

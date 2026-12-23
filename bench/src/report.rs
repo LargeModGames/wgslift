@@ -49,7 +49,7 @@ pub fn run(
     let picture = chart(
         "coverage.svg",
         "Share of the shaders that naga and Tint accept, for each pipeline",
-        chart::ranges(&ranges(tools, &totals)),
+        chart::ranges("Development part", &ranges(tools, &totals)),
     )?;
     fill(
         &mut text,
@@ -87,8 +87,13 @@ pub fn run(
         holdout.unshared.extend(part.unshared);
     }
     if !holdout.all.is_empty() {
+        let picture = chart(
+            "held-out.svg",
+            "Share of the held-out shaders that naga and Tint accept, for each pipeline",
+            chart::ranges("Held-out part", &ranges(tools, &holdout.unshared)),
+        )?;
         let part = format!(
-            "{runs}\n#### Every held-out shader\n\n{}#### Without names of the \
+            "{runs}\n{picture}#### Every held-out shader\n\n{}#### Without names of the \
              development part\n\n{}",
             coverage(tools, &holdout.all),
             coverage(tools, &holdout.unshared)
@@ -731,7 +736,7 @@ fn table_of_shaders(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
         .map(|g| shaders::distinct(listed.iter().filter(|s| (g.has)(s))))
         .collect();
     let mut out = format!(
-        "id,project,family,stage,language,hlsl_2018,counted_in,{}\n",
+        "id,project,family,file,entry,stage,language,hlsl_2018,counted_in,{}\n",
         names.join(",")
     );
     let mut sorted: Vec<&Listed> = listed.iter().collect();
@@ -743,10 +748,11 @@ fn table_of_shaders(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
         let own = names.iter().map(|name| cells.get(&(&shader.id, name)));
         let own: Vec<&str> = own.map(|c| c.map_or("", String::as_str)).collect();
         let (id, project, family) = (&shader.id, &shader.project, &shader.family);
+        let (file, entry) = (&shader.file, &shader.entry);
         let (stage, language, old) = (&shader.stage, &shader.language, shader.hlsl_2018);
         let _ = writeln!(
             out,
-            "{id},{project},{family},{stage},{language},{old},{},{}",
+            "{id},{project},{family},{file},{entry},{stage},{language},{old},{},{}",
             groups.join(" "),
             own.join(",")
         );
