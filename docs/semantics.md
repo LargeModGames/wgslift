@@ -122,7 +122,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | --- | --- | --- |
 | `cbuffer`, `ConstantBuffer<T>` and `$Globals` | `d3d11`, `modern` | a uniform buffer each. Every member lies at its Direct3D offset: members that share 16 bytes become one vector, and `bitcast` reads them |
 | All uniforms | `d3d9` | one uniform buffer with the offsets of WGSL. The reflection has each offset, and the `c` register of a source that names one |
-| `min16float` and the other minimum types in a constant buffer | `d3d11`, `modern` | 4 bytes for each component. A change between them and 32-bit types starts at the next 16 bytes. In FXC this also counts for arrays and structs, in DXC only for members outside of them |
+| `min16float` and the other minimum types in a constant buffer | `d3d11`, `modern` | 4 bytes for each component, as in FXC and in the reflection of DXC. A change between them and 32-bit types starts at the next 16 bytes. In FXC this also counts for arrays and structs, in DXC only for members outside of them |
 | A matrix in a buffer | `d3d11`, `modern` | columns, unless the source says `row_major` |
 | A matrix in a buffer | `d3d9` | rows, unless the source says `column_major`. This is not the default of FXC |
 | `StructuredBuffer<float3>` | `d3d11`, `modern` | `array<array<f32, 3>>`, because a `vec3f` takes 16 bytes |
@@ -219,8 +219,8 @@ Small differences that are left:
   and `frexp` of an infinity, are 0 in Direct3D 9 and NaN in wgslift.
 - In `modern`, `&&`, `||` and `?:` in the value of a global variable run all operands. It
   matters only when an operand has a side effect.
-- In `modern`, plain numbers that give more than 32 bits, such as `5000000000 * 2`, are an
-  error. DXC converts the 64-bit result.
+- In `modern`, plain numbers that give more than 32 bits, such as `5000000000 * 2`, are not
+  supported. DXC converts the 64-bit result.
 - In `modern`, `cond ? 3000000000 : -1` converts both numbers to a uint, so the second one
   is 4294967295. DXC converts each number on its own, so it is -1.
 - A constant infinity or NaN in arithmetic can give another result on Vulkan, because WGSL
@@ -288,8 +288,10 @@ on Windows. Other versions and GPUs can behave differently.
 | What | Seen | What wgslift does |
 | --- | --- | --- |
 | `x != x` for a NaN | false on Vulkan with naga | prints `!(x == x)`, and tests bits in `isnan` |
-| `position.w` in a pixel shader | `1 / w`, but `w` in naga 30 on Direct3D 12 (from the changelog of naga 31, which fixes it; not run here) | prints `1.0 / position.w`, so the value is wrong there when `w` is not 1 |
-| Uniformity | Tint and Chrome reject a sample in a non-uniform branch, naga does not check | prints `diagnostic(off, derivative_uniformity);` |
+| `position.w` in a pixel shader | `1 / w`, but `w` in wgpu 30 on Direct3D 12. [wgpu 31.0.0 fixes it](https://github.com/gfx-rs/wgpu/pull/10733) | prints `1.0 / position.w`, so in wgpu 30 on Direct3D 12 the shader gets the inverse |
+| Uniformity of samples | Tint and Chrome reject a sample in a non-uniform branch, naga does not check | prints `diagnostic(off, derivative_uniformity);` |
+| Uniformity of barriers | Tint and Chrome reject a barrier after a branch on `groupshared` memory, a writable buffer or a thread id. DXC and naga accept it | nothing, and there is no warning. No option changes this: move the barrier out of the branch |
+| `SV_ClipDistance` of a vertex shader | wgpu has no `CLIP_DISTANCES` on Direct3D 12 | names the feature `clip-distances` in the reflection |
 | `enable subgroups;` | needed by Tint and Chrome, an error in naga | [`Options::target`](#options-that-change-results) |
 | `(a + b) - a` | reassociated by naga on Vulkan and Direct3D 12, not by Chrome | nothing; FXC and DXC also reassociate |
 | Floats below 2^-126 | kept on Vulkan with naga, 0 on Direct3D 12 as in Direct3D 9 and 11: `ceil(1e-39)` is 1 or 0 | nothing |
