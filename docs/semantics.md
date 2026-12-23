@@ -241,10 +241,12 @@ code too.
 WGSL has no variables for textures, samplers and buffers, so wgslift has to know which global
 resource each use names:
 
-- An `if` that gives a variable one of two resources needs a constant condition: only numbers,
-  `true`, `false` and `static const` globals. `?:` and `switch` cannot choose between two
-  resources, also not with a constant.
-- A local array of resources needs a constant index of the same kind.
+- An `if` or a `?:` that chooses between two resources needs a constant condition: only numbers,
+  `true`, `false` and `static const` globals, not a `const` local or a constant argument.
+  `switch`, and `?:` in the value of a global variable, cannot choose between two resources, also
+  not with a constant.
+- A local array of resources needs a constant index. This can also be a variable with a constant
+  value that gets no second one, such as a `const` local.
 - The counter of a loop is not a constant here yet, also not with `[unroll]`. So a
   local variable cannot name another resource in the next pass of a loop.
 - FXC and DXC accept all of these when the condition or the index is constant after they unroll
@@ -254,6 +256,8 @@ resource each use names:
   uniforms, read-only buffers, arguments and variables that get no second value. Any other
   index is an error there. Compute it in the block that uses the resource, and write
   `textures[index]` in that block.
+- A function that gives a resource and also changes something, such as a buffer or an `out`
+  parameter, has to be the whole value of a variable: `Texture2D a = next();`, not `next()[p]`.
 - A struct with a resource in it can be a local variable, a parameter or a result. It cannot
   yet be a global variable, a member of a constant buffer, an element of an array or an input
   of the entry point.
