@@ -191,7 +191,15 @@ Tint, the WGSL compilers of wgpu and Chrome, both accept the result. Each way ca
 of flags, and the best one counts:
 
 <!-- bench:summary -->
-Not run yet.
+| from HLSL to WGSL with | held-out projects, 834 shaders | development projects, 2318 shaders |
+| --- | ---: | ---: |
+| wgslift | 58 % | 84 % |
+| DXC + naga | 52 % | 70 % |
+| DXC + Tint | 41 % | 74 % |
+| Slang (SPIR-V) + Tint | 32 % | 53 % |
+| Slang | 25 % | 41 % |
+| glslang + naga | 24 % | 53 % |
+| glslang + Tint | 23 % | 60 % |
 <!-- /bench:summary -->
 
 DXC accepts all of these shaders. wgslift was improved with the development projects, so the
