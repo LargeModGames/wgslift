@@ -106,12 +106,7 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
     fill(&mut text, "gpu-run", &part("run", card_time))?;
     fill(&mut text, "footprint", &footprint(tools, windows.first()))?;
     if let Some(speed) = windows.first() {
-        let medians: Vec<String> = windows.iter().map(Speed::lines).collect();
-        let head = "window,table,compiler,shader,samples,least_ns,quarter_ns,median_ns,three_quarters_ns,most_ns\n";
-        write(
-            &results.join("speed.csv"),
-            &(head.to_string() + &medians.concat()),
-        )?;
+        write(&results.join("speed.csv"), &table_of_times(&windows))?;
         fill(&mut text, "times", &speed.method())?;
         fill(&mut text, "windows", &agreement(tools, &windows))?;
         fill(&mut text, "sizes-of-shaders", &speed.by_size())?;
@@ -657,6 +652,32 @@ fn table_of_shaders(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
     out
 }
 
+/// One line for each program and shader, with the median of each window in nanoseconds.
+fn table_of_times(windows: &[Speed]) -> String {
+    let mut all: BTreeMap<_, Vec<Vec<f64>>> = BTreeMap::new();
+    for (i, window) in windows.iter().enumerate() {
+        for sample in window.samples {
+            let key = (&sample.table, &sample.tool, &sample.shader);
+            let times = all.entry(key).or_insert(vec![Vec::new(); windows.len()]);
+            times[i].push(sample.ns as f64 / sample.count.max(1) as f64);
+        }
+    }
+    let mut out = "table,compiler,shader".to_string();
+    for window in windows {
+        let _ = write!(out, ",median_ns_seed_{}", window.window.seed);
+    }
+    out.push('\n');
+    for ((table, tool, shader), windows) in all {
+        let _ = write!(out, "{table},{tool},{shader}");
+        for times in windows {
+            let time = (!times.is_empty()).then(|| format!("{:.0}", median(times)));
+            let _ = write!(out, ",{}", time.unwrap_or_default());
+        }
+        out.push('\n');
+    }
+    out
+}
+
 fn common_sets(tools: &Tools, rows: &[&Row]) -> String {
     let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
     let mut table = Table::new(&["pipelines", "shaders that all of them translate"]);
@@ -991,35 +1012,6 @@ impl<'a> Speed<'a> {
                 ("file to file, ms", tool.to_string()),
                 quantile(&times, 0.5),
             );
-        }
-        out
-    }
-
-    /// The samples as a table: one line for each program and shader.
-    fn lines(&self) -> String {
-        let mut all: BTreeMap<(&str, &str, &str), Vec<f64>> = BTreeMap::new();
-        for sample in self.samples {
-            let key = (
-                sample.table.as_str(),
-                sample.tool.as_str(),
-                sample.shader.as_str(),
-            );
-            let time = sample.ns as f64 / sample.count.max(1) as f64;
-            all.entry(key).or_default().push(time);
-        }
-        let mut out = String::new();
-        for ((table, tool, shader), times) in all {
-            let times = sorted(times);
-            let _ = write!(
-                out,
-                "{},{table},{tool},{shader},{}",
-                self.window.seed,
-                times.len()
-            );
-            for q in [0.0, 0.25, 0.5, 0.75, 1.0] {
-                let _ = write!(out, ",{:.0}", quantile(&times, q));
-            }
-            out.push('\n');
         }
         out
     }

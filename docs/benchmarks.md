@@ -331,8 +331,8 @@ Not run yet.
 
 `report` makes every table from the files of a run. `coverage.csv` has one line for each shader:
 which validators accept the strict, the adapted and the edited result of each pipeline. `counted_in`
-names the parts of the corpus in which the shader counts. `speed.csv` has the median and the
-quartiles for each program and shader.
+names the parts of the corpus in which the shader counts. `speed.csv` has the median of each window
+for each program and shader. The files of the run on this page are in `bench/data/`.
 
 | table | how it is made |
 | --- | --- |
