@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "wgslift"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "wgslift-syntax",
 ]
@@ -1032,7 +1032,7 @@ dependencies = [
 
 [[package]]
 name = "wgslift-syntax"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "windows"

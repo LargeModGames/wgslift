@@ -16,7 +16,7 @@ categories = ["graphics", "rendering", "compilers"]
 all-features = true
 
 [dependencies]
-wgslift-syntax = { path = "../wgslift-syntax", version = "0.2.0" }
+wgslift-syntax = { path = "../wgslift-syntax", version = "0.3.0" }
 serde = { version = "1", optional = true, features = ["derive"] }
 
 [features]
