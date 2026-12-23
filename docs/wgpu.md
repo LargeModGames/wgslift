@@ -107,8 +107,9 @@ Clip space and texture coordinates are the same in Direct3D and in WebGPU. Do no
 
 ## Fill the buffer
 
-A `#[repr(C)]` struct works when it has the offsets of the `cbuffer`. `transform` holds the
-columns of the matrix:
+A `#[repr(C)]` struct works when it has the offsets of the `cbuffer`, with a field for each gap.
+This one has no gap, because `tint` and `brightness` share 16 bytes. `transform` holds the columns
+of the matrix:
 
 <!-- from: examples/wgpu/src/main.rs -->
 ```rust
@@ -122,7 +123,10 @@ struct Frame {
 }
 ```
 
-[Matrices and layouts](layouts.md) has the rules.
+The buffer needs at least the `size` of the reflection, a multiple of 16 bytes. A struct that was
+made for FXC needs `Dialect::d3d11()`: the default has the offsets of DXC, and
+[a few types differ](layouts.md#where-fxc-and-dxc-differ). [Matrices and layouts](layouts.md) has
+the rules.
 
 ## Matrices with two columns on Direct3D 12
 
@@ -132,7 +136,8 @@ error. This is a defect of naga ([gfx-rs/wgpu#10658](https://github.com/gfx-rs/w
 which is still in version 31. The same WGSL is right on Vulkan.
 
 Until it is fixed, keep such a matrix in a variable of its own in the HLSL, or use the rows as
-`float2` members.
+`float2` members. When the struct is also the type of a buffer, `float2` members have other offsets
+than the matrix, so the host has to change too.
 
 ## Wave functions
 
