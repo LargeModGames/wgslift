@@ -19,7 +19,7 @@ export function showOptions({ options, free, entries, theme, changed }, { change
   const targets = select({ webgpu: "Browsers", naga: "naga and wgpu" }, target);
   const limits = element("input", { inputMode: "numeric", placeholder: "none", value: limit ?? "", autocomplete: "off" });
   const bounds = element("input", { type: "checkbox", checked: checks });
-  const themes = select({ dark: "Dark", light: "Light" }, theme);
+  const themes = select({ "": "System", dark: "Dark", light: "Light" }, theme);
   const rows = [row("Dialect", on(dialects, () => change({ dialect: dialects.value })))];
   if (free) {
     const names = element("datalist", { id: "entries" }, ...entries.map((e) => element("option", { value: e.name })));

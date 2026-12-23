@@ -5,7 +5,7 @@
     look = JSON.parse(localStorage.getItem("wgslift:look")) ?? {};
   } catch { /* No storage, or not ours. */ }
   const root = document.documentElement;
-  if (look.theme === "light") root.dataset.theme = "light";
+  root.dataset.theme = look.theme ?? "";
   root.classList.toggle("compare", look.layout === "compare"
     && !matchMedia("(max-width: 899px), (max-width: 1000px) and (max-height: 500px)").matches);
 

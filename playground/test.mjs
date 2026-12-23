@@ -157,8 +157,10 @@ const strip = () => {
 // The pairs of colors with a contrast below 4.5 for a text, or below 3 for a mark.
 const contrast = () => {
   const context = new OffscreenCanvas(1, 1).getContext("2d");
+  const { style } = document.body;
   const light = (name) => {
-    context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`);
+    style.color = `var(--${name})`;
+    context.fillStyle = getComputedStyle(document.body).color;
     context.fillRect(0, 0, 1, 1);
     const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((x) => x / 255)
       .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
@@ -280,13 +282,21 @@ async function test({ send, run }) {
   }
   await size(1440, 900);
 
-  // The colors of both themes.
+  // The colors of both themes. Without a choice the system says which one.
   for (const theme of ["dark", "light"]) {
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    const ground = `getComputedStyle(document.body).backgroundColor`;
+    await open();
+    const system = await run(ground);
+    await open("", { storage: { look: { theme: theme === "dark" ? "light" : "dark" } } });
+    if (await run(ground) === system) problem(`${theme}: the theme that the user chose does not win`);
     await open("", { storage: { look: { theme } } });
-    for (const [text, ground, ratio] of await run(`(${contrast})()`)) {
-      problem(`${theme}: --${text} on --${ground} has a contrast of ${ratio}`);
+    same(`${theme}: the theme of the system`, system, await run(ground));
+    for (const [text, behind, ratio] of await run(`(${contrast})()`)) {
+      problem(`${theme}: --${text} on --${behind} has a contrast of ${ratio}`);
     }
   }
+  await send("Emulation.setEmulatedMedia", { features: [] });
 
   // All examples.
   const examples = await run(`fetch("examples/index.json").then((r) => r.json()).then((l) => l.map((e) => e.id))`);

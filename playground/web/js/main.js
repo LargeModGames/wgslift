@@ -914,14 +914,13 @@ function reset() {
 // ---- Options, help ----
 
 function setTheme(theme) {
-  if (theme === "light") root.dataset.theme = "light";
-  else delete root.dataset.theme;
+  root.dataset.theme = theme;
   saveLook({ theme });
 }
 
 function showOptionsNow() {
   if ($("options").matches(":popover-open")) return;
-  showOptions({ options: session.options, free: session.free, entries, theme: look.theme ?? "dark", changed: isChanged(session) }, {
+  showOptions({ options: session.options, free: session.free, entries, theme: look.theme ?? "", changed: isChanged(session) }, {
     change(changes) {
       session.known = false;
       Object.assign(session.options, changes);
