@@ -386,20 +386,26 @@ fn is_plain_function(module: &naga::Module, entry: &str) -> bool {
 /// The place of the entry point in the WGSL of a tool that gives it another name, or that
 /// translates every entry point of the file. Nothing when more than one could be it.
 pub fn entry_point(module: &naga::Module, shader: &Shader) -> Option<usize> {
-    let stage = match shader.stage.as_str() {
+    let own = entries_of_stage(module, &shader.stage);
+    match own[..] {
+        [only] => Some(only),
+        _ => own
+            .into_iter()
+            .find(|e| module.entry_points[*e].name == shader.entry),
+    }
+}
+
+/// The places of the entry points of one stage, in the order of the WGSL.
+pub fn entries_of_stage(module: &naga::Module, stage: &str) -> Vec<usize> {
+    let stage = match stage {
         "vertex" => naga::ShaderStage::Vertex,
         "pixel" => naga::ShaderStage::Fragment,
         _ => naga::ShaderStage::Compute,
     };
-    let entries = module.entry_points.iter().enumerate();
-    let own: Vec<(usize, &str)> = entries
-        .filter(|(_, e)| e.stage == stage)
-        .map(|(i, e)| (i, e.name.as_str()))
-        .collect();
-    match own[..] {
-        [(only, _)] => Some(only),
-        _ => own.iter().find(|e| e.1 == shader.entry).map(|e| e.0),
-    }
+    let all = module.entry_points.iter().enumerate();
+    all.filter(|(_, e)| e.stage == stage)
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// The largest need of the storage textures that the entry point uses.

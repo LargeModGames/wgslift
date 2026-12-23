@@ -8,12 +8,12 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use wgpu::util::DeviceExt;
 
-use crate::coverage::{LIMIT, Row, entry_point};
+use crate::coverage::{LIMIT, Row, entries_of_stage, entry_point};
 use crate::log::{Run, today};
 use crate::quiet::Quiet;
 use crate::shaders::{self, Listed, Shader};
 use crate::stats::{Random, SEED};
-use crate::tools::{End, Files, Pipeline, Tools};
+use crate::tools::{Command, End, Files, Pipeline, Tools};
 use crate::totals::{common, modern};
 
 /// The card is given back after this time.
@@ -155,11 +155,18 @@ fn create(
         shader.language = languages[shader.id.as_str()].language.clone();
         for pipeline in tools.pipelines() {
             let more = &pipeline.step[0].more;
-            let wgsl = translate(tools, &shader, pipeline, more, files)?;
-            texts.push(Text::new(&pipeline.name, &shader.id, &shader, wgsl)?);
+            let text = |tool: &str, more: &str| {
+                let wgsl = translate(tools, &shader, &pipeline.command, more, files)?;
+                let listing = pipeline.entries.as_slice();
+                let listing = match listing.is_empty() {
+                    true => None,
+                    false => Some(translate(tools, &shader, listing, "", files)?),
+                };
+                Text::new(tool, &shader.id, &shader, wgsl, listing.as_deref())
+            };
+            texts.push(text(&pipeline.name, more)?);
             if pipeline.name == "wgslift" {
-                let wgsl = translate(tools, &shader, pipeline, NO_CHECKS, files)?;
-                texts.push(Text::new(UNCHECKED, &shader.id, &shader, wgsl)?);
+                texts.push(text(UNCHECKED, NO_CHECKS)?);
             }
         }
     }
@@ -265,8 +272,8 @@ fn run_own(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, 
         let mut ready = Vec::new();
         for (pipeline, name, steps) in pipelines.chain(unchecked) {
             let make = |more: &String| {
-                let wgsl = translate(tools, &shader, pipeline, more, files)?;
-                let text = Text::new(name, case.name, &shader, wgsl)?;
+                let wgsl = translate(tools, &shader, &pipeline.command, more, files)?;
+                let text = Text::new(name, case.name, &shader, wgsl, None)?;
                 let own_numbers = pipeline.names;
                 let (pipeline, _) = gpu.pipeline(&text.wgsl, &text.entry)?;
                 let group = case.bind(&gpu, &pipeline, &resources, own_numbers)?;
@@ -314,16 +321,16 @@ fn dxc(tools: &Tools) -> Result<PathBuf, String> {
     Ok(program.with_file_name("dxcompiler.dll"))
 }
 
-/// The WGSL of a pipeline with some flags.
+/// What the last of some commands writes, such as the WGSL of a pipeline.
 fn translate(
     tools: &Tools,
     shader: &Shader,
-    pipeline: &Pipeline,
+    commands: &[Command],
     more: &str,
     files: &Files,
 ) -> Result<String, String> {
     files.clear();
-    for command in &pipeline.command {
+    for command in commands {
         let done = tools.run(command, shader, more, files, LIMIT)?;
         if done.end != End::Success {
             return Err(format!("{} fails: {:?}", command.tool, done.end));
@@ -332,10 +339,42 @@ fn translate(
     std::fs::read_to_string(&files.wgsl).map_err(|e| format!("no WGSL: {e}"))
 }
 
+/// The entry point whose name has the same place in a CrossGL text, where the functions of
+/// each block such as `compute {` are in the order of the WGSL. CrossTL marks them only when the
+/// file has more than one.
+fn listed_entry(module: &naga::Module, shader: &Shader, listing: &str) -> Option<usize> {
+    let block = match shader.stage.as_str() {
+        "pixel" => "fragment {",
+        "vertex" => "vertex {",
+        _ => "compute {",
+    };
+    let (mut inside, mut names) = (false, Vec::new());
+    for line in listing.lines().map(str::trim) {
+        if ["vertex {", "fragment {", "compute {"].contains(&line) {
+            inside = line == block;
+        }
+        if inside && line.contains("@ stage_entry") {
+            names.push(line.split('(').next()?.split_whitespace().last()?);
+        }
+    }
+    let own = entries_of_stage(module, &shader.stage);
+    let place = names.iter().position(|n| *n == shader.entry)?;
+    (own.len() == names.len()).then(|| own[place])
+}
+
 impl Text {
-    fn new(tool: &str, name: &str, shader: &Shader, wgsl: String) -> Result<Text, String> {
+    /// `listing` has the names of the entry points when the program gave them others.
+    fn new(
+        tool: &str,
+        name: &str,
+        shader: &Shader,
+        wgsl: String,
+        listing: Option<&str>,
+    ) -> Result<Text, String> {
         let module = naga::front::wgsl::parse_str(&wgsl).map_err(|e| e.to_string())?;
-        let entry = entry_point(&module, shader).ok_or("no single entry point")?;
+        let entry = entry_point(&module, shader)
+            .or_else(|| listed_entry(&module, shader, listing?))
+            .ok_or_else(|| format!("{tool} {name}: no single entry point"))?;
         Ok(Text {
             tool: tool.into(),
             shader: name.into(),
@@ -784,5 +823,30 @@ fn histogram() -> Case {
             true => Ok(()),
             false => Err("the bins are wrong".to_string()),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_renamed_entry_point_is_found_by_its_place() {
+        let listing = "vertex {\n vec4 A(int a) @ gl_Position @ stage_entry {\n}\n}\n\
+            compute {\n @ numthreads(1, 1, 1)\n void B(uvec3 id @ gl_X) @ stage_entry {\n}\n}\n\
+            compute {\n void helper() {\n}\n void C() @ stage_entry {\n}\n}\n";
+        let entry = "@compute @workgroup_size(1) fn";
+        let entry = |wgsl: &str, own: &str| {
+            let wgsl = wgsl.replace('#', entry);
+            let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
+            let shader = Shader::of_file(PathBuf::new(), own, "compute", "hlsl-2021");
+            let at = listed_entry(&module, &shader, listing);
+            at.map(|e| module.entry_points[e].name.clone())
+        };
+        let both = "# main_0() {}\n# main_1() {}";
+        assert_eq!(entry(both, "B").as_deref(), Some("main_0"));
+        assert_eq!(entry(both, "C").as_deref(), Some("main_1"));
+        assert_eq!(entry(both, "A"), None);
+        assert_eq!(entry("# main_0() {}", "B"), None);
     }
 }

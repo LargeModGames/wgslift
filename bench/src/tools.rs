@@ -94,6 +94,9 @@ pub struct Pipeline {
     #[serde(default)]
     pub names: bool,
     pub command: Vec<Command>,
+    /// Lists the entry points of the file in the order of the WGSL, for a program that translates
+    /// all of them and renames them.
+    pub entries: Option<Command>,
 }
 
 #[derive(Debug, Deserialize)]

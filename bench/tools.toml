@@ -338,6 +338,12 @@ args = "-I -m crosstl translate {input} --backend wgsl --source-backend directx 
 include = "--include-dir {dir}"
 define = "--define {name}={value}"
 
+[pipeline.entries]
+tool = "crosstl"
+args = "-I -m crosstl translate {input} --backend cgl --source-backend directx --no-format {includes} {defines} --output {wgsl}"
+include = "--include-dir {dir}"
+define = "--define {name}={value}"
+
 [[pipeline]]
 name = "oneshader"
 title = "OneShader"
