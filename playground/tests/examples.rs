@@ -77,7 +77,8 @@ fn one() -> u32 {
 #[serde(deny_unknown_fields)]
 struct Sampler {
     filter: Option<String>,
-    address: Option<String>,
+    address: Option<Value>,
+    anisotropy: Option<u32>,
 }
 
 /// A pass, or a list of `passes` with how often they run.
@@ -271,7 +272,7 @@ fn every_file_of_an_example_is_in_its_list() {
         let folder = std::fs::read_dir(format!("{FOLDER}/{}", example.id)).unwrap();
         let shaders = folder
             .map(|file| file.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name.ends_with(".hlsl") || name.ends_with(".hlsli"));
+            .filter(|name| !name.ends_with(".json") && !name.ends_with(".webp"));
         let named = example.files.iter().cloned().collect::<BTreeSet<_>>();
         assert_eq!(shaders.collect::<BTreeSet<_>>(), named, "{}", example.id);
     }
@@ -289,9 +290,15 @@ fn a_resource_is_a_texture_or_a_buffer() {
             assert!(r.dimension.as_deref().is_none_or(|d| known.contains(&d)), "{place}");
         }
         for (name, s) in &example.samplers {
-            let known = ["linear", "nearest", "repeat", "clamp-to-edge", "mirror-repeat"];
-            let given = s.filter.iter().chain(&s.address);
-            assert!(given.clone().all(|v| known.contains(&v.as_str())), "{name}");
+            let filters = ["linear", "nearest"];
+            assert!(s.filter.as_deref().is_none_or(|f| filters.contains(&f)), "{name}");
+            let known = ["repeat", "clamp-to-edge", "mirror-repeat"].map(Value::from);
+            let given = s.address.iter().flat_map(|a| match a {
+                Value::Array(axes) => axes.clone(),
+                one => vec![one.clone()],
+            });
+            assert!(given.into_iter().all(|a| known.contains(&a)), "{name}");
+            assert!(s.anisotropy.is_none_or(|n| (1..=16).contains(&n)), "{name}");
         }
     }
 }
