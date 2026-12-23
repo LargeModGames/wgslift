@@ -2178,3 +2178,10 @@ fn a_constant_choice_leaves_no_select() {
         ],
     );
 }
+
+#[test]
+fn a_vector_condition_makes_a_vector_of_plain_numbers() {
+    let globals = "static float2 p = float2(1, 2);";
+    let body = "uint2 b = 1; b = b | (p.xy < p.yx ? 32 : 0); return b.xyxy;";
+    check_with(globals, &[(body, [33.0, 1.0, 33.0, 1.0])]);
+}

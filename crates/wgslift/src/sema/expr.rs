@@ -1661,6 +1661,10 @@ impl Analyzer<'_> {
         let (Some(literal), Some(scalar)) = (literal, other.scalar()) else {
             return;
         };
+        // `?:` with a vector condition makes a vector of plain numbers.
+        if shape(&value.ty) != Some(Shape::Scalar) {
+            return;
+        }
         let adapts = match scalar.base() {
             Scalar::Bool => false,
             _ if matches!(scalar, Scalar::Enum(_)) => false,
