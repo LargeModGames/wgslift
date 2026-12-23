@@ -76,6 +76,9 @@ pub struct Pinned {
     /// The only pipeline that needs the file, when there is one.
     #[serde(default)]
     pipeline: String,
+    /// It belongs to the language of the program, so the size leaves it out.
+    #[serde(default)]
+    runtime: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -317,7 +320,7 @@ impl Tools {
         if pinned.is_empty() {
             return self.program(tool).map(size).into_iter().collect();
         }
-        let needed = |f: &&Pinned| f.pipeline.is_empty() || f.pipeline == pipeline;
+        let needed = |f: &&Pinned| !f.runtime && (f.pipeline.is_empty() || f.pipeline == pipeline);
         let needed = pinned.iter().filter(needed);
         needed.map(|f| size(&self.root.join(&f.path))).collect()
     }

@@ -96,9 +96,11 @@ name = "crosstl"
 version = "3.9.1 (2026-12-22)"
 url = "https://files.pythonhosted.org/packages/f9/5c/f75669ac3a3be8bb2c2a18c07bb64e12fdfee35fe209dcb774a4bd18c698/crosstl-3.9.1-py3-none-any.whl"
 licence = "Apache-2.0"
-program = "crosstl-3.9.1/venv/Scripts/python.exe"
+program = "crosstl-3.9.1/python/python.exe" # 3.12.10, see README.md
 usage = 2
 files = [
+    { path = "crosstl-3.9.1/python/python.exe", sha256 = "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a", runtime = true },
+    { path = "crosstl-3.9.1/python/python312.dll", sha256 = "9a0e3435aaa680d868150f87ab3e388ad2eebc22f87e036155c7b4eda8cd2120", runtime = true },
     { path = "crosstl-3.9.1/crosstl-3.9.1-py3-none-any.whl", sha256 = "831100019f31346e108bd3ee01cbc58e82dcd1ddc54614075da70257d34f070e" },
 ]
 
