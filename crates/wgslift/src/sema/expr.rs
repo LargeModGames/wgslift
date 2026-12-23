@@ -3588,6 +3588,15 @@ impl Analyzer<'_> {
                 templates: self.templates.named(&name).to_vec(),
                 targs: template.unwrap_or_default(),
             };
+            let is_static = overloads.is_empty() && self.functions.contains_key(&name);
+            if is_static && !self.dialect.fxc {
+                if let CallArg::Value(object) = receiver
+                    && has_call(&object)
+                {
+                    self.emit_stmt(Stmt::Eval(object), span);
+                }
+                return self.named_call(&name, method.span, template, args, span);
+            }
             class = self.base_of.get(&s).copied();
         }
         if overloads.is_empty() {

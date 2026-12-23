@@ -2001,3 +2001,21 @@ fn bit_fields_share_a_word() {
         );
     }
 }
+
+#[test]
+fn dxc_can_call_a_static_method_on_an_object() {
+    let globals = "static float n = 0;
+        struct A { float w; static float f(float x) { return x * 2; } static float f(float x, float y) { return x * y; } };
+        struct B : A { float v; };
+        A make() { n += 1; A a; a.w = n; return a; }";
+    let body = "A a = make(); B b = (B)0; return float4(a.f(4), b.f(5, 6), make().f(3), n);";
+    let result = run(globals, body, Dialect::modern());
+    assert_eq!(result, [8., 30., 6., 2.]);
+    let source = format!("{globals} float4 main() : SV_Target {{ {body} }}");
+    let options = Options {
+        dialect: Dialect::d3d11(),
+        ..Options::default()
+    };
+    let failed = translate("test.hlsl", &source, options).unwrap_err();
+    assert!(failed.to_string().contains("has no method `f`"), "{failed}");
+}
