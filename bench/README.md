@@ -38,6 +38,16 @@ compiler, of this program, of another tool or of the flags. The paths of the sha
 when `coverage` says that one is too long, set `WGSLIFT_CORPUS_DIR` to a short folder and export
 again.
 
+The results of the other programs do not depend on wgslift. When only `crates/` changed since the
+last run, take their rows into a new folder, and the run makes only the rows of wgslift:
+
+```
+mkdir results/new
+cp results/dev/shaders.jsonl results/new/
+grep -v '"tool":"wgslift"' results/dev/coverage.jsonl > results/new/coverage.jsonl
+cargo run --release -- coverage --shaders work/dev/shaders.jsonl --results results/new
+```
+
 ### The held-out part
 
 Run it once, after the flags in `tools.toml` are final. It prints totals only, it deletes the rows
