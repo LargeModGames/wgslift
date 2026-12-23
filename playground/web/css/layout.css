@@ -71,6 +71,9 @@ option { background: var(--raised); color: var(--text); }
 
 .top { display: flex; align-items: center; gap: 4px; flex: none; height: var(--top); padding: 0 8px 0 14px; }
 .mark { font: 560 14px/20px var(--mono); font-stretch: 100%; color: var(--lamp); text-decoration: none; }
+#mine { margin-left: 4px; border: 1px solid var(--edge); }
+.source { padding: 4px 8px; color: var(--muted); text-decoration: none; }
+@media (hover: hover) { .source:hover { color: var(--text); } }
 .tagline { margin: 1px 12px 0 8px; color: var(--muted); white-space: nowrap; }
 .pick { background: var(--raised); font-weight: 600; max-width: 45vw; }
 .pick span { overflow: hidden; text-overflow: ellipsis; }
@@ -259,6 +262,7 @@ input[type="range"]:focus-visible { outline-offset: 0; }
 .panel h2:first-child { margin-top: 0; }
 .panel p { max-width: 68ch; text-wrap: pretty; }
 .panel p + p { margin-top: 8px; }
+.panel > div + div { margin-top: 18px; }
 .panel .title { font-size: 16px; line-height: 22px; font-weight: 600; margin-bottom: 4px; }
 .tokens { color: var(--muted); font: 370 12px/20px var(--mono); font-stretch: 75%; }
 .binding { display: grid; grid-template-columns: 80px minmax(0, 1fr); gap: 0 12px; padding: 6px 14px; margin: 0 -14px; }
@@ -282,6 +286,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
 .numbers .scroll { max-height: 240px; overflow: auto; }
 .numbers :is(td:first-child, p) { color: var(--muted); }
 .links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
+.links button { height: 20px; padding: 0; background: none; text-decoration: underline var(--edge); text-underline-offset: 3px; }
 
 /* ---- Gallery, options, help ---- */
 

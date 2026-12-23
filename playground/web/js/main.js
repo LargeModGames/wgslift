@@ -108,7 +108,7 @@ function open(next) {
   document.title = `${example.title}, wgslift playground`;
   $("canvas").setAttribute("aria-label", `The picture of ${example.title}`);
   markExample(example.id);
-  showAbout(example, openHelp);
+  showAbout(example);
   showBindings(null, {});
   main.classList.toggle("plain", !Object.keys(example.parameters ?? {}).length);
   showControls([], "", null);
@@ -842,6 +842,7 @@ function arrange() {
   }
   if (narrow.matches) main.append($("files"));
   else document.querySelector(".top .gap").before($("files"));
+  $("panel-about")[narrow.matches ? "prepend" : "append"]($("about-wgslift"));
   showTab();
 }
 
@@ -1001,6 +1002,7 @@ $("run").addEventListener("click", async () => {
   run();
 });
 $("mine").addEventListener("click", () => openMine(openOwn()));
+$("keyboard").addEventListener("click", openHelp);
 $("share").addEventListener("click", share);
 $("reset").addEventListener("click", reset);
 $("play").addEventListener("click", () => press("play"));

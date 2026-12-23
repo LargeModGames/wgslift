@@ -45,6 +45,7 @@
     <button type="button" data-layout="picture" title="Alt P">Picture</button>
     <button type="button" data-layout="compare" title="Alt C">Compare</button>
   </div>
+  <a class="source" href="https://github.com/LargeModGames/wgslift">GitHub</a>
 </header>
 
 <main id="main">
@@ -126,7 +127,20 @@
   </section>
   <section class="controls" id="panel-controls" aria-label="Controls" tabindex="-1"></section>
   <section class="panel" id="panel-bindings" aria-label="Bindings" tabindex="-1"></section>
-  <section class="panel" id="panel-about" aria-label="About" tabindex="-1"></section>
+  <section class="panel" id="panel-about" aria-label="About" tabindex="-1">
+    <div id="about-example"></div>
+    <div id="about-wgslift">
+      <h2>wgslift</h2>
+      <p>wgslift is a compiler in Rust that translates HLSL to WGSL, the shader language of WebGPU. On this page it runs as WebAssembly, next to naga, which checks each result. Your source stays in this browser. A link that you share holds the source itself.</p>
+      <p>In a Rust project: <code>cargo add wgslift</code></p>
+      <div class="links">
+        <a href="https://github.com/LargeModGames/wgslift">Source and documentation</a>
+        <a href="https://crates.io/crates/wgslift">crates.io</a>
+        <a href="https://github.com/LargeModGames/wgslift/issues">Issues</a>
+        <button id="keyboard" type="button">Keyboard</button>
+      </div>
+    </div>
+  </section>
 </main>
 
 <nav id="gallery" class="gallery" popover aria-label="Examples"></nav>
