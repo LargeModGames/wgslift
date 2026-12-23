@@ -26,8 +26,13 @@ changes.
   because `bindings` can hold a function.
 - A pixel shader output always has 4 components, as WebGPU needs for an RGBA target.
 - `SV_Position.w` in a pixel shader is the w of the vertex shader. WebGPU gives 1 / w.
+- Outside of the Direct3D 9 dialect, the values between a vertex and a pixel shader take the
+  locations 0, 1, 2 and so on in the order of the source, as in dxc. A pixel shader can leave out
+  the last ones. In the Direct3D 9 dialect `TEXCOORDn` still takes n and `COLORn` n + 8.
 - `wgslift-syntax`: `Namespace::name` is an `Ident`, `BufferBlock::nested` holds the
-  declarations inside a buffer, and `Diagnostic` is `#[non_exhaustive]`.
+  declarations inside a buffer, a cast has the sizes of an array type, `StructDef::base` is
+  `bases`, the constant `MAX_TREE_DEPTH` is gone, and `Diagnostic` and `Parsed` are
+  `#[non_exhaustive]`.
 - More invalid HLSL is an error, as in fxc and dxc: two declarations of a name in one scope,
   writes to `const`, vector conditions, a name before its declaration, reserved words as
   names, a function that does not always return a value, loops that never end, a register of
@@ -46,14 +51,20 @@ Shader stages and resources
   `ConsumeStructuredBuffer` and `RWTexture1D` to `RWTexture3D`.
 - `cbuffer`, `tbuffer`, `ConstantBuffer<T>` and `$Globals` as uniform buffers of their own with the
   byte offsets of Direct3D, `packoffset`, and any type as a member.
-- Arrays of resources with a size, and resources and samplers as parameters and local names.
+- Arrays of resources with a size. Resources and samplers as parameters, in local variables, in
+  structs and as results of functions, when the shader leaves no choice which one it is. The
+  index of an element can come from another function, and an `if` or a `?:` with a constant
+  condition can choose one. `ConstantBuffer<T>` and `TextureBuffer<T>` as parameters.
+- `NonUniformResourceIndex`: a sample takes its mip level from before the choice of the texture.
 - Wave and quad functions as subgroup functions.
 
 Language
 
 - `Dialect::d3d11()` for shader models 4 and 5 as fxc reads them, and `Dialect::modern()`.
 - Templates of functions, methods, structs and aliases, overloaded operators, bit fields, `enum
-  class`, `sizeof`, inheritance, and methods that are defined outside of their struct.
+  class`, `sizeof`, inheritance, interfaces as bases of a struct, methods that are defined
+  outside of their struct, `static` methods on an object, and `object.Base::method()`.
+- Constant tables with more than 2,047 values, which WGSL does not take in one array.
 - Matrices of every type and size, comparisons and `?:` on matrices, and every conversion
   between vectors, matrices, structs and arrays that fxc or dxc allows.
 - Constant expressions as in the compiler of the dialect: plain integers have 32 bits in fxc
@@ -67,7 +78,7 @@ Language
 
 Options and reflection
 
-- `entry_points` lists the entry points of a parsed file with their stages.
+- `entry_points` lists the entry points of a source with their stages.
 - `Options::bindings`: groups and bindings in order, from `register`, `space` and
   `[[vk::binding]]`, or from a function. `Options::locations` and `Options::texture_formats` set
   what HLSL leaves open.
@@ -76,13 +87,14 @@ Options and reflection
 - `Options::input_limit`: a promise about the values of the host that makes shaders of the
   Direct3D 9 dialect faster.
 - `Options::target`: WGSL for browsers or for naga, which rejects `enable subgroups;`.
-- `Reflection::features` and `Reflection::limits`: what the device needs.
+- `Reflection::features` and `Reflection::limits`: what the device needs. The type of a sampler
+  says when it cannot filter, as with the depth texture of a shadow map.
 
 Command line
 
 - The stage and the entry point come from the source. `--all-entries`, `--out-dir`, several
   inputs, `-` for the standard input, `--depfile`, `--diagnostics json`, `--deny-warnings`,
-  `--uniformity-check`, `--bindings`, `--shift`, `--location`, `--format`, `--target`,
+  `--uniformity-check`, `--pack-matrix`, `--bindings`, `--shift`, `--location`, `--format`, `--target`,
   `--input-limit`, `--no-bounds-checks`, `--help` and `--version`.
 - An exit code for each kind of failure: 1 shader, 2 usage, 3 file, 4 WGSL that naga rejects.
 - Each release has the command ready to run, for Linux and macOS on x64 and Arm, and for Windows
@@ -92,6 +104,8 @@ Messages
 
 - HLSL that wgslift cannot translate is an error only when the entry point needs it. The
   message names the part and says what is missing. At most 100 errors are reported.
+- A warning is about code that the entry point reaches, so a shared header does not add its own.
+- A dropped attribute that can change the result, such as `[[vk::push_constant]]`, is a warning.
 - `Diagnostic::unsupported`, also in the JSON, tells such a gap from a mistake in the shader.
 
 ### Changed
@@ -104,6 +118,10 @@ Messages
 - `!=` and conditions on floats are true for a NaN, as in Direct3D 11.
 - A matrix in a buffer is column-major outside of the Direct3D 9 dialect, as in fxc and dxc.
 - A call takes the overload that fxc or dxc takes.
+- A constant array in a function with more than four elements, or with matrices, arrays or structs
+  as elements, becomes a constant of the module. FXC, which wgpu uses on Direct3D 12 unless it
+  finds DXC, fills an array in a function again in each call.
+- `Debug` of `Failed`, which `unwrap` prints, shows the messages with their places.
 - `Options::predeclare` adds only the items whose names the source uses. An error in another one
   is no longer reported.
 - In the Direct3D 9 dialect, a global that the shader reads and writes starts with the value of
