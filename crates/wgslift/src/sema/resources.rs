@@ -559,14 +559,12 @@ impl Analyzer<'_> {
                 format!("`{name}` works only in a pixel shader; use one with a mip level"),
             );
         }
-        let one_of_several = match &object.kind {
-            ExprKind::Index(_, i) => self.value_of(i).is_none(),
-            _ => matches!(object.kind, ExprKind::Var(Root::Local(_))),
-        };
+        let several_textures = self.one_of_several(&object);
         let mut call = self.sampled(object, t, comparison, args, &types, span)?;
+        let one_of_several = several_textures || self.one_of_several(&call.sampler);
         let mut function = function;
         // The four pixels that make a derivative can take different ways through the `switch`
-        // over the textures.
+        // over the textures or the samplers.
         if implicit && one_of_several && self.state().non_uniform {
             if comparison {
                 self.warning(
@@ -610,6 +608,15 @@ impl Analyzer<'_> {
         }
         let value = Expr::builtin(function, args, Type::Vector(Scalar::Float, 4));
         Ok(Some(texel(value, &t.texel)))
+    }
+
+    /// The resource `e` can be another one in each pixel.
+    fn one_of_several(&mut self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Index(x, i) => self.value_of(i).is_none() || self.one_of_several(x),
+            ExprKind::Var(Root::Global(_)) => false,
+            _ => true,
+        }
     }
 
     /// Replaces the bias of `call`, if it has one, by the derivatives of the position.

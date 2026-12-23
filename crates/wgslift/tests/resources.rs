@@ -1243,6 +1243,13 @@ fn a_non_uniform_index_keeps_the_mip_level() {
     assert_eq!(count(&output, "textureSample("), 2, "{}", output.wgsl);
     assert_eq!(count(&output, "exp2("), 1, "{}", output.wgsl);
     assert!(output.diagnostics.is_empty());
+    let output = pixel(
+        "Texture2D t[2]; struct M { Texture2D a; }; SamplerState f[2];
+            M get(uint k) { M m; m.a = t[k]; return m; }",
+        "get(NonUniformResourceIndex(i.x)).a.Sample(s, uv.xy)
+            + t[1].SampleBias(f[NonUniformResourceIndex(i.x)], uv.xy, uv.z)",
+    );
+    assert_eq!(count(&output, "textureSampleGrad(t"), 4, "{}", output.wgsl);
     let output = pixel(resources, "t[i.x].Sample(s, uv.xy)");
     assert_eq!(count(&output, "textureSample(t"), 2, "{}", output.wgsl);
     let value = "t[NonUniformResourceIndex(i.x)].SampleCmp(c, uv.xy, uv.z)";
