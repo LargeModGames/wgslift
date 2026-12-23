@@ -34,7 +34,10 @@ that is not a name goes into a `let` first, so it runs once.
 ## Exact
 
 These hold for all dialects that have the feature, except for infinities and NaNs in
-`d3d9`: see the small differences under [Approximate](#approximate).
+`d3d9`: see the small differences under [Approximate](#approximate). WGSL leaves the result
+open when an input is a NaN. In `d3d11` and `modern`, the conformance suite compares it for
+`min`, `max`, `pow`, `lerp`, `smoothstep` and `fmod`, but not for the others, such as
+`saturate`.
 
 | HLSL | WGSL |
 | --- | --- |
