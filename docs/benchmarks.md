@@ -274,14 +274,16 @@ pipeline has the first set of its adapted flags that gives a right result. "No r
 the compiler fails, that wgpu rejects the WGSL, or that values are wrong. The last two can also be a
 defect of wgpu.
 
-The times belong to the WGSL together with wgpu and its compiler, not to the WGSL alone. wgpu takes
-FXC for Direct3D 12 when it finds no DXC, and the two can give other times for the same WGSL. So each
-of them has its own table. None of the three shaders has a table of constants.
+The times belong to the WGSL together with wgpu 30.0.2, its own naga 30.0.2 and the shader compiler,
+not to the WGSL alone. wgpu takes FXC for Direct3D 12 when it finds no DXC, and the two can give
+other times for the same WGSL. So each of them has its own table. None of the three shaders has a
+table of constants.
 
-wgslift writes a check for each index into the WGSL, unless `--no-bounds-checks` is given: as in
-Direct3D, a read outside of a buffer gives zero, and a write there does nothing. The other pipelines
-have no such checks. wgpu adds its own ones to the code of every pipeline. A difference of a few
-percent says nothing about other shaders. With Direct3D 12 the clock has steps of 1.024 microseconds.
+wgslift writes a check for each index into a buffer or a texture, unless `--no-bounds-checks` is
+given: as in Direct3D, a read outside of a buffer gives zero, and a write there does nothing. The
+WGSL of the other pipelines has no such checks in these three shaders. wgpu adds its own ones to the
+code of every pipeline. A difference of a few percent says nothing about other shaders. With Direct3D
+12 the clock has steps of 1.024 microseconds.
 
 <!-- bench:gpu-run -->
 Not run yet.
