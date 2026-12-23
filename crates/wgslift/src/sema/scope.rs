@@ -182,6 +182,10 @@ pub(crate) fn flatten(items: Vec<Item>) -> Vec<Flat> {
                 stack.push((path, items.into_iter()));
                 continue;
             }
+            Item::Interface(mut i) => {
+                i.name.name = qualify(&scope, &i.name.name);
+                Item::Interface(i)
+            }
             // An enum is qualified when it is declared.
             other => other,
         };

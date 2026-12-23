@@ -1688,6 +1688,18 @@ fn indexes_conditions_and_endless_loops_run_as_in_both_compilers() {
 }
 
 #[test]
+fn a_struct_can_implement_interfaces() {
+    let globals = "interface I { float f(float x); }; namespace N { interface J { float g(); }; }
+        struct B { float b; };
+        class S : I, N::J { float a; float f(float x) { return x + a; } float g() { return 2; } };
+        struct T : B, I { float f(float x) { return x * b; } };";
+    let body = "S s; s.a = 3; T t; t.b = 4; return float4(s.f(1), s.g(), t.f(5), 0);";
+    for dialect in [Dialect::d3d11(), Dialect::modern()] {
+        check_in(dialect, globals, &[(body, [4.0, 2.0, 20.0, 0.0])]);
+    }
+}
+
+#[test]
 fn a_struct_can_overload_operators() {
     check_both(&[
         (

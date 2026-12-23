@@ -153,6 +153,7 @@ pub(crate) fn analyze(
         inout_methods: HashSet::new(),
         failed: HashSet::new(),
         error_count: 0,
+        interfaces: HashSet::new(),
         undefined_fields: HashSet::new(),
         written: HashSet::new(),
         current: usize::MAX,
@@ -461,6 +462,8 @@ pub(crate) struct Analyzer<'a> {
     pub bases: HashMap<String, usize>,
     /// The fields that derived structs copied from their bases, for the limit.
     pub copied_fields: u64,
+    /// The qualified names of the interfaces. A struct gets nothing from them.
+    interfaces: HashSet<String>,
     /// The static fields without a value or a definition outside of the struct.
     pub undefined_fields: HashSet<String>,
     /// The struct of the method that is being analyzed.
@@ -859,10 +862,16 @@ impl Analyzer<'_> {
         let mut precision = Precision::Exact;
         let mut base_index = None;
         let mut packing = bitfields::Packing::default();
-        if let Some(extra) = s.bases.get(1) {
+        let interface = |t: &&ast::TypeRef| {
+            let name = self.resolve_name(&t.name.name, |n| self.declared_at.contains_key(n));
+            name.is_some_and(|n| self.interfaces.contains(&n))
+        };
+        let mut bases = s.bases.iter().filter(|t| !interface(t));
+        let (base, extra) = (bases.next(), bases.next());
+        if let Some(extra) = extra {
             self.error(extra.span, "a struct can derive only from one struct");
         }
-        if let Some(base) = s.bases.first() {
+        if let Some(base) = base {
             let named = self.resolve(base);
             precision = named.as_ref().map_or(precision, |n| n.precision);
             match named.map(|n| n.ty) {
@@ -1145,7 +1154,8 @@ impl Analyzer<'_> {
         // Before their nested types.
         for flat in flats {
             if let Item::Interface(i) = &flat.item {
-                self.unsupported(i.span, "interfaces are not supported yet");
+                self.interfaces.insert(i.name.name.clone());
+                self.unsupported(i.span, "a value of an interface type is not supported yet");
                 self.finish(flat);
             }
         }

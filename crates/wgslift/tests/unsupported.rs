@@ -25,7 +25,12 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 /// Declarations that the shader needs with the first body, and not with the second.
-const PARTS: [(&str, &str, &str); 22] = [
+const PARTS: [(&str, &str, &str); 23] = [
+    (
+        "interface I { float f(); }; struct S : I { float f() { return 1; } };",
+        "I i; x = i.f();",
+        "an interface type",
+    ),
     (
         "struct S { Texture2D a; };",
         "S s = (S)0;",
