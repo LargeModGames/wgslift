@@ -114,6 +114,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | Bit fields | `modern` | bits of an integer that the fields share, in the order of DXC. A conversion of such a struct is an error, except `(S)0` and a list with a number for each field |
 | Swizzles as targets, `m._m00_m11 = v` | all | one assignment for each component |
 | Functions with resources as parameters | all | a copy of the function for each set of resources |
+| Resources in local variables, arrays and structs, and in the results and `out` parameters of functions | `d3d11`, `modern` | the name of the global resource at each use. The struct keeps its other fields, and a function gets a copy for each set of resources |
 | Matrices with one row or one column, and matrices of ints and bools | all | an array of rows |
 
 ### Buffers
@@ -233,6 +234,18 @@ also holds a geometry shader translates as long as you ask for its pixel shader.
 names are checked in the whole file, so a name that nothing declares is an error in unused
 code too.
 [features.md](features.md) has the list and the messages.
+
+WGSL has no variables for textures, samplers and buffers, so wgslift has to know which global
+resource each use names:
+
+- A resource that an `if` or `?:` chooses at run time is an error where the code uses it. FXC
+  and DXC reject it too.
+- A local array of resources needs a constant index, as in FXC and DXC.
+- A local variable that names another resource in the next pass of a loop is an error. FXC and
+  DXC accept it when they unroll the loop.
+- A struct with a resource in it can be a local variable, a parameter or a result. It cannot
+  yet be a global variable, a member of a constant buffer, an element of an array or an input
+  of the entry point.
 
 Dropped without a message, because the result is the same or Direct3D has them only as
 hints: `[unroll]`, `[loop]`, `[flatten]`, `[branch]`, `[fastopt]`, `[RootSignature]`, the
