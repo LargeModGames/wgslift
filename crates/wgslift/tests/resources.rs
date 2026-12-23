@@ -963,3 +963,14 @@ fn a_sampler_parameter_can_be_a_sampler_state() {
     let (output, _) = valid(source, options(Stage::Fragment));
     assert!(output.wgsl.contains("textureSample(t, old, uv)"));
 }
+
+#[test]
+fn a_buffer_parameter_can_have_atomic_operations() {
+    let output = compute(
+        "RWStructuredBuffer<uint> u; void f(RWStructuredBuffer<uint> x) { InterlockedAdd(x[0], 1); x[1] = 2; }",
+        "f(u);",
+    );
+    for text in ["atomicAdd(&u[0", "atomicStore(&u[1"] {
+        assert!(output.wgsl.contains(text), "{}", output.wgsl);
+    }
+}

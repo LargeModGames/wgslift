@@ -94,6 +94,16 @@ fn components(e: Expr, from: u8, to: u8) -> Expr {
     e.swizzle((from..to).collect())
 }
 
+/// The resource that the path `e` goes through.
+pub fn path_resource_type(e: &Expr) -> Option<&Resource> {
+    match &e.kind {
+        ExprKind::Field(x, _) | ExprKind::Index(x, _) | ExprKind::Swizzle(x, _) => {
+            x.ty.resource().or_else(|| path_resource_type(x))
+        }
+        _ => None,
+    }
+}
+
 impl Analyzer<'_> {
     /// The resource type that `t` names.
     pub fn resource_type(&mut self, t: &ast::TypeRef) -> R<Option<Type>> {
@@ -1081,29 +1091,20 @@ impl Analyzer<'_> {
                 let message = "an atomic operation cannot use a bit field";
                 return Err(self.error(destination.span, message));
             }
-            let shared = match target.place.root {
-                Root::Local(_) => false,
-                Root::Global(g) => match self.module.globals[g].space {
-                    Space::Workgroup => true,
-                    Space::Resource => {
-                        if matches!(
-                            self.module.globals[g].ty.resource(),
-                            Some(Resource::Texture(_))
-                        ) {
-                            let message = "WGSL has no atomic operations on textures; \
-                                           use a buffer";
-                            return Err(self.unsupported(destination.span, message));
-                        }
-                        true
-                    }
-                    _ => false,
-                },
+            let part = self.read(&target);
+            let shared = match path_resource_type(&part) {
+                Some(Resource::Texture(_)) => {
+                    let message = "WGSL has no atomic operations on textures; use a buffer";
+                    return Err(self.unsupported(destination.span, message));
+                }
+                Some(_) => true,
+                None => matches!(target.place.root, Root::Global(g)
+                    if self.module.globals[g].space == Space::Workgroup),
             };
             if !shared {
                 let message = "an atomic operation needs a `groupshared` variable or an RW buffer";
                 return Err(self.error(destination.span, message));
             }
-            let part = self.read(&target);
             return self.interlocked(name, part, rest, span);
         }
         let (kind, sync) = match name.strip_suffix("WithGroupSync") {
