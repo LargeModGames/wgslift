@@ -188,6 +188,7 @@ impl Table {
     }
 
     fn row(&mut self, cells: &[String]) {
+        let cells: Vec<String> = cells.iter().map(|c| c.replace('|', "\\|")).collect();
         let _ = writeln!(self.0, "| {} |", cells.join(" | "));
     }
 }
@@ -352,14 +353,8 @@ fn steps(tools: &Tools, rows: &[&Row]) -> String {
                     && row.steps[n].raw.is_some_and(|v| v.naga && v.tint)
             };
             let count = rows.iter().filter(brings).count();
-            let flags = match step.more.is_empty() {
-                true => String::new(),
-                false => format!(": `{}`", step.more),
-            };
-            table.row(&[
-                format!("{}, {}{flags}", pipeline.title, step.name),
-                count.to_string(),
-            ]);
+            let name = format!("{}, {}", pipeline.title, step.name);
+            table.row(&[name, count.to_string()]);
         }
     }
     table.0

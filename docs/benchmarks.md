@@ -90,7 +90,8 @@ for example a vertex shader without a position.
 Not run yet.
 <!-- /bench:steps -->
 
-The layout is a property of the flags. A shader that needs another step than the Direct3D layout can
+[`bench/tools.toml`](../bench/tools.toml) has the flags of each step. The layout is one of them. A
+shader that needs another step than the Direct3D layout can
 need other bytes in its buffers. Slang (SPIR-V) + Tint translates 332 shaders only in its last three
 steps, and 253 of them are of this kind. A valid shader of the step "Direct3D layout" can need them
 too: Tint moves a `float3` from byte 4 of a constant buffer to byte 16 and gives no message (the
