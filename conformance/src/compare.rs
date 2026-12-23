@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::case::{Buffer, NanRule, Scalar, Tolerance};
+use crate::case::{Buffer, NanRule, Scalar, Texture, Tolerance};
 
 /// One output of a run: a buffer or a render target.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +24,17 @@ impl Tensor {
             name: data.name.clone(),
             element: data.element.clone(),
             words,
+            image: None,
+            mask: u32::MAX,
+        }
+    }
+
+    /// The content of a case texture after the run, without padding between its rows.
+    pub fn texture(data: &Texture, words: Vec<u32>) -> Tensor {
+        Tensor {
+            name: data.name.clone(),
+            element: vec![data.format.scalar(); data.format.channels()],
+            words: data.format.decode(words),
             image: None,
             mask: u32::MAX,
         }

@@ -30,6 +30,13 @@ enum Bound {
     Sampler(wgpu::Sampler),
 }
 
+/// What a compute shader can write, by name.
+#[derive(Default)]
+struct Outputs {
+    buffers: BTreeMap<String, wgpu::Buffer>,
+    images: BTreeMap<String, wgpu::Texture>,
+}
+
 /// The members of each bind group.
 type Groups = BTreeMap<u32, Vec<(wgpu::BindGroupLayoutEntry, Bound)>>;
 
@@ -120,7 +127,7 @@ impl Gpu {
         }
     }
 
-    /// Adds the resources of one shader to `groups`, and its storage buffers to `outputs`.
+    /// Adds the resources of one shader to `groups`, and those that it can write to `outputs`.
     fn bind(
         &self,
         case: &Case,
@@ -128,7 +135,7 @@ impl Gpu {
         module: &naga::Module,
         visibility: wgpu::ShaderStages,
         groups: &mut Groups,
-        outputs: &mut BTreeMap<String, wgpu::Buffer>,
+        outputs: &mut Outputs,
     ) -> Result<(), Failure> {
         for (_, global) in module.global_variables.iter() {
             let Some(at) = &global.binding else { continue };
@@ -161,7 +168,7 @@ impl Gpu {
                     let bytes: Vec<u8> = data.words.iter().flat_map(|w| w.to_le_bytes()).collect();
                     let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
                     let buffer = self.buffer(&bytes, usage);
-                    outputs.insert(name, buffer.clone());
+                    outputs.buffers.insert(name, buffer.clone());
                     let read_only = !access.contains(naga::StorageAccess::STORE);
                     (
                         buffer_type(wgpu::BufferBindingType::Storage { read_only }),
@@ -185,29 +192,44 @@ impl Gpu {
                         class,
                     },
                 ) => {
-                    let texture = case.find_texture(&name()?)?;
-                    let dimension = view_dimension(*dim, *arrayed);
-                    let sample_type = match class {
-                        ImageClass::Sampled { kind, .. } => match kind {
+                    let name = name()?;
+                    let data = case.find_texture(&name)?;
+                    let view_dimension = view_dimension(*dim, *arrayed);
+                    let sampled = |sample_type| wgpu::BindingType::Texture {
+                        sample_type,
+                        view_dimension,
+                        multisampled: false,
+                    };
+                    let ty = match class {
+                        ImageClass::Sampled { kind, .. } => sampled(match kind {
                             ScalarKind::Sint => wgpu::TextureSampleType::Sint,
                             ScalarKind::Uint => wgpu::TextureSampleType::Uint,
                             _ => wgpu::TextureSampleType::Float { filterable: true },
+                        }),
+                        ImageClass::Depth { .. } => sampled(wgpu::TextureSampleType::Depth),
+                        ImageClass::Storage { access, .. } => wgpu::BindingType::StorageTexture {
+                            access: match access.contains(naga::StorageAccess::STORE) {
+                                false => wgpu::StorageTextureAccess::ReadOnly,
+                                true if access.contains(naga::StorageAccess::LOAD) => {
+                                    wgpu::StorageTextureAccess::ReadWrite
+                                }
+                                true => wgpu::StorageTextureAccess::WriteOnly,
+                            },
+                            format: texture_format(data.format),
+                            view_dimension,
                         },
-                        ImageClass::Depth { .. } => wgpu::TextureSampleType::Depth,
-                        _ => return Err(Failure::execution("storage textures are not supported")),
+                        _ => return Err(Failure::execution("an external texture")),
                     };
-                    let ty = wgpu::BindingType::Texture {
-                        sample_type,
-                        view_dimension: dimension,
-                        multisampled: false,
-                    };
+                    let texture = self.checked(Class::ExecutionError, || self.texture(data))?;
                     let view = self.checked(Class::ExecutionError, || {
-                        self.texture(texture)
-                            .create_view(&wgpu::TextureViewDescriptor {
-                                dimension: Some(dimension),
-                                ..Default::default()
-                            })
+                        texture.create_view(&wgpu::TextureViewDescriptor {
+                            dimension: Some(view_dimension),
+                            ..Default::default()
+                        })
                     })?;
+                    if data.output {
+                        outputs.images.insert(name, texture);
+                    }
                     (ty, Bound::View(view))
                 }
                 _ => return Err(Failure::execution("an unknown kind of binding")),
@@ -249,7 +271,7 @@ impl Gpu {
             Stage::Pixel { .. } => wgpu::ShaderStages::FRAGMENT,
         };
         let mut groups = Groups::new();
-        let mut outputs = BTreeMap::new();
+        let mut outputs = Outputs::default();
         self.bind(
             case,
             program,
@@ -346,27 +368,59 @@ impl Gpu {
                 let mut copies = Vec::new();
                 for data in &wanted {
                     // The translation can drop a buffer that nothing reads or writes.
-                    let copy = outputs.get(&data.name).map(|buffer| {
+                    let copy = outputs.buffers.get(&data.name).map(|buffer| {
                         let copy = self.readback(buffer.size());
                         encoder.copy_buffer_to_buffer(buffer, 0, &copy, 0, buffer.size());
                         copy
                     });
                     copies.push(copy);
                 }
+                let mut images = Vec::new();
+                for data in case.textures.iter().filter(|t| t.output) {
+                    let row = data.size[0] * data.format.texel_bytes();
+                    let pitch = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+                    let copy = outputs.images.get(&data.name).map(|image| {
+                        let slices = image.depth_or_array_layers();
+                        let copy = self.readback(u64::from(pitch * data.size[1] * slices));
+                        encoder.copy_texture_to_buffer(
+                            image.as_image_copy(),
+                            wgpu::TexelCopyBufferInfo {
+                                buffer: &copy,
+                                layout: wgpu::TexelCopyBufferLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(pitch),
+                                    rows_per_image: Some(data.size[1]),
+                                },
+                            },
+                            image.size(),
+                        );
+                        copy
+                    });
+                    images.push((data, copy, row as usize / 4, pitch as usize / 4));
+                }
                 self.checked(Class::ExecutionError, || {
                     self.queue.submit([encoder.finish()])
                 })?;
-                wanted
-                    .iter()
-                    .zip(copies)
-                    .map(|(data, copy)| {
-                        let words = match copy {
-                            Some(copy) => self.read(&copy)?,
-                            None => data.words.clone(),
-                        };
-                        Ok(Tensor::buffer(data, words))
-                    })
-                    .collect()
+                let mut result = Vec::new();
+                for (data, copy) in wanted.iter().zip(copies) {
+                    let words = match copy {
+                        Some(copy) => self.read(&copy)?,
+                        None => data.words.clone(),
+                    };
+                    result.push(Tensor::buffer(data, words));
+                }
+                for (data, copy, row, pitch) in images {
+                    let words = match copy {
+                        Some(copy) => {
+                            let words = self.read(&copy)?;
+                            let rows = words.chunks(pitch).flat_map(|r| &r[..row]);
+                            rows.copied().collect()
+                        }
+                        None => data.words(),
+                    };
+                    result.push(Tensor::texture(data, words));
+                }
+                Ok(result)
             }
             Stage::Pixel {
                 width,
@@ -634,11 +688,14 @@ impl Gpu {
     fn texture(&self, texture: &Texture) -> wgpu::Texture {
         let depth = texture.format == Format::Depth32f;
         let [width, height, slices] = texture.size;
-        let usage = if depth {
+        let mut usage = if depth {
             wgpu::TextureUsages::RENDER_ATTACHMENT
         } else {
             wgpu::TextureUsages::COPY_DST
         };
+        if texture.output {
+            usage |= wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC;
+        }
         let result = self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
@@ -653,18 +710,7 @@ impl Gpu {
                 Dim::D3 => wgpu::TextureDimension::D3,
                 Dim::D2 | Dim::Cube | Dim::D2Array => wgpu::TextureDimension::D2,
             },
-            format: match texture.format {
-                Format::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
-                Format::Rgba16f => wgpu::TextureFormat::Rgba16Float,
-                Format::Rgba32f => wgpu::TextureFormat::Rgba32Float,
-                Format::Rg32f => wgpu::TextureFormat::Rg32Float,
-                Format::R32f => wgpu::TextureFormat::R32Float,
-                Format::Rgba32u => wgpu::TextureFormat::Rgba32Uint,
-                Format::Rgba32i => wgpu::TextureFormat::Rgba32Sint,
-                Format::R32u => wgpu::TextureFormat::R32Uint,
-                Format::R32i => wgpu::TextureFormat::R32Sint,
-                Format::Depth32f => wgpu::TextureFormat::Depth32Float,
-            },
+            format: texture_format(texture.format),
             usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -832,6 +878,21 @@ fn buffer_type(ty: wgpu::BufferBindingType) -> wgpu::BindingType {
         ty,
         has_dynamic_offset: false,
         min_binding_size: None,
+    }
+}
+
+fn texture_format(format: Format) -> wgpu::TextureFormat {
+    match format {
+        Format::Rgba8 => wgpu::TextureFormat::Rgba8Unorm,
+        Format::Rgba16f => wgpu::TextureFormat::Rgba16Float,
+        Format::Rgba32f => wgpu::TextureFormat::Rgba32Float,
+        Format::Rg32f => wgpu::TextureFormat::Rg32Float,
+        Format::R32f => wgpu::TextureFormat::R32Float,
+        Format::Rgba32u => wgpu::TextureFormat::Rgba32Uint,
+        Format::Rgba32i => wgpu::TextureFormat::Rgba32Sint,
+        Format::R32u => wgpu::TextureFormat::R32Uint,
+        Format::R32i => wgpu::TextureFormat::R32Sint,
+        Format::Depth32f => wgpu::TextureFormat::Depth32Float,
     }
 }
 

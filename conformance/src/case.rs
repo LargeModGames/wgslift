@@ -152,6 +152,8 @@ pub struct Texture {
     pub mips: u32,
     pub format: Format,
     pub content: Content,
+    /// The shader writes it, and the content after the dispatch is compared.
+    pub output: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -505,6 +507,13 @@ impl Case {
             }
             if t.mips > 1 && largest >> (t.mips - 1) == 0 {
                 return Err(format!("`{}` has too many mip levels", t.name));
+            }
+            let fixed = t.mips > 1 || t.dim == Dim::Cube || t.format == Format::Depth32f;
+            if t.output && (fixed || matches!(self.stage, Stage::Pixel { .. })) {
+                return Err(format!(
+                    "`{}` cannot be written: only a compute shader writes, and only a color texture with one level",
+                    t.name
+                ));
             }
         }
         Ok(())

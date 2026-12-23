@@ -116,7 +116,8 @@ fn apply(
         "uniform" => case.uniforms.push(uniform(rest)?),
         "buffer" => case.buffers.push(buffer(rest, false)?),
         "output" => case.buffers.push(buffer(rest, true)?),
-        "texture" => case.textures.push(texture(rest)?),
+        "texture" => case.textures.push(texture(rest, false)?),
+        "image" => case.textures.push(texture(rest, true)?),
         "sampler" => case.samplers.push(sampler(rest)?),
         "input" => {
             let (semantic, value) = named(rest)?;
@@ -350,7 +351,7 @@ fn fill(text: &str, element: &[Scalar], count: usize) -> Result<Vec<u32>> {
     }
 }
 
-fn texture(text: &str) -> Result<Texture> {
+fn texture(text: &str, output: bool) -> Result<Texture> {
     let (name, rest) = named(text)?;
     let (ty, content) = rest.rsplit_once(" = ").ok_or("needs ` = content`")?;
     let mut words = ty.split_whitespace();
@@ -402,6 +403,7 @@ fn texture(text: &str) -> Result<Texture> {
         mips,
         format,
         content,
+        output,
     })
 }
 

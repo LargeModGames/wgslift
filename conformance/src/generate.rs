@@ -403,6 +403,7 @@ impl Generator {
                 mips: self.below(3) as u32 + 1,
                 format: Format::Rgba32f,
                 content: self.pick(&[Content::Gradient, Content::Checker]),
+                output: false,
             };
             self.var(Type::Sampler, Kind::Texture(texture));
         }

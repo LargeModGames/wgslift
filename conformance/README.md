@@ -173,6 +173,7 @@ a comment. A case needs `pixel` or `compute`; everything else has a default.
 | `buffer name: float4[64] = ...` | a buffer that the shader reads |
 | `output name: {float3, uint}[16] = ...` | a buffer whose content is compared |
 | `texture name: 2d 16x16 rgba8 [mips=3] = noise(1)` | a texture |
+| `image name: 2d 16x16 rgba32f = solid(0,0,0,0)` | a texture that a compute shader writes, and whose content is compared |
 | `sampler name: linear wrap [less_equal]` | `linear clamp` by default |
 | `input TEXCOORD1: u(-1,1) v(0,4) 0.5 1` | one shader input: `u` goes from left to right, `v` from top to bottom |
 | `vertex name 36 [instances=2]` | the vertex shader in the same file, and the draw: a list of triangles |

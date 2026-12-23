@@ -135,6 +135,13 @@ impl Texture {
         [self.size[0], self.size[1], depth].map(|s| (s >> mip).max(1))
     }
 
+    /// The content of all levels in words.
+    pub fn words(&self) -> Vec<u32> {
+        let levels = self.levels();
+        let texels = levels.iter().flat_map(|l| l.bytes.as_chunks::<4>().0);
+        texels.map(|b| u32::from_le_bytes(*b)).collect()
+    }
+
     /// Every level, layer by layer, each from the largest mip to the smallest.
     pub fn levels(&self) -> Vec<Level> {
         let mut levels = Vec::new();
@@ -207,6 +214,29 @@ impl Format {
         }
     }
 
+    pub fn scalar(self) -> Scalar {
+        match self {
+            Format::Rgba32u | Format::R32u => Scalar::U32,
+            Format::Rgba32i | Format::R32i => Scalar::I32,
+            _ => Scalar::F32,
+        }
+    }
+
+    /// Texels with one word for each component.
+    pub fn decode(self, words: Vec<u32>) -> Vec<u32> {
+        match self {
+            Format::Rgba8 => {
+                let bytes = words.iter().flat_map(|w| w.to_le_bytes());
+                bytes.map(|b| (f32::from(b) / 255.0).to_bits()).collect()
+            }
+            Format::Rgba16f => {
+                let halves = words.iter().flat_map(|w| [*w as u16, (*w >> 16) as u16]);
+                halves.map(|h| f16_value(h).to_bits()).collect()
+            }
+            _ => words,
+        }
+    }
+
     pub fn texel_bytes(self) -> u32 {
         match self {
             Format::Rgba8 => 4,
@@ -231,6 +261,17 @@ impl Format {
                 }
             }
         }
+    }
+}
+
+fn f16_value(bits: u16) -> f32 {
+    let sign = if bits >> 15 == 1 { -1.0 } else { 1.0 };
+    let fraction = f32::from(bits & 0x3ff);
+    sign * match i32::from(bits >> 10 & 31) {
+        0 => fraction * 2f32.powi(-24),
+        31 if fraction == 0.0 => f32::INFINITY,
+        31 => f32::NAN,
+        exponent => (1024.0 + fraction) * 2f32.powi(exponent - 25),
     }
 }
 
@@ -261,6 +302,10 @@ mod tests {
         assert_eq!(f16_bits(1.0), 0x3c00);
         assert_eq!(f16_bits(-2.0), 0xc000);
         assert_eq!(f16_bits(65504.0), 0x7bff);
+        for bits in [0, 0x8000, 0x3c00, 0xc001, 0x0400, 0x7bff, 0x7c00, 0xfc00] {
+            assert_eq!(f16_bits(f16_value(bits)), bits);
+        }
+        assert_eq!(f16_value(1), 2f32.powi(-24));
         assert_eq!(f16_bits(1e9), 0x7c00);
         assert_eq!(f16_bits(f32::INFINITY), 0x7c00);
         assert_eq!(f16_bits(1.0 + 1.0 / 2048.0), 0x3c00);
@@ -287,6 +332,7 @@ mod tests {
             mips: 4,
             format: Format::Rgba8,
             content: Content::Noise(1),
+            output: false,
         };
         let levels = texture.levels();
         assert_eq!(levels.len(), 24);

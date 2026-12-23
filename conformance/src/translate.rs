@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use wgslift::reflection::{BindingKind, Layout, LayoutType, ScalarType};
+use wgslift::reflection::{BindingKind, Layout, LayoutType, ScalarType, TextureFormat};
 
-use crate::case::{Case, Dialect, Scalar, Stage, Wgsl};
+use crate::case::{Case, Dialect, Format, Scalar, Stage, Wgsl};
 use crate::layout::Leaf;
 
 /// A WGSL module and what the executor needs to know about it.
@@ -48,6 +48,26 @@ pub fn translate(case: &Case) -> Result<Program, String> {
     Ok(program)
 }
 
+/// The formats of the textures that the shader writes. HLSL does not name them.
+fn texture_formats(case: &Case) -> Vec<(String, TextureFormat)> {
+    let written = case.textures.iter().filter(|t| t.output);
+    let formats = written.map(|t| {
+        let format = match t.format {
+            Format::Rgba8 => TextureFormat::Rgba8Unorm,
+            Format::Rgba16f => TextureFormat::Rgba16Float,
+            Format::Rgba32f => TextureFormat::Rgba32Float,
+            Format::Rg32f => TextureFormat::Rg32Float,
+            Format::R32f | Format::Depth32f => TextureFormat::R32Float,
+            Format::Rgba32u => TextureFormat::Rgba32Uint,
+            Format::Rgba32i => TextureFormat::Rgba32Sint,
+            Format::R32u => TextureFormat::R32Uint,
+            Format::R32i => TextureFormat::R32Sint,
+        };
+        (t.name.clone(), format)
+    });
+    formats.collect()
+}
+
 fn translate_stage(case: &Case, stage: wgslift::Stage, group: u32) -> Result<Program, String> {
     let options = wgslift::Options {
         stage,
@@ -61,6 +81,7 @@ fn translate_stage(case: &Case, stage: wgslift::Stage, group: u32) -> Result<Pro
         defines: case.defines.clone(),
         loop_limit: Some(case.loop_limit),
         target: wgslift::Target::Naga,
+        texture_formats: texture_formats(case),
         ..Default::default()
     };
     let output = wgslift::translate(&case.name, &case.hlsl, options).map_err(|failed| {

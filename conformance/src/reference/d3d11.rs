@@ -33,6 +33,7 @@ struct Bindings {
     writable: Vec<(u32, Option<ID3D11UnorderedAccessView>)>,
     /// The buffers behind `writable`, by name.
     outputs: HashMap<String, ID3D11Buffer>,
+    images: HashMap<String, ID3D11Resource>,
 }
 
 /// The vertex shader of a draw and what it reads.
@@ -216,6 +217,13 @@ impl D3d11 {
                     let view = self.texture(texture).map_err(failure)?;
                     result.views.push((slot, Some(view)));
                 }
+                Kind::RwTexture(dim) => {
+                    let texture = case.find_texture(name)?;
+                    check_dimension(name, texture.dim, dim)?;
+                    let (image, view) = self.image(texture).map_err(failure)?;
+                    result.writable.push((slot, Some(view)));
+                    result.images.insert(name.clone(), image);
+                }
                 Kind::Buffer(view) => {
                     let (_, view) = self.data(case.find_buffer(name)?, view, false)?;
                     let view = view.cast().map_err(failure)?;
@@ -390,6 +398,41 @@ impl D3d11 {
     }
 
     fn texture(&self, texture: &Texture) -> Result<ID3D11ShaderResourceView, Error> {
+        let resource = self.create_texture(texture, D3D11_BIND_SHADER_RESOURCE)?;
+        let mut view = None;
+        // SAFETY: the default view fits a texture with a typed format.
+        unsafe {
+            self.device
+                .CreateShaderResourceView(&resource, None, Some(&mut view))?;
+        }
+        created(view)
+    }
+
+    /// A texture that a shader writes.
+    fn image(
+        &self,
+        texture: &Texture,
+    ) -> Result<(ID3D11Resource, ID3D11UnorderedAccessView), Error> {
+        let resource = self.create_texture(texture, D3D11_BIND_UNORDERED_ACCESS)?;
+        let mut view = None;
+        // SAFETY: the default view fits a texture with a typed format.
+        unsafe {
+            self.device
+                .CreateUnorderedAccessView(&resource, None, Some(&mut view))?;
+        }
+        Ok((resource, created(view)?))
+    }
+
+    /// The texture with its content. Without a use in a shader, the CPU can read it.
+    fn create_texture(
+        &self,
+        texture: &Texture,
+        bind: D3D11_BIND_FLAG,
+    ) -> Result<ID3D11Resource, Error> {
+        let (usage, access) = match bind.0 {
+            0 => (D3D11_USAGE_STAGING, D3D11_CPU_ACCESS_READ.0 as u32),
+            _ => (D3D11_USAGE_DEFAULT, 0),
+        };
         let levels = texture.levels();
         let texel = texture.format.texel_bytes();
         let data: Vec<_> = levels
@@ -401,10 +444,10 @@ impl D3d11 {
             })
             .collect();
         let format = dxgi_format(texture.format);
-        let bind = D3D11_BIND_SHADER_RESOURCE.0 as u32;
+        let bind = bind.0 as u32;
         let [width, height, depth] = texture.size;
         // SAFETY: `data` has one entry for each level of each layer.
-        let resource: ID3D11Resource = unsafe {
+        unsafe {
             match texture.dim {
                 Dim::D1 => {
                     let desc = D3D11_TEXTURE1D_DESC {
@@ -412,14 +455,15 @@ impl D3d11 {
                         MipLevels: texture.mips,
                         ArraySize: 1,
                         Format: format,
-                        Usage: D3D11_USAGE_DEFAULT,
+                        Usage: usage,
                         BindFlags: bind,
+                        CPUAccessFlags: access,
                         ..Default::default()
                     };
                     let mut out = None;
                     self.device
                         .CreateTexture1D(&desc, Some(data.as_ptr()), Some(&mut out))?;
-                    created(out)?.cast()?
+                    created(out)?.cast()
                 }
                 Dim::D3 => {
                     let desc = D3D11_TEXTURE3D_DESC {
@@ -428,14 +472,15 @@ impl D3d11 {
                         Depth: depth,
                         MipLevels: texture.mips,
                         Format: format,
-                        Usage: D3D11_USAGE_DEFAULT,
+                        Usage: usage,
                         BindFlags: bind,
+                        CPUAccessFlags: access,
                         ..Default::default()
                     };
                     let mut out = None;
                     self.device
                         .CreateTexture3D(&desc, Some(data.as_ptr()), Some(&mut out))?;
-                    created(out)?.cast()?
+                    created(out)?.cast()
                 }
                 Dim::D2 | Dim::Cube | Dim::D2Array => {
                     let desc = D3D11_TEXTURE2D_DESC {
@@ -448,9 +493,9 @@ impl D3d11 {
                             Count: 1,
                             Quality: 0,
                         },
-                        Usage: D3D11_USAGE_DEFAULT,
+                        Usage: usage,
                         BindFlags: bind,
-                        CPUAccessFlags: 0,
+                        CPUAccessFlags: access,
                         MiscFlags: if texture.dim == Dim::Cube {
                             D3D11_RESOURCE_MISC_TEXTURECUBE.0 as u32
                         } else {
@@ -460,17 +505,10 @@ impl D3d11 {
                     let mut out = None;
                     self.device
                         .CreateTexture2D(&desc, Some(data.as_ptr()), Some(&mut out))?;
-                    created(out)?.cast()?
+                    created(out)?.cast()
                 }
             }
-        };
-        let mut view = None;
-        // SAFETY: the default view fits a texture with a typed format.
-        unsafe {
-            self.device
-                .CreateShaderResourceView(&resource, None, Some(&mut view))?;
         }
-        created(view)
     }
 
     fn dispatch(
@@ -501,16 +539,46 @@ impl D3d11 {
             }
             context.Dispatch(groups[0], groups[1], groups[2]);
         }
-        let wanted = case.buffers.iter().filter(|b| b.output);
-        wanted
-            .map(|data| {
-                let words = match bindings.outputs.get(&data.name) {
-                    Some(buffer) => self.read_buffer(buffer, data.words.len())?,
-                    None => data.words.clone(),
-                };
-                Ok(Tensor::buffer(data, words))
-            })
-            .collect()
+        let mut result = Vec::new();
+        for data in case.buffers.iter().filter(|b| b.output) {
+            let words = match bindings.outputs.get(&data.name) {
+                Some(buffer) => self.read_buffer(buffer, data.words.len())?,
+                None => data.words.clone(),
+            };
+            result.push(Tensor::buffer(data, words));
+        }
+        for data in case.textures.iter().filter(|t| t.output) {
+            let words = match bindings.images.get(&data.name) {
+                Some(image) => self.read_image(data, image)?,
+                None => data.words(),
+            };
+            result.push(Tensor::texture(data, words));
+        }
+        Ok(result)
+    }
+
+    fn read_image(&self, texture: &Texture, image: &ID3D11Resource) -> Result<Vec<u32>, Error> {
+        let staging = self.create_texture(texture, D3D11_BIND_FLAG(0))?;
+        let [width, height, depth] = texture.level_size(0);
+        let row = (width * texture.format.texel_bytes() / 4) as usize;
+        let mut words = Vec::new();
+        // SAFETY: each layer has `depth` slices of `height` rows with the mapped pitches,
+        // until `Unmap`.
+        unsafe {
+            self.context.CopyResource(&staging, image);
+            for layer in 0..texture.layers() {
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                self.context
+                    .Map(&staging, layer, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+                for y in 0..depth * height {
+                    let at = y / height * mapped.DepthPitch + y % height * mapped.RowPitch;
+                    let from = mapped.pData.cast::<u8>().add(at as usize);
+                    words.extend_from_slice(std::slice::from_raw_parts(from.cast(), row));
+                }
+                self.context.Unmap(&staging, layer);
+            }
+        }
+        Ok(words)
     }
 
     fn read_buffer(&self, buffer: &ID3D11Buffer, words: usize) -> Result<Vec<u32>, Error> {

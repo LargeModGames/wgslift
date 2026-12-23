@@ -40,6 +40,7 @@ pub struct Resource {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     Texture(Dim),
+    RwTexture(Dim),
     Sampler,
     Buffer(View),
     RwBuffer(View),
@@ -190,15 +191,20 @@ fn kind(bind: &D3D12_SHADER_INPUT_BIND_DESC) -> Option<Kind> {
         D3D_SIT_UAV_RWTYPED if bind.Dimension == D3D_SRV_DIMENSION_BUFFER => {
             Kind::RwBuffer(typed()?)
         }
-        D3D_SIT_TEXTURE => match bind.Dimension {
-            D3D_SRV_DIMENSION_BUFFER => Kind::Buffer(typed()?),
-            D3D_SRV_DIMENSION_TEXTURE1D => Kind::Texture(Dim::D1),
-            D3D_SRV_DIMENSION_TEXTURE2D => Kind::Texture(Dim::D2),
-            D3D_SRV_DIMENSION_TEXTURE2DARRAY => Kind::Texture(Dim::D2Array),
-            D3D_SRV_DIMENSION_TEXTURE3D => Kind::Texture(Dim::D3),
-            D3D_SRV_DIMENSION_TEXTURECUBE => Kind::Texture(Dim::Cube),
-            _ => return None,
-        },
+        D3D_SIT_UAV_RWTYPED => Kind::RwTexture(dimension(bind)?),
+        D3D_SIT_TEXTURE if bind.Dimension == D3D_SRV_DIMENSION_BUFFER => Kind::Buffer(typed()?),
+        D3D_SIT_TEXTURE => Kind::Texture(dimension(bind)?),
+        _ => return None,
+    })
+}
+
+fn dimension(bind: &D3D12_SHADER_INPUT_BIND_DESC) -> Option<Dim> {
+    Some(match bind.Dimension {
+        D3D_SRV_DIMENSION_TEXTURE1D => Dim::D1,
+        D3D_SRV_DIMENSION_TEXTURE2D => Dim::D2,
+        D3D_SRV_DIMENSION_TEXTURE2DARRAY => Dim::D2Array,
+        D3D_SRV_DIMENSION_TEXTURE3D => Dim::D3,
+        D3D_SRV_DIMENSION_TEXTURECUBE => Dim::Cube,
         _ => return None,
     })
 }
@@ -272,9 +278,9 @@ unsafe fn flatten(
         return Ok((count - 1) * stride + size);
     }
     let scalar = match desc.Type {
-        D3D_SVT_FLOAT => Scalar::F32,
-        D3D_SVT_INT => Scalar::I32,
-        D3D_SVT_UINT => Scalar::U32,
+        D3D_SVT_FLOAT | D3D_SVT_MIN16FLOAT => Scalar::F32,
+        D3D_SVT_INT | D3D_SVT_MIN16INT => Scalar::I32,
+        D3D_SVT_UINT | D3D_SVT_MIN16UINT => Scalar::U32,
         D3D_SVT_BOOL => Scalar::Bool,
         _ => return Err(format!("the type of `{path}` is not supported")),
     };

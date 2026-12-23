@@ -94,6 +94,7 @@ struct Run {
     sampler_ranges: Vec<D3D12_DESCRIPTOR_RANGE>,
     keep: Vec<ID3D12Resource>,
     outputs: HashMap<String, ID3D12Resource>,
+    images: HashMap<String, ID3D12Resource>,
 }
 
 fn failure(error: Error) -> Failure {
@@ -331,9 +332,16 @@ impl D3d12 {
                 Kind::Texture(dim) => {
                     let texture = case.find_texture(name)?;
                     check_dimension(name, texture.dim, dim)?;
-                    self.texture(texture, self.views.cpu(views), run)
+                    self.texture(texture, false, self.views.cpu(views), run)
                         .map_err(failure)?;
                     D3D12_DESCRIPTOR_RANGE_TYPE_SRV
+                }
+                Kind::RwTexture(dim) => {
+                    let texture = case.find_texture(name)?;
+                    check_dimension(name, texture.dim, dim)?;
+                    self.texture(texture, true, self.views.cpu(views), run)
+                        .map_err(failure)?;
+                    D3D12_DESCRIPTOR_RANGE_TYPE_UAV
                 }
                 Kind::Buffer(view) => {
                     self.data(case.find_buffer(name)?, view, false, views, run)?;
@@ -521,6 +529,7 @@ impl D3d12 {
     fn texture(
         &self,
         texture: &Texture,
+        writable: bool,
         at: D3D12_CPU_DESCRIPTOR_HANDLE,
         run: &mut Run,
     ) -> Result<(), Error> {
@@ -547,25 +556,15 @@ impl D3d12 {
                 Quality: 0,
             },
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-            Flags: D3D12_RESOURCE_FLAG_NONE,
+            Flags: if writable {
+                D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+            } else {
+                D3D12_RESOURCE_FLAG_NONE
+            },
         };
         let state = D3D12_RESOURCE_STATE_COPY_DEST;
         let resource = self.resource(D3D12_HEAP_TYPE_DEFAULT, &desc, state)?;
-        let mut places = vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); levels.len()];
-        let mut total = 0;
-        // SAFETY: `places` has one entry for each subresource.
-        unsafe {
-            self.device.GetCopyableFootprints(
-                &desc,
-                0,
-                levels.len() as u32,
-                0,
-                Some(places.as_mut_ptr()),
-                None,
-                None,
-                Some(&mut total),
-            );
-        }
+        let (places, total) = self.footprints(&desc, levels.len());
         let mut bytes = vec![0; total as usize];
         for (level, place) in levels.iter().zip(&places) {
             let row = (level.size[0] * texture.format.texel_bytes()) as usize;
@@ -577,22 +576,24 @@ impl D3d12 {
         }
         let upload = self.upload(&bytes)?;
         for (i, place) in (0..).zip(&places) {
-            let to = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: borrowed(&resource),
-                Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    SubresourceIndex: i,
-                },
-            };
-            let from = D3D12_TEXTURE_COPY_LOCATION {
-                pResource: borrowed(&upload),
-                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                    PlacedFootprint: *place,
-                },
-            };
+            let (to, from) = (subresource(&resource, i), placed(&upload, *place));
             // SAFETY: both locations are inside their resources.
             unsafe { self.list.CopyTextureRegion(&to, 0, 0, 0, &from, None) };
+        }
+        if writable {
+            // SAFETY: the default view fits a texture with a typed format.
+            unsafe {
+                self.list.ResourceBarrier(&[transition(
+                    &resource,
+                    state,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                )]);
+                self.device
+                    .CreateUnorderedAccessView(&resource, None, None, at);
+            }
+            run.keep.push(upload);
+            run.images.insert(texture.name.clone(), resource);
+            return Ok(());
         }
         let (dimension, view) = match texture.dim {
             Dim::D1 => (
@@ -660,6 +661,30 @@ impl D3d12 {
         }
         run.keep.extend([upload, resource]);
         Ok(())
+    }
+
+    /// Where the subresources of a texture lie in a buffer, and the size of the buffer.
+    fn footprints(
+        &self,
+        desc: &D3D12_RESOURCE_DESC,
+        count: usize,
+    ) -> (Vec<D3D12_PLACED_SUBRESOURCE_FOOTPRINT>, u64) {
+        let mut places = vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); count];
+        let mut total = 0;
+        // SAFETY: `places` has one entry for each subresource.
+        unsafe {
+            self.device.GetCopyableFootprints(
+                desc,
+                0,
+                count as u32,
+                0,
+                Some(places.as_mut_ptr()),
+                None,
+                None,
+                Some(&mut total),
+            );
+        }
+        (places, total)
     }
 
     /// Creates the root signature: one table for the views and one for the samplers.
@@ -790,17 +815,62 @@ impl D3d12 {
             };
             copies.push((data, copy));
         }
+        let mut images = Vec::new();
+        for data in case.textures.iter().filter(|t| t.output) {
+            let copy = match run.images.get(&data.name) {
+                None => None,
+                Some(image) => {
+                    // SAFETY: the call only reads the description.
+                    let desc = unsafe { image.GetDesc() };
+                    let (places, size) = self.footprints(&desc, data.layers() as usize);
+                    let copy = self.readback(size)?;
+                    // SAFETY: the footprints are inside the buffer of `size` bytes.
+                    unsafe {
+                        self.list.ResourceBarrier(&[transition(
+                            image,
+                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                            D3D12_RESOURCE_STATE_COPY_SOURCE,
+                        )]);
+                        for (i, place) in (0..).zip(&places) {
+                            let (to, from) = (placed(&copy, *place), subresource(image, i));
+                            self.list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                        }
+                    }
+                    Some((copy, places, size))
+                }
+            };
+            images.push((data, copy));
+        }
         self.submit()?;
-        copies
-            .into_iter()
-            .map(|(data, copy)| {
-                let words = match copy {
-                    Some(copy) => read(&copy, data.words.len())?,
-                    None => data.words.clone(),
-                };
-                Ok(Tensor::buffer(data, words))
-            })
-            .collect()
+        let mut result = Vec::new();
+        for (data, copy) in copies {
+            let words = match copy {
+                Some(copy) => read(&copy, data.words.len())?,
+                None => data.words.clone(),
+            };
+            result.push(Tensor::buffer(data, words));
+        }
+        for (data, copy) in images {
+            let words = match copy {
+                Some((copy, places, size)) => {
+                    // The last row has no padding, so the size can be no multiple of 4.
+                    let words = read(&copy, size as usize / 4)?;
+                    let row = (data.size[0] * data.format.texel_bytes() / 4) as usize;
+                    let mut tight = Vec::new();
+                    for place in &places {
+                        let shape = place.Footprint;
+                        for y in 0..shape.Depth * shape.Height {
+                            let at = (place.Offset as usize + (y * shape.RowPitch) as usize) / 4;
+                            tight.extend_from_slice(&words[at..at + row]);
+                        }
+                    }
+                    tight
+                }
+                None => data.words(),
+            };
+            result.push(Tensor::texture(data, words));
+        }
+        Ok(result)
     }
 
     fn draw(
@@ -914,29 +984,17 @@ impl D3d12 {
                     D3D12_RESOURCE_STATE_RENDER_TARGET,
                     D3D12_RESOURCE_STATE_COPY_SOURCE,
                 )]);
-                let to = D3D12_TEXTURE_COPY_LOCATION {
-                    pResource: borrowed(copy),
-                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                        PlacedFootprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
-                            Offset: 0,
-                            Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
-                                Format: *format,
-                                Width: width,
-                                Height: height,
-                                Depth: 1,
-                                RowPitch: row,
-                            },
-                        },
+                let place = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
+                    Offset: 0,
+                    Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
+                        Format: *format,
+                        Width: width,
+                        Height: height,
+                        Depth: 1,
+                        RowPitch: row,
                     },
                 };
-                let from = D3D12_TEXTURE_COPY_LOCATION {
-                    pResource: borrowed(image),
-                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                        SubresourceIndex: 0,
-                    },
-                };
+                let (to, from) = (placed(copy, place), subresource(image, 0));
                 list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
             }
         }
@@ -954,6 +1012,29 @@ impl D3d12 {
                 Ok(Tensor::image(i, width, height, scalar, mask, words))
             })
             .collect()
+    }
+}
+
+fn subresource(texture: &ID3D12Resource, index: u32) -> D3D12_TEXTURE_COPY_LOCATION {
+    D3D12_TEXTURE_COPY_LOCATION {
+        pResource: borrowed(texture),
+        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+            SubresourceIndex: index,
+        },
+    }
+}
+
+fn placed(
+    buffer: &ID3D12Resource,
+    place: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
+) -> D3D12_TEXTURE_COPY_LOCATION {
+    D3D12_TEXTURE_COPY_LOCATION {
+        pResource: borrowed(buffer),
+        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+            PlacedFootprint: place,
+        },
     }
 }
 
