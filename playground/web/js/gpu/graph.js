@@ -32,13 +32,15 @@ const clampSize = (size, level) => size.map((n, i) => (i < 2 ? Math.max(1, n >> 
 const stagesOf = (pass) => (pass.compute ? [["compute", pass.compute]]
   : [["vertex", pass.vertex], ["pixel", pass.pixel]].filter(([, entry]) => entry));
 
-// The formats of the textures that a pass can bind, by their HLSL name.
+// The formats of the textures that a pass can bind, by their HLSL name. `formats` are those
+// that the user chose.
 function formatsOf(example, pass) {
   const pairs = Object.keys(example.resources ?? {}).map((name) => [name, name])
     .concat(Object.entries(pass.bind ?? {}));
-  return Object.fromEntries(pairs
+  const known = Object.fromEntries(pairs
     .map(([name, bound]) => [name, example.resources?.[bound.split(".")[0]]?.texture])
     .filter(([, format]) => format && !format.startsWith("depth")));
+  return { ...example.formats, ...known };
 }
 
 // Translates the stages of a pass. The text to run has a limit for loops, because an edit
@@ -188,10 +190,12 @@ function vertexBuffers(stage) {
 // ---- Program ----
 
 // Translates all passes of the example and builds the program. It never touches the
-// canvas. The values that the user gave to `previous` move over.
+// canvas. The values that the user gave to `previous` move over. Without a device (`gpu` is
+// null) it translates and checks the names, and there is no program.
 export async function createProgram(gpu, example, options) {
   const { translate, target = "webgpu", format, previous = null } = options;
   const dialect = options.dialect ?? example.dialect ?? "modern";
+  const { features, limits } = gpu ?? { features: { has: () => true }, limits: {} };
   const problems = [];
   const report = (kind, pass, message, more = {}) =>
     problems.push({ kind, pass, message, line: null, feature: null, ...more });
@@ -225,15 +229,15 @@ export async function createProgram(gpu, example, options) {
           { line: error?.line ?? null });
         continue;
       }
-      for (const feature of reflection.features.filter((f) => !gpu.features.has(f))) {
+      for (const feature of reflection.features.filter((f) => !features.has(f))) {
         report("feature", index, `This shader needs ${feature}, and this device does not have it.`,
           { feature });
       }
-      for (const { name, value } of reflection.limits.filter((l) => gpu.limits[l.name] < l.value)) {
-        report("limit", index, `This shader needs ${name} ${value}, and this device has ${gpu.limits[name]}.`);
+      for (const { name, value } of reflection.limits.filter((l) => limits[l.name] < l.value)) {
+        report("limit", index, `This shader needs ${name} ${value}, and this device has ${limits[name]}.`);
       }
       text.bindings = reflection.bindings.map((b) =>
-        bindingOf(b, { pass, index, example, resources, fields, gpu, report }));
+        bindingOf(b, { pass, index, example, resources, fields, features, report }));
     }
     bindTargets(pass, { index, resources, format, report });
   }
@@ -245,11 +249,12 @@ export async function createProgram(gpu, example, options) {
   }
 
   const pipelines = new Map();
-  if (!problems.length) {
+  if (gpu && !problems.length) {
     await Promise.all(passes.map(async (pass, index) => {
       const bindings = pass.stages.map((s) => s.reflection.bindings);
       const depth = pass.depth ? resources.get(pass.depth).format
-        : pass.ownDepth ? "depth32float" : undefined;
+        // WebGPU checks a vertex shader alone only with something to draw to.
+        : pass.ownDepth || !pass.targets.length ? "depth32float" : undefined;
       const state = {
         bindings, targets: pass.targets.map((t) => t?.format ?? null), depth, blend: pass.blend,
         topology: pass.draw?.topology ?? "triangle-list",
@@ -264,13 +269,13 @@ export async function createProgram(gpu, example, options) {
       }
     }));
   }
-  const program = problems.length ? null
+  const program = !gpu || problems.length ? null
     : new Program(gpu, { example, blocks, resources, fields, pipelines, format, previous });
   return { program, passes: texts, problems };
 }
 
 // Finds what a binding gets, and gives its row for the page. The pass keeps the rest.
-function bindingOf(binding, { pass, index, example, resources, fields, gpu, report }) {
+function bindingOf(binding, { pass, index, example, resources, fields, features, report }) {
   const { kind } = binding;
   const name = nameOf(binding);
   const row = {
@@ -327,7 +332,7 @@ function bindingOf(binding, { pass, index, example, resources, fields, gpu, repo
   } else {
     resource.usage |= GPUTextureUsage.TEXTURE_BINDING;
     if (kind.sampleType === "float" && /32float$/.test(resource.format)
-      && !gpu.features.has("float32-filterable")) {
+      && !features.has("float32-filterable")) {
       report("feature", index, `\`${name}\` filters ${resource.format}, and this device cannot.`,
         { feature: "float32-filterable" });
     }
@@ -366,7 +371,11 @@ function bindTargets(pass, { index, resources, format, report }) {
     pass.targets[location] = { resource, part, format: resource.format };
     (pass.uses ??= []).push({ resource, part, writes: true });
   }
-  pass.ownDepth = !pass.depth && outputs.some((o) => o.builtin === "frag_depth");
+  // The mesh of the page needs a depth buffer, and so does a shader that writes the depth.
+  const [first] = pass.stages;
+  const mesh = first.stage === "vertex" && first.reflection?.inputs.some((i) => i.location !== null);
+  pass.ownDepth = !pass.depth && (outputs.some((o) => o.builtin === "frag_depth")
+    || (mesh && !pass.blend && !!pass.targets[0]?.screen));
 }
 
 export class Program {
@@ -723,10 +732,10 @@ export class Program {
   // ---- What the page shows ----
 
   // The values of a buffer as { kind, columns, rows }, at most 256 elements, or a texture
-  // to draw as { kind, texture }.
+  // to draw as { kind, texture }. Null for a texture with several samples.
   async read(name) {
     const r = this.items.get(name);
-    if (!r?.items) return null;
+    if (!r?.items || r.samples > 1) return null;
     const item = r.items[r.now];
     if (r.kind === "texture") return { kind: "texture", texture: { texture: item, dimension: r.dimension, format: r.format } };
     const { device } = this.gpu;

@@ -316,6 +316,7 @@ export class Player {
 
   // The picture as an ImageBitmap. A canvas has its picture only in the task that drew it.
   snapshot() {
+    if (this.stopped || !this.program) return Promise.reject(new Error("No shader runs."));
     return new Promise((take) => {
       (this.snapshots ??= []).push(take);
       this.dirty = true;
