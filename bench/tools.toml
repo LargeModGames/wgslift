@@ -154,7 +154,7 @@ when = { hlsl-2021 = "--dialect modern", hlsl-2018 = "--dialect d3d11", sm4-5 = 
 [[pipeline]]
 name = "slang"
 title = "Slang"
-scope = ["hlsl-2021", "hlsl-2018"]
+scope = ["hlsl-2018"]
 step = [
     { name = "std140 and std430 layout", more = "" },
     { name = "std140 and std430 layout, macros", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6" },
@@ -172,7 +172,7 @@ when = { pixel = "-fvk-use-dx-position-w", hlsl-2018 = "-disable-short-circuit",
 [[pipeline]]
 name = "slang-tint"
 title = "Slang (SPIR-V) + Tint"
-scope = ["hlsl-2021", "hlsl-2018"]
+scope = ["hlsl-2018"]
 step = [
     { name = "Direct3D layout", more = "-fvk-use-dx-layout" },
     { name = "std140 and std430 layout", more = "" },
@@ -243,7 +243,7 @@ args = "--keep-coordinate-space {spv} {wgsl}"
 [[pipeline]]
 name = "glslang-tint"
 title = "glslang + Tint"
-scope = ["hlsl-2018", "hlsl-2021", "sm4-5", "d3d9"]
+scope = ["sm4-5", "hlsl-2018"]
 step = [
     { name = "Direct3D layout", more = "--hlsl-offsets" },
     { name = "Direct3D layout, flat arrays", more = "--hlsl-offsets --flatten-uniform-arrays" },
@@ -268,7 +268,7 @@ args = "--allow-non-uniform-derivatives true --allow-non-uniform-subgroups true 
 [[pipeline]]
 name = "glslang-naga"
 title = "glslang + naga"
-scope = ["hlsl-2018", "hlsl-2021", "sm4-5", "d3d9"]
+scope = ["sm4-5", "hlsl-2018"]
 step = [
     { name = "Direct3D layout", more = "--hlsl-offsets" },
     { name = "Direct3D layout, flat arrays", more = "--hlsl-offsets --flatten-uniform-arrays" },
