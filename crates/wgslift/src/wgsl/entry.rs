@@ -390,14 +390,12 @@ pub(super) fn wrapper(
     for (global, name) in module.globals.iter().zip(&p.names.globals) {
         if let Some(builtin) = global.builtin {
             if builtin == Builtin::SubgroupInvocationId && options.counts_lanes(module) {
-                lines.push(format!("{name} = subgroupExclusiveAdd(1u);"));
+                lines.push(format!("let {name} = subgroupExclusiveAdd(1u);"));
                 continue;
             }
             // naga's HLSL output is wrong for a subgroup value in a struct.
-            let param = w.body.fresh(&global.name);
             let ty = p.ty(&builtin.ty());
-            params.push(format!("@builtin({}) {param}: {ty}", builtin.name()));
-            lines.push(format!("{name} = {param};"));
+            params.push(format!("@builtin({}) {name}: {ty}", builtin.name()));
         }
     }
     for g in crate::sema::entry_init_order(module) {
@@ -425,6 +423,8 @@ pub(super) fn wrapper(
             after.push((tree, &local.ty, var));
         }
     }
+    let inputs = p.names.inputs[module.entry].iter();
+    args.extend(inputs.map(|&g| p.names.globals[g].clone()));
     if let (true, Some((_, limit))) = (p.names.barriers[module.entry], &p.names.loop_budget) {
         let name = &p.names.barrier_budget;
         lines.push(format!("var {name} = {limit}u;"));

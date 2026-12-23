@@ -6,12 +6,13 @@ mod names;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::rc::Rc;
 
 use wgslift_syntax::Diagnostic;
 
-use crate::ir::{self, ExprKind, Literal, Space};
+use crate::ir::{self, ExprKind, Literal, Root, Space};
 use crate::reflection::{Feature, IoBinding};
 use crate::types::{Resource, Type};
 use crate::{Stage, Target, Uniformity};
@@ -80,6 +81,31 @@ fn holds_barrier(block: &[ir::Stmt], functions: &[bool]) -> bool {
     found
 }
 
+/// The globals with an input value that each function reads, or passes to another one.
+fn inputs(module: &ir::Module) -> Vec<Vec<usize>> {
+    let mut inputs = vec![Vec::new(); module.functions.len()];
+    let is_input = |g: &usize| module.globals[*g].builtin.is_some();
+    if !(0..module.globals.len()).any(|g| is_input(&g)) {
+        return inputs;
+    }
+    loop {
+        let before = inputs.clone();
+        for (i, f) in module.functions.iter().enumerate() {
+            let mut needs = BTreeSet::new();
+            let mut visit = |e: &ir::Expr| match &e.kind {
+                ExprKind::Var(Root::Global(g)) => needs.extend(Some(*g).filter(is_input)),
+                ExprKind::Call(f, _) => needs.extend(&before[*f]),
+                _ => {}
+            };
+            crate::sema::visit_block(&f.body, &mut visit, &mut |_| {});
+            inputs[i] = needs.into_iter().collect();
+        }
+        if inputs == before {
+            return inputs;
+        }
+    }
+}
+
 /// The WGSL names of everything at module scope.
 struct Names {
     structs: Vec<String>,
@@ -95,6 +121,9 @@ struct Names {
     barrier_budget: String,
     /// The functions that reach a barrier, if there is a loop budget.
     barriers: Vec<bool>,
+    /// The globals with an input value that each function needs. They are parameters for the
+    /// same reason as the budget.
+    inputs: Vec<Vec<usize>>,
     /// A private vector with the bits of infinity and NaN. WGSL has no literal for
     /// them, and rejects a const-expression with such a value.
     special_floats: Option<String>,
@@ -142,6 +171,7 @@ impl<'m> Printer<'m> {
             true => namer.name("barrier_budget"),
             false => String::new(),
         };
+        let inputs = inputs(module);
         let mut special = false;
         crate::sema::visit_module(module, &mut |e| {
             special |= matches!(e.kind, ExprKind::Literal(Literal::Float(f)) if !f.is_finite());
@@ -158,6 +188,7 @@ impl<'m> Printer<'m> {
                 loop_budget,
                 barrier_budget,
                 barriers,
+                inputs,
                 special_floats,
                 module: Rc::new(namer),
             },
@@ -283,6 +314,7 @@ impl<'m> Printer<'m> {
         let mut any = false;
         for (i, g) in self.module.globals.iter().enumerate() {
             let keyword = match g.space {
+                Space::Private if g.builtin.is_some() => continue,
                 Space::Private => "var<private>",
                 Space::Workgroup => "var<workgroup>",
                 Space::Const => "const",

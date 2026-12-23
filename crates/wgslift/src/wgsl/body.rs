@@ -105,6 +105,10 @@ impl<'p, 'm> Body<'p, 'm> {
                 }
             }
         }
+        for &g in &p.names.inputs[index] {
+            let ty = p.ty(&p.module.globals[g].ty);
+            params.push(format!("{}: {ty}", p.names.globals[g]));
+        }
         if p.names.barriers[index] {
             params.push(format!("{}: ptr<function, u32>", p.names.barrier_budget));
         }
@@ -488,9 +492,11 @@ impl<'p, 'm> Body<'p, 'm> {
                         }
                     }
                 }
-                if p.names.barriers[*f] {
-                    let comma = if args.is_empty() { "" } else { ", " };
-                    let _ = write!(out, "{comma}{}", p.names.barrier_budget);
+                let inputs = p.names.inputs[*f].iter().map(|&g| &p.names.globals[g]);
+                let budget = p.names.barriers[*f].then_some(&p.names.barrier_budget);
+                for (i, name) in inputs.chain(budget).enumerate() {
+                    let comma = if i + args.len() > 0 { ", " } else { "" };
+                    let _ = write!(out, "{comma}{name}");
                 }
                 out.push(')');
             }

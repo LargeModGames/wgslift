@@ -69,6 +69,29 @@ fn a_wave_call_keeps_its_place() {
 }
 
 #[test]
+fn a_lane_count_stays_uniform() {
+    // A `var<private>` is never uniform, and a barrier needs uniform control flow.
+    let source = "RWStructuredBuffer<uint> o; static uint first = WaveGetLaneCount();
+        uint next(uint j) { return j * WaveGetLaneCount(); }
+        void pass(uint i, uint j) { o[i] += next(j) + first; DeviceMemoryBarrierWithGroupSync(); }
+        [numthreads(64, 1, 1)] void main(uint i : SV_GroupIndex)
+        { for (uint j = 1; j < 64; j = next(j)) { pass(i, j); } }";
+    for target in [Target::Naga, Target::WebGpu] {
+        let wgsl = run(source, Stage::Compute, target).wgsl;
+        for text in [
+            "fn next(j: u32, lane_count: u32) -> u32 {",
+            "fn pass_(i: u32, j: u32, lane_count: u32) {",
+            "j = next(j, lane_count);",
+            "@builtin(subgroup_size) lane_count: u32",
+            "first = lane_count;",
+        ] {
+            assert_eq!(wgsl.matches(text).count(), 1, "{text}: {wgsl}");
+        }
+        assert!(!wgsl.contains("var<private> lane_count"), "{wgsl}");
+    }
+}
+
+#[test]
 fn naga_counts_the_lanes_of_a_workgroup_with_a_height() {
     let source = |size: &str| {
         format!(
