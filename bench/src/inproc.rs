@@ -368,7 +368,7 @@ impl Dxc {
     }
 }
 
-fn validate(module: &naga::Module) -> Result<naga::valid::ModuleInfo, String> {
+pub fn validate(module: &naga::Module) -> Result<naga::valid::ModuleInfo, String> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     Validator::new(ValidationFlags::all(), Capabilities::all())
         .validate(module)

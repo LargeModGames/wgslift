@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::inproc::validate as validate_module;
 use crate::log::{self, Lines, Run};
 use crate::shaders::{self, Listed, Shader};
 use crate::tools::{End, Files, Pipeline, Tools};
@@ -307,37 +308,49 @@ pub fn attempt(
         let edited = validate(tools, shader, |validator| edit(&wgsl, validator), files)?;
         out.edited = Some(edited.0);
     } else {
-        out.storage = storage(&wgsl);
+        out.storage = storage(&wgsl)?;
     }
     Ok(out)
 }
 
-/// The largest need of all storage textures. The lists are from "Plain color formats" in the
-/// WebGPU specification.
-fn storage(wgsl: &str) -> Option<Storage> {
-    let declared = wgsl.split("texture_storage_").skip(1).filter_map(|t| {
-        let arguments = t.split_once('<')?.1.split_once('>')?.0;
-        let (format, access) = arguments.split_once(',')?;
-        Some((format.trim(), access.trim()))
-    });
-    let needs = declared.map(|(format, access)| match (format, access) {
-        ("r32float" | "r32sint" | "r32uint", _) => Storage::Core,
-        (
-            "r8unorm" | "r8uint" | "r8sint" | "rgba8unorm" | "rgba8uint" | "rgba8sint" | "r16uint"
-            | "r16sint" | "r16float" | "rgba16uint" | "rgba16sint" | "rgba16float" | "rgba32uint"
-            | "rgba32sint" | "rgba32float",
-            "read_write",
-        ) => Storage::Feature,
-        (_, "read_write") => Storage::Never,
-        (
-            "rgba8unorm" | "rgba8snorm" | "rgba8uint" | "rgba8sint" | "rgba16uint" | "rgba16sint"
-            | "rgba16float" | "rg32uint" | "rg32sint" | "rg32float" | "rgba32uint" | "rgba32sint"
-            | "rgba32float",
-            _,
-        ) => Storage::Core,
+/// The largest need of the storage textures that the entry point uses.
+fn storage(wgsl: &str) -> Result<Option<Storage>, String> {
+    let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| format!("naga: {e}"))?;
+    let info = validate_module(&module)?;
+    let used = info.get_entry_point(0);
+    let needs = module
+        .global_variables
+        .iter()
+        .filter_map(|(handle, global)| {
+            let naga::TypeInner::Image { class, .. } = module.types[global.ty].inner else {
+                return None;
+            };
+            match class {
+                naga::ImageClass::Storage { format, access } if !used[handle].is_empty() => {
+                    Some(need(format, access))
+                }
+                _ => None,
+            }
+        });
+    Ok(needs.max())
+}
+
+/// The table "Plain color formats" of the WebGPU specification.
+fn need(format: naga::StorageFormat, access: naga::StorageAccess) -> Storage {
+    use naga::StorageFormat::*;
+    let both = access.contains(naga::StorageAccess::LOAD | naga::StorageAccess::STORE);
+    match format {
+        R32Float | R32Sint | R32Uint => Storage::Core,
+        R8Unorm | R8Uint | R8Sint | R16Uint | R16Sint | R16Float if both => Storage::Feature,
+        Rgba8Unorm | Rgba8Uint | Rgba8Sint | Rgba16Uint | Rgba16Sint | Rgba16Float | Rgba32Uint
+        | Rgba32Sint | Rgba32Float => match both {
+            true => Storage::Feature,
+            false => Storage::Core,
+        },
+        _ if both => Storage::Never,
+        Rgba8Snorm | Rg32Uint | Rg32Sint | Rg32Float => Storage::Core,
         _ => Storage::Feature,
-    });
-    needs.max()
+    }
 }
 
 /// The start of a directive that turns off a check.
@@ -496,19 +509,32 @@ mod tests {
     }
 
     #[test]
-    fn the_largest_need_of_the_storage_textures_counts() {
-        let texture = |arguments: &str| format!("var t: texture_storage_2d<{arguments}>;\n");
-        assert_eq!(storage("fn f() {}"), None);
-        let core = texture("rgba32float, write") + &texture("r32uint,read_write");
-        assert_eq!(storage(&core), Some(Storage::Core));
-        let feature = core + &texture("rgba16float,read_write");
-        assert_eq!(storage(&feature), Some(Storage::Feature));
-        assert_eq!(
-            storage(&texture("rg16float, write")),
-            Some(Storage::Feature)
-        );
-        let never = feature + &texture("rg32float, read_write");
-        assert_eq!(storage(&never), Some(Storage::Never));
+    fn the_largest_need_of_the_used_storage_textures_counts() {
+        let need = |textures: &[&str]| {
+            let (mut wgsl, mut body) = (String::new(), String::new());
+            for (i, texture) in textures.iter().enumerate() {
+                wgsl +=
+                    &format!("@group(0) @binding({i}) var t{i}: texture_storage_2d<{texture}>;\n");
+                body += &format!("_ = textureDimensions(t{i});\n");
+            }
+            // The last one is not used.
+            wgsl += "@group(1) @binding(0) var u: texture_storage_2d<rg32float, read_write>;\n";
+            storage(&format!(
+                "{wgsl}@compute @workgroup_size(1) fn main() {{ {body} }}"
+            ))
+        };
+        assert_eq!(need(&[]), Ok(None));
+        let mut textures = vec![
+            "rgba32float, write",
+            "rg32float, write",
+            "r32uint, read_write",
+        ];
+        assert_eq!(need(&textures), Ok(Some(Storage::Core)));
+        assert_eq!(need(&["rg16float, write"]), Ok(Some(Storage::Feature)));
+        textures.push("rgba16float, read_write");
+        assert_eq!(need(&textures), Ok(Some(Storage::Feature)));
+        textures.push("rg32float, read_write");
+        assert_eq!(need(&textures), Ok(Some(Storage::Never)));
     }
 
     #[test]
