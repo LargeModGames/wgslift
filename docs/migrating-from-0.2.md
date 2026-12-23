@@ -302,3 +302,4 @@ some old ones changed:
 - `Namespace::name` is an `Ident`, and `BufferBlock::nested` holds the declarations inside of a
   buffer.
 - `syntax::Options` has the new field `fxc`. Set it to `true` for the preprocessor of FXC.
+- `Diagnostic` is `#[non_exhaustive]`. Make one with `Diagnostic::error` or `Diagnostic::warning`.
