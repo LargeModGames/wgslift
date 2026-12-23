@@ -341,6 +341,7 @@ impl Type {
     pub fn from_hlsl_name(name: &str) -> Option<(Type, Precision)> {
         let sampler = match name {
             "void" => return Some((Type::Void, Precision::Exact)),
+            "int8_t4_packed" | "uint8_t4_packed" => return Some((Type::UINT, Precision::Exact)),
             "sampler" | "texture" => Some(SamplerDim::Any),
             "sampler1D" | "texture1D" => Some(SamplerDim::D1),
             "sampler2D" | "texture2D" => Some(SamplerDim::D2),
@@ -549,6 +550,7 @@ mod tests {
         assert_eq!(name("half3"), Some(Type::Vector(Scalar::Half, 3)));
         assert_eq!(name("int2"), Some(Type::Vector(Scalar::Int, 2)));
         assert_eq!(name("dword"), Some(Type::Scalar(Scalar::Uint)));
+        assert_eq!(name("int8_t4_packed"), Some(Type::UINT));
         assert_eq!(name("bool3"), Some(Type::Vector(Scalar::Bool, 3)));
         assert_eq!(name("float2x3"), Some(Type::matrix(2, 3)));
         assert_eq!(name("float1x3"), Some(Type::matrix(1, 3)));

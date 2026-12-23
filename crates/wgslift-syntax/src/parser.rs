@@ -106,7 +106,9 @@ const TEMPLATE_TYPES: [&str; 43] = [
     "SubpassInputMS",
 ];
 
-const OTHER_TYPES: [&str; 18] = [
+const OTHER_TYPES: [&str; 20] = [
+    "int8_t4_packed",
+    "uint8_t4_packed",
     "void",
     "string",
     "sampler",

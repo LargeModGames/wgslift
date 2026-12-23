@@ -496,6 +496,10 @@ fn bytes_are_packed_in_a_uint() {
             [1., -2., -56., 127.],
         ),
         (
+            "float4(unpack_u8u32((uint8_t4_packed)0x01020304))",
+            [4., 3., 2., 1.],
+        ),
+        (
             "float4(unpack_u8u16(pack_clamp_u8(int4(-5,256,255,7))))",
             [0., 255., 255., 7.],
         ),
