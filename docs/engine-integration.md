@@ -100,7 +100,8 @@ fn watched(files: &SourceFiles) -> impl Iterator<Item = &str> {
 ```
 
 Keep the old pipeline until the new one is ready. `Failed` prints all messages with their places
-through `Display`, and `Diagnostic::render` adds the line of the source.
+through `Display`, and `Diagnostic::render` adds the line of the source. `Diagnostic::unsupported`
+tells HLSL that has no translation from a mistake in the shader.
 
 ## Shaders of users
 

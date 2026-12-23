@@ -153,9 +153,12 @@ wgslift broken.hlsl --diagnostics json
 
 <!-- output -->
 ```json
-{"severity":"error","message":"cannot convert float2 to float3","file":"broken.hlsl","line":2,"column":20,"endLine":2,"endColumn":22}
-{"severity":"error","message":"unknown name `alpha`","file":"broken.hlsl","line":3,"column":26,"endLine":3,"endColumn":31}
+{"severity":"error","unsupported":false,"message":"cannot convert float2 to float3","file":"broken.hlsl","line":2,"column":20,"endLine":2,"endColumn":22}
+{"severity":"error","unsupported":false,"message":"unknown name `alpha`","file":"broken.hlsl","line":3,"column":26,"endLine":3,"endColumn":31}
 ```
+
+`unsupported` is `true` when the HLSL may be right, but WebGPU has no form for it or wgslift has no
+translation yet. It is `false` for a mistake in the shader.
 
 `file`, `line`, `column`, `endLine` and `endColumn` are `null` for a message without a place.
 Lines and columns start at 1. The text of a message can change in each version.
