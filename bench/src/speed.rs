@@ -1,6 +1,6 @@
 //! Times, in tables that are never mixed: a compile in a warm process (`process`) and making
-//! the compiler before it (`ready`), many threads (`batch`), the start of each program (`start`) and whole pipelines in new
-//! processes (`pipeline`).
+//! the compiler before it (`ready`), many threads (`batch`), the start of each program
+//! (`start`) and whole pipelines in new processes (`pipeline`).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;

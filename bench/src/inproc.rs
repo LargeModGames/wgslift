@@ -315,7 +315,10 @@ impl Dxc {
                 .Compile(&buffer, Some(&words), &self.includes)
                 .map_err(fail)?;
             if result.GetStatus().map_err(fail)?.is_err() {
-                return Err(format!("DXC rejects {}", shader.path.display()));
+                let errors = result.GetErrorBuffer().map_err(fail)?;
+                let pointer = errors.GetBufferPointer().cast::<u8>();
+                let text = std::slice::from_raw_parts(pointer, errors.GetBufferSize());
+                return Err(String::from_utf8_lossy(text).into_owned());
             }
             let mut object: Option<IDxcBlob> = None;
             let output = result.GetOutput(DXC_OUT_OBJECT, &mut None, &mut object);

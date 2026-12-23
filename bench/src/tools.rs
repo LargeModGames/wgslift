@@ -260,7 +260,7 @@ impl Tools {
             .map_err(|e| format!("cannot run {}: {e}", program.display()))?;
         let tool = self.manifest.tool.iter().find(|t| t.name == command.tool);
         if let (End::Failed(code), Some(tool)) = (done.end, tool)
-            && (code < 0 || Some(code) == tool.crash)
+            && (is_exception(code) || Some(code) == tool.crash)
         {
             done.end = End::Crashed(code);
         }
@@ -272,6 +272,12 @@ pub fn sha256(path: &Path) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let hash = Sha256::digest(&bytes);
     Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Windows ends a process with such a code after an exception that nothing handles. DXC
+/// ends with 0x80004005 after an ordinary error of the source.
+fn is_exception(code: i32) -> bool {
+    code.cast_unsigned() >> 28 == 0xc
 }
 
 /// How a process ended.
@@ -335,4 +341,16 @@ pub fn run(
         time,
         peak: memory.PeakWorkingSetSize,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_error_of_dxc_is_no_crash() {
+        assert!(is_exception(0xc000_0005_u32.cast_signed()));
+        assert!(!is_exception(0x8000_4005_u32.cast_signed()));
+        assert!(!is_exception(1));
+    }
 }
