@@ -3318,8 +3318,12 @@ impl Analyzer<'_> {
             return Err(self.error(a.span, "this is not allowed in the value of a global"));
         }
         let t = self.place(a)?;
-        if t.swizzle.is_some() || t.bits.is_some() {
-            // The intrinsic writes a whole place; a part of one takes the value after.
+        let later = write_back
+            .iter()
+            .any(|(o, ..)| o.place.root == t.place.root);
+        if t.swizzle.is_some() || t.bits.is_some() || later {
+            // The intrinsic writes a whole place; a part of one takes the value after, and so
+            // does a place of the same variable, to keep the order.
             let ty = t.value_type();
             let tmp = self.new_local("", ty.clone());
             self.state().locals[tmp].written = true;

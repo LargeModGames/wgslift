@@ -458,6 +458,10 @@ fn an_out_argument_can_be_shorter_and_of_another_type() {
             [0.75, 4., 0., 0.],
         ),
         (
+            "float4 v=0; sincos(0.0,v.w,v[3]); return v;",
+            [0., 0., 0., 1.],
+        ),
+        (
             "float2 s,c; sincos(0.0,s,c); return float4(s,c);",
             [0., 0., 1., 1.],
         ),
