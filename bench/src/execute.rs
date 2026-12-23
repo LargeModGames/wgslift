@@ -53,6 +53,11 @@ pub struct Row {
 /// Runs each pair of a case and a pipeline in its own process: a shader that hangs or
 /// breaks the device spoils no other result.
 pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
+    let pinned = tools.program("dxc").and_then(Path::parent);
+    let used = std::env::var_os("WGSLIFT_DXC_DIR").map(PathBuf::from);
+    if pinned.is_none() || used.as_deref() != pinned {
+        return Err("set WGSLIFT_DXC_DIR to the folder of the pinned DXC".to_string());
+    }
     Run::open(&options.results, tools, &options.note)?;
     let mut cases: Vec<PathBuf> = std::fs::read_dir(&options.cases)
         .map_err(|e| format!("cannot read {}: {e}", options.cases.display()))?

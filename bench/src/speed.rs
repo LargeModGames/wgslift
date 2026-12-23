@@ -418,7 +418,7 @@ impl Bench<'_> {
     fn start(&self) -> Result<(), String> {
         let files = Files::new(self.options.work.join("start"))?;
         let shader = Shader::trivial(&files.dir)?;
-        // The converters read the SPIR-V that DXC makes here.
+        // The converters read the SPIR-V of DXC or glslang, whichever ran last.
         let mut runs: Vec<(&str, &Command, &str)> = Vec::new();
         for pipeline in self.tools.pipelines() {
             for command in &pipeline.command {

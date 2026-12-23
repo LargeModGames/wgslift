@@ -86,8 +86,8 @@ tests of wgslift. Every resource needs a `register`, because the program finds a
 number. Inputs of a pixel shader are `TEXCOORD0`, `TEXCOORD1` and so on, in this order. Give each
 loop a bound: a loop that does not end makes Windows reset the graphics card.
 
-FXC and DXC have to agree on the values, or the case is inconclusive. Set `WGSLIFT_DXC_DIR` to the
-folder of the pinned `dxcompiler.dll`.
+FXC and DXC have to agree on the values, or the case is inconclusive. `execute` needs the folder of
+the pinned `dxcompiler.dll` in `WGSLIFT_DXC_DIR`.
 
 Run Vulkan and one of the two others. The report says "differs" only when both APIs give a wrong
 value, because wgpu translates the WGSL again and has defects of its own.
