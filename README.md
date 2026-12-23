@@ -13,7 +13,9 @@ build, in your app or in the browser.
 [What works](https://github.com/LargeModGames/wgslift/blob/main/docs/features.md) ·
 [Differences from Direct3D](https://github.com/LargeModGames/wgslift/blob/main/docs/semantics.md)
 
-<!-- number: picture -->
+[![Five demos: a black hole with a glowing disk, a spiral galaxy, the sea at sunset, rain on a window, and a coral](https://raw.githubusercontent.com/LargeModGames/wgslift/main/docs/images/demos.webp)](https://largemodgames.github.io/wgslift/)
+
+Five demos of the playground. wgslift translates their HLSL to WGSL in the browser.
 
 - **Your buffers stay as they are.** Each `cbuffer` keeps its Direct3D offsets, matrices keep
   their order, and the bindings can follow `register(...)`.
@@ -164,7 +166,10 @@ The wrong one can change the picture.
 ## Numbers
 
 <!-- number: corpus-holdout -->
-<!-- number: milkdrop -->
+- **MilkDrop presets.** The collection
+  [Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) has 9,795
+  presets with 15,895 Direct3D 9 shaders. 15,892 of them translate to WGSL that naga accepts.
+  Nobody compared the pictures.
 <!-- number: benchmarks -->
 
 ## When to use something else
