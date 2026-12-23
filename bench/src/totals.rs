@@ -258,6 +258,7 @@ mod tests {
             checked: None,
             storage: None,
             wgsl_bytes: 0,
+            entries: None,
             message: String::new(),
         }
     }

@@ -65,6 +65,9 @@ pub struct Attempt {
     pub storage: Option<Storage>,
     #[serde(default)]
     pub wgsl_bytes: usize,
+    /// How many entry points the WGSL has, for a program that renames them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entries: Option<usize>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub message: String,
 }
@@ -323,6 +326,7 @@ pub fn attempt(
         checked: None,
         storage: None,
         wgsl_bytes: 0,
+        entries: None,
         message: String::new(),
     };
     for command in &pipeline.command {
@@ -360,6 +364,7 @@ pub fn attempt(
             out.message = "the entry point is a plain function".to_string();
             return Ok(out);
         }
+        out.entries = Some(module.entry_points.len());
     }
     out.raw = Some(raw);
     out.message = message;

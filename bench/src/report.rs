@@ -70,7 +70,7 @@ pub fn run(
     fill(&mut text, "without", &without(tools, &rows, &listed))?;
     fill(&mut text, "checks", &checks(tools, &rows))?;
     fill(&mut text, "storage", &storage(tools, &rows))?;
-    fill(&mut text, "common", &common_sets(tools, &rows))?;
+    fill(&mut text, "common", &common_sets(tools, &rows, &listed))?;
     fill(&mut text, "sizes", &sizes(tools, &rows))?;
 
     let mut runs = String::new();
@@ -517,7 +517,21 @@ fn sizes(tools: &Tools, rows: &[&Row]) -> String {
             format!("{:.2}", geometric_mean(ratios)),
         ]);
     }
-    format!("{} shaders.\n\n{}", ids.len(), table.0)
+    let mut out = format!("{} shaders.\n\n{}", ids.len(), table.0);
+    for name in &names {
+        let own = rows.iter().filter(|r| r.tool == *name);
+        let own = own.filter(|r| ids.contains(&r.id));
+        let more = own.filter(|r| r.steps[0].entries > Some(1)).count();
+        if more > 0 {
+            let title = title(tools, name);
+            let _ = writeln!(
+                out,
+                "\n{more} of the {} files of {title} have more entry points than the asked one.",
+                ids.len()
+            );
+        }
+    }
+    out
 }
 
 fn geometric_mean(values: impl Iterator<Item = f64>) -> f64 {
@@ -763,18 +777,38 @@ fn table_of_times(windows: &[Speed]) -> String {
     out
 }
 
-fn common_sets(tools: &Tools, rows: &[&Row]) -> String {
+/// The pipelines that came last. The page compares the common sets with and without them.
+const LAST: [&str; 2] = ["crosstl", "oneshader"];
+
+fn common_sets(tools: &Tools, rows: &[&Row], listed: &[Listed]) -> String {
     let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
-    let mut table = Table::new(&["pipelines", "shaders that all of them translate"]);
-    table.row(&["all".to_string(), common(rows, &names).len().to_string()]);
+    let shaders = by_id(listed);
+    let mut table = Table::new(&[
+        "pipelines",
+        "shaders that all of them translate",
+        "vertex",
+        "pixel",
+        "compute",
+    ]);
+    let mut row = |title: String, names: &[&str]| {
+        let ids = common(rows, names);
+        let of = |stage: &str| {
+            let own = ids.iter().filter(|id| shaders[id.as_str()].stage == stage);
+            own.count().to_string()
+        };
+        let all = ids.len().to_string();
+        table.row(&[title, all, of("vertex"), of("pixel"), of("compute")]);
+    };
+    row("all".to_string(), &names);
+    let mut before = names.clone();
+    before.retain(|n| !LAST.contains(n));
+    let last = LAST.map(|n| title(tools, n)).join(" and ");
+    row(format!("all without {last}"), &before);
     let timed: Vec<&str> = TIMED.iter().map(|n| title(tools, n)).collect();
-    table.row(&[timed.join(", "), common(rows, &TIMED).len().to_string()]);
+    row(timed.join(", "), &TIMED);
     for name in names.iter().filter(|n| **n != "wgslift") {
-        let both = common(rows, &["wgslift", name]).len();
-        table.row(&[
-            format!("wgslift and {}", title(tools, name)),
-            both.to_string(),
-        ]);
+        let both = format!("wgslift and {}", title(tools, name));
+        row(both, &["wgslift", name]);
     }
     table.0
 }
