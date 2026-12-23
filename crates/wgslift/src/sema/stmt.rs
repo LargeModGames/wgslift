@@ -405,12 +405,15 @@ impl Analyzer<'_> {
 
     fn declare_locals(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
         let base = self.resolve_type(&v.ty)?;
+        if base == Type::Void {
+            return Err(self.error(v.ty.span, "a variable cannot have the type `void`"));
+        }
         // A `static` local keeps its value between calls: it is a private global.
         let is_static =
             v.modifiers.contains(&Modifier::Static) && !v.modifiers.contains(&Modifier::Const);
         for d in &v.declarators {
-            if !replaces {
-                self.check_new_name(&d.name.name, d.name.span);
+            if !replaces || d.name.name == "this" {
+                self.check_new_name(&d.name.name, d.name.span)?;
             }
             if is_static {
                 if self.holds_resource(&base).is_some() {

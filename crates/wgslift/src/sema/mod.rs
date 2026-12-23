@@ -1009,6 +1009,12 @@ impl Analyzer<'_> {
                 let Ok(ty) = self.array_type(base.ty.clone(), &d.array, d.span) else {
                     continue;
                 };
+                if *element(&ty) == Type::Void {
+                    let message =
+                        format!("the field `{}` cannot have the type `void`", d.name.name);
+                    self.error(d.span, message);
+                    continue;
+                }
                 if let Some(writable) = self.holds_resource(&ty) {
                     let index = self.module.structs.len();
                     *self.resource_structs.entry(index).or_default() |= writable;
@@ -1122,10 +1128,9 @@ impl Analyzer<'_> {
             if let Some(n) = &p.name
                 && params.iter().any(twice)
             {
-                self.error(
-                    p.span,
-                    format!("the parameter `{}` is declared twice", n.name),
-                );
+                let message = format!("the parameter `{}` is declared twice", n.name);
+                self.error(p.span, message);
+                return None;
             }
             if p.default.is_none() && params.last().is_some_and(|q| q.default.is_some()) {
                 let message = "a parameter after one with a default value needs one too";
@@ -2165,17 +2170,18 @@ impl Analyzer<'_> {
     }
 
     /// Reports a second declaration of the variable `name` in one scope. The
-    /// parameters and the body of a function share a scope.
-    pub fn check_new_name(&mut self, name: &str, span: Span) {
+    /// parameters and the body of a function share a scope. `this` cannot be hidden.
+    pub fn check_new_name(&mut self, name: &str, span: Span) -> R<()> {
         let scopes = &self.state().scopes;
-        let scope = if scopes.len() == 2 {
+        let scope = if scopes.len() == 2 || name == "this" {
             0
         } else {
             scopes.len() - 1
         };
         if scopes[scope..].iter().any(|s| s.contains_key(name)) {
-            self.error(span, format!("`{name}` is declared twice"));
+            return Err(self.error(span, format!("`{name}` is declared twice")));
         }
+        Ok(())
     }
 
     /// Declares a local in the innermost scope and returns its index.
