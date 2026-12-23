@@ -6,182 +6,124 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ## [Unreleased]
 
+wgslift now compiles HLSL for Direct3D 11 and 12 as well as Direct3D 9: pixel, vertex and
+compute shaders, resource objects, constant buffers with the layout of Direct3D, HLSL 2021 and
+a reflection that is enough to make the bind group layouts. The results are compared with
+Direct3D on a GPU. [Migrating from 0.2](docs/migrating-from-0.2.md) goes through the breaking
+changes.
+
+### Breaking changes
+
+- The default dialect is `Dialect::modern()`, HLSL 2021 as dxc reads it, in the library and in
+  the command. Direct3D 9 shaders need `Dialect::d3d9_legacy()` or `--dialect d3d9`.
+- `Reflection` has one list, `bindings`, for uniform buffers, storage buffers, textures and
+  samplers. It replaces `uniform_buffer`, `textures` and `group`. A `Member` has its
+  `LayoutType` with the strides and the order of a matrix. `SamplerDim` became
+  `TextureDimension`.
+- The JSON of the reflection uses the words of WebGPU: `"type": "uniform-buffer"`, `"2d-array"`,
+  `"unfilterable-float"`, `arrayIndex`. `--reflect` adds a `version` and the `stage`.
+- `Options` has new fields, and its lifetime can no longer be shortened behind a wrapper,
+  because `bindings` can hold a function.
+- `COLORn` takes location n + 8 in every stage, and other semantics take the first free
+  locations, so a vertex and a pixel shader that are translated on their own fit together.
+- A pixel shader output always has 4 components, as WebGPU needs for an RGBA target.
+- `SV_Position.w` in a pixel shader is the w of the vertex shader. WebGPU gives 1 / w.
+- `wgslift-syntax`: `Namespace::name` is an `Ident`, `BufferBlock::nested` holds the
+  declarations inside a buffer, and `Diagnostic` is `#[non_exhaustive]`.
+- More invalid HLSL is an error, as in fxc and dxc: two declarations of a name in one scope,
+  writes to `const`, vector conditions, a name before its declaration, reserved words as
+  names, a function that does not always return a value, loops that never end, a register of
+  the wrong class and `packoffset`s that overlap.
+
 ### Added
 
-- `wgslift`: the texture and sampler objects of Direct3D 10 and later: `Texture1D` to
-  `TextureCubeArray`, `Texture2DMS`, `SamplerState` and `SamplerComparisonState`, with
-  `Sample`, `SampleBias`, `SampleLevel`, `SampleGrad`, `SampleCmp`, `Gather`, `Load`,
-  `GetDimensions` and `[]`. A texture that is compared becomes a depth texture.
-- `wgslift`: `Buffer`, `StructuredBuffer`, `ByteAddressBuffer` and their `RW` forms,
-  `AppendStructuredBuffer`, `ConsumeStructuredBuffer` and `RWTexture1D` to `RWTexture3D`,
-  with the byte layout of Direct3D. `Options::texture_formats` or `[[vk::image_format]]`
-  names the format of an `RWTexture`.
-- `wgslift`: compute shaders (`Stage::Compute`): `[numthreads]`, `groupshared`, the
-  barriers and the `Interlocked` functions.
-- `wgslift`: the wave and quad functions of shader model 6.0 (and `QuadAny`, `QuadAll`)
-  as subgroup functions, `SV_PrimitiveID` in a pixel shader and `SV_ClipDistance` in a
-  vertex shader. An input without an equivalent is an error only when code reads it.
-- `wgslift`: offsets of texture functions that become constant when a loop is unrolled or
-  a function is copied, as in fxc and dxc, and any offset of `Load`.
-- `wgslift`: the intrinsics `select`, `and`, `or`, `fma`, `dot2add`, `msad4`,
-  `AddUint64`, `isnormal`, the bit casts and bit counts, `f16tof32`, `f32tof16`, the
-  packed byte functions, and the coarse and fine derivatives. All intrinsics take the
-  scalars and matrices that they take in HLSL.
-- `wgslift`: `Options::target` chooses between WGSL for the browsers and for naga, which
-  rejects `enable subgroups;`.
-- `wgslift`: a file can also hold geometry and tessellation shaders.
-- `wgslift`: `Reflection::features` and `Reflection::limits`: what the WebGPU device needs
-  besides the defaults.
-- `wgslift`: resources as function parameters and local variables, and arrays of resources
-  with constant or computed indexes. The functions are copied for each set of resources.
-- `wgslift`: `Options::bindings` chooses the `@group` and the `@binding` of the resources:
-  packed as before, from `register`, `space` and `[[vk::binding]]`, or from a function.
-  `Binding::array_index` tells the elements of an array of resources apart.
-- `wgslift-cli`: `--bindings` and `--shift`.
-- `wgslift`: `Options::input_limit`, a promise about the values of the host that leaves
-  out most tests for zero times infinity in the Direct3D 9 dialect. MilkDrop shaders took
-  14 % less time on an integrated AMD GPU and 2 % less on an RTX 4070 Ti SUPER.
-- `wgslift-cli`: `--input-limit`.
-- `wgslift`: HLSL that wgslift cannot translate is an error only when the entry point
-  needs it. Files with functions, types and variables for other stages or for features
-  that WebGPU does not have translate now, and so do effect files with state objects.
-- `wgslift`: templates of HLSL 2021: functions, methods, structs and aliases, with
-  specializations, values as parameters, default arguments and the deduction of dxc.
-- `wgslift`: `NonUniformResourceIndex`.
-- `wgslift`: `return f();` in a `void` function when `f` is `void` too, as in DXC.
-- `wgslift`: a local can name an element of a resource array, `Texture2D t = maps[i];`.
-- `wgslift`: `float4(a, b) = value`, and `Matrix`, `Vector`, `Float` and the other names of
-  the effect files in any case, as in fxc.
-- `wgslift`: an enum with a value above 2147483647, such as `0xFFFFFFFF`, is a `uint` as in
-  dxc. Next to an `int` or a plain number, every enum is an `int`.
-- `wgslift`: overloads can differ only in `half`, `double`, `min16float` and the other
-  types that are 32-bit in WGSL, and a call takes the one that dxc takes.
-- `demos`: a renderer and four compute shaders in HLSL that are translated at run time and
-  drawn with wgpu, and `demos/src/bridge.rs`, which turns a `Reflection` into wgpu
-  layouts, bindings and uniforms.
-- Playground: a preview that draws or runs the shader with the WebGPU of the browser,
-  tables of the reflection, examples, and links to a shader.
-- `wgslift`: Direct3D 9 samplers as function parameters, local variables and arrays.
-- `wgslift`: a struct or an array converts to another one with the same scalars, as in fxc.
-- `wgslift`: `Options::bounds_checks`, on by default: a read outside of a texture or a
-  buffer gives 0 and a write there does nothing, as in Direct3D.
-- `wgslift`: `cbuffer` and `ConstantBuffer` as uniform buffers of their own with the
-  layout of Direct3D 10, `packoffset`, and any type as a uniform.
-- `wgslift`: matrices, arrays and nested structs as inputs and outputs, `linear`,
-  `centroid`, `sample`, `noperspective` and `nointerpolation`, `SV_SampleIndex`,
-  `SV_Coverage`, `SV_DepthGreaterEqual`, and `uniform` and resource parameters of the
-  entry point. `Options::locations` sets the `@location` of a semantic.
-- `wgslift-cli`: `--stage compute`, `--dialect d3d11`, `--location`, `--format`,
-  `--target` and `--no-bounds-checks`. `--validate` accepts the optional features.
-- `wgslift`: matrices of any component type with 1 to 4 rows and columns, such as
-  `int2x2`, `bool3x3` and `float1x4`. The ones that WGSL has no type for print as an
-  array of rows.
-- `wgslift`: comparisons, `!` and `?:` on matrices, writes to several matrix elements
-  at once (`m._m00_m11 = v`), and conversions between a matrix and a vector of the
-  same size.
+Shader stages and resources
 
-- `wgslift`: `Dialect::d3d11()` for shader models 4 and 5 as FXC reads them, and the
-  switches `short_circuit` and `legacy_intrinsics`.
-- `wgslift`: casts between structs, arrays and vectors with the same number of
-  components, and from a scalar to a struct with a copy in each member.
+- Compute shaders: `[numthreads]`, `groupshared`, barriers and the `Interlocked` functions.
+- Vertex shaders with instances, vertex pulling and `SV_ClipDistance`; pixel shaders with
+  `SV_SampleIndex`, `SV_Coverage`, `SV_PrimitiveID` and `SV_DepthGreaterEqual`.
+- `Texture1D` to `TextureCubeArray`, `Texture2DMS`, `SamplerState` and
+  `SamplerComparisonState` with their methods. A texture that is compared is a depth texture.
+- `Buffer`, `StructuredBuffer`, `ByteAddressBuffer`, `AppendStructuredBuffer`,
+  `ConsumeStructuredBuffer` and `RWTexture1D` to `RWTexture3D`.
+- `cbuffer`, `tbuffer`, `ConstantBuffer<T>` and `$Globals` as uniform buffers of their own with the
+  byte offsets of Direct3D, `packoffset`, and any type as a member.
+- Arrays of resources with a size, and resources and samplers as parameters and local names.
+- Wave and quad functions as subgroup functions.
 
-- `wgslift`: arrays that take their size from their value (`float a[] = { 1, 2, 3 }`),
-  and `case`s that fall into the next one, which copy its code.
-- `wgslift`: any constant expression as an array size, a `case` label or a template
-  argument: `const` locals, function-style casts and intrinsics.
+Language
+
+- `Dialect::d3d11()` for shader models 4 and 5 as fxc reads them, and `Dialect::modern()`.
+- Templates of functions, methods, structs and aliases, overloaded operators, bit fields, `enum
+  class`, `sizeof`, inheritance, and methods that are defined outside of their struct.
+- Matrices of every type and size, comparisons and `?:` on matrices, and every conversion
+  between vectors, matrices, structs and arrays that fxc or dxc allows.
+- Constant expressions as in the compiler of the dialect: plain integers have 32 bits in fxc
+  and 64 in dxc.
+- `case`s that fall into the next one, `#pragma pack_matrix`, effect files with techniques and
+  state objects, and the stage macros of dxc.
+- 35 more intrinsics, among them the bit casts and bit counts, `f16tof32`, `msad4`, the packed
+  byte functions and the coarse and fine derivatives.
+- Offsets of texture functions that become constant when a loop is unrolled or a function is
+  copied.
+
+Options and reflection
+
+- `entry_points` lists the entry points of a parsed file with their stages.
+- `Options::bindings`: groups and bindings in order, from `register`, `space` and
+  `[[vk::binding]]`, or from a function. `Options::locations` and `Options::texture_formats` set
+  what HLSL leaves open.
+- `Options::bounds_checks`, on by default: a read outside of a texture or a buffer gives 0, and a
+  write there does nothing, as in Direct3D.
+- `Options::input_limit`: a promise about the values of the host that makes shaders of the
+  Direct3D 9 dialect faster.
+- `Options::target`: WGSL for browsers or for naga, which rejects `enable subgroups;`.
+- `Reflection::features` and `Reflection::limits`: what the device needs.
+
+Command line
+
+- The stage and the entry point come from the source. `--all-entries`, `--out-dir`, several
+  inputs, `-` for the standard input, `--depfile`, `--diagnostics json`, `--deny-warnings`,
+  `--uniformity-check`, `--bindings`, `--shift`, `--location`, `--format`, `--target`,
+  `--input-limit`, `--no-bounds-checks`, `--help` and `--version`.
+- An exit code for each kind of failure: 1 shader, 2 usage, 3 file, 4 WGSL that naga rejects.
+- Each release has the command ready to run, for Linux and macOS on x64 and Arm, and for Windows
+  on x64.
+
+Messages
+
+- HLSL that wgslift cannot translate is an error only when the entry point needs it. The
+  message names the part and says what is missing. At most 100 errors are reported.
+- `Diagnostic::unsupported`, also in the JSON, tells such a gap from a mistake in the shader.
 
 ### Changed
 
-- `wgslift`: `Reflection` has one list, `bindings`, for the uniform buffers, storage
-  buffers, textures and samplers. Each `Binding` has its HLSL name, group, binding,
-  `register` and `kind`. It replaces `uniform_buffer`, `textures` and `group`. A
-  `Member` has its `LayoutType` with the strides and the order of a matrix.
-- `wgslift`: in `Dialect::d3d11()` and `Dialect::modern()` a matrix in a buffer is
-  column-major, as in fxc and dxc. The Direct3D 9 dialect keeps the rows, unless the
-  source says `column_major`.
-- `wgslift`: `TEXCOORDn` takes location n and `COLORn` location n + 8 in every stage, so
-  a vertex and a pixel shader that are translated on their own fit together. Other
-  semantics take the first free locations.
-- `wgslift`: a pixel shader output always has 4 components, as WebGPU needs for an RGBA
-  target. The ones that the shader does not write are 0, 0 and 1.
-- `wgslift`: `SV_Position.w` in a pixel shader is the w of the vertex shader. WebGPU
-  gives 1 / w.
-- `wgslift`: `a / b` and `a % b` of uints give 0xffffffff when b is 0, as in Direct3D. WGSL
-  gives a and 0. The result for ints is undefined in HLSL: fxc and dxc differ.
-- `wgslift`: in `Dialect::modern()` a call takes the intrinsic and not a function with the
-  same name when the intrinsic takes the arguments, as in dxc. There is a warning.
-- `wgslift`: a name whose declaration has an error is not reported again where it is
-  used, and at most 100 errors are reported.
-- `wgslift`: nothing after a part that wgslift cannot translate is reported in the same
-  function, because it often follows from it.
-- `wgslift`: plain integers follow the compiler of the dialect. In FXC they have 32 bits,
-  and `0x10` and `010` are `uint`. In DXC they have 64 bits and take the type of the other
-  operand, so `(float)(1 << 31)` is positive. A result that needs more than 32 bits is an
-  error. `float3(1, -2, 3)` no longer prints `f32(-2i)`.
-- `wgslift`: more invalid HLSL is an error, as in fxc and dxc: two declarations of a
-  name in one scope, writes to `const` variables, vector conditions, `float4(x)` with
-  too few values, arithmetic assignments to a bool, `?:` on structs and arrays, casts
-  between matrices of different shapes, and loops that never end.
-- `wgslift`: in `Dialect::d3d11()` a `for` variable stays visible after the loop.
-- `wgslift`: `Dialect::modern()` is HLSL 2021: `&&`, `||` and `?:` evaluate only the
-  operands that they need. Use `Dialect::d3d11()` for the rules before 2021.
-- `wgslift`: a constant infinity or NaN keeps its value in the dialects other than
-  Direct3D 9. It used to become the largest number or 0.
-- `wgslift`: an integer division by a constant 0 and a constant index out of bounds
-  are errors.
-- `wgslift`: `ddx`, `ddy` and `fwidth` use the `Coarse` functions of WGSL, because
-  Direct3D takes one derivative for each 2x2 quad.
-- `wgslift`: a global that the shader writes and reads first starts with the value that
-  the host set, as in Direct3D 9, so it is a member of the uniform buffer. One that a
-  function of the shader overwrites first is not.
-- `wgslift`: `SamplerDim` is no longer public, because `BindingKind::Texture` has a
-  `TextureDimension`.
+- `a / b` and `a % b` of uints give 0xffffffff when b is 0, as in Direct3D.
+- `ddx`, `ddy` and `fwidth` use the `Coarse` functions of WGSL, because Direct3D takes one
+  derivative for each 2x2 quad.
+- `isnan`, `isinf` and `isfinite` test the bits, so they are right on every backend. A constant
+  infinity or NaN keeps its value outside of the Direct3D 9 dialect.
+- `!=` and conditions on floats are true for a NaN, as in Direct3D 11.
+- A matrix in a buffer is column-major outside of the Direct3D 9 dialect, as in fxc and dxc.
+- A call takes the overload that fxc or dxc takes.
+- `Options::predeclare` adds only the items whose names the source uses. An error in another one
+  is no longer reported.
+- In the Direct3D 9 dialect, a global that the shader reads and writes starts with the value of
+  the host, `round` rounds halves up, `isnan` is false, and `x % 0` is 0. A global with a value
+  that is not `static` or `uniform` keeps that value, now with a warning.
 
 ### Fixed
 
-- `wgslift`: the value of a `static` in a `cbuffer` can read the members of that buffer.
-- `wgslift`: a value that a function call in a later operand changes is read first,
-  and the operands of `?:` run in order: `g * f()` and `f(1) ? f(2) : f(3)`.
-- `wgslift`: constants that WGSL rejects are folded with the rules of HLSL: `1 << 33`,
-  `2147483647 + 1`, `-1u`, `1.0 / N` and `smoothstep(0.5, 0.5, x)`.
-- `wgslift`: expressions of plain float numbers are computed in double precision.
-- `wgslift`: `a & 1` on an `int`, and arguments such as `f(a < b, c > d)`, print valid
-  WGSL.
-- `wgslift`: `pow` with a constant exponent of -4 to 6, or 8, keeps the sign of the
-  base as fxc does. `mad` keeps ints, `sign` of a `uint` is 0 or 1, and `frexp` takes
-  the exponent from the bits. In the Direct3D 9 dialect `round` rounds halves up.
-- `wgslift`: `isnan`, `isinf` and `isfinite` test the bits, so they are right on Vulkan.
-  In the Direct3D 9 dialect `isnan` is false and `isfinite` is true, as in fxc.
-- `wgslift`: `fmod` rounds as in Direct3D. `pow(0, 0)` is 1 in the Direct3D 9 dialect,
-  and `pow` of two constants keeps the sign of a negative base.
-- `wgslift`: `smoothstep` with equal edges is a step, also on Vulkan, and `clamp` of
-  constants with `low` above `high` gives the value of fxc and dxc.
-- `wgslift`: intrinsics with only bool arguments compute with floats, and globals can use
-  intrinsics that naga cannot evaluate in a constant.
-- `wgslift`: calls in the value of a global run in order. Two calls, a default argument
-  and `pow` with a void argument no longer panic.
-- `wgslift`: `ddx`, `clip`, `discard` and samples without a level are errors only in
-  functions that the entry point calls, and also in a compute shader.
-- `wgslift`: a vertex shader that writes `POSITION` and no `SV_Position` is an error
-  outside the Direct3D 9 dialect. It got a clip position that Direct3D does not give it.
-- `wgslift`: a function with the name of an intrinsic no longer hides the intrinsic for
-  other arguments, such as a `mul` of two quaternions next to `mul(vector, matrix)`.
-- `wgslift`: `!=` and conditions on floats are true for a NaN in the Direct3D 11 and
-  modern dialects.
-- `wgslift`: the choice between overloads follows fxc. It picked another function for
-  some calls (`f(int)` instead of `f(float2)` for a float) and called others ambiguous.
-- `wgslift`: calls of overloads and chains of constants no longer take exponential time.
-- `wgslift`: a `static` variable in a `cbuffer` is not a uniform.
-- `wgslift`: code after a `return` is left out, which Tint could reject.
-- `wgslift`: `float1x3` and `float3x1` are matrices, not vectors, so `m[0]` is a row,
-  and `mul(float3x1, float1x3)` is the outer product.
-
-- `wgslift`: the largest `float` prints as `3.4028234e38f`. Tint rejected the earlier
-  `3.4028235e38f`, so shaders with a `legacy_multiply` product of large values failed
-  in Chrome.
-- `wgslift`: a value that a later operand changes is read first, as fxc does:
-  `x + (x = 5)`, `f(a, a = 5)`, `a[i] = i++` and `float2(a, a = 5)` used the changed
-  value. The indexes of `a[i][j]` are evaluated from right to left.
+- The order of side effects: `x + (x = 5)`, `f(a, a = 5)`, `a[i] = i++`, `g * f()` and `buffer[n] =
+  next()` give the results of fxc and dxc.
+- Constants that WGSL rejects are folded with the rules of HLSL: `1 << 33`, `2147483647 + 1`,
+  `1.0 / N` and `smoothstep(0.5, 0.5, x)`.
+- `pow` with a small constant exponent keeps the sign of the base, `fmod` rounds as in
+  Direct3D, and `frexp` and `sign` are exact.
+- Wide members of a struct in a uniform buffer have the alignment that WGSL demands.
+- WGSL that Tint rejected: code after a `return`, the largest `float`, deep expressions, and a
+  barrier in a loop with `Options::loop_limit`.
+- Stack overflows and quadratic time on long or deeply nested input.
 
 ## [0.2.0] - 2026-12-01
 
