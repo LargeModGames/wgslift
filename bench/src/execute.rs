@@ -225,7 +225,7 @@ pub fn one(
 
     let bytes = constants(tools, &case, &shader, &files)?;
     let mut run = |plan: Plan| -> Result<Vec<Tensor>, (bool, String)> {
-        let mut gpu = Gpu::new(backend, warp).map_err(|e| (false, e))?;
+        let mut gpu = Gpu::new(backend, warp, false).map_err(|e| (false, e))?;
         let outputs = gpu.run(&plan.case, &plan.program);
         let outputs = outputs.map_err(|f| (f.class == Class::WgslInvalid, f.detail))?;
         plan.back(&case, outputs).map_err(|e| (false, e))
@@ -635,6 +635,7 @@ impl Plan {
                 vector_stride: 16,
                 column_major: false,
                 used: true,
+                end: offset + 4,
             });
             self.case.uniforms.push(Uniform {
                 name: path,
