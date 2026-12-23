@@ -238,10 +238,11 @@ code too.
 WGSL has no variables for textures, samplers and buffers, so wgslift has to know which global
 resource each use names:
 
-- An `if` that gives a variable one of two resources needs a constant expression as its
-  condition. `?:` cannot choose between two resources.
-- A local array of resources needs a constant expression as its index.
-- The counter of a loop is not a constant expression here yet, also not with `[unroll]`. So a
+- An `if` that gives a variable one of two resources needs a constant condition: only numbers,
+  `true`, `false` and `static const` globals. `?:` and `switch` cannot choose between two
+  resources, also not with a constant.
+- A local array of resources needs a constant index of the same kind.
+- The counter of a loop is not a constant here yet, also not with `[unroll]`. So a
   local variable cannot name another resource in the next pass of a loop.
 - FXC and DXC accept more: a condition or an index that is constant after they unroll the loops
   and inline the functions.
