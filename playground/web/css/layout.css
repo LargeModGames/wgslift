@@ -29,6 +29,12 @@ h1, h2, h3, p, ul, dl, dd { margin: 0; padding: 0; font: inherit; }
 :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .top :focus-visible, .bar :focus-visible, .tabs :focus-visible, .line :focus-visible,
 .strip :focus-visible, .view :focus-visible { outline-offset: -2px; }
+/* The picture can have any color, so its ring has two. */
+#canvas:focus-visible { outline: none; }
+.stage:not(:fullscreen) .frame:has(#canvas:focus-visible)::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  border: 2px solid #fff; outline: 2px solid #000; outline-offset: -4px;
+}
 .sprite { display: none; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { border: 3px solid transparent; background: var(--edge) content-box; }
