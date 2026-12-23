@@ -329,26 +329,30 @@ fn what_wgsl_cannot_sample_is_an_error() {
 
 #[test]
 fn a_method_for_another_stage_matters_only_when_it_is_reached() {
-    let source = "Texture2D t; SamplerState s;
-        float4 lit(float2 uv) { return t.Sample(s, uv); }
-        float4 ps(float2 uv : TEXCOORD0) : SV_Target { return lit(uv); }
-        float4 vs(float4 p : POSITION) : SV_Position { return p; }";
     let entry = |name: &str, stage| Options {
         entry_point: name.to_string(),
         ..options(stage)
     };
-    valid(source, entry("ps", Stage::Fragment));
-    valid(source, entry("vs", Stage::Vertex));
-    let failed = translate(
-        "test.hlsl",
-        &source.replace("return p;", "return lit(p.xy);"),
-        entry("vs", Stage::Vertex),
-    );
-    let error = failed.expect_err("an error").to_string();
-    assert!(
-        error.contains("`Sample` works only in a pixel shader"),
-        "{error}"
-    );
+    for (declaration, value) in [
+        ("float4 lit() { return t.Sample(s, k); }", "lit()"),
+        ("static float4 lit = t.Sample(s, k);", "lit"),
+        ("static float4 lit = t.Sample(s, k) * ddx(k.x);", "lit"),
+    ] {
+        let source = format!(
+            "Texture2D t; SamplerState s; float2 k; {declaration}
+            float4 ps() : SV_Target {{ return {value}; }}
+            float4 vs(float4 p : POSITION) : SV_Position {{ return p; }}"
+        );
+        valid(&source, entry("ps", Stage::Fragment));
+        valid(&source, entry("vs", Stage::Vertex));
+        let source = source.replace("return p;", &format!("return {value};"));
+        let failed = translate("test.hlsl", &source, entry("vs", Stage::Vertex));
+        let error = failed.expect_err("an error").to_string();
+        assert!(
+            error.contains("`Sample` works only in a pixel shader"),
+            "{error}"
+        );
+    }
 }
 
 #[test]

@@ -631,9 +631,13 @@ impl Analyzer<'_> {
 
     // Types.
 
-    /// Reports `message` if the entry point can reach the current function: a function
+    /// Reports `message` if the entry point can reach the current function or global: code
     /// for another stage can stand in the same source.
     pub fn stage_error(&mut self, span: Span, message: impl Into<String>) {
+        if self.func.is_none() {
+            self.problem.get_or_insert((span, message.into()));
+            return;
+        }
         let problem = Diagnostic::error(span, message);
         self.stage_problems.push((self.current, problem));
     }
@@ -2039,14 +2043,14 @@ impl Analyzer<'_> {
         }
         self.func = Some(state);
         let mut stmts = self.block_stmts(&body.stmts);
-        let state = self.func.take().expect("set above");
         if sig.ret != Type::Void && !matches!(stmts.last(), Some(Stmt::Return(_))) {
-            if !self.errors && !state.unsupported && stmts.iter().all(stmt::completes) {
+            if !self.errors && !self.state().unsupported && stmts.iter().all(stmt::completes) {
                 let message = format!("not every path through `{}` returns a value", sig.name);
                 self.stage_error(f.name.span, message);
             }
             stmts.push(Stmt::Return(Some(zero(&sig.ret))));
         }
+        let state = self.func.take().expect("set above");
         let mut effects = expr::Effects::of_body(&stmts, &self.module, &self.effects);
         // The caller adds the resources that it gives to a parameter.
         let given = |id: usize| {
