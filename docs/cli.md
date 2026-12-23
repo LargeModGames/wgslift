@@ -157,8 +157,8 @@ wgslift broken.hlsl --diagnostics json
 {"severity":"error","unsupported":false,"message":"unknown name `alpha`","file":"broken.hlsl","line":3,"column":26,"endLine":3,"endColumn":31}
 ```
 
-`unsupported` is `true` when the HLSL may be right, but WebGPU has no form for it or wgslift has no
-translation yet. It is `false` for a mistake in the shader.
+With `unsupported`, a build can tell a mistake in the shader (`false`) from HLSL that may be right,
+but has no form in WebGPU or no translation yet (`true`). The exit code is 1 for both.
 
 `file`, `line`, `column`, `endLine` and `endColumn` are `null` for a message without a place.
 Lines and columns start at 1. The text of a message can change in each version.
