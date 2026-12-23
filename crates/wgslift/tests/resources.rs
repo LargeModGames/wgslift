@@ -522,7 +522,7 @@ fn an_access_outside_of_a_buffer_reads_zero_or_does_nothing() {
     for text in [
         "select(f32(), b[id.y].b, id.y < arrayLength(&b))",
         "if !(i < arrayLength(&b)) {\n        return S_packed();",
-        "if v < arrayLength(&o) {\n        o[v] = ",
+        "if v_1 < arrayLength(&o) {\n        o[v_1] = o[v_1] + 2.0f;",
     ] {
         let text = text.replace("S_packed", "S");
         assert!(

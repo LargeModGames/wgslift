@@ -10,7 +10,7 @@ use crate::ir::{
     Access, Arg, BinaryOp, Expr, ExprKind, Function, Local, Param, Place, Root, Stmt, StructDef,
     UnaryOp,
 };
-use crate::sema::{component_count, has_call, zero};
+use crate::sema::{children_mut, component_count, has_call, zero};
 use crate::types::{Resource, Scalar, Type};
 
 /// The most components that one expression reads one by one.
@@ -824,6 +824,7 @@ impl Lower {
         if has_call(&value) {
             value = self.keep(value, out);
         }
+        drop_tests(&mut value, &inside);
         let mut stores = Vec::new();
         self.write_inside(cell, value, &mut stores);
         if !stores.is_empty() {
@@ -941,6 +942,16 @@ impl Lower {
             written,
         });
         self.locals.len() - 1
+    }
+}
+
+/// Removes the tests of `inside` from `e`, which runs only where it is true.
+fn drop_tests(e: &mut Expr, inside: &Expr) {
+    children_mut(e, &mut |x| drop_tests(x, inside));
+    if let ExprKind::Select { cond, accept, .. } = &e.kind
+        && **cond == *inside
+    {
+        *e = (**accept).clone();
     }
 }
 
