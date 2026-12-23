@@ -123,6 +123,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | HLSL | Dialect | WGSL |
 | --- | --- | --- |
 | `cbuffer`, `ConstantBuffer<T>` and `$Globals` | `d3d11`, `modern` | a uniform buffer each. Every member lies at its Direct3D offset: members that share 16 bytes become one vector, and `bitcast` reads them |
+| `ConstantBuffer<T>` as a parameter or a local variable | `modern` | a copy of the values |
 | All uniforms | `d3d9` | one uniform buffer with the offsets of WGSL. The reflection has each offset, and the `c` register of a source that names one |
 | `min16float` and the other minimum types in a constant buffer | `d3d11`, `modern` | 4 bytes for each component, as in FXC and in the reflection of DXC. A change between them and 32-bit types starts at the next 16 bytes. In FXC this also counts for arrays and structs, in DXC only for members outside of them. On Direct3D 12 the code of DXC read 16 bits for each component, against its own reflection: see [this case](../conformance/cases/modern/minimum_types_in_buffer.hlsl) |
 | A matrix in a buffer | `d3d11`, `modern` | columns, unless the source says `row_major` |
@@ -131,10 +132,11 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `ByteAddressBuffer` | `d3d11`, `modern` | `array<u32>` with the address divided by 4 |
 | `Buffer<T>`, `RWBuffer<T>` | `d3d11`, `modern` | a storage buffer with 32 bits for each component: `Buffer<unorm float4>` is an `array<vec4f>`. WebGPU has no texel buffers, so the host converts data of another format, such as RGBA8 |
 | `tbuffer`, `TextureBuffer<T>` | `d3d11`, `modern` | a uniform buffer, as for a `cbuffer` |
-| `Append`, `Consume`, `IncrementCounter`, `DecrementCounter` | `d3d11`, `modern` | an atomic in a second storage buffer (`BindingKind::Counter`), which the host creates and resets |
+| `Append`, `Consume`, `IncrementCounter`, `DecrementCounter` | `d3d11`, `modern` | an atomic in a second storage buffer (`BindingKind::Counter`), which the host creates and resets. `c ? b.IncrementCounter() : 0` counts always in `d3d11`, and in `modern` only when `c` is true |
 | A read past the end gives 0, a write there does nothing | `d3d11`, `modern` | a test of `arrayLength`, `textureDimensions` and `textureNumLevels`. See [`bounds_checks`](#options-that-change-results) |
 | `InterlockedCompareExchange` | `d3d11`, `modern` | a loop around `atomicCompareExchangeWeak`, which can fail for no reason |
 | `InterlockedExchange` on a float | `modern` | `atomicExchange` of the bits |
+| `InterlockedMin` and `InterlockedMax` on an `RWByteAddressBuffer` | `d3d11`, `modern` | `atomicMin` and `atomicMax` on a `u32`. An int is not supported, because WGSL has no signed atomic on that buffer. A plain number such as `1` is an int in `d3d11`, as in FXC. In `modern` it is a uint, as in DXC, but `-1`, `1.5` and `true` are ints |
 
 ### Textures
 
