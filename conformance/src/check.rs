@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use crate::case::Texture;
-use crate::generate::{EQUAL_EDGES, METHOD_OBJECT, OVERFLOW_TEST, SAME_PLACE, WIDE_SHIFT, skips};
+use crate::generate::{OVERFLOW_TEST, skips};
 use crate::tree::{
     Base, Binary, COORDINATE, Expr, Function, Id, Kind, Loop, Mode, Op, Program, SIDE, Shape, Stmt,
     Style, Target, Type, visit,
@@ -724,14 +724,6 @@ impl Outline<'_> {
                 parts[0].reads.remove(&object);
                 parts[0].writes.remove(&object);
             }
-            if method && skips(METHOD_OBJECT) {
-                let object = e.args[0].root().unwrap_or(usize::MAX);
-                if let Some(i) = (1..parts.len()).find(|&i| parts[i].writes.contains(&object)) {
-                    // A place cannot become another expression.
-                    let at = if written(&i) { e.id } else { e.args[i].id };
-                    return Err(rule(Rule::Known, at));
-                }
-            }
         }
         let constant = |id: &Id| {
             matches!(
@@ -1201,7 +1193,7 @@ impl Run<'_> {
                     return broken(Rule::LiteralWidth, e);
                 }
                 let base = e.args[0].ty.base();
-                known(e, *op, base, &a, &b)?;
+                known(e, *op, base, &a)?;
                 self.zip(e, &a, &b, |a, b| self.math.binary(*op, base, a, b))
             }
             Op::Assign(op) => {
@@ -1212,7 +1204,7 @@ impl Run<'_> {
                     self.set(e, &old)?;
                     let from = e.args[1].ty.base();
                     let wide = base.max(from).max(Base::Int);
-                    known(e, *op, wide, &old, &value)?;
+                    known(e, *op, wide, &old)?;
                     value = self.zip(e, &old, &value, |a, b| {
                         let a = self.math.convert(a, base, wide)?;
                         let b = self.math.convert(b, from, wide)?;
@@ -1351,12 +1343,6 @@ impl Run<'_> {
                 let second = self.place(&e.args[2])?;
                 let sin = each(&|x| math.approximate("sin", &[x]))?;
                 let cos = each(&|x| math.approximate("cos", &[x]))?;
-                // FXC writes the cosine last, and DXC the sine.
-                let same = first.var == second.var;
-                if same && skips(SAME_PLACE) && first.parts.iter().any(|i| second.parts.contains(i))
-                {
-                    return broken(Rule::Known, e);
-                }
                 self.store(&first, &sin);
                 self.store(&second, &cos);
                 return Ok(Vec::new());
@@ -1562,10 +1548,7 @@ impl Run<'_> {
         // FXC and DXC compute `saturate((x - a) / 0)`, and the NaN of 0 / 0 becomes 0. FXC for
         // shader model 3 rejects a constant one.
         if x[0] == x[1] && x[0].err == 0.0 && !math.small {
-            return match skips(EQUAL_EDGES) {
-                true => Err(Rule::Known),
-                false => math.compare(Binary::Greater, x[2], x[0]),
-            };
+            return math.compare(Binary::Greater, x[2], x[0]);
         }
         let t = math.div(math.sub(x[2], x[0])?, math.sub(x[1], x[0])?)?;
         let t = Num {
@@ -1672,11 +1655,9 @@ impl Run<'_> {
 }
 
 /// `Known` for an operation that `SKIP` names and that only the values show.
-fn known(e: &Expr, op: Binary, base: Base, a: &[Num], b: &[Num]) -> Result<()> {
-    let any = |values: &[Num], f: fn(f64) -> bool| values.iter().any(|n| f(n.v));
-    let shift = matches!(op, Binary::Shl | Binary::Shr) && b.len() > 1 && any(b, |v| v > 31.0);
-    let quotient = op == Binary::Div && any(a, |v| v == f64::from(u32::MAX));
-    if base == Base::Uint && (shift && skips(WIDE_SHIFT) || quotient && skips(OVERFLOW_TEST)) {
+fn known(e: &Expr, op: Binary, base: Base, a: &[Num]) -> Result<()> {
+    let quotient = op == Binary::Div && a.iter().any(|n| n.v == f64::from(u32::MAX));
+    if base == Base::Uint && quotient && skips(OVERFLOW_TEST) {
         return broken(Rule::Known, e);
     }
     Ok(())
@@ -1999,24 +1980,20 @@ mod tests {
     #[test]
     fn known_defects_depend_on_the_values() {
         let uint = |n| Type::vector(Base::Uint, n);
-        let shift = |n| {
-            move |k: Expr| {
-                let count = Expr::literal(&uint(n), vec![35.0; n]);
-                op(uint(n), Op::Binary(Binary::Shr), vec![k, count])
+        let divided = |by: f64| {
+            move |k| {
+                let number = Expr::literal(&uint(1), vec![by]);
+                op(uint(1), Op::Binary(Binary::Div), vec![number, k])
             }
         };
-        assert_eq!(with_uniform(uint(2), 8.0, shift(2)), Some(Rule::Known));
-        assert_eq!(with_uniform(uint(1), 8.0, shift(1)), None);
-        let most = |k| {
-            let most = Expr::literal(&uint(1), vec![f64::from(u32::MAX)]);
-            op(uint(1), Op::Binary(Binary::Div), vec![most, k])
-        };
-        assert_eq!(with_uniform(uint(1), 3.0, most), Some(Rule::Known));
+        let most = f64::from(u32::MAX);
+        assert_eq!(with_uniform(uint(1), 3.0, divided(most)), Some(Rule::Known));
+        assert_eq!(with_uniform(uint(1), 3.0, divided(most - 1.0)), None);
         let edges = |k: Expr| {
             let args = vec![k.clone(), k, float(2.0)];
             op(Type::FLOAT, Op::Intrinsic("smoothstep"), args)
         };
-        assert_eq!(with_uniform(Type::FLOAT, 1.0, edges), Some(Rule::Known));
+        assert_eq!(with_uniform(Type::FLOAT, 1.0, edges), None);
     }
 
     #[test]
@@ -2032,7 +2009,7 @@ mod tests {
     }
 
     #[test]
-    fn a_method_and_sincos_have_known_defects() {
+    fn an_argument_can_write_the_object_and_sincos_one_place() {
         // `int m(int v) { return v; }` of a struct with one int.
         let object = Type::Struct(0);
         let called = |argument: Expr| {
@@ -2066,12 +2043,12 @@ mod tests {
         let field = op(Type::INT, Op::Field(0), vec![name(6, &object)]);
         assert_eq!(called(field.clone()), None);
         let write = op(Type::INT, Op::Assign(None), vec![field, int(2)]);
-        assert_eq!(called(write), Some(Rule::Known));
+        assert_eq!(called(write), None);
 
-        let sincos = |cos: Id| {
+        let sincos = |target, cos: Id| {
             let args = vec![float(0.0), name(2, &Type::FLOAT), name(cos, &Type::FLOAT)];
             let call = op(Type::Sampler, Op::Intrinsic("sincos"), args);
-            let mut program = program(Target::D3d9, vec![Stmt::Expr(call)]);
+            let mut program = program(target, vec![Stmt::Expr(call)]);
             program.vars.push(Var {
                 ty: Type::FLOAT,
                 kind: Kind::Local,
@@ -2079,8 +2056,9 @@ mod tests {
             program.functions[0].body.insert(0, Stmt::Declare(4, None));
             check(&program, true).err().map(|v| v.rule)
         };
-        assert_eq!(sincos(4), None);
-        assert_eq!(sincos(2), Some(Rule::Known));
+        assert_eq!(sincos(Target::Hlsl2018, 4), None);
+        assert_eq!(sincos(Target::Hlsl2018, 2), Some(Rule::ArgumentOrder));
+        assert_eq!(sincos(Target::D3d9, 2), None);
     }
 
     #[test]

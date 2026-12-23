@@ -4,37 +4,16 @@ use std::process::Command;
 use conformance::directive;
 use conformance::report::{Class, Report};
 
-/// Cases that show a known defect of wgslift or naga. Remove a line when it gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 31] = [
+/// Cases that show a known defect of naga, wgpu, a driver or DXC, or that HLSL leaves open.
+/// Remove a line when it gets the fix.
+const KNOWN_FAILURES: [(&str, Class); 8] = [
     ("compute/float_to_int_out_of_range.hlsl", Class::Mismatch),
-    ("d3d9/sincos_matrix.hlsl", Class::Unsupported),
-    ("d3d9/sincos_same_place.hlsl", Class::Mismatch),
     ("modern/constant_nested_vector.hlsl", Class::ExecutionError),
-    ("modern/division_in_dead_code.hlsl", Class::WgslInvalid),
-    ("modern/global_functions.hlsl", Class::WgslInvalid),
-    ("modern/global_matrix_select.hlsl", Class::Unsupported),
     ("modern/inout_struct_matrix.hlsl", Class::Mismatch),
-    ("modern/logical_functions.hlsl", Class::Unsupported),
-    ("modern/matrix_column_swizzle.hlsl", Class::WgslInvalid),
-    ("modern/matrix_functions.hlsl", Class::Unsupported),
-    ("modern/method_object_reference.hlsl", Class::Mismatch),
+    // Direct3D 12 reads 16 bits for each component, against the reflection of DXC.
+    ("modern/minimum_types_in_buffer.hlsl", Class::Mismatch),
     ("modern/overflow_test.hlsl", Class::ExecutionError),
-    ("modern/overload_matrix_swizzle.hlsl", Class::Unsupported),
-    ("modern/overload_out_parameter.hlsl", Class::Unsupported),
-    ("modern/scalar_reflect.hlsl", Class::Unsupported),
-    ("modern/single_element_matrix.hlsl", Class::Unsupported),
-    ("modern/smoothstep_equal_edges.hlsl", Class::Mismatch),
-    ("modern/square_matrix_conversion.hlsl", Class::Unsupported),
     ("modern/struct_matrix_write.hlsl", Class::Mismatch),
-    ("modern/swizzle_index_write.hlsl", Class::Unsupported),
-    ("modern/uint_shift_vector.hlsl", Class::WgslInvalid),
-    ("modern/uniform_bool_matrix.hlsl", Class::WgslInvalid),
-    ("modern/uniform_int_matrix.hlsl", Class::WgslInvalid),
-    ("modern/uniform_line_matrix.hlsl", Class::WgslInvalid),
-    ("modern/uniform_struct_alignment.hlsl", Class::WgslInvalid),
-    ("modern/uniform_struct_matrix.hlsl", Class::ExecutionError),
-    ("modern/zero_array_argument.hlsl", Class::Unsupported),
-    ("modern/zero_struct_member.hlsl", Class::ExecutionError),
     // wgpu has no clip distances on Direct3D 12.
     ("vertex/clip_distance.hlsl", Class::WgslInvalid),
     // wgpu 30 gives `w` and not `1 / w` on Direct3D 12; wgpu 31 is right.

@@ -123,9 +123,9 @@ is exact and the tolerance is 0. `--approximate` adds functions such as `sin` an
 `pow` and longer fractions. The interpreter then carries the error that the Direct3D
 rules allow through the program, and the largest error of the output is the tolerance.
 
-**`SKIP`** in `src/generate.rs` lists what wgslift does not translate yet or translates
-wrong. The generator leaves it out, because it hides other failures. Remove the line
-when wgslift has the fix.
+**`SKIP`** in `src/generate.rs` lists what a reference, naga or a driver gets wrong. The
+generator leaves it out, because it hides other failures. Remove the line when the fix is
+out.
 
 **Not generated yet:** compute features (group shared memory, atomics, barriers),
 texture objects, samplers with filters and other textures than `sampler2D`, `tex2D` with

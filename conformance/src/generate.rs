@@ -12,52 +12,15 @@ use crate::tree::{
 /// The expressions of one program, about.
 const BUDGET: u32 = 220;
 
-/// What wgslift does not support yet or translates wrong. Each of these hides the other
-/// failures of a program, so the generator leaves it out. Remove a line when wgslift has
-/// the fix. `tests/cases.rs` pins the wrong ones.
-const SQUARE: &str = "float2x2 to float4 without a cast, or back";
-const OVERLOAD_WRITE: &str = "swizzle of a matrix that an overload writes";
-const GLOBAL_SELECT: &str = "?: of matrices in the value of a global";
-const GLOBAL_FUNCTION: &str = "functions in the value of a global that naga does not fold";
+/// What a reference, naga or a driver gets wrong. Each of these hides the other failures of a
+/// program, so the generator leaves it out. `tests/cases.rs` pins them.
 const NESTED: &str = "constant condition of a ?: with a vector in a constructor";
-pub(crate) const EQUAL_EDGES: &str = "smoothstep with two equal edges";
-pub(crate) const WIDE_SHIFT: &str = "uint vector shifted by a vector with a count above 31";
 pub(crate) const OVERFLOW_TEST: &str = "largest uint divided by a uint";
-const SWIZZLE_INDEX: &str = "write to an element of a swizzle";
-const SCALAR_REFLECT: &str = "reflect and faceforward of scalars";
-const SINGLE: &str = "float1x1 to a larger type";
-const SINCOS_MATRIX: &str = "sincos of a matrix";
-pub(crate) const METHOD_OBJECT: &str = "write to the object of a method in an argument";
-pub(crate) const SAME_PLACE: &str = "sincos with one place for both results";
-const SKIP: [&str; 26] = [
-    "asfloat, asint, asuint",
-    "countbits, reversebits, firstbitlow, firstbithigh",
-    "isnan and modf of a matrix",
-    "select, and, or",
-    "cast of 0 to a struct",
-    SWIZZLE_INDEX,
-    SCALAR_REFLECT,
-    SINGLE,
-    SINCOS_MATRIX,
-    METHOD_OBJECT,
-    SAME_PLACE,
-    "overload with an out parameter",
-    OVERLOAD_WRITE,
-    SQUARE,
-    GLOBAL_SELECT,
-    GLOBAL_FUNCTION,
+const SKIP: [&str; 4] = [
     // naga panics when it folds the select.
     NESTED,
-    // WGSL leaves it open, and Vulkan gives another value than Direct3D.
-    EQUAL_EDGES,
-    // naga rejects the constant part of the vector.
-    WIDE_SHIFT,
     // The NVIDIA compiler fails for `a > 0xffffffff / b`.
     OVERFLOW_TEST,
-    "repeated element of a matrix with one column",
-    "int matrix in a uniform",
-    "matrix with one row or column in a uniform",
-    "struct with a struct or an array in a uniform",
     // In a uniform naga panics for SPIR-V, or writes SPIR-V that resets the GPU. Its HLSL loses
     // the writes.
     "matrix with two columns in a struct",
@@ -280,21 +243,13 @@ impl Generator {
     fn uniform(&self, ty: &Type) -> bool {
         match ty {
             Type::Struct(s) => {
-                let plain = |t: &Type| matches!(t, Type::Num(..));
                 let fields = &self.program.structs[*s];
-                (fields.iter().all(plain)
-                    || !skips("struct with a struct or an array in a uniform"))
-                    && fields.iter().all(|t| self.uniform(t))
+                fields.iter().all(|t| self.uniform(t))
             }
             // Each compiler has other names for the elements of an array of arrays.
             Type::Array(ty, _) => !matches!(**ty, Type::Array(..)) && self.uniform(ty),
-            Type::Num(base, Shape::Matrix(rows, columns)) => {
-                // DXC reads a matrix with one register from the start of the register.
-                let line = *rows == 1 || *columns == 1;
-                !(line && !self.d3d9()
-                    || line && skips("matrix with one row or column in a uniform")
-                    || *base != Base::Float && skips("int matrix in a uniform"))
-            }
+            // DXC reads a matrix with one register from the start of the register.
+            Type::Num(_, Shape::Matrix(rows, columns)) => self.d3d9() || *rows > 1 && *columns > 1,
             _ => true,
         }
     }
@@ -336,22 +291,7 @@ impl Generator {
         let value = self.expr(ty, 2);
         self.pure = false;
         self.scope = scope;
-        let mut hides = false;
-        value.visit(&mut |e| {
-            hides |= match e.op {
-                Op::Select => {
-                    matches!(e.ty, Type::Num(_, Shape::Matrix(..))) && skips(GLOBAL_SELECT)
-                }
-                Op::Intrinsic(
-                    "lerp" | "smoothstep" | "determinant" | "transpose" | "reflect" | "faceforward",
-                ) => skips(GLOBAL_FUNCTION),
-                _ => false,
-            }
-        });
-        match hides {
-            true => self.literal(ty),
-            false => value,
-        }
+        value
     }
 
     fn globals(&mut self) {
@@ -423,7 +363,6 @@ impl Generator {
         if ty == want {
             return true;
         }
-        let write = write || once(ty);
         match ty {
             Type::Struct(s) => {
                 let mut fields = self.program.structs[*s].iter();
@@ -508,7 +447,7 @@ impl Generator {
                 let cells: Vec<usize> = (0..rows * columns)
                     .map(|i| i / columns * 4 + i % columns)
                     .collect();
-                let parts = self.parts(&cells, n, write || once(&ty));
+                let parts = self.parts(&cells, n, write);
                 self.make(want, Op::Swizzle(parts), vec![e])
             }
             Type::Num(_, shape) => {
@@ -519,7 +458,7 @@ impl Generator {
                 }
                 let all: Vec<usize> = (0..shape.size()).collect();
                 // DXC loses this write.
-                if n == 1 && all.len() > 1 && write && self.d3d9() && !skips(SWIZZLE_INDEX) {
+                if n == 1 && all.len() > 1 && write && self.d3d9() {
                     let parts = self.parts(&all, 2, true);
                     let pair = Type::vector(want.base(), 2);
                     let pair = self.make(&pair, Op::Swizzle(parts), vec![e]);
@@ -640,7 +579,7 @@ impl Generator {
         }
         match self.path(ty, false) {
             Some(e) if self.chance(90) => e,
-            _ if !skips("cast of 0 to a struct") && self.chance(50) => self.literal(ty),
+            _ if self.chance(50) => self.literal(ty),
             _ => {
                 let value = self.literal(ty);
                 let id = self.var(ty.clone(), Kind::Constant(value));
@@ -678,15 +617,15 @@ impl Generator {
         };
         let from = match self.below(20) {
             0 | 1 => ty.with_base(self.base()),
-            2 if shape != Shape::Scalar => match skips(SINGLE) || self.chance(80) {
+            2 if shape != Shape::Scalar => match self.chance(80) {
                 true => Type::Num(ty.base(), Shape::Scalar),
                 false => Type::Num(ty.base(), Shape::Matrix(1, 1)),
             },
             3 => match shape {
                 Shape::Scalar => Type::vector(ty.base(), self.below(3) + 2),
                 Shape::Vector(n) if n < 4 => Type::vector(ty.base(), n + 1),
-                Shape::Vector(4) if !skips(SQUARE) => Type::Num(ty.base(), Shape::Matrix(2, 2)),
-                Shape::Matrix(2, 2) if !skips(SQUARE) => Type::vector(ty.base(), 4),
+                Shape::Vector(4) => Type::Num(ty.base(), Shape::Matrix(2, 2)),
+                Shape::Matrix(2, 2) => Type::vector(ty.base(), 4),
                 _ => ty.clone(),
             },
             _ => ty.clone(),
@@ -723,8 +662,6 @@ impl Generator {
 
     fn invoke(&mut self, f: usize, depth: u32) -> Option<Expr> {
         let function = self.program.functions[f].clone();
-        let name = |f: &&Function| f.name == function.name;
-        let overloads = self.program.functions.iter().filter(name).count();
         if self.nesting + self.nestings[f] > MAX_NESTING || self.owner.is_some() {
             return None;
         }
@@ -735,9 +672,7 @@ impl Generator {
             args.push(match var.kind {
                 Kind::Param(Mode::In, Some(_)) if self.chance(50) => break,
                 Kind::Param(Mode::In, _) => self.implicit(&var.ty, depth),
-                _ => self
-                    .path(&var.ty, true)
-                    .filter(|e| overloads == 1 || !(matrix_swizzle(e) && skips(OVERLOAD_WRITE)))?,
+                _ => self.path(&var.ty, true)?,
             });
         }
         let ty = function.result.unwrap_or(Type::Sampler);
@@ -812,10 +747,7 @@ impl Generator {
         if matches!(shape, Shape::Matrix(1, _)) && !self.d3d9() {
             return self.operation(ty, depth);
         }
-        let short = self.program.target == Target::Hlsl2021;
-        let vector = matches!(shape, Shape::Vector(_))
-            && self.chance(30)
-            && !(short && skips("select, and, or"));
+        let vector = matches!(shape, Shape::Vector(_)) && self.chance(30);
         let condition = match vector {
             true => self.expr(&Type::Num(Base::Bool, shape), depth),
             false => self.condition(depth),
@@ -825,7 +757,7 @@ impl Generator {
         } else {
             self.operands(ty, depth)
         };
-        let op = if vector && short {
+        let op = if vector && self.program.target == Target::Hlsl2021 {
             Op::Intrinsic("select")
         } else {
             Op::Select
@@ -903,10 +835,7 @@ impl Generator {
                 self.make(ty, Op::Intrinsic("sign"), vec![arg])
             }
             6 if !self.d3d9() => self.same("mad", 3, ty, depth),
-            7 if unsigned
-                && !self.d3d9()
-                && !skips("countbits, reversebits, firstbitlow, firstbithigh") =>
-            {
+            7 if unsigned && !self.d3d9() => {
                 let names = ["countbits", "reversebits", "firstbitlow", "firstbithigh"];
                 let name = self.pick(&names);
                 let signed = name == "firstbithigh" && self.chance(50);
@@ -914,7 +843,7 @@ impl Generator {
                 let arg = self.expr(&from, depth);
                 self.make(ty, Op::Intrinsic(name), vec![arg])
             }
-            8 if !self.d3d9() && !skips("asfloat, asint, asuint") => {
+            8 if !self.d3d9() => {
                 let name = if unsigned { "asuint" } else { "asint" };
                 let from = self.pick(&[Base::Float, Base::Int, Base::Uint]);
                 let arg = self.expr(&ty.with_base(from), depth);
@@ -953,11 +882,7 @@ impl Generator {
                 let arg = self.expr(ty, depth);
                 self.make(ty, Op::Not, vec![arg])
             }
-            2..=4
-                if scalar
-                    || self.program.target != Target::Hlsl2021
-                    || !skips("select, and, or") =>
-            {
+            2..=4 => {
                 let and = self.chance(50);
                 let args = match scalar {
                     true => vec![self.condition(depth), self.condition(depth)],
@@ -978,7 +903,7 @@ impl Generator {
                 let name = self.pick(&["any", "all"]);
                 self.make(ty, Op::Intrinsic(name), vec![arg])
             }
-            7 if !matches!(shape, Shape::Matrix(..)) || !skips("isnan and modf of a matrix") => {
+            7 => {
                 let name = self.pick(&["isnan", "isinf", "isfinite"]);
                 let arg = self.expr(&ty.with_base(Base::Float), depth);
                 self.make(ty, Op::Intrinsic(name), vec![arg])
@@ -1033,11 +958,7 @@ impl Generator {
             }
             // DXC crashes when the program indexes a vector that modf wrote as a whole, and
             // frexp keeps the sign in shader model 3 only.
-            11 if !self.pure
-                && (self.d3d9() || shape == Shape::Scalar)
-                && (!matches!(shape, Shape::Matrix(..))
-                    || !skips("isnan and modf of a matrix")) =>
-            {
+            11 if !self.pure && (self.d3d9() || shape == Shape::Scalar) => {
                 let names = ["modf", "frexp"];
                 let name = self.pick(&names[..if self.d3d9() { 1 } else { 2 }]);
                 match self.path(ty, true) {
@@ -1049,7 +970,7 @@ impl Generator {
                 }
             }
             12..=14 => self.linear_algebra(ty, shape, depth),
-            15 if !self.d3d9() && !skips("asfloat, asint, asuint") => {
+            15 if !self.d3d9() => {
                 let from = ty.with_base(self.pick(&[Base::Int, Base::Uint]));
                 let bits = ty.with_base(Base::Float);
                 let bits = self.expr(&bits, depth);
@@ -1073,7 +994,7 @@ impl Generator {
         let (name, args) = match shape {
             Shape::Scalar => match self.below(4) {
                 0 => ("determinant", vec![matrix(inner, inner)]),
-                1 if !skips(SCALAR_REFLECT) => match self.chance(50) {
+                1 => match self.chance(50) {
                     true => ("reflect", vec![ty.clone(); 2]),
                     false => ("faceforward", vec![ty.clone(); 3]),
                 },
@@ -1231,7 +1152,7 @@ impl Generator {
     fn sincos(&mut self) -> Option<Stmt> {
         let ty = self.numeric().with_base(Base::Float);
         // DXC crashes for a matrix.
-        if matches!(ty, Type::Num(_, Shape::Matrix(..))) && (skips(SINCOS_MATRIX) || !self.d3d9()) {
+        if matches!(ty, Type::Num(_, Shape::Matrix(..))) && !self.d3d9() {
             return None;
         }
         let (sin, cos) = (self.path(&ty, true)?, self.path(&ty, true)?);
@@ -1461,9 +1382,6 @@ impl Generator {
         let model = model.filter(|f| types(&f.params) != types(&params));
         let has_default = |id: &Id| matches!(self.program.vars[*id].kind, Kind::Param(_, Some(_)));
         let model = model.filter(|f| !f.params.iter().any(has_default));
-        let is_in = |id: &Id| matches!(self.program.vars[*id].kind, Kind::Param(Mode::In, _));
-        let ins = |f: &Function| f.params.iter().chain(&params).all(is_in);
-        let model = model.filter(|f| ins(f) || !skips("overload with an out parameter"));
         let name = model.map_or(index, |f| f.name);
         self.function = name;
         self.result = match self.below(10) {
@@ -1755,10 +1673,6 @@ impl Generator {
     }
 }
 
-fn matrix_swizzle(e: &Expr) -> bool {
-    matches!(e.op, Op::Swizzle(_)) && matches!(e.args[0].ty, Type::Num(_, Shape::Matrix(..)))
-}
-
 /// True for a type that can be in a struct.
 fn field(ty: &Type) -> bool {
     let matrix = |ty: &Type| matches!(ty, Type::Num(_, Shape::Matrix(..)));
@@ -1767,12 +1681,6 @@ fn field(ty: &Type) -> bool {
         Type::Num(_, Shape::Matrix(_, 2)) => !skips("matrix with two columns in a struct"),
         _ => true,
     }
-}
-
-/// True for a matrix whose elements a swizzle names only one time.
-fn once(ty: &Type) -> bool {
-    matches!(ty, Type::Num(_, Shape::Matrix(_, 1)))
-        && skips("repeated element of a matrix with one column")
 }
 
 /// Removes the statements that only compute a value.
