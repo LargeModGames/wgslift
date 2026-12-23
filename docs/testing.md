@@ -23,15 +23,25 @@ exact names its tolerance.
 The tool also makes [random programs](../conformance/README.md#find-new-differences) and compares
 them in the same way.
 
+164 cases run wgslift. In December 2026, with wgpu 30, this many gave the values of Direct3D, or
+stayed inside of their tolerance:
+
+| Direct3D | wgslift, wgpu on Vulkan | wgslift, wgpu on Direct3D 12 |
+| --- | --- | --- |
+| Direct3D 9, FXC | 37 of 37 | 37 of 37 |
+| Direct3D 11, FXC | 108 of 111 | 104 of 111 |
+| Direct3D 12, DXC | 112 of 116 | 108 of 116 |
+
+FXC and DXC agree with each other in 99 of the 100 cases that both compile. Together, 8 cases
+differ or fail somewhere. They show a defect of naga, wgpu, DXC or a driver, or a result that HLSL
+leaves open. [`cases.rs`](../conformance/tests/cases.rs) lists them, and a test fails when another
+case differs. Five more cases test the tool itself, with WGSL that is written by hand.
+
 What this does not show:
 
 - The cases are small, and somebody chose them. The random programs use only a part of HLSL.
-- A few cases are known to fail, most often because of naga, wgpu or a driver.
-  [`cases.rs`](../conformance/tests/cases.rs) lists them.
-- So far they ran on one computer with Windows.
+- So far they ran on one computer with Windows and an NVIDIA GPU.
 - Most cases use the dialects `d3d9` and `modern`. Few use `d3d11`.
-
-<!-- number: conformance-cases -->
 
 ## Shaders of other projects
 
@@ -44,7 +54,15 @@ A shader that translates here is valid WGSL. Nobody compared its picture.
 
 <!-- number: corpus-development -->
 <!-- number: corpus-holdout -->
-<!-- number: milkdrop -->
+MilkDrop presets hold shaders for Direct3D 9. The collection
+[Cream of the Crop](https://github.com/projectM-visualizer/presets-cream-of-the-crop) has 9,795
+presets with 15,895 shaders. 15,892 translate and naga accepts the WGSL. In the other three wgslift
+finds a syntax error. To repeat it, download the collection and run:
+
+<!-- unchecked: needs a download -->
+```sh
+cargo run --release -p wgslift --example milkdrop_translate -- <preset folder>
+```
 
 ## Run it yourself
 
