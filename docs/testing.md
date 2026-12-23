@@ -37,10 +37,10 @@ differ or fail somewhere. They show a defect of naga, wgpu, DXC or a driver, or 
 leaves open. [`cases.rs`](../conformance/tests/cases.rs) lists them, and a test fails when another
 case differs. Five more cases test the tool itself, with WGSL that is written by hand.
 
-Three random programs are known to differ: the seeds 20102 of `d3d9`, 32067 of `modern` and 767 of
-`compute`. They differ on Vulkan with an NVIDIA GPU only. The same WGSL gives the right values on
-Direct3D 12 and on an AMD GPU. This runs the first one, until a change of the generator gives the
-seed another program:
+In about one of 2,000 random programs, one GPU driver gives another value. Examples are the seeds
+20102 and 72189 of `d3d9`, 32067 and 100745 of `modern` and 767 of `compute`. They differ on Vulkan
+with an NVIDIA GPU only. The same WGSL gives the right values on Direct3D 12 and on an AMD GPU. This
+runs the first one, until a change of the generator gives the seed another program:
 
 <!-- unchecked: needs a GPU -->
 ```sh
