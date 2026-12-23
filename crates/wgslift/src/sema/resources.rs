@@ -263,6 +263,7 @@ impl Analyzer<'_> {
                 Some(field.ty.clone())
             }
             ast::ExprKind::Index(x, _) => self.path_type(x)?.element(),
+            ast::ExprKind::Ternary(_, x, _) => self.path_type(x),
             ast::ExprKind::Call(callee, _) => {
                 let functions = match &callee.kind {
                     ast::ExprKind::Ident(name) => {

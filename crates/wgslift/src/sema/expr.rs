@@ -2409,7 +2409,7 @@ impl Analyzer<'_> {
 
     /// The type of `c ? a : b`.
     fn common_type(&mut self, a: &Type, b: &Type, span: Span) -> R<Type> {
-        if a == b && a.is_numeric() {
+        if a == b && (a.is_numeric() || is_resource(a) && self.in_function()) {
             return Ok(a.clone());
         }
         self.arith_type(a, b).ok_or_else(|| {
@@ -2603,7 +2603,7 @@ impl Analyzer<'_> {
         };
         let cond = self.convert(cond, &cond_ty, span, false);
         // WGSL `select` takes only scalars and vectors.
-        if matches!(ty, Type::Matrix { .. }) {
+        if matches!(ty, Type::Matrix { .. }) || is_resource(&ty) {
             if let (false, Some(all)) = (self.in_function(), shape(&ty)) {
                 // The value of a global has no branches, so each row is selected.
                 let cond = self.convert(cond, &with_shape(Scalar::Bool, all), span, false);

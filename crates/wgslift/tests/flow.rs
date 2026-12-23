@@ -166,6 +166,12 @@ fn a_variable_can_name_another_resource_later() {
             &["textureSample(a, s, uv)"],
         ),
         (
+            "static const bool first = false; static const int n = 2;",
+            "Texture2D t = first ? a : b; SamplerState q = k > 0 ? r : r;
+             return t.Sample(q, uv) + (n > 1 ? a : b).Sample(first ? r : s, uv);",
+            &["textureSample(b, r, uv)", "textureSample(a, s, uv)"],
+        ),
+        (
             "",
             "float4 x = 0; for (int i = 0; i < 2; i++) { Tex y = { a, s, c }; y.size += i;
              x += y.t.SampleLevel(y.s, uv, 0) * y.size; } return x;",
@@ -370,7 +376,7 @@ fn a_resource_that_is_not_known_is_an_error() {
         (
             "",
             "Texture2D t = k > 0 ? a : b; return t.Sample(s, uv);",
-            "cannot choose between",
+            "is not the same resource on every path",
         ),
         (
             "",
