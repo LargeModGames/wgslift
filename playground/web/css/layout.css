@@ -108,7 +108,8 @@ main.plain { grid-template-columns: minmax(0, var(--split)) 24px minmax(0, 1fr) 
 .wgsl, .panel { grid-area: w; min-width: 0; min-height: 0; background: var(--bench); }
 .controls { grid-area: c; min-width: 0; min-height: 0; background: var(--bench); border-left: 1px solid var(--line); }
 .panel { grid-column-end: c; }
-.wgsl { display: flex; flex-direction: column; container-type: inline-size; }
+.wgsl { position: relative; display: flex; flex-direction: column; container-type: inline-size; }
+#no-wgsl { position: absolute; z-index: 1; inset: 0 0 44px; margin: 0; padding: 12px 14px; background: var(--bench); }
 .code { flex: 1; min-height: 0; min-width: 0; }
 .controls, .panel { overflow: auto; overscroll-behavior: contain; padding: 12px 14px; container-type: inline-size; }
 

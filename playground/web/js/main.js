@@ -101,6 +101,7 @@ function open(next) {
   const { example } = session;
   source.load(session.files, example.files[0]);
   output.output("", false);
+  $("no-wgsl").hidden = true;
   $("pick").firstElementChild.textContent = example.title;
   document.title = `${example.title}, wgslift playground`;
   $("canvas").setAttribute("aria-label", `The picture of ${example.title}`);
@@ -234,7 +235,9 @@ function collect(problems) {
   ]).filter((m) => m.text !== "the value of a uniform is ignored; the host sets it");
   for (const p of problems) {
     if (p.kind === "browser") {
-      list.push({ severity: "error", text: `This browser rejects the WGSL. This is a bug in wgslift: ${p.message}`,
+      // The first line says what is wrong. A report gets the rest too.
+      const [, first = p.message] = /error: (.+)/.exec(p.message) ?? [];
+      list.push({ severity: "error", text: `This browser rejects the WGSL. This is a bug in wgslift: ${first}`, detail: p.message,
         pass: passes.findIndex((t) => t.pass === p.pass && (!p.stage || t.stage === p.stage)),
         wgslLine: p.line, bug: true });
     } else if (p.kind === "example" || p.kind === "failure" || (p.kind === "translate" && !list.length)) {
@@ -291,6 +294,7 @@ function showOutput(flash) {
     value: i, textContent: `${p.file.replace(/\.\w+$/, "")}: ${p.entry}`, selected: p === now,
   })));
   $("copy").disabled = $("download").disabled = !text;
+  $("no-wgsl").hidden = !!text;
   seam.update();
   const { options } = session;
   showBindings(now, {
@@ -414,7 +418,7 @@ function visit() {
 function report(m) {
   const { file, entry, stage } = passes[m.pass ?? pass] ?? { file: source.name };
   const text = session.files[file];
-  const body = `${m.text}\n\nDialect: ${session.options.dialect}, stage: ${stage}, entry point: ${entry}\nBrowser: ${
+  const body = `${m.detail ?? m.text}\n\nDialect: ${session.options.dialect}, stage: ${stage}, entry point: ${entry}\nBrowser: ${
     navigator.userAgent}\n\n\`\`\`hlsl\n${text.slice(0, 4000)}${text.length > 4000 ? "\n// cut here" : ""}\n\`\`\`\n`;
   return `${REPOSITORY}/issues/new?${new URLSearchParams({ title: m.text.split("\n")[0].slice(0, 120), body })}`;
 }

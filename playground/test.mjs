@@ -262,6 +262,13 @@ async function test({ send, run }) {
   const examples = await run(`fetch("examples/index.json").then((r) => r.json()).then((l) => l.map((e) => e.id))`);
   for (const id of examples) {
     await open(`#e=${id}`);
+    if (id === "errors") {
+      // Its mistakes are there on purpose.
+      await until(id, `$("#translated").className === "bad" && shown("#strip")`);
+      same("the messages of an example", await run(`[$(".steps span").textContent, shown("#no-wgsl")]`), ["1 of 3", true]);
+      await shot(id);
+      continue;
+    }
     if (!await until(id, good)) continue;
     const [title, wgsl] = await run(`[$("#pick").innerText, $("#length").textContent]`);
     if (!/\d+ lines/.test(wgsl)) problem(`${id}: no WGSL`);
@@ -270,7 +277,8 @@ async function test({ send, run }) {
     const text = await run(`$("#notice").innerText`);
     console.log(`${id}: ${title}, ${await run(`$("#status").innerText.replaceAll("\\n", ", ")`)} ${text}`);
     if (text) {
-      if (!/does not have it|draws nothing/.test(text)) problem(`${id}: ${text}`);
+      const slow = gpu.includes("swiftshader") && text.startsWith("One frame took");
+      if (!slow && !/does not have it|draws nothing/.test(text)) problem(`${id}: ${text}`);
       continue;
     }
     await sleep(500);
