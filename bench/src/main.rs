@@ -26,7 +26,7 @@ usage: bench check
                       [--rounds <n>] [--seed <n>] [--busy]
        bench execute  --results <folder> [--cases <folder>] [--backend dx12|vulkan] [--warp]
        bench gpu      --results <folder> --table create|run [--shaders <file>] [--limit <n>]
-                      [--rounds <n>] [--backend dx12|vulkan] [--warp]
+                      [--rounds <n>] [--backend dx12-dxc|dx12-fxc|vulkan] [--warp]
        bench report   --results <folder> [--document <file>]
 
   --shaders <file>    shaders.jsonl of `corpus export`; a held-out set prints totals only
@@ -39,7 +39,8 @@ usage: bench check
   --seed <n>          another random order, with files of its own (1): a second window
   --busy              do not wait for a quiet machine; the samples are marked
   --cases <folder>    default bench/cases
-  --backend <name>    where the WGSL runs, default dx12
+  --backend <name>    where the WGSL runs, default dx12; gpu: dx12-dxc or dx12-fxc, by the
+                      compiler for the HLSL of wgpu, default dx12-dxc
   --warp              the software adapter of Windows in place of the graphics card
   --document <file>   gets the tables between its markers, default ../docs/benchmarks.md; the
                       charts go to `charts`
@@ -95,10 +96,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--seed" => args.seed = Some(number(value()?)?),
             "--document" => args.document = Some(value()?.into()),
             "--cases" => args.cases = Some(value()?.into()),
-            "--backend" => match value()?.as_str() {
-                name @ ("dx12" | "vulkan") => args.backend = Some(name.to_string()),
-                other => return Err(format!("unknown backend `{other}`")),
-            },
+            "--backend" => args.backend = Some(value()?),
             "--warp" => args.warp = true,
             "--case" => args.case = Some(value()?.into()),
             "--out" => args.out = Some(value()?.into()),
@@ -124,6 +122,11 @@ fn run(args: Args) -> Result<(), String> {
         eprintln!("{name} is left out: {reason}");
     }
     let backend = args.backend.as_deref().unwrap_or("dx12");
+    if ["execute", "case"].contains(&args.command.as_str())
+        && !["dx12", "vulkan"].contains(&backend)
+    {
+        return Err("--backend is one of dx12, vulkan".to_string());
+    }
     let results = || args.results.clone().ok_or("--results is missing");
     match args.command.as_str() {
         "check" => println!("every hash is the one in tools.toml"),
@@ -174,7 +177,7 @@ fn run(args: Args) -> Result<(), String> {
                 work: folder("WGSLIFT_BENCH_WORK", "work")?,
                 note: args.note,
                 table: args.tables.first().cloned().unwrap_or_default(),
-                backend: backend.to_string(),
+                backend: args.backend.unwrap_or("dx12-dxc".to_string()),
                 warp: args.warp,
                 limit: args.limit.unwrap_or(20),
                 rounds: args.rounds,

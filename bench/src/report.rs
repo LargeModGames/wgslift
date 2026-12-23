@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::chart::{self, Bar, Curve, Range};
 use crate::coverage::Row;
 use crate::execute;
-use crate::gpu::{Card, UNCHECKED};
+use crate::gpu::{BACKENDS, Card, SLOW, UNCHECKED};
 use crate::log::Run;
 use crate::shaders::{self, Listed, by_id};
 use crate::speed::{PAIRS, Sample, THREADS, TIMED, Window};
@@ -70,7 +70,7 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         .collect();
     let mut cards: Vec<Card> = Vec::new();
     for table in ["create", "run"] {
-        for backend in ["dx12", "vulkan"] {
+        for backend in BACKENDS {
             let file = results.join(format!("gpu-{table}-{backend}.json"));
             if file.is_file() {
                 cards.push(json(&file)?);
@@ -432,11 +432,25 @@ fn medians(card: &Card, time: impl Fn(&crate::gpu::Sample) -> u64) -> HashMap<(&
         .collect()
 }
 
-fn about(card: &Card) -> String {
+fn about(tools: &Tools, card: &Card) -> String {
+    let dxc = tools.manifest.tool.iter().find(|t| t.name == "dxc");
+    let dxc = dxc.map_or("", |t| &t.version);
+    let backend = match card.backend.as_str() {
+        "dx12-dxc" => format!("wgpu with Direct3D 12 and DXC {dxc}"),
+        "dx12-fxc" => "wgpu with Direct3D 12 and FXC".to_string(),
+        _ => "wgpu with Vulkan".to_string(),
+    };
     format!(
-        "{} on {}, driver {}, {}.",
-        card.backend, card.adapter, card.driver, card.date
+        "**{backend}**, on {}, driver {}, {}.",
+        card.adapter, card.driver, card.date
     )
+}
+
+fn card_title<'a>(tools: &'a Tools, name: &'a str) -> &'a str {
+    match name {
+        UNCHECKED => "wgslift with `--no-bounds-checks`",
+        _ => title(tools, name),
+    }
 }
 
 /// The time to make a pipeline object from the WGSL.
@@ -453,15 +467,15 @@ fn creation(tools: &Tools, card: &Card) -> String {
         "both compared with wgslift",
     ]);
     let both = |tool, id| modules[&(tool, id)] + pipelines[&(tool, id)];
-    for pipeline in tools.pipelines() {
-        let name = pipeline.name.as_str();
+    let names = tools.pipelines().map(|p| p.name.as_str());
+    for name in names.chain([UNCHECKED]) {
         let own = |times: &HashMap<(&str, &str), f64>| {
             short(median(ids.iter().map(|id| times[&(name, *id)]).collect()))
         };
         let failed = card.failed.iter().filter(|(tool, ..)| tool == name);
         let ratios = ids.iter().map(|id| both(name, *id) / both("wgslift", *id));
         table.row(&[
-            pipeline.title.clone(),
+            card_title(tools, name).to_string(),
             failed.count().to_string(),
             own(&modules),
             own(&pipelines),
@@ -469,10 +483,17 @@ fn creation(tools: &Tools, card: &Card) -> String {
         ]);
     }
     let rounds = card.samples.iter().map(|s| s.round + 1).max().unwrap_or(0);
-    let count = ids.len();
+    let mut count = format!("{} shaders", ids.len());
+    if !card.slow.is_empty() {
+        let (slow, limit) = (card.slow.len(), SLOW.as_secs_f64());
+        let _ = write!(
+            count,
+            " without {slow} that needed more than {limit} s for an object"
+        );
+    }
     format!(
-        "{} {count} shaders, {rounds} rounds.\n\n{}",
-        about(card),
+        "{} {count}, {rounds} rounds.\n\n{}",
+        about(tools, card),
         table.0
     )
 }
@@ -493,10 +514,7 @@ fn card_time(tools: &Tools, card: &Card) -> String {
     let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
     for shader in shaders {
         for name in names.iter().copied().chain([UNCHECKED]) {
-            let title = match name {
-                UNCHECKED => "wgslift with `--no-bounds-checks`",
-                _ => title(tools, name),
-            };
+            let title = card_title(tools, name);
             let own = card.samples.iter();
             let own = own.filter(|s| s.tool == name && s.shader == shader);
             let times = sorted(own.map(|s| s.ns as f64 / 1e6).collect());
@@ -518,7 +536,11 @@ fn card_time(tools: &Tools, card: &Card) -> String {
         }
     }
     let rounds = card.samples.iter().map(|s| s.round + 1).max().unwrap_or(0);
-    format!("{} {rounds} passes each.\n\n{}", about(card), table.0)
+    format!(
+        "{} {rounds} passes each.\n\n{}",
+        about(tools, card),
+        table.0
+    )
 }
 
 /// The files that a pipeline needs, and the memory of its processes.

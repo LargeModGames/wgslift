@@ -17,10 +17,17 @@ use crate::totals::{common, modern};
 
 /// The card is given back after this time.
 const LONGEST: Duration = Duration::from_secs(270);
+/// A shader with a slower pipeline object is left out for every pipeline: it would use up the
+/// time of all others.
+pub const SLOW: Duration = Duration::from_secs(1);
 /// Rounds that are not recorded.
 const WARM_UP: usize = 2;
-/// The second row of wgslift in the table `run`.
+/// wgpu on Direct3D 12 gives its HLSL to one of two compilers, and the times depend on it. So
+/// each one has its own table.
+pub const BACKENDS: [&str; 3] = ["dx12-dxc", "dx12-fxc", "vulkan"];
+/// The second row of wgslift.
 pub const UNCHECKED: &str = "wgslift --no-bounds-checks";
+const NO_CHECKS: &str = "--no-bounds-checks";
 
 pub struct Options {
     /// The file `shaders.jsonl` of `corpus export`, for `create`.
@@ -48,7 +55,7 @@ pub struct Sample {
     pub ns: u64,
 }
 
-/// `gpu-<table>-<backend>.json`.
+/// `gpu-<table>-<backend>.json`, with a backend of `BACKENDS`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Card {
     pub table: String,
@@ -60,6 +67,8 @@ pub struct Card {
     pub samples: Vec<Sample>,
     /// The pipeline, the shader and the message of wgpu, or the wrong result.
     pub failed: Vec<(String, String, String)>,
+    /// The shaders that `SLOW` leaves out.
+    pub slow: Vec<String>,
 }
 
 struct Gpu {
@@ -78,10 +87,14 @@ struct Text {
 }
 
 pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
+    if !BACKENDS.contains(&options.backend.as_str()) {
+        return Err(format!("--backend is one of {}", BACKENDS.join(", ")));
+    }
     Run::open(&options.results, tools, "")?;
     let files = Files::new(options.work.join("gpu"))?;
+    let mut slow = Vec::new();
     let (samples, failed, info) = match options.table.as_str() {
-        "create" => create(tools, options, &files)?,
+        "create" => create(tools, options, &files, &mut slow)?,
         "run" => run_own(tools, options, &files)?,
         other => return Err(format!("`{other}` is not a table: create or run")),
     };
@@ -97,6 +110,7 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
         note: options.note.clone(),
         samples,
         failed,
+        slow,
     };
     let name = format!("gpu-{}-{}.json", options.table, options.backend);
     crate::log::write(&options.results.join(name), &card)
@@ -108,9 +122,15 @@ type Measured = (
     wgpu::AdapterInfo,
 );
 
-/// The compute shaders that every pipeline translates, with a new device in each round. The
-/// entry point gets a new name in each round, so that a cache of the driver does not know it.
-fn create(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, String> {
+/// The compute shaders that every pipeline translates, with a new device in each round. Every
+/// object gets its own name for the entry point. wgpu keeps compiled HLSL and the driver keeps
+/// its results, so a second pipeline with the same text would cost nothing.
+fn create(
+    tools: &Tools,
+    options: &Options,
+    files: &Files,
+    slow: &mut Vec<String>,
+) -> Result<Measured, String> {
     let file = options.results.join("shaders.jsonl");
     let listed: Vec<Listed> = shaders::listed(&file, &tools.manifest.family)?;
     let languages = shaders::by_id(&listed);
@@ -129,6 +149,10 @@ fn create(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, S
             let more = &pipeline.step[0].more;
             let wgsl = translate(tools, &shader, pipeline, more, files)?;
             texts.push(Text::new(&pipeline.name, &shader.id, wgsl)?);
+            if pipeline.name == "wgslift" {
+                let wgsl = translate(tools, &shader, pipeline, NO_CHECKS, files)?;
+                texts.push(Text::new(UNCHECKED, &shader.id, wgsl)?);
+            }
         }
     }
     let salt = std::time::SystemTime::now()
@@ -137,32 +161,43 @@ fn create(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, S
     let (mut samples, mut failed) = (Vec::new(), Vec::new());
     let mut info = None;
     let start = Instant::now();
-    for round in 0..WARM_UP + options.rounds.unwrap_or(8) {
-        let gpu = Gpu::new(options)?;
+    'rounds: for round in 0..WARM_UP + options.rounds.unwrap_or(8) {
+        let gpu = Gpu::new(tools, options)?;
+        info = Some(gpu.info.clone());
         Random(SEED + round as u64).shuffle(&mut texts);
-        for text in &texts {
+        let mut new = Vec::new();
+        for (n, text) in texts.iter().enumerate() {
             let known = |(tool, shader, _): &(String, String, String)| {
                 (tool, shader) == (&text.tool, &text.shader)
             };
-            if failed.iter().any(known) {
+            if slow.contains(&text.shader) || failed.iter().any(known) {
                 continue;
             }
-            let entry = format!("main_{salt}_{round}");
+            if start.elapsed() > LONGEST {
+                eprintln!("stopped in round {} after {LONGEST:?}", round + 1);
+                break 'rounds;
+            }
+            let entry = format!("main_{salt}_{round}_{n}");
             let old = format!("fn {}(", text.entry);
             let wgsl = text.wgsl.replacen(&old, &format!("fn {entry}("), 1);
             match gpu.pipeline(&wgsl, &entry) {
-                Ok((_, [module, pipeline])) if round >= WARM_UP => {
-                    samples.push(text.sample(round - WARM_UP, module, pipeline));
-                }
-                Ok(_) => {}
+                Ok((_, [_, pipeline])) if pipeline > SLOW => slow.push(text.shader.clone()),
+                Ok((_, [module, pipeline])) => new.push((text, module, pipeline)),
                 Err(message) => failed.push((text.tool.clone(), text.shader.clone(), message)),
             }
-            if start.elapsed() > LONGEST {
-                return Err(format!("not done after {LONGEST:?}: use fewer rounds"));
-            }
+        }
+        // Only complete rounds count.
+        if round >= WARM_UP {
+            samples.extend(
+                new.iter()
+                    .map(|(t, m, p)| t.sample(round - WARM_UP, *m, *p)),
+            );
         }
         eprintln!("round {} done after {:.0?}", round + 1, start.elapsed());
-        info = Some(gpu.info);
+    }
+    samples.retain(|s: &Sample| !slow.contains(&s.shader));
+    if samples.is_empty() {
+        return Err("no complete round".to_string());
     }
     Ok((samples, failed, info.ok_or("no round")?))
 }
@@ -190,7 +225,7 @@ enum Data {
 }
 
 fn run_own(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, String> {
-    let gpu = Gpu::new(options)?;
+    let gpu = Gpu::new(tools, options)?;
     let (mut samples, mut failed) = (Vec::new(), Vec::new());
     let start = Instant::now();
     for case in [filter(), multiply(), histogram()] {
@@ -203,7 +238,7 @@ fn run_own(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, 
         let steps = |p: &'_ Pipeline| p.step.iter().map(|s| s.more.clone()).collect();
         let pipelines = tools.pipelines().map(|p| (p, p.name.as_str(), steps(p)));
         let first = tools.pipelines().find(|p| p.name == "wgslift");
-        let unchecked = first.map(|p| (p, UNCHECKED, vec!["--no-bounds-checks".to_string()]));
+        let unchecked = first.map(|p| (p, UNCHECKED, vec![NO_CHECKS.to_string()]));
         let resources = case.resources(&gpu);
         let mut ready = Vec::new();
         for (pipeline, name, steps) in pipelines.chain(unchecked) {
@@ -250,6 +285,12 @@ fn run_own(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, 
     Ok((samples, failed, gpu.info))
 }
 
+/// The library of the pinned DXC.
+fn dxc(tools: &Tools) -> Result<PathBuf, String> {
+    let program = tools.program("dxc").ok_or("no DXC for wgpu")?;
+    Ok(program.with_file_name("dxcompiler.dll"))
+}
+
 /// The WGSL of a pipeline with some flags.
 fn translate(
     tools: &Tools,
@@ -292,16 +333,19 @@ impl Text {
 }
 
 impl Gpu {
-    fn new(options: &Options) -> Result<Gpu, String> {
+    fn new(tools: &Tools, options: &Options) -> Result<Gpu, String> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = match options.backend.as_str() {
             "vulkan" => wgpu::Backends::VULKAN,
             _ => wgpu::Backends::DX12,
         };
         descriptor.flags = wgpu::InstanceFlags::empty();
-        let dxc = conformance::dxc_folder().join("dxcompiler.dll");
-        descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::DynamicDxc {
-            dxc_path: dxc.display().to_string(),
+        // Never the default of wgpu, which takes FXC without a message when it finds no DXC.
+        descriptor.backend_options.dx12.shader_compiler = match options.backend.as_str() {
+            "dx12-fxc" => wgpu::Dx12Compiler::Fxc,
+            _ => wgpu::Dx12Compiler::DynamicDxc {
+                dxc_path: dxc(tools)?.display().to_string(),
+            },
         };
         let instance = wgpu::Instance::new(descriptor);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
