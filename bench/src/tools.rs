@@ -63,6 +63,8 @@ pub struct Tool {
     program: PathBuf,
     /// The exit code of an internal failure.
     crash: Option<i32>,
+    /// The exit code for a wrong command line, which is a mistake in `tools.toml`.
+    usage: Option<i32>,
     pub files: Vec<Pinned>,
 }
 
@@ -328,6 +330,13 @@ impl Tools {
             if [0xc000_0135, 0xc000_0139, 0xc000_0142].contains(&code.cast_unsigned()) {
                 let program = program.display();
                 return Err(format!("{program} cannot start: code {code:#x}"));
+            }
+            if Some(code) == tool.usage {
+                let log = std::fs::read_to_string(&files.log).unwrap_or_default();
+                return Err(format!(
+                    "{} does not take its command line: {log}",
+                    program.display()
+                ));
             }
             if is_exception(code) || Some(code) == tool.crash {
                 done.end = End::Crashed(code);
