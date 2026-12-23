@@ -195,8 +195,8 @@ Not run yet.
 <!-- /bench:summary -->
 
 DXC accepts all of these shaders. wgslift was improved with the development projects, so the
-held-out column is the fair one. It leaves out shaders with the name of a development shader. Valid
-WGSL can still compute other values. The
+held-out column is the fair one. It leaves out shaders with the name of a development shader. The
+rates differ a lot between projects, so try your own. Valid WGSL can still compute other values. The
 [benchmark page](https://github.com/LargeModGames/wgslift/blob/main/docs/benchmarks.md) has the
 speed, each project, and 26 small shaders whose results are compared with Direct3D.
 
