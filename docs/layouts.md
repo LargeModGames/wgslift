@@ -149,7 +149,7 @@ is.
 
 - **Memory.** HLSL holds a matrix by columns, unless the source says `row_major` or
   `#pragma pack_matrix(row_major)`. FXC and DXC can also change this with `/Zpr`. For such a
-  shader, set `Dialect::column_major` to `false`.
+  shader, use `--pack-matrix row_major`, or set `Dialect::column_major` to `false`.
 - **Side.** `mul(m, v)` and `mul(v, m)` keep their meaning. wgslift changes the order in the WGSL
   when the layout needs it.
 

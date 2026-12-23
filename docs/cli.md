@@ -21,6 +21,7 @@ Shader
   --dialect <dialect>        modern: HLSL 2021 as dxc reads it (default)
                              d3d11: shader models 4 and 5 as fxc reads them
                              d3d9: shader models 2 and 3 as fxc reads them
+  --pack-matrix <order>      row_major or column_major (default: from the dialect)
   -D <name>[=<value>]        Define a macro
   -I <dir>                   Search a folder for #include files
 

@@ -17,6 +17,7 @@ Shader
   --dialect <dialect>        modern: HLSL 2021 as dxc reads it (default)
                              d3d11: shader models 4 and 5 as fxc reads them
                              d3d9: shader models 2 and 3 as fxc reads them
+  --pack-matrix <order>      row_major or column_major (default: from the dialect)
   -D <name>[=<value>]        Define a macro
   -I <dir>                   Search a folder for #include files
 
@@ -126,6 +127,7 @@ pub fn parse(mut it: impl Iterator<Item = String>) -> Result<Command, String> {
     };
     let mut args = Args::default();
     let mut uniformity = Uniformity::DirectiveOff;
+    let mut column_major = None;
     while let Some(arg) = it.next() {
         let mut value = || it.next().ok_or(format!("`{arg}` needs a value"));
         match arg.as_str() {
@@ -151,6 +153,13 @@ pub fn parse(mut it: impl Iterator<Item = String>) -> Result<Command, String> {
                     "modern" => Dialect::modern(),
                     other => return Err(format!("unknown dialect `{other}`")),
                 }
+            }
+            "--pack-matrix" => {
+                column_major = Some(match value()?.as_str() {
+                    "row_major" => false,
+                    "column_major" => true,
+                    other => return Err(format!("unknown matrix order `{other}`")),
+                });
             }
             "-D" => {
                 let define = value()?;
@@ -217,6 +226,7 @@ pub fn parse(mut it: impl Iterator<Item = String>) -> Result<Command, String> {
         }
     }
     args.dialect.uniformity = uniformity;
+    args.dialect.column_major = column_major.unwrap_or(args.dialect.column_major);
     check(&args)?;
     Ok(Command::Translate(Box::new(args)))
 }
@@ -256,7 +266,8 @@ mod tests {
 
     #[test]
     fn arguments_set_their_options() {
-        let list = "in.hlsl -o out.wgsl --entry ps --stage vertex --dialect d3d11 -D A=2 -D B \
+        let list = "in.hlsl -o out.wgsl --entry ps --stage vertex --pack-matrix row_major \
+            --dialect d3d11 -D A=2 -D B \
             -I inc --group 1 --shift t=16 --loop-limit 500 --location NORMAL=3 \
             --format image=rgba8unorm --validate --deny-warnings --diagnostics json --reflect - \
             --depfile out.d";
@@ -264,7 +275,9 @@ mod tests {
         assert_eq!(a.inputs, [PathBuf::from("in.hlsl")]);
         assert_eq!(a.entry.as_deref(), Some("ps"));
         assert_eq!(a.stage, Some(Stage::Vertex));
-        assert_eq!(a.dialect, Dialect::d3d11());
+        let mut dialect = Dialect::d3d11();
+        dialect.column_major = false;
+        assert_eq!(a.dialect, dialect);
         assert!(a.validate && a.deny_warnings && a.json_diagnostics);
         assert_eq!(a.locations, [("NORMAL".into(), 3)]);
         assert_eq!(a.formats, [("image".into(), TextureFormat::Rgba8Unorm)]);

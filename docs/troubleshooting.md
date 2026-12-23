@@ -67,7 +67,7 @@ count.hlsl:4:20: error: WGSL has no atomic operations on textures; use a buffer
 | What you see | Likely reason |
 | --- | --- |
 | Nothing is drawn, or the back sides are | Direct3D counts a clockwise triangle as front. WebGPU counts counterclockwise ones by default: set `frontFace` to `cw` |
-| The geometry is distorted | The matrix order. The dialect is wrong, or the shader was compiled with `/Zpr`: see [Matrices](layouts.md#matrices) |
+| The geometry is distorted | The matrix order. The dialect is wrong, or the shader was compiled with `/Zpr` and needs `--pack-matrix row_major`: see [Matrices](layouts.md#matrices) |
 | Black or white pixels that flicker | A NaN or infinity. For Direct3D 9 shaders use the dialect `d3d9`, and check a promise of `--input-limit` |
 | Everything is blurred a little | The half-pixel offset of Direct3D 9: see [Half a pixel](direct3d9.md#half-a-pixel) |
 | The colors are too dark or too light | The texture or the render target needs a format with `-srgb`, as in Direct3D |

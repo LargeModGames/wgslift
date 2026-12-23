@@ -100,7 +100,7 @@ depth test, the filter and the address modes.
   and the `c` register when the source names it.
 - **A matrix lies by rows**, also when the source does not say so. This is not the default of
   FXC, but it is how a host has a matrix that it gives to `ID3DXEffect::SetMatrix`. The source
-  can say `column_major`, or set `Dialect::column_major`.
+  can say `column_major`, or use `--pack-matrix column_major` or `Dialect::column_major`.
 - **A global with a value needs `uniform`.** `uniform float Strength = 1.5;` is in the buffer, and
   the reflection has the 1.5 as `default`, which the host writes. Without the word `uniform`, it
   becomes a constant, with the warning "the host cannot set this value; `uniform` makes it a
