@@ -616,7 +616,7 @@ fn own_align(ty: &Type, structs: &[StructDef]) -> u32 {
             let aligns = fields.map(|f| own_align(&f.ty, structs));
             aligns.max().unwrap_or(4)
         }
-        _ => vector_align(lines(ty, true).1),
+        _ => vector_align(lines(ty, false).1),
     }
 }
 

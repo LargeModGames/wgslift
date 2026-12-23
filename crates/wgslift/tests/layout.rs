@@ -326,6 +326,25 @@ fn a_function_can_take_a_constant_buffer() {
 }
 
 #[test]
+fn an_array_of_narrow_matrices_starts_at_a_register() {
+    for matrix in ["float4x2", "float2x2", "column_major float2x4"] {
+        let source = format!(
+            "int a; {matrix} m[4]; struct S {{ int b; {matrix} n[4]; }}; S s;
+             float4 main() : COLOR0 {{ return a + m[1][0].x + s.b + s.n[1][0].x; }}"
+        );
+        let options = Options {
+            dialect: Dialect::d3d9_legacy(),
+            ..Options::default()
+        };
+        let wgsl = translate("test.hlsl", &source, options).expect(matrix).wgsl;
+        let module = naga::front::wgsl::parse_str(&wgsl).expect(&wgsl);
+        naga::valid::Validator::new(naga::valid::ValidationFlags::all(), Default::default())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("{matrix}\n{}", e.emit_to_string(&wgsl)));
+    }
+}
+
+#[test]
 fn a_computed_index_finds_a_row_in_half_a_register() {
     let read = |declaration: &str, value: &str| {
         let source = format!(
