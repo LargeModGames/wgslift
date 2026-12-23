@@ -92,8 +92,8 @@ main {
   --shape: calc((100vw - var(--split) - 24px) * 9 / 16);
   flex: 1; min-height: 0; display: grid;
   grid-template:
-    "h s p p" min(var(--lift), var(--shape), var(--tall))
-    "h s b b" var(--bar)
+    "h s p p" minmax(0, min(var(--lift), var(--shape), var(--tall)))
+    "h s b b" auto
     "h s t t" var(--tabs)
     "h s w c" minmax(0, 1fr)
     / minmax(0, var(--split)) 24px minmax(0, 1fr) 264px;
@@ -318,7 +318,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
   --split: calc(50vw - 170px);
   grid-template:
     "h s w p" calc(300px * 9 / 16)
-    "h s w b" var(--bar)
+    "h s w b" auto
     "h s w t" var(--tabs)
     "h s w c" minmax(0, 1fr)
     / minmax(0, var(--split)) 40px minmax(0, 1fr) 300px;
@@ -334,8 +334,8 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
   main {
     --shape: calc((100vw - var(--split) - 20px) * 9 / 16);
     grid-template:
-      "h s p" min(var(--lift), var(--shape), var(--tall))
-      "h s b" var(--bar)
+      "h s p" minmax(0, min(var(--lift), var(--shape), var(--tall)))
+      "h s b" auto
       "h s t" var(--tabs)
       "h s w" minmax(0, 1fr)
       / minmax(0, var(--split)) 20px minmax(0, 1fr);
@@ -349,7 +349,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
     --split: calc(50vw - 136px);
     grid-template:
       "h s w p" calc(240px * 9 / 16)
-      "h s w b" var(--bar)
+      "h s w b" auto
       "h s w t" var(--tabs)
       "h s w c" minmax(0, 1fr)
       / minmax(0, var(--split)) 32px minmax(0, 1fr) 240px;
@@ -425,7 +425,7 @@ summary { width: fit-content; color: var(--muted); cursor: pointer; }
 /* ---- Only the picture ---- */
 
 .solo .top, .solo main > :not(.stage), .solo .hlsl > * { display: none !important; }
-.solo main, .solo main.plain { grid-template: "p" minmax(0, 1fr) "b" var(--bar) / minmax(0, 1fr); }
+.solo main, .solo main.plain { grid-template: "p" minmax(0, 1fr) "b" auto / minmax(0, 1fr); }
 .stage:fullscreen { display: grid; grid-template: "p" 100% / 100%; background: #000; }
 .stage:fullscreen .view { background: #000; }
 .stage:fullscreen .bar {

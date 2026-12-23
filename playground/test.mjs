@@ -133,6 +133,27 @@ const contrast = () => {
     context.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(`--${name}`);
     context.fillRect(0, 0, 1, 1);
     const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((x) => x / 255)
+// What the line under the picture cuts, now and with its longest text.
+const strip = () => {
+  const [notice, transport] = [$("#notice"), $("#transport")];
+  const cut = () => [...notice.children].filter((e) => {
+    const [box, bar] = [e.getBoundingClientRect(), $(".bar").getBoundingClientRect()];
+    return e.checkVisibility() && (e.scrollHeight > e.clientHeight + 1 || box.top < bar.top || box.bottom > bar.bottom
+      || box.left < bar.left || box.right > bar.right || bar.bottom > innerHeight);
+  }).map((e) => `"${e.textContent}"`);
+  const list = cut();
+  const before = [[...notice.childNodes], notice.hidden, transport.hidden];
+  const text = document.createElement("p");
+  text.textContent = "Recorded picture. The graphics card is there, but the browser cannot use it. A restart of the browser can help.";
+  const buttons = ["Run at half size", "Run again"].map((name) => Object.assign(document.createElement("button"), { textContent: name }));
+  notice.replaceChildren(text, ...buttons);
+  [notice.hidden, transport.hidden] = [false, true];
+  list.push(...cut());
+  notice.replaceChildren(...before[0]);
+  [, notice.hidden, transport.hidden] = before;
+  return list;
+};
+
       .map((x) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
   };
@@ -253,6 +274,8 @@ async function test({ send, run }) {
   // The colors of both themes.
   for (const theme of ["dark", "light"]) {
     await open("", { storage: { look: { theme } } });
+      const cut = await run(`(${strip})()`);
+      if (cut.length) problem(`${width} ${layout}: the line under the picture cuts ${cut.join(" and ")}`);
     for (const [text, ground, ratio] of await run(`(${contrast})()`)) {
       problem(`${theme}: --${text} on --${ground} has a contrast of ${ratio}`);
     }
