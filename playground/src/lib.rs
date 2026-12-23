@@ -233,91 +233,6 @@ fn now() -> f64 {
     0.0
 }
 
-/// The shaders of the menu: name, title, stage, dialect and source.
-const EXAMPLES: [(&str, &str, &str, &str, &str); 10] = [
-    (
-        "ripple",
-        "Direct3D 9: effect with tex2D",
-        "pixel",
-        "d3d9",
-        include_str!("../examples/ripple.hlsl"),
-    ),
-    (
-        "lighting",
-        "Direct3D 11: normal map and cbuffers",
-        "pixel",
-        "d3d11",
-        include_str!("../examples/lighting.hlsl"),
-    ),
-    (
-        "shadow",
-        "Direct3D 11: shadow map comparison",
-        "pixel",
-        "d3d11",
-        include_str!("../examples/shadow.hlsl"),
-    ),
-    (
-        "shapes",
-        "HLSL 2021: structs with methods",
-        "pixel",
-        "modern",
-        include_str!("../examples/shapes.hlsl"),
-    ),
-    (
-        "transform",
-        "Vertex: matrices and instances",
-        "vertex",
-        "d3d11",
-        include_str!("../examples/transform.hlsl"),
-    ),
-    (
-        "image-filter",
-        "Compute: image filter with RWTexture2D",
-        "compute",
-        "d3d11",
-        include_str!("../examples/image-filter.hlsl"),
-    ),
-    (
-        "prefix-sum",
-        "Compute: groupshared and barriers",
-        "compute",
-        "d3d11",
-        include_str!("../examples/prefix-sum.hlsl"),
-    ),
-    (
-        "histogram",
-        "Compute: buffers and Interlocked",
-        "compute",
-        "d3d11",
-        include_str!("../examples/histogram.hlsl"),
-    ),
-    (
-        "waves",
-        "Compute: wave functions",
-        "compute",
-        "modern",
-        include_str!("../examples/waves.hlsl"),
-    ),
-    (
-        "errors",
-        "Mistakes: how the diagnostics look",
-        "pixel",
-        "d3d11",
-        include_str!("../examples/errors.hlsl"),
-    ),
-];
-
-/// The examples as a JSON array.
-#[wasm_bindgen]
-pub fn examples() -> String {
-    let list = EXAMPLES.map(|(name, title, stage, dialect, source)| {
-        // A Git checkout on Windows can have CRLF, and a text area does not.
-        let source = source.replace("\r\n", "\n");
-        json!({ "name": name, "title": title, "stage": stage, "dialect": dialect, "source": source })
-    });
-    Value::from(list.to_vec()).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -331,19 +246,6 @@ mod tests {
         settings.as_object_mut().unwrap().extend(change);
         let json = super::translate(&settings.to_string(), source).unwrap();
         serde_json::from_str(&json).unwrap()
-    }
-
-    #[test]
-    fn the_examples_translate_to_valid_wgsl() {
-        for (name, _, stage, dialect, source) in super::EXAMPLES {
-            let result = run(stage, dialect, json!({}), source);
-            assert_eq!(
-                result["wgsl"].is_null(),
-                name == "errors",
-                "{name}: {result}"
-            );
-            assert!(result["naga"].is_null(), "{name}: {result}");
-        }
     }
 
     #[test]
