@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use wgslift_syntax::Diagnostic;
 
 use super::{
-    read_locals, retain_stmts, visit_block, visit_block_mut, visit_expr, visit_expr_mut,
+    fold, read_locals, retain_stmts, visit_block, visit_block_mut, visit_expr, visit_expr_mut,
     visit_module_mut,
 };
 use crate::ir::{
@@ -176,18 +176,22 @@ pub(super) fn split_tables(module: &mut Module) -> Result<(), Diagnostic> {
     }
 }
 
-/// Puts the `values` of the table `g` into the constants that read it with a number.
+/// Puts the `values` of the table `g` into the constants that read it with a constant.
 fn put_elements(module: &mut Module, g: usize, values: &[Expr]) {
-    for constant in module.globals.iter_mut().filter_map(|g| g.init.as_mut()) {
-        visit_expr_mut(constant, &|e| {
+    for constant in (0..module.globals.len()).filter(|c| *c != g) {
+        let Some(mut init) = module.globals[constant].init.take() else {
+            continue;
+        };
+        visit_expr_mut(&mut init, &|e| {
             if let ExprKind::Index(table, i) = &e.kind
                 && table.kind == ExprKind::Var(Root::Global(g))
-                && let ExprKind::Literal(i) = i.kind
-                && let Some(value) = i.index().and_then(|i| values.get(i as usize))
+                && let Some(i) = fold::value(i, module, None)
+                && let Some(value) = fold::index(&i).and_then(|i| values.get(i))
             {
                 *e = value.clone();
             }
         });
+        module.globals[constant].init = Some(init);
     }
 }
 
