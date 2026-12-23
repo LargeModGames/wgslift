@@ -105,6 +105,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `&&`, `\|\|`, `?:` | `modern` | an `if` when an operand has a side effect, else as above |
 | `x + (x = 5)`, `g * f()` | all | `let` before the side effect, so the operands run from left to right |
 | `a[i++] = i` | all | a `let` for the part that runs first: the index in `d3d9` and `d3d11`, the value in `modern`, as in FXC and DXC |
+| `x[i]` with side effects, such as `a[f()][g()]` | all | a `let` for the part that runs first, as in FXC and DXC. In `d3d9` and `d3d11` this is `i`, but `x` when it is a texture. In `modern` it is `i` when `x` is an array, and `x` when it is a vector, a matrix, a resource or a level in `mips`, also a computed one as in `(v * f())[g()]` |
 | Assignments, `++`, `--` and the comma in an expression | all | statements before the expression |
 | `out` and `inout` | all | pointers to a copy. The copies go back after the call, in the order of the parameters |
 | Overloads, default arguments, methods, namespaces | all that have them | functions with other names, and the arguments written out |
@@ -289,7 +290,6 @@ Do not depend on these: the two Direct3D compilers, or two GPUs, can already dif
 | Float to int conversion of a NaN or of a value out of range. Direct3D 11 and 12 give 0 and the nearest int | `i32(x)`; on wgpu the largest value was 2147483520, and a NaN gave -2147483648 |
 | `a / b` and `a % b` on ints with `b == 0` | the WGSL operator, which gives `a` and 0. A constant 0 gives a warning |
 | The order of the arguments of a call. FXC goes from left to right. DXC goes from right to left for DXIL and from left to right for SPIR-V | from left to right. In `modern`, a warning where the order matters |
-| The order of the indexes in `a[f()][g()]`. FXC and DXC run the last index of an array first. For a matrix they differ. For a vector in a buffer, as in `buffer[f()][g()]`, DXC runs the first index first | the last index first |
 | A variable without a value, also `groupshared` | WGSL sets it to 0 |
 | Derivatives, and samples without a level, in a branch that only some pixels of a quad take | the same freedom. See `uniformity` below |
 | `atan2(0, 0)` | `atan2`, which gave 0, pi/2 or NaN on different back ends |
