@@ -65,7 +65,7 @@ results/dev/programs/bench.exe @speed --seed 1
 results/dev/programs/bench.exe @speed --seed 2
 ```
 
-These are two windows with another random order, about 12 minutes each. Leave some hours between
+These are two windows with another random order, about 12 minutes each. Leave at least an hour between
 them. The report compares them: use the numbers only when they agree within 5 %. `--table` runs one
 of the four measurements. `--busy --rounds 2 --limit 10` is a trial: the report marks it.
 
