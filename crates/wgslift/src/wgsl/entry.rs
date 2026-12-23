@@ -25,6 +25,18 @@ struct Member {
     semantic: String,
 }
 
+impl Member {
+    fn declaration(&self) -> String {
+        let attr = match (self.builtin, self.location) {
+            (Some(b), _) => format!("@builtin({})", b.name()),
+            (None, l) => format!("@location({})", l.unwrap_or(0)),
+        };
+        let interpolation = self.interpolation.map(|i| format!(" @interpolate({i})"));
+        let interpolation = interpolation.unwrap_or_default();
+        format!("{attr}{interpolation} {}: {}", self.field, self.ty)
+    }
+}
+
 /// The members of one interface struct.
 struct Members {
     members: Vec<Member>,
@@ -39,8 +51,9 @@ impl Members {
         }
     }
 
-    /// Adds a member of type `ty` for `leaf` and returns its field name.
-    fn add(&mut self, leaf: &Leaf, ty: String) -> String {
+    /// Adds a member of type `ty` for `leaf` and returns its field name. With `body` it is
+    /// the name of a parameter there.
+    fn add(&mut self, leaf: &Leaf, ty: String, body: Option<&mut Body>) -> String {
         let (builtin, location) = match leaf.slot {
             Slot::Builtin(b) => (Some(b), None),
             Slot::Location(l) => (None, l),
@@ -55,7 +68,10 @@ impl Members {
         {
             return member.field.clone();
         }
-        let field = self.names.name(&leaf.name);
+        let field = match body {
+            Some(body) => body.fresh(&leaf.name),
+            None => self.names.name(&leaf.name),
+        };
         self.members.push(Member {
             field: field.clone(),
             location,
@@ -94,13 +110,7 @@ impl Members {
     fn declare(&self, out: &mut String, name: &str) {
         let _ = writeln!(out, "struct {name} {{");
         for m in &self.members {
-            let attr = match (m.builtin, m.location) {
-                (Some(b), _) => format!("@builtin({})", b.name()),
-                (None, l) => format!("@location({})", l.unwrap_or(0)),
-            };
-            let interpolation = m.interpolation.map(|i| format!(" @interpolate({i})"));
-            let interpolation = interpolation.unwrap_or_default();
-            let _ = writeln!(out, "    {attr}{interpolation} {}: {},", m.field, m.ty);
+            let _ = writeln!(out, "    {},", m.declaration());
         }
         out.push_str("}\n\n");
     }
@@ -131,6 +141,7 @@ fn carried(ty: &Type) -> Type {
 /// Builds the interface of the entry point.
 struct Wrapper<'p, 'm> {
     p: &'p Printer<'m>,
+    body: Body<'p, 'm>,
     inputs: Members,
     outputs: Members,
     input_var: String,
@@ -185,6 +196,17 @@ impl Wrapper<'_, '_> {
         }
     }
 
+    /// Adds an input and returns the WGSL that reads it.
+    fn add_input(&mut self, leaf: &Leaf, ty: String) -> String {
+        // The uniformity rules of WGSL see a struct as one value, so an id of the invocation
+        // would make the id of the workgroup non-uniform.
+        if self.stage == Stage::Compute {
+            return self.inputs.add(leaf, ty, Some(&mut self.body));
+        }
+        let field = self.inputs.add(leaf, ty, None);
+        format!("{}.{field}", self.input_var)
+    }
+
     /// Reads one scalar or vector.
     fn read(&mut self, leaf: &Leaf) -> String {
         let p = self.p;
@@ -194,16 +216,14 @@ impl Wrapper<'_, '_> {
         }
         let Slot::Builtin(builtin) = leaf.slot else {
             let stored = p.ty(&carried(ty));
-            let field = self.inputs.add(leaf, stored.clone());
-            let read = format!("{}.{field}", self.input_var);
+            let read = self.add_input(leaf, stored.clone());
             return match ty {
                 Type::Scalar(Scalar::Bool) => format!("({read} != 0u)"),
                 Type::Vector(Scalar::Bool, _) => format!("({read} != {stored}(0u))"),
                 _ => read,
             };
         };
-        let field = self.inputs.add(leaf, p.ty(&builtin.ty()));
-        let read = format!("{}.{field}", self.input_var);
+        let read = self.add_input(leaf, p.ty(&builtin.ty()));
         let size = ty.size().unwrap_or(1);
         let given = builtin.ty();
         let mut text = match size {
@@ -285,7 +305,7 @@ impl Wrapper<'_, '_> {
             Slot::ClipDistances(first) => {
                 let size = ty.size().unwrap_or(1);
                 let count = first + size;
-                let field = self.outputs.add(leaf, String::new());
+                let field = self.outputs.add(leaf, String::new(), None);
                 let member = self.outputs.members.iter_mut().find(|m| m.field == field);
                 member.expect("the added member").ty = format!("array<f32, {count}>");
                 for i in 0..size {
@@ -327,7 +347,7 @@ impl Wrapper<'_, '_> {
             let rest: Vec<&str> = rest.split(", ").skip(usize::from(size) - 1).collect();
             value = format!("{stored}({value}, {})", rest.join(", "));
         }
-        let field = self.outputs.add(leaf, stored);
+        let field = self.outputs.add(leaf, stored, None);
         self.stores
             .push(format!("{}.{field} = {value};", self.output_var));
     }
@@ -357,6 +377,7 @@ pub(super) fn wrapper(
     let output_var = body.fresh("output");
     let mut w = Wrapper {
         p,
+        body,
         inputs: Members::new(),
         outputs: Members::new(),
         input_var,
@@ -373,7 +394,7 @@ pub(super) fn wrapper(
                 continue;
             }
             // naga's HLSL output is wrong for a subgroup value in a struct.
-            let param = body.fresh(&global.name);
+            let param = w.body.fresh(&global.name);
             let ty = p.ty(&builtin.ty());
             params.push(format!("@builtin({}) {param}: {ty}", builtin.name()));
             lines.push(format!("{name} = {param};"));
@@ -381,8 +402,8 @@ pub(super) fn wrapper(
     }
     for g in crate::sema::entry_init_order(module) {
         if let Some(init) = &module.globals[g].entry_init {
-            let value = body.top(init);
-            lines.extend(body.take_lets());
+            let value = w.body.top(init);
+            lines.extend(w.body.take_lets());
             lines.push(format!("{} = {value};", p.names.globals[g]));
         }
     }
@@ -395,7 +416,7 @@ pub(super) fn wrapper(
             args.extend(value);
             continue;
         }
-        let var = body.fresh(&local.name);
+        let var = w.body.fresh(&local.name);
         let ty = p.ty(&local.ty);
         let init = value.map(|v| format!(" = {v}")).unwrap_or_default();
         lines.push(format!("var {var}: {ty}{init};"));
@@ -411,7 +432,7 @@ pub(super) fn wrapper(
     }
     let call = format!("{}({})", p.names.functions[module.entry], args.join(", "));
     if let Some(tree) = &module.interface.ret {
-        let result = body.fresh("result");
+        let result = w.body.fresh("result");
         lines.push(format!("let {result} = {call};"));
         w.output(tree, &func.ret, &result);
     } else {
@@ -423,16 +444,15 @@ pub(super) fn wrapper(
     w.inputs.assign_locations();
     w.outputs.assign_locations();
     let mut out = String::new();
-    let has_inputs = !w.inputs.members.is_empty();
     let has_outputs = !w.outputs.members.is_empty();
-    if has_inputs {
+    if stage == Stage::Compute {
+        params.splice(0..0, w.inputs.members.iter().map(Member::declaration));
+    } else if !w.inputs.members.is_empty() {
         w.inputs.declare(&mut out, &input_struct);
+        params.insert(0, format!("{}: {input_struct}", w.input_var));
     }
     if has_outputs {
         w.outputs.declare(&mut out, &output_struct);
-    }
-    if has_inputs {
-        params.insert(0, format!("{}: {input_struct}", w.input_var));
     }
     let params = params.join(", ");
     let ret = if has_outputs {

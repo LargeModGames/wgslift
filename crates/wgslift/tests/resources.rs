@@ -696,7 +696,7 @@ fn a_compute_shader_has_its_size_and_built_in_values() {
     let (output, _) = valid(source, options(Stage::Compute));
     assert_eq!(output.reflection.workgroup_size, Some([8, 4, 2]));
     assert!(output.wgsl.contains("@compute @workgroup_size(8, 4, 2)"));
-    let call = "main_1(input.a.xy, vec3<i32>(input.b), input.c, input.d);";
+    let call = "main_1(a.xy, vec3<i32>(b), c, d);";
     assert!(output.wgsl.contains(call), "{}", output.wgsl);
 }
 
@@ -755,6 +755,22 @@ fn an_operand_keeps_its_value_when_shared_memory_changes() {
         wgsl.find("workgroupBarrier();"),
     );
     assert!(y.is_some() && y < barrier, "{wgsl}");
+}
+
+// In a struct, the id of the workgroup is not uniform for Tint and Chrome.
+#[test]
+fn a_compute_shader_has_a_parameter_for_each_input() {
+    let source = "RWStructuredBuffer<uint> id;
+        struct In { uint3 group : SV_GroupID; uint2 id : SV_DispatchThreadID; };
+        [numthreads(4, 1, 1)] void main(In v, uint3 again : SV_GroupID, uint index : SV_GroupIndex)
+        { if (v.group.x < 2) { GroupMemoryBarrierWithGroupSync(); } id[index] = v.id.y + again.z; }";
+    let (output, _) = valid(source, options(Stage::Compute));
+    let text = "fn main(@builtin(workgroup_id) group: vec3<u32>, \
+        @builtin(global_invocation_id) id_1: vec3<u32>, @builtin(local_invocation_index) index: u32) {
+    main_1(In(group, id_1.xy), group, index);";
+    assert!(output.wgsl.contains(text), "{}", output.wgsl);
+    let names: Vec<&str> = output.reflection.inputs.iter().map(|i| &*i.name).collect();
+    assert_eq!(names, ["group", "id", "index"]);
 }
 
 #[test]
