@@ -76,6 +76,9 @@ impl Analyzer<'_> {
             self.error(inner.span, message);
             return;
         }
+        if self.plain_data(&named.ty, inner.span).is_err() {
+            return;
+        }
         self.check_buffer_type(named.precision, inner.span);
         for d in &v.declarators {
             if !d.array.is_empty() {

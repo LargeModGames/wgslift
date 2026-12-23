@@ -157,13 +157,28 @@ impl Effects {
         }
     }
 
-    /// The effects of `stmts` on globals, for the callers of the function.
     pub fn of_body(stmts: &[Stmt], module: &Module, functions: &[Effects]) -> Effects {
         let mut effects = Effects::default();
         effects.add_block(stmts, module, functions);
-        effects.reads.retain(|r| matches!(r, Root::Global(_)));
-        effects.writes.retain(|r| matches!(r, Root::Global(_)));
         effects
+    }
+
+    /// Leaves the effects on globals, for the callers of a function.
+    pub fn keep_globals(&mut self) {
+        self.reads.retain(|r| matches!(r, Root::Global(_)));
+        self.writes.retain(|r| matches!(r, Root::Global(_)));
+    }
+
+    /// Adds every writable resource among the globals to the uses of a local that can be
+    /// another name for one, which `names` tells.
+    pub fn widen(&mut self, module: &Module, names: impl Fn(usize) -> bool) {
+        for set in [&mut self.reads, &mut self.writes] {
+            if (set.iter()).any(|r| matches!(r, Root::Local(id) if names(*id))) {
+                let globals = module.globals.iter().enumerate();
+                let writable = globals.filter(|(_, g)| is_writable(&g.ty));
+                set.extend(writable.map(|(g, _)| Root::Global(g)));
+            }
+        }
     }
 
     fn add_block(&mut self, stmts: &[Stmt], module: &Module, functions: &[Effects]) {
@@ -204,11 +219,7 @@ impl Effects {
         } else if (name.starts_with("atomic") || name == "compareExchange")
             && let Some(ExprKind::Address(part)) = args.first().map(|a| &a.kind)
         {
-            visit_expr(part, &mut |e| {
-                if let ExprKind::Var(root @ Root::Global(_)) = e.kind {
-                    self.writes.insert(root);
-                }
-            });
+            self.writes.extend(path_root(part));
         }
     }
 
@@ -242,10 +253,10 @@ impl Effects {
                         }
                         // The function can write a resource that it gets.
                         Arg::Value(v) => {
-                            if let (Type::Resource(r), ExprKind::Var(root)) = (&v.ty, &v.kind)
-                                && r.writable()
+                            if is_writable(&v.ty)
+                                && let Some(root) = path_root(v)
                             {
-                                self.writes.insert(*root);
+                                self.writes.insert(root);
                             }
                         }
                     }
@@ -756,6 +767,20 @@ fn path_indexes(path: &mut Expr) -> Vec<&mut Expr> {
     indexes
 }
 
+/// A buffer or a texture that code can write, or an array of them.
+fn is_writable(ty: &Type) -> bool {
+    element(ty).resource().is_some_and(Resource::writable)
+}
+
+/// The variable at the start of the path `e`.
+fn path_root(e: &Expr) -> Option<Root> {
+    match &e.kind {
+        ExprKind::Var(root) => Some(*root),
+        ExprKind::Field(x, _) | ExprKind::Index(x, _) => path_root(x),
+        _ => None,
+    }
+}
+
 fn is_path(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Var(_) => true,
@@ -1075,9 +1100,11 @@ impl Analyzer<'_> {
             if mark < end {
                 let pre = &self.func.as_ref().expect("has statements").pre[mark..end];
                 later.add_block(pre, &self.module, &self.effects);
+                self.widen(&mut later);
                 end = mark;
             }
-            let effects = Effects::of_value(value, &self.module, &self.effects);
+            let mut effects = Effects::of_value(value, &self.module, &self.effects);
+            self.widen(&mut effects);
             if effects.conflicts(&later) {
                 if !self.in_function() {
                     self.calls_mix = true;
@@ -1092,6 +1119,14 @@ impl Analyzer<'_> {
                 self.state().pre.insert(mark, Stmt::Local { id, init });
             }
             later.add(effects);
+        }
+    }
+
+    /// A local with a writable resource can name one that the code uses by its own name.
+    fn widen(&self, effects: &mut Effects) {
+        if let Some(state) = &self.func {
+            let names = |id: usize| self.holds_resource(&state.locals[id].ty) == Some(true);
+            effects.widen(&self.module, names);
         }
     }
 
@@ -1249,7 +1284,9 @@ impl Analyzer<'_> {
                 let whole = self.reshape(v, &Type::vector(scalar, rows * cols), span);
                 self.convert(whole, to, span, explicit)
             }
-            (Type::Scalar(_), Type::Struct(_) | Type::Array(..)) if explicit => {
+            (Type::Scalar(_), Type::Struct(_) | Type::Array(..))
+                if explicit && self.holds_resource(to).is_none() =>
+            {
                 let is_zero = |c: &Literal| matches!(c, Literal::Int(0) | Literal::Bool(false));
                 if self.value_of(&v).is_some_and(|v| v.iter().all(is_zero)) {
                     return zero(to);
@@ -1343,6 +1380,7 @@ impl Analyzer<'_> {
                     })
                     .collect()
             }
+            Type::Sampler(_) | Type::Resource(_) => vec![self.keep_element(v)],
             other => {
                 self.error(span, format!("{} has no components", type_name(&other)));
                 Vec::new()
@@ -1523,7 +1561,7 @@ impl Analyzer<'_> {
 
     /// The bytes of a value in a structured buffer.
     fn size_of(&mut self, ty: &Type, span: Span) -> R<Expr> {
-        if *ty == Type::Void || is_resource(element(ty)) {
+        if *ty == Type::Void || self.holds_resource(ty).is_some() {
             let message = format!("{} has no size", type_name(ty));
             return Err(self.error(span, message));
         }
@@ -2082,34 +2120,48 @@ impl Analyzer<'_> {
         value: &ast::Expr,
         span: Span,
     ) -> R<Target> {
-        if self.is_resource_name(target) {
-            let message = "a variable that names another resource later is not supported yet";
+        if self.names_global_resource(target) {
+            let message = "a global that names another resource later is not supported";
             return Err(self.unsupported(span, message));
         }
         let literal = self.literal_type(value);
         if !self.dialect.fxc {
             let v = self.expr(value)?;
+            let v = self.keep_element(v);
             return self.assign_after(op, target, (v, literal), span);
         }
         let place = self.place(target)?;
         let mark = self.pending_len();
         let v = self.expr(value)?;
+        let v = self.keep_element(v);
         self.assign_before(op, (place, mark), (v, literal), span)
     }
 
-    fn is_resource_name(&mut self, e: &ast::Expr) -> bool {
+    /// `e` is the name of a global resource, or a local name for one that is writable.
+    fn names_global_resource(&mut self, e: &ast::Expr) -> bool {
         let K::Ident(name) = &e.kind else {
             return false;
         };
-        let global = |a: &Self, g: usize| a.module.globals[g].ty.clone();
-        let ty = match self.lookup_scoped(name) {
-            Some(Root::Local(id)) => Some(self.state().locals[id].ty.clone()),
-            Some(Root::Global(g)) => Some(global(self, g)),
+        let global = match self.lookup_scoped(name) {
+            Some(Root::Local(id)) => return self.state().aliases.contains_key(&id),
+            Some(Root::Global(g)) => Some(g),
+            None if self.this_field(name).is_some() => None,
             None => self
                 .resolve_name(name, |n| self.globals.contains_key(n))
-                .map(|key| global(self, self.globals[&key])),
+                .map(|key| self.globals[&key]),
         };
-        ty.is_some_and(|ty| is_resource(element(&ty)))
+        global.is_some_and(|g| is_resource(element(&self.module.globals[g].ty)))
+    }
+
+    /// Keeps the indexes in a path to a resource as they are now.
+    pub fn keep_element(&mut self, mut v: Expr) -> Expr {
+        if is_resource(&v.ty) {
+            for index in path_indexes(&mut v) {
+                let now = std::mem::replace(index, Expr::int(0));
+                *index = self.snapshot(now);
+            }
+        }
+        v
     }
 
     /// Stores `v`, which runs after the indexes of `place`, as in fxc.
@@ -2312,6 +2364,9 @@ impl Analyzer<'_> {
             return Ok(a.clone());
         }
         self.arith_type(a, b).ok_or_else(|| {
+            if self.holds_resource(a).is_some() {
+                return self.error(span, "`?:` cannot choose between resources");
+            }
             let (a, b) = (type_name(a), type_name(b));
             self.error(
                 span,
@@ -3012,19 +3067,16 @@ impl Analyzer<'_> {
             self.emit_stmt(Stmt::Assign(word.place, new), span);
             return;
         }
-        if let (Some(sw), Root::Global(g)) = (&t.swizzle, t.place.root)
-            && matches!(
-                self.module.globals[g].ty.resource(),
-                Some(Resource::Texture(_))
-            )
+        let whole = Target {
+            swizzle: None,
+            ..t.clone()
+        };
+        if let Some(sw) = &t.swizzle
+            && let old = self.read(&whole)
+            && let Some(Resource::Texture(_)) = super::resources::path_resource_type(&old)
         {
             // A store to a texture writes the whole texel.
             let value = self.snapshot(value);
-            let whole = Target {
-                swizzle: None,
-                ..t.clone()
-            };
-            let old = self.read(&whole);
             let old = self.snapshot(old);
             let size = t.ty.size().unwrap_or(1);
             let parts = (0..size).map(|i| match sw.iter().position(|c| c.index == i) {
@@ -3378,7 +3430,11 @@ impl Analyzer<'_> {
         let receiver = if writes && self.writable_root(object) {
             CallArg::Place(self.place(object)?)
         } else {
-            CallArg::Value(self.expr(object)?)
+            let value = self.expr(object)?;
+            if value.ty.resource().is_some() {
+                return self.resource_method(value, method, template, args, span);
+            }
+            CallArg::Value(value)
         };
         self.call_on(receiver, object, method, template, args, span)
     }
@@ -3915,7 +3971,10 @@ impl Analyzer<'_> {
             };
             let (arg, at) = match lowered.get_mut(i).and_then(Option::take) {
                 Some((arg, mark)) => (arg, mark + shift),
-                None => (self.call_arg(a, p.dir != ParamDir::In)?, self.pending_len()),
+                None => {
+                    let writes = p.dir != ParamDir::In && !is_resource(element(&p.ty));
+                    (self.call_arg(a, writes)?, self.pending_len())
+                }
             };
             let (call_arg, added) = self.insert_at(at, |s| {
                 if p.dir == ParamDir::In {
@@ -3931,6 +3990,9 @@ impl Analyzer<'_> {
                 }
                 let target = match arg {
                     CallArg::Place(t) => t,
+                    CallArg::Value(v) if is_resource(element(&v.ty)) && is_path(&v) => {
+                        s.target_of(v)
+                    }
                     CallArg::Value(_) => s.place(a)?,
                 };
                 let tmp = s.new_local("", p.ty.clone());

@@ -32,30 +32,34 @@ const PARTS: [(&str, &str, &str); 23] = [
         "an interface type",
     ),
     (
-        "struct S { Texture2D a; };",
+        "struct S { SubpassInput a; };",
         "S s = (S)0;",
-        "resources in structs",
+        "`SubpassInput` has no equivalent",
     ),
-    ("struct S { Texture2D t; };", "S s;", "resources in structs"),
     (
-        "typedef struct { Texture2D a; } T; T f();",
+        "struct S { SubpassInput t; };",
+        "S s;",
+        "`SubpassInput` has no equivalent",
+    ),
+    (
+        "typedef struct { SubpassInput a; } T; T f();",
         "f();",
-        "resources in structs",
+        "`SubpassInput` has no equivalent",
     ),
     (
-        "struct S { Texture2D a; }; void f(S s) {}",
+        "struct S { SubpassInput a; }; void f(S s) {}",
         "S s; f(s);",
-        "resources in structs",
+        "`SubpassInput` has no equivalent",
     ),
     (
-        "struct S { Texture2D a; static const int n = 3; };",
+        "struct S { SubpassInput a; static const int n = 3; };",
         "x = S::n;",
-        "resources in structs",
+        "`SubpassInput` has no equivalent",
     ),
     (
-        "struct S { Texture2D a; static int f() { return 1; } };",
+        "struct S { SubpassInput a; static int f() { return 1; } };",
         "x = S::f();",
-        "resources in structs",
+        "`SubpassInput` has no equivalent",
     ),
     (
         "Texture2D all[];",
@@ -64,7 +68,7 @@ const PARTS: [(&str, &str, &str); 23] = [
     ),
     (
         "Texture2D one; Texture2D two;",
-        "Texture2D t = one; t = two; x = t[uint2(0, 0)].x;",
+        "Texture2D t = one; for (int i = 0; i < 2; i++) { x += t[uint2(0, 0)].x; t = two; }",
         "names another resource",
     ),
     (
@@ -104,14 +108,14 @@ const PARTS: [(&str, &str, &str); 23] = [
         "`RayQuery` has no equivalent",
     ),
     (
-        "Texture2D one;",
-        "Texture2D t; t = one; x = t[uint2(0, 0)].x;",
-        "without a value",
+        "Texture2D one; Texture2D two;",
+        "Texture2D t; if (x > 0) t = one; else t = two; x = t[uint2(0, 0)].x;",
+        "on every path",
     ),
     (
-        "Texture2D one; static Texture2D t = one;",
-        "x = t[uint2(0, 0)].x;",
-        "`static` resource",
+        "struct S { Texture2D t; }; S s;",
+        "x = s.t[uint2(0, 0)].x;",
+        "a struct with a resource",
     ),
     (
         "cbuffer B { float a; float16_t b; float c; };",
@@ -183,7 +187,7 @@ fn a_diagnostic_tells_a_missing_translation_from_wrong_code() {
 
 #[test]
 fn an_unsupported_part_is_found_through_values_of_globals() {
-    let s = "struct S { Texture2D a; };";
+    let s = "struct S { SubpassInput a; };";
     for source in [
         format!("{s} float f() {{ S s = (S)0; return 1; }} static float g = f(); BODY g; }}"),
         format!("{s} static const uint n = ((S)0).a; BODY n; }}"),
@@ -194,7 +198,7 @@ fn an_unsupported_part_is_found_through_values_of_globals() {
         let found = errors(&source);
         assert_eq!(found.len(), 1, "{source}: {found:?}");
         assert!(
-            found[0].contains("resources in structs"),
+            found[0].contains("`SubpassInput` has no equivalent"),
             "{source}: {found:?}"
         );
     }
@@ -204,12 +208,15 @@ fn an_unsupported_part_is_found_through_values_of_globals() {
 fn the_uniforms_after_an_unsupported_one_have_no_offset() {
     let shader = |globals: &str, value: &str| {
         errors(&format!(
-            "struct S {{ Texture2D a; }}; {globals} float4 main() : SV_Target {{ return {value}; }}"
+            "struct S {{ SubpassInput a; }}; {globals} float4 main() : SV_Target {{ return {value}; }}"
         ))
     };
     assert_eq!(shader("float before; S s; float after;", "before"), [""; 0]);
     let found = shader("float before; S s; float after;", "after");
-    assert!(found[0].contains("resources in structs"), "{found:?}");
+    assert!(
+        found[0].contains("`SubpassInput` has no equivalent"),
+        "{found:?}"
+    );
     // These take no place in the buffer.
     for other in [
         "static S s;",
@@ -229,8 +236,8 @@ fn the_uniforms_after_an_unsupported_one_have_no_offset() {
 
 #[test]
 fn an_unsupported_entry_point_is_an_error() {
-    let found = errors("struct S { Texture2D a; }; float4 main(S s) : SV_Target { return 1; }");
-    assert_eq!(found, ["resources in structs are not supported yet"]);
+    let found = errors("struct S { SubpassInput a; }; float4 main(S s) : SV_Target { return 1; }");
+    assert_eq!(found, ["`SubpassInput` has no equivalent in WGSL"]);
 }
 
 #[test]
@@ -257,11 +264,9 @@ fn a_name_with_an_error_in_its_declaration_is_not_reported_again() {
 
 #[test]
 fn errors_after_an_unsupported_part_are_not_reported() {
-    let source = "struct S { Texture2D a; }; float4 main() : SV_Target { S s; return missing(s); }";
-    assert_eq!(
-        errors(source),
-        ["resources in structs are not supported yet"]
-    );
+    let source =
+        "struct S { SubpassInput a; }; float4 main() : SV_Target { S s; return missing(s); }";
+    assert_eq!(errors(source), ["`SubpassInput` has no equivalent in WGSL"]);
 }
 
 #[test]

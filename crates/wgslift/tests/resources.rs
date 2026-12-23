@@ -370,10 +370,6 @@ fn a_local_can_name_a_resource() {
         let wgsl = &output.wgsl;
         assert!(wgsl.contains(text), "no `{text}` in\n{wgsl}");
     }
-    let source = "Texture2D a; Texture2D f() { return a; }
-        float4 main() : SV_Target { Texture2D t = f(); return t[uint2(0, 0)]; }";
-    let error = error(source, Stage::Fragment);
-    assert!(error.contains("functions that return a resource are not supported yet"));
 }
 
 #[test]

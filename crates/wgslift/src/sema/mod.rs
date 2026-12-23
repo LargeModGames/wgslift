@@ -9,6 +9,7 @@ mod bitfields;
 mod blocks;
 mod bounds;
 mod expr;
+mod flow;
 mod fold;
 mod intrinsics;
 mod lowerer;
@@ -154,6 +155,7 @@ pub(crate) fn analyze(
         failed: HashSet::new(),
         error_count: 0,
         interfaces: HashSet::new(),
+        resource_structs: HashMap::new(),
         undefined_fields: HashSet::new(),
         written: HashSet::new(),
         current: usize::MAX,
@@ -226,6 +228,10 @@ pub(crate) fn analyze(
         a.error(f.span, message);
     }
     if a.errors {
+        return None;
+    }
+    if let Err(problem) = flow::follow(&mut a.module, &a.effects) {
+        a.report(problem);
         return None;
     }
     erase_types(&mut a.module);
@@ -464,6 +470,8 @@ pub(crate) struct Analyzer<'a> {
     pub copied_fields: u64,
     /// The qualified names of the interfaces. A struct gets nothing from them.
     interfaces: HashSet<String>,
+    /// The structs with a resource in them, and whether one is writable.
+    resource_structs: HashMap<usize, bool>,
     /// The static fields without a value or a definition outside of the struct.
     pub undefined_fields: HashSet<String>,
     /// The struct of the method that is being analyzed.
@@ -676,6 +684,9 @@ impl Analyzer<'_> {
             }
             ty = Type::Array(Box::new(ty), n as u32);
         }
+        if !dims.is_empty() {
+            self.plain_data(&ty, span)?;
+        }
         if self.size(&ty).0 > MAX_ELEMENTS {
             return Err(self.error(span, "this array is too large"));
         }
@@ -685,6 +696,25 @@ impl Analyzer<'_> {
     fn too_deep(&mut self, span: Span) -> Reported {
         let message = format!("more than {MAX_TYPE_DEPTH} arrays and structs inside each other");
         self.error(span, message)
+    }
+
+    /// `ty` is a resource, or has one in it. Returns whether one of them is writable.
+    pub fn holds_resource(&self, ty: &Type) -> Option<bool> {
+        match element(ty) {
+            Type::Struct(s) => self.resource_structs.get(s).copied(),
+            ty if is_resource(ty) => Some(ty.resource().is_some_and(Resource::writable)),
+            _ => None,
+        }
+    }
+
+    /// Fails for a type with a resource in a struct, which only a local can have.
+    pub fn plain_data(&mut self, ty: &Type, span: Span) -> R<()> {
+        if !is_resource(element(ty)) && self.holds_resource(ty).is_some() {
+            let message = "a struct with a resource is supported only as a local variable, a \
+                           parameter or a result";
+            return Err(self.unsupported(span, message));
+        }
+        Ok(())
     }
 
     /// The number of elements in a value of `ty`, through arrays and structs, and how
@@ -923,9 +953,9 @@ impl Analyzer<'_> {
                 let Ok(ty) = self.array_type(base.ty.clone(), &d.array, d.span) else {
                     continue;
                 };
-                if is_resource(element(&ty)) {
-                    self.unsupported(d.span, "resources in structs are not supported yet");
-                    continue;
+                if let Some(writable) = self.holds_resource(&ty) {
+                    let index = self.module.structs.len();
+                    *self.resource_structs.entry(index).or_default() |= writable;
                 }
                 if let Some(problem) = names.insert(d.name.name.clone(), "is declared twice") {
                     let message = format!("the field `{}` {problem}", d.name.name);
@@ -1018,11 +1048,6 @@ impl Analyzer<'_> {
 
     fn declare_function(&mut self, f: &ast::Function, flat: &scope::Flat) -> Option<usize> {
         let ret = self.resolve_type(&f.return_type).ok()?;
-        if is_resource(element(&ret)) {
-            let message = "functions that return a resource are not supported yet";
-            self.unsupported(f.name.span, message);
-            return None;
-        }
         let mut params = Vec::new();
         for p in &f.params {
             let base = self.resolve_type(&p.ty).ok()?;
@@ -1035,10 +1060,6 @@ impl Analyzer<'_> {
                 ParamDir::Out
             } else {
                 ParamDir::In
-            };
-            let dir = match is_resource(element(&ty)) {
-                true => ParamDir::In,
-                false => dir,
             };
             let twice = |q: &SigParam| p.name.as_ref().map(|n| &n.name) == q.name.as_ref();
             if let Some(n) = &p.name
@@ -1583,6 +1604,9 @@ impl Analyzer<'_> {
             let Ok((ty, sized_value)) = declared else {
                 continue;
             };
+            if self.plain_data(&ty, d.span).is_err() {
+                continue;
+            }
             let name = d.name.name.clone();
             let is_written = self.written.contains(&name);
             if matches!(&ty, Type::Array(e, _) if matches!(**e, Type::Array(..)))
@@ -1624,6 +1648,17 @@ impl Analyzer<'_> {
             let mut default = None;
             match (&d.init, space) {
                 (Some(ast::Initializer::SamplerState(..)), Space::Resource) | (None, _) => {}
+                (Some(ast::Initializer::Expr(e)), Space::Resource)
+                    if is_static
+                        && let Ok(Expr {
+                            kind: ExprKind::Var(Root::Global(g)),
+                            ty: other,
+                        }) = self.expr(e)
+                        && other == ty =>
+                {
+                    self.globals.insert(name, g);
+                    continue;
+                }
                 (Some(_), Space::Resource) if is_static => {
                     let message = "a `static` resource that names another one is not supported yet";
                     self.unsupported(d.span, message);
@@ -1816,6 +1851,9 @@ impl Analyzer<'_> {
             if self.entry == Some(index) && is_uniform {
                 if let Some(global) = self.uniform_param(&f.params[i], &name, &p.ty) {
                     state.scopes[0].insert(name, Root::Global(global));
+                } else {
+                    state.unsupported = true;
+                    state.failed.insert(name);
                 }
                 continue;
             }
@@ -1848,7 +1886,17 @@ impl Analyzer<'_> {
             }
             stmts.push(Stmt::Return(Some(zero(&sig.ret))));
         }
-        self.effects[index] = expr::Effects::of_body(&stmts, &self.module, &self.effects);
+        let mut effects = expr::Effects::of_body(&stmts, &self.module, &self.effects);
+        // The caller adds the resources that it gives to a parameter.
+        let given = |id: usize| {
+            let mut plain = params.iter().filter(|p| p.dir == ParamDir::In);
+            is_resource(element(&state.locals[id].ty)) && plain.any(|p| p.local == id)
+        };
+        effects.widen(&self.module, |id| {
+            self.holds_resource(&state.locals[id].ty) == Some(true) && !given(id)
+        });
+        effects.keep_globals();
+        self.effects[index] = effects;
         self.module.functions[index] = ir::Function {
             name: sig.name.clone(),
             params,
@@ -1863,6 +1911,7 @@ impl Analyzer<'_> {
 
     /// Declares the `uniform` parameter `p` of the entry point as a global.
     fn uniform_param(&mut self, p: &ast::Param, name: &str, ty: &Type) -> Option<usize> {
+        self.plain_data(ty, p.span).ok()?;
         let register = self.register(&p.bindings, register_classes(ty));
         let vulkan = self.vulkan_binding(&p.attributes);
         let uniform = !is_resource(element(ty));

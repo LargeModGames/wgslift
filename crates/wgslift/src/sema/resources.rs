@@ -163,6 +163,7 @@ impl Analyzer<'_> {
                     let message = format!("a buffer cannot hold {}", type_name(&element.ty));
                     return Err(self.error(inner.span, message));
                 }
+                self.plain_data(&element.ty, inner.span)?;
                 self.check_buffer_type(element.precision, inner.span);
                 let by_columns = element.column_major.unwrap_or(self.dialect.column_major);
                 let by_columns = by_columns && matches!(element.ty, Type::Matrix { .. });
@@ -909,6 +910,15 @@ impl Analyzer<'_> {
         let wanted = Type::Resource(Box::new(Resource::Sampler { comparison }));
         if value.ty == wanted {
             return Ok(value);
+        }
+        if let (Type::Sampler(SamplerDim::Any), ExprKind::Field(x, i)) = (&value.ty, &value.kind)
+            && let Type::Struct(s) = x.ty
+        {
+            self.module.structs[s].fields[*i].ty = wanted.clone();
+            return Ok(Expr {
+                ty: wanted,
+                ..value
+            });
         }
         if let (Type::Sampler(SamplerDim::Any), ExprKind::Var(root)) = (&value.ty, &value.kind) {
             match *root {

@@ -1,0 +1,270 @@
+//! Resources in local variables, in structs and in the results of functions, which WGSL
+//! does not have. FXC (`ps_5_0`) and DXC (`ps_6_0`) take each shader without an error here.
+
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+use wgslift::{Dialect, Options, Stage, translate};
+
+const GLOBALS: &str = "Texture2D a, b, many[3]; SamplerState s, r; cbuffer C { int k; float4 c; };
+    RWStructuredBuffer<uint> u : register(u1);
+    struct Tex { Texture2D t; SamplerState s; float4 size; };
+    struct Pure { SamplerState s; Texture2D t; };
+    struct Outer { float x; Pure p; float y; };";
+
+fn result(functions: &str, body: &str, dialect: Dialect) -> Result<String, String> {
+    let source = format!(
+        "{GLOBALS} {functions}
+        float4 main(float2 uv : TEXCOORD0) : SV_Target {{ {body} }}"
+    );
+    let options = Options {
+        stage: Stage::Fragment,
+        dialect,
+        ..Options::default()
+    };
+    let wgsl = match translate("test.hlsl", &source, options) {
+        Ok(output) => output.wgsl,
+        Err(failed) => return Err(failed.to_string()),
+    };
+    let module = naga::front::wgsl::parse_str(&wgsl)
+        .unwrap_or_else(|e| panic!("{body}\n{}\n{wgsl}", e.emit_to_string(&wgsl)));
+    Validator::new(ValidationFlags::all(), Capabilities::default())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{body}\n{}\n{wgsl}", e.emit_to_string(&wgsl)));
+    Ok(wgsl)
+}
+
+/// Checks that the WGSL of each shader has these parts, in this order.
+fn check(cases: &[(&str, &str, &[&str])]) {
+    for dialect in [Dialect::d3d11(), Dialect::modern()] {
+        for (functions, body, parts) in cases {
+            let wgsl = result(functions, body, dialect.clone())
+                .unwrap_or_else(|e| panic!("{functions} {body}\n{e}"));
+            let mut rest = wgsl.as_str();
+            for part in *parts {
+                let found = rest.find(part);
+                let at = found.unwrap_or_else(|| panic!("{body}: no `{part}` in\n{wgsl}"));
+                rest = &rest[at + part.len()..];
+            }
+        }
+    }
+}
+
+#[test]
+fn a_struct_can_hold_resources() {
+    check(&[
+        (
+            "",
+            "Tex x; x.t = a; x.s = s; x.size = c; return x.t.Sample(x.s, uv) * x.size;",
+            &[
+                "struct Tex {\n    size: vec4<f32>,\n}",
+                "textureSample(a, s, uv) * x.size",
+            ],
+        ),
+        (
+            "",
+            "Pure x = { r, b }; return x.t.Sample(x.s, uv);",
+            &["return textureSample(b, r, uv);"],
+        ),
+        (
+            "float4 f(Tex x, float2 uv, float n = 2) { return x.t.Sample(x.s, uv) * x.size * n; }",
+            "Tex x = { a, s, c }; Tex y = x; y.t = b; return f(x, uv) + f(y, uv, 3);",
+            &[
+                "f(x, uv, 2.0f) + f_1(y, uv, 3.0f)",
+                "textureSample(a, s",
+                "textureSample(b, s",
+            ],
+        ),
+        (
+            "float4 g(Pure x, float2 uv) { return x.t.Sample(x.s, uv); }
+             float4 f(Pure x, float2 uv) { return g(x, uv) + g(x, 2 * uv); }",
+            "Pure x = { s, a }; Pure y = { r, b }; return f(x, uv) + f(y, uv);",
+            &[
+                "fn f(uv: vec2<f32>)",
+                "textureSample(b, r, uv)",
+                "textureSample(a, s, uv)",
+            ],
+        ),
+        (
+            "float4 f(Outer o, float2 uv) { return o.p.t.Sample(o.p.s, uv) * o.x + o.y; }",
+            "Outer o; o.x = 1; o.y = 2; o.p.t = a; o.p.s = s; Outer q = o; q.y = 3;
+             return f(o, uv) + f(q, uv);",
+            &[
+                "struct Outer {\n    x: f32,\n    y: f32,\n}",
+                "q.y = 3.0f",
+                "o.y",
+            ],
+        ),
+        (
+            "struct M { Texture2D t; SamplerState s; float n;
+                void init(Texture2D x, SamplerState y) { t = x; s = y; n = 2; }
+                float4 get(float2 uv) { return t.Sample(s, uv) * n; } };",
+            "M m; m.init(b, r); return m.get(uv);",
+            &[
+                "fn M_init(this_: ptr<function, M>)",
+                "textureSample(b, r, uv)",
+            ],
+        ),
+        (
+            "struct All { Texture2D t[3]; };",
+            "All x; x.t = many; return x.t[1].Sample(s, uv);",
+            &["textureSample(many_1, s, uv)"],
+        ),
+        (
+            "struct R { RWStructuredBuffer<uint> b; uint n; };",
+            "R x; x.b = u; x.n = 1; x.b[x.n] = 5; uint old; InterlockedAdd(x.b[0], 2, old);
+             return x.b[2] + old;",
+            &["atomicStore(&u[", "atomicAdd(&u[0", "atomicLoad(&u[2"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_variable_can_name_another_resource_later() {
+    check(&[
+        (
+            "",
+            "Texture2D t = a; float4 x = t.Sample(s, uv); t = b; return x + t.Sample(s, uv);",
+            &["textureSample(a, s, uv)", "textureSample(b, s, uv)"],
+        ),
+        (
+            "",
+            "Texture2D t; if (uv.x > 0.5) t = b; else t = b; return t.Sample(s, uv);",
+            &["textureSample(b, s, uv)"],
+        ),
+        (
+            "",
+            "Texture2D t = a; if (false) t = b; return t.Sample(s, uv);",
+            &["textureSample(a, s, uv)"],
+        ),
+        (
+            "",
+            "float4 x = 0; for (int i = 0; i < 2; i++) { Tex y = { a, s, c }; y.size += i;
+             x += y.t.SampleLevel(y.s, uv, 0) * y.size; } return x;",
+            &["textureSampleLevel(a, s, uv, 0.0f)"],
+        ),
+        (
+            "",
+            "Texture2D t[2] = { a, b }; t[0] = b; return t[0].Sample(s, uv) + t[1].Sample(r, uv);",
+            &["textureSample(b, s, uv)", "textureSample(b, r, uv)"],
+        ),
+        (
+            "static const Texture2D other = b;",
+            "return other.Sample(s, uv);",
+            &["textureSample(b, s, uv)"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_function_can_give_a_resource() {
+    check(&[
+        (
+            "Texture2D get(int i) { return a; } Texture2D same(Texture2D t) { return t; }",
+            "return get(1).Sample(s, uv) + same(b).Sample(s, uv);",
+            &["textureSample(a, s, uv)", "textureSample(b, s, uv)"],
+        ),
+        (
+            "Tex make(Texture2D t, SamplerState s, float4 size)
+                { Tex x; x.t = t; x.s = s; x.size = size; return x; }
+             float4 f(Tex x, float2 uv) { return x.t.Sample(x.s, uv) * x.size; }",
+            "return f(make(a, s, c), uv) + f(make(b, r, 2), uv);",
+            &[
+                "f(make(C.c), uv)",
+                "textureSample(a, s, uv)",
+                "textureSample(b, r, uv)",
+            ],
+        ),
+        (
+            "static float n; Texture2D get() { n += 1; return a; }",
+            "Texture2D t = get(); return t.Sample(s, uv) + n;",
+            &["    get_();\n", "textureSample(a, s, uv)"],
+        ),
+        (
+            "void get(out Texture2D t, out Pure p) { t = a; p.t = b; p.s = r; }",
+            "Texture2D t; Pure p; get(t, p); return t.Sample(s, uv) + p.t.Sample(p.s, uv);",
+            &["textureSample(a, s, uv)", "textureSample(b, r, uv)"],
+        ),
+        (
+            "void swap(inout Texture2D x, inout Texture2D y) { Texture2D t = x; x = y; y = t; }",
+            "Texture2D x = a, y = b; swap(x, y); return x.Sample(s, uv) + y.Sample(r, uv);",
+            &["textureSample(b, s, uv)", "textureSample(a, r, uv)"],
+        ),
+    ]);
+}
+
+#[test]
+fn a_resource_that_is_not_known_is_an_error() {
+    for (functions, body, message) in [
+        (
+            "",
+            "Texture2D t; return t.Sample(s, uv);",
+            "`t` has no value here",
+        ),
+        (
+            "",
+            "Tex x; x.t = a; return x.t.Sample(x.s, uv);",
+            "`x.s` has no value here",
+        ),
+        (
+            "",
+            "Tex x = (Tex)0; return 0;",
+            "cannot convert int to a struct",
+        ),
+        (
+            "",
+            "Texture2D t = k > 0 ? a : b; return t.Sample(s, uv);",
+            "cannot choose between",
+        ),
+        (
+            "",
+            "Texture2D t; if (k > 0) t = a; else t = b; return t.Sample(s, uv);",
+            "`t` is not the same resource on every path",
+        ),
+        (
+            "",
+            "Texture2D t; float4 x = 0; for (int i = 0; i < 4; i++) { t = a; if (i == k) break;
+             t = b; x += t.SampleLevel(s, uv, 0); } return x + t.SampleLevel(s, uv, 0);",
+            "`t` is not the same resource on every path",
+        ),
+        (
+            "",
+            "Texture2D t = a; float4 x = 0; for (int i = 0; i < 2; i++) { x += t.Sample(s, uv);
+             t = b; } return x;",
+            "in the next pass of a loop",
+        ),
+        (
+            "static float n; Texture2D get() { n += 1; return a; }",
+            "return get().Sample(s, uv);",
+            "has another effect",
+        ),
+        ("", "return sizeof(Tex);", "a struct has no size"),
+    ] {
+        for dialect in [Dialect::d3d11(), Dialect::modern()] {
+            let error = result(functions, body, dialect).expect_err(body);
+            assert!(error.contains(message), "{body}: {error}");
+        }
+    }
+}
+
+#[test]
+fn a_buffer_with_two_names_is_read_before_its_store() {
+    for f in [
+        "uint f(RWStructuredBuffer<uint> x) { return x[0] + (u[0] = 5); }",
+        "struct R { RWStructuredBuffer<uint> b; };
+         uint f(RWStructuredBuffer<uint> x) { R y; y.b = x; return y.b[0] + (u[0] = 5); }",
+    ] {
+        check(&[(
+            f,
+            "return f(u);",
+            &["let v: u32 = ", "u[0i] = 5u", "return v + "],
+        )]);
+    }
+}
+
+#[test]
+fn a_plain_sampler_in_a_struct_can_be_a_sampler_state() {
+    check(&[(
+        "sampler old; struct Old { sampler s; Texture2D t; };",
+        "Old x; x.s = old; x.t = a; return x.t.Sample(x.s, uv);",
+        &["textureSample(a, old, uv)"],
+    )]);
+}

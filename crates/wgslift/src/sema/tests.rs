@@ -649,18 +649,15 @@ fn a_static_local_cannot_use_a_local_or_leave_a_write_behind() {
 }
 
 #[test]
-fn a_sampler_in_a_struct_is_an_error() {
-    for field in ["sampler2D tex;", "sampler s[2];"] {
-        let src = format!(
-            "struct Material {{ {field} float4 tint; }};
-            float4 main() : COLOR0 {{ Material m; return m.tint; }}"
-        );
-        let e = errors(&src);
-        assert!(
-            e.iter().any(|m| m.contains("resources in structs")),
-            "{src}: {e:?}"
-        );
-    }
+fn a_struct_can_hold_a_sampler() {
+    let m = ok(
+        "struct Material { sampler2D tex; float4 tint; sampler s[2]; }; sampler2D a; sampler b[2];
+        float4 main(float2 uv : TEXCOORD0) : COLOR0
+        { Material m; m.tex = a; m.tint = 2; m.s = b; return tex2D(m.tex, uv) + tex2D(m.s[1], uv); }",
+    );
+    assert_eq!(m.structs[0].fields.len(), 1);
+    let names: Vec<&str> = m.globals.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["a", "b_1"]);
 }
 
 #[test]

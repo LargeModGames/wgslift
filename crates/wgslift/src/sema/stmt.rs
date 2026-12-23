@@ -405,7 +405,10 @@ impl Analyzer<'_> {
 
     fn declare_locals(&mut self, v: &ast::VarDecl, replaces: bool, out: &mut Block) -> R<()> {
         let base = self.resolve_type(&v.ty)?;
-        if super::is_resource(&base) {
+        if base
+            .resource()
+            .is_some_and(crate::types::Resource::writable)
+        {
             self.local_resource(v)?;
             out.extend(self.take_pre());
             return Ok(());
@@ -418,6 +421,10 @@ impl Analyzer<'_> {
                 self.check_new_name(&d.name.name, d.name.span);
             }
             if is_static {
+                if self.holds_resource(&base).is_some() {
+                    let message = "a `static` local with a resource is not supported yet";
+                    return Err(self.unsupported(d.span, message));
+                }
                 let (ty, value) = self.static_value(&base, d)?;
                 let (init, entry_init) = match value {
                     Some(v) if !is_const_expr(&v, &self.module.globals) => (None, Some(v)),
@@ -521,6 +528,7 @@ impl Analyzer<'_> {
         match init {
             ast::Initializer::Expr(e) => {
                 let v = self.expr(e)?;
+                let v = self.keep_element(v);
                 Ok(self.convert(v, ty, e.span, false))
             }
             ast::Initializer::List(items, list_span) => {
@@ -555,8 +563,8 @@ impl Analyzer<'_> {
         self.list_values(items, &mut parts, span)?;
         let mut scalars = Vec::new();
         for (v, e) in self.operands(&parts)?.into_iter().zip(&parts) {
-            if !v.ty.is_numeric() && !v.ty.is_aggregate() {
-                return Err(self.error(e.span, "a `{}` list takes numbers only"));
+            if v.ty == Type::Void {
+                return Err(self.error(e.span, "this has no value"));
             }
             scalars.extend(self.flatten(v, e.span));
         }
@@ -589,7 +597,7 @@ impl Analyzer<'_> {
             None => Err(a.error(span, "too few values in the `{}` list")),
         };
         let parts = match ty {
-            Type::Scalar(_) => return next(self, ty),
+            Type::Scalar(_) | Type::Sampler(_) | Type::Resource(_) => return next(self, ty),
             Type::Vector(s, n) => (0..*n)
                 .map(|_| next(self, &Type::Scalar(*s)))
                 .collect::<R<Vec<_>>>()?,
@@ -612,7 +620,7 @@ impl Analyzer<'_> {
                     .map(|f| self.build(f, it, span))
                     .collect::<R<Vec<_>>>()?
             }
-            Type::Void | Type::Sampler(_) | Type::Resource(_) | Type::Atomic(_) => {
+            Type::Void | Type::Atomic(_) => {
                 return Err(self.error(span, "this type has no `{}` value"));
             }
         };
