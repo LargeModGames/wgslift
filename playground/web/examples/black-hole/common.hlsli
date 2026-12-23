@@ -26,7 +26,7 @@ cbuffer Look : register(b1)
 static const float Tau = 6.2831853;
 static const float HottestSpectrum = 20000;
 
-// The colour of a black body, with a luminance of 1.
+// The color of a black body, with a luminance of 1.
 float3 blackbody(Texture2D<float4> spectrum, SamplerState linearClamp, float kelvin)
 {
     return spectrum.SampleLevel(linearClamp, float2(kelvin / HottestSpectrum, 0.5), 0).rgb;

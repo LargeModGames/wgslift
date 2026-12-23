@@ -1,11 +1,12 @@
-// The fast Fourier transform turns the spectrum into the surface: first every row, then
-// every column. A group works on one of them in its shared memory.
+// The fast Fourier transform turns the spectrum into the
+// surface: first every row, then every column. A group
+// works on one of them in its shared memory.
 #include "common.hlsli"
 
 Texture2DArray<float4>   source : register(t0);
 RWTexture2DArray<float4> result : register(u0);
 
-groupshared float4 values[SIZE];  // two complex numbers in each
+groupshared float4 values[SIZE];  // two complex numbers
 
 float4 turned(float4 v, float angle)
 {
@@ -17,22 +18,26 @@ float4 turned(float4 v, float angle)
 template<bool Columns>
 uint3 placeOf(uint at, uint3 group)
 {
-    return Columns ? uint3(group.y, at, group.z) : uint3(at, group.y, group.z);
+    return Columns ? uint3(group.y, at, group.z)
+                   : uint3(at, group.y, group.z);
 }
 
 template<bool Columns>
 void transform(uint3 group, uint thread)
 {
     for (uint i = 2 * thread; i < 2 * thread + 2; i++)
-        values[reversebits(i) >> 24] = source[placeOf<Columns>(i, group)];
+        values[reversebits(i) >> 24] =
+            source[placeOf<Columns>(i, group)];
 
-    // Each round joins pairs of short transforms to one of twice the length.
+    // Each round joins pairs of short transforms to one of
+    // twice the length.
     for (uint span = 1; span < SIZE; span *= 2)
     {
         GroupMemoryBarrierWithGroupSync();
         uint step = thread & (span - 1);
         uint at = 2 * (thread - step) + step;
-        float4 a = values[at], b = turned(values[at + span], Pi * step / span);
+        float4 a = values[at],
+            b = turned(values[at + span], Pi * step / span);
         values[at] = a + b;
         values[at + span] = a - b;
     }

@@ -1,5 +1,5 @@
-// 300,000 stars. A compute shader moves them, and each becomes a small square that adds its
-// light to the picture.
+// 300,000 stars. A compute shader moves them, and each is a
+// small square that adds its light to the picture.
 #include "common.hlsli"
 
 struct Star
@@ -29,17 +29,21 @@ uint pack(float3 color)
 
 float3 unpack(uint color)
 {
-    return (uint3(color, color >> 8, color >> 16) & 255) / 255.0;
+    return (uint3(color, color >> 8, color >> 16) & 255)
+        / 255.0;
 }
 
 [numthreads(64, 1, 1)]
 void Move(uint3 id : SV_DispatchThreadID)
 {
-    float4 a = random(uint4(id.x, 1, 2, 3)), b = random(uint4(id.x, 5, 6, 7));
+    float4 a = random(uint4(id.x, 1, 2, 3)),
+        b = random(uint4(id.x, 5, 6, 7));
 
-    // More stars inside than outside, and the same speed for all: the inner ones turn faster.
+    // More stars inside than outside. All have the same
+    // speed, so the inner ones turn faster.
     float r = 0.05 - 0.36 * log(a.x * a.y);
-    float angle = Tau * a.z - 0.16 * turning * time / (r + 0.12);
+    float angle = Tau * a.z
+        - 0.16 * turning * time / (r + 0.12);
     float2 place = r * float2(cos(angle), sin(angle));
 
     // The wave pushes them together in the arms.

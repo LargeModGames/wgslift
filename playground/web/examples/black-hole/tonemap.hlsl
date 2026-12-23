@@ -1,4 +1,4 @@
-// From light to the colours of a screen.
+// From light to the colors of a screen.
 #include "common.hlsli"
 
 Texture2D<float4> hdr    : register(t0);

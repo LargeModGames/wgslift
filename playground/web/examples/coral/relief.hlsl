@@ -1,5 +1,5 @@
 // The surface for the eye: its height, and its age times the height. Smaller and smaller
-// copies give the mean around a place, for the soft shadows in the gaps and the colour.
+// copies give the mean around a place, for the soft shadows in the gaps and the color.
 #include "common.hlsli"
 
 Texture2D<float4>   colony : register(t0);

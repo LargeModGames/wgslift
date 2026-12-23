@@ -1,8 +1,18 @@
-// Every drop is a small lens that turns the street upside down. Between them is mist.
+// Every drop is a small lens that turns the street upside
+// down. Between the drops is mist.
 #include "common.fxh"
 
-sampler2D city  : register(s0) = sampler_state { MinFilter = Linear; MagFilter = Linear; MipFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
-sampler2D water : register(s1) = sampler_state { MinFilter = Linear; MagFilter = Linear; AddressU = Clamp; AddressV = Clamp; };
+sampler2D city : register(s0) = sampler_state
+{
+    MinFilter = Linear; MagFilter = Linear;
+    MipFilter = Linear;
+    AddressU = Clamp; AddressV = Clamp;
+};
+sampler2D water : register(s1) = sampler_state
+{
+    MinFilter = Linear; MagFilter = Linear;
+    AddressU = Clamp; AddressV = Clamp;
+};
 
 float bend;
 float mist;
@@ -10,37 +20,47 @@ float exposure;
 
 half3 toScreen(half3 x)
 {
-    // Bright lamps get paler, but they keep their colour.
+    // Bright lamps get paler, but they keep their color.
     half most = max(x.r, max(x.g, x.b));
     x = lerp(x, most, 0.35 * smoothstep(1.5, 8, most));
     return pow(1 - exp(-x), 0.56);
 }
 
-// The street through the mist: a wide and soft disc from a small copy of the picture.
+// The street through the mist: a wide and soft disc from a
+// small copy of the picture.
 half3 milky(float2 uv)
 {
     half3 sum = 0;
     for (int i = 0; i < 24; i++)
     {
-        float angle = 2.39996 * i, far = 0.065 * sqrt((i + 0.5) / 24);
-        sum += tex2Dlod(city, float4(uv + far * float2(cos(angle) * 0.5625, sin(angle)), 0, 3.5)).rgb;
+        float angle = 2.39996 * i,
+            far = 0.065 * sqrt((i + 0.5) / 24);
+        sum += tex2Dlod(city, float4(uv + far
+            * float2(cos(angle) * 0.5625, sin(angle)),
+            0, 3.5)).rgb;
     }
     return sum / 24;
 }
 
-float4 main(float2 uv : TEXCOORD0, float2 pixel : VPOS) : COLOR0
+float4 main(float2 uv : TEXCOORD0, float2 pixel : VPOS)
+    : COLOR0
 {
     float2 texel = resolution.zw;
     float4 here = tex2D(water, uv);
     float2 slope;
-    slope.x = tex2D(water, uv + float2(texel.x, 0)).r - tex2D(water, uv - float2(texel.x, 0)).r;
-    slope.y = tex2D(water, uv + float2(0, texel.y)).r - tex2D(water, uv - float2(0, texel.y)).r;
-    slope *= resolution.y / 40;  // the height is stored 20 times too large
+    slope.x = tex2D(water, uv + float2(texel.x, 0)).r
+            - tex2D(water, uv - float2(texel.x, 0)).r;
+    slope.y = tex2D(water, uv + float2(0, texel.y)).r
+            - tex2D(water, uv - float2(0, texel.y)).r;
+    // The height is stored 20 times too large.
+    slope *= resolution.y / 40;
 
-    // The glass: sharp where it is clear, and milky under the mist.
+    // The glass: sharp where it is clear, and milky under
+    // the mist.
     half clear = smoothstep(0.1, 0.8, here.g);
     half fog = mist * (1 - clear);
-    half3 color = lerp(tex2Dlod(city, float4(uv, 0, 0.6)).rgb, milky(uv) * 0.9 + half3(0.002, 0.004, 0.008), fog);
+    half3 color = lerp(tex2Dlod(city, float4(uv, 0, 0.6)).rgb,
+        milky(uv) * 0.9 + half3(0.002, 0.004, 0.008), fog);
 
     // The water: the picture behind it, upside down and small.
     half wet = smoothstep(0.0, 0.03, here.r);

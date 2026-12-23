@@ -6,7 +6,7 @@
   "summary": "Light bends around a mass and lifts the far side of the disk over the shadow.",
   "about": [
     "Each pixel follows one light path backwards, with the equation that general relativity gives for a hole that does not spin. The arch is the far side of a flat disk. The thin ring is light that went around the hole.",
-    "The gas glows with the colours of Planck's law. Gravity makes them redder, and the side that turns towards you is hotter and brighter. The slider Beaming sets how much brighter: 4 is the full effect, and it burns this side to white.",
+    "The gas glows with the colors of Planck's law. Gravity makes them redder, and the side that turns towards you is hotter and brighter. The slider Beaming sets how much brighter: 4 is the full effect, and it burns this side to white.",
     "Try: change 1.5 to 0.5 in pull(), and light bends less."
   ],
   "shows": ["compute", "struct methods", "cbuffer layout", "#include", "storage formats", "history texture"],

@@ -1,13 +1,16 @@
-// Follows the light of each pixel backwards, around a black hole that does not spin,
-// and collects what the gas in the disk sends along that path.
+// Follows the light of each pixel backwards, around a black
+// hole that does not spin, and collects what the gas in the
+// disk sends along that path.
 #include "common.hlsli"
 
 Texture2D<float4> clouds   : register(t0);
 Texture2D<float4> spectrum : register(t1);
 SamplerState linearWrap    : register(s0);
 SamplerState linearClamp   : register(s1);
-RWTexture2D<float4> light  : register(u0);  // from the gas, and the part of the sky that is left
-RWTexture2D<float4> escape : register(u1);  // the direction to the sky, and 1 if the path gets there
+// From the gas, and the part of the sky that is left.
+RWTexture2D<float4> light  : register(u0);
+// The way to the sky, and 1 if the path gets there.
+RWTexture2D<float4> escape : register(u1);
 
 static const uint  MaxSteps = 200;
 static const float Far = 42;
@@ -16,16 +19,17 @@ struct Ray
 {
     float3 position;
     float3 velocity;
-    float  h2;  // the square of the angular momentum, which stays the same
+    float  h2;  // angular momentum squared, a constant
 
-    // Einstein's light paths, as a force in flat space: x'' = -3/2 h^2 x / r^5.
+    // Einstein's light paths, as a force in flat space:
+    // x'' = -3/2 h^2 x / r^5.
     float3 pull()
     {
         float r2 = dot(position, position);
         return -1.5 * h2 / (r2 * r2 * sqrt(r2)) * position;
     }
 
-    // Velocity Verlet: two evaluations of the force would be one with a memory.
+    // One step of velocity Verlet.
     void advance(float ds)
     {
         float3 before = pull();
@@ -36,7 +40,7 @@ struct Ray
 
 float thickness(float r) { return 0.02 + 0.017 * r; }
 
-// Long steps far away, and short ones where the path crosses the thin disk.
+// Long steps far away, and short ones at the thin disk.
 float stepLength(Ray ray)
 {
     float r = length(ray.position);

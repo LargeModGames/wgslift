@@ -1,4 +1,4 @@
-// The blur of a wide lens, and from light to the colours of a screen.
+// The blur of a wide lens, and from light to the colors of a screen.
 #include "common.hlsli"
 
 Texture2D<float4> hdr    : register(t0);  // light, and how far out of focus it is

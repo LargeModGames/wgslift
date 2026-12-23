@@ -1,4 +1,4 @@
-// Runs once: a floor of stones, as a texture of colours and one of normals.
+// Runs once: a floor of stones, as a texture of colors and one of normals.
 RWTexture2D<float4> colors  : register(u0);
 RWTexture2D<float4> normals : register(u1);
 

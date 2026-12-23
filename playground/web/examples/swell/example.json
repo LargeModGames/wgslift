@@ -3,10 +3,10 @@
   "id": "swell",
   "title": "Swell",
   "group": "Featured",
-  "summary": "Waves from the wind spectrum of the North Sea, under a sky that the air colours.",
+  "summary": "Waves from the wind spectrum of the North Sea, under a sky that the air colors.",
   "about": [
     "The sea is the sum of about 100,000 waves. A compute shader gives each its height from a measured spectrum, and a fast Fourier transform in groupshared memory adds them up in every frame.",
-    "The sky comes from the light that air, dust and ozone scatter and take away. Move the sun, and all colours follow.",
+    "The sky comes from the light that air, dust and ozone scatter and take away. Move the sun, and all colors follow.",
     "Try: set Wind to 16 and Clouds to 0."
   ],
   "shows": ["groupshared", "barriers", "templates", "RWTexture2DArray", "reversebits", "SV_VertexID", "vertex and pixel stage", "depth"],

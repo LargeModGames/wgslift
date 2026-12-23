@@ -1,4 +1,4 @@
-// Runs once: a noise texture for the gas, and the colours of glowing matter.
+// Runs once: a noise texture for the gas, and the colors of glowing matter.
 #include "common.hlsli"
 
 RWTexture2D<float4> result : register(u0);
@@ -42,7 +42,7 @@ void Clouds(uint3 id : SV_DispatchThreadID)
     result[id.xy] = saturate(0.5 + 0.62 * sum);
 }
 
-// One lobe of the fits by Wyman, Sloan and Shirley to the CIE colour matching functions.
+// One lobe of the fits by Wyman, Sloan and Shirley to the CIE color matching functions.
 float lobe(float x, float mean, float below, float above)
 {
     float t = (x - mean) * (x < mean ? below : above);
