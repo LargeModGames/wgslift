@@ -84,7 +84,9 @@ Not run yet.
 <!-- /bench:steps -->
 
 The layout is a property of the flags. A shader that needs another step than the Direct3D layout can
-need other bytes in its buffers.
+need other bytes in its buffers. A valid shader of the step "Direct3D layout" can need them too: Tint
+moves a `float3` from byte 4 of a constant buffer to byte 16 and gives no message (the case
+`cbuffer_packing`). The tables do not count how often that happens.
 
 ### By project
 
