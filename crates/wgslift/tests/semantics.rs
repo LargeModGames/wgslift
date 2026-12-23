@@ -2128,6 +2128,7 @@ fn bit_fields_share_a_word() {
 fn void_values_and_a_second_this_are_errors() {
     let field = "struct S { int a; void b; }; float4 main() : SV_Target { S s; return 1; }";
     let local = "float4 main() : SV_Target { void x; return 1; }";
+    let global = "static void x; float4 main() : SV_Target { return 1; }";
     let method = |params: &str, body: &str| {
         format!(
             "struct S {{ int a; int f({params}) {{ {body} return a + this.a; }} }};
@@ -2141,6 +2142,7 @@ fn void_values_and_a_second_this_are_errors() {
             "the field `b` cannot have the type `void`",
         ),
         (local.to_string(), "a variable cannot have the type `void`"),
+        (global.to_string(), "a variable cannot have the type `void`"),
         (
             method("int this", ""),
             "the parameter `this` is declared twice",

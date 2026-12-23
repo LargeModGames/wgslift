@@ -1662,6 +1662,10 @@ impl Analyzer<'_> {
         else {
             return;
         };
+        if base == Type::Void {
+            self.error(v.ty.span, "a variable cannot have the type `void`");
+            return;
+        }
         self.ignored_attributes(&v.attributes, false);
         let is_static = v.modifiers.contains(&Modifier::Static);
         let is_const = v.modifiers.contains(&Modifier::Const);
