@@ -111,6 +111,8 @@ origin of a texture, at the top left. wgslift flips nothing.
 | Overloads, default arguments, methods, namespaces | all that have them | functions with other names, and the arguments written out |
 | A `case` that falls into the next one | `modern` | a copy of the code of the next `case`. FXC rejects this; wgslift accepts it in all dialects |
 | A `static` variable with a value that WGSL cannot compute in a constant | all | a private variable that `main` sets first |
+| An array in a function that holds only numbers and that nothing changes | all | a `const` of the module, so that a call does not build it again |
+| A constant table with more than 2,047 values or more than 32 KiB, read only with an index | all | several `const` tables, and a function that reads the right one. WGSL promises at most 2,047 values in one array, and Tint reads a constant with a computed index only up to 32 KiB |
 | A uniform that the shader writes | `d3d9` | a private copy that starts with the value of the host |
 | Bit fields | `modern` | bits of an integer that the fields share, in the order of DXC. A conversion of such a struct is an error, except `(S)0` and a list with a number for each field |
 | Swizzles as targets, `m._m00_m11 = v` | all | one assignment for each component |
@@ -262,6 +264,12 @@ resource each use names:
 - A struct with a resource in it can be a local variable, a parameter or a result. It cannot
   yet be a global variable, a member of a constant buffer, an element of an array or an input
   of the entry point.
+
+An array that lists more than 2,047 values has to be a constant that functions read with an
+index. It is an error when the shader changes it, copies it as a whole, gives it to a function,
+or uses it in another constant, also with one element as in `static const int a = table[5];`. It
+is also an error inside of another array. A constant table with fewer values but more than
+32 KiB stays in one piece in these cases, without a message.
 
 Dropped without a message, because the result is the same or Direct3D has them only as
 hints: `[unroll]`, `[loop]`, `[flatten]`, `[branch]`, `[fastopt]`, `[RootSignature]`, the
