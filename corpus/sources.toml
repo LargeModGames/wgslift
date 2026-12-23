@@ -315,10 +315,9 @@ include_dirs = [
     "framework/rendermodules/gpuparticle",
     "framework/rendermodules/gpuparticle/shaders",
 ]
-# One of the permutations that the project compiles.
+# One of the permutations that the project compiles. FFX_GPU and FFX_HLSL are not here, because the
+# files `parallelsort_*.hlsl` define them, and glslang takes no second definition.
 defines = [
-    "FFX_GPU=1",
-    "FFX_HLSL=1",
     "FFX_HLSL_SM=66",
     "FAR_DEPTH=0.0",
     "NEAR_DEPTH=1.0",
@@ -335,11 +334,15 @@ defines = [
 
 [[source.rule]]
 files = ["sdk/src/backends/dx12/shaders/**"]
+defines = ["FFX_GPU=1", "FFX_HLSL=1"]
 
 [[source.rule]]
 files = ["sdk/src/backends/dx12/shaders/**"]
-defines = ["FFX_HALF=1"]
+defines = ["FFX_GPU=1", "FFX_HLSL=1", "FFX_HALF=1"]
 dxc_args = ["-enable-16bit-types"]
+[[source.rule]]
+files = ["samples/brixelizergi/**"]
+defines = ["FFX_GPU=1", "FFX_HLSL=1"]
 [[source.rule]]
 files = ["samples/hybridshadows/**"]
 dxc_args = ["-enable-16bit-types"]
