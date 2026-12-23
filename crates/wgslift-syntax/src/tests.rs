@@ -378,6 +378,14 @@ fn errors_are_reported_and_parsing_goes_on() {
 }
 
 #[test]
+fn a_misspelled_word_before_a_call_is_an_unknown_type() {
+    let e = errors("float4 f(float3 c) {\n  retrun float4(c, 1);\n}");
+    assert_eq!(e, ["t.hlsl:2:3: error: unknown type `retrun`"]);
+    assert!(errors("float4 f(float3 c) { vec4 d(c.x, 1, 1, 1); return d; }")[0].contains("`vec4`"));
+    assert!(errors("float f() { float g(float x); return g(1); }").is_empty());
+}
+
+#[test]
 fn a_node_from_a_function_like_macro_covers_the_call() {
     let parsed = parse(
         "t.hlsl",

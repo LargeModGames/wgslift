@@ -1045,6 +1045,17 @@ impl Parser<'_> {
         mut attributes: Vec<Attribute>,
         stmts: &mut Vec<Stmt>,
     ) -> PResult<()> {
+        // `retrun float4(c, 1);` looks like a function that returns a `retrun`.
+        if let (Some(ty), Some(name), Some(open)) = (self.peek(), self.peek_at(1), self.peek_at(2))
+            && is_name(ty)
+            && is_name(name)
+            && open.is(Punct::LParen)
+            && !self.is_type_name(&ty.text)
+        {
+            let message = format!("unknown type `{}`", ty.text);
+            let span = self.here();
+            return Err(self.error(span, message));
+        }
         let mut items = Vec::new();
         if self.at_word("typedef") || self.at_word("using") || self.at_word("_Static_assert") {
             self.item(&mut items)?;
