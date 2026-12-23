@@ -227,7 +227,8 @@ fn setup(tools: &Tools, run: &Run) -> String {
 fn percent(rate: &Rate) -> String {
     match rate.interval {
         Some((low, high)) if low < high => {
-            format!("{:.1} ({low:.0} to {high:.0})", rate.percent)
+            let digits = usize::from(low.round() == high.round());
+            format!("{:.1} ({low:.digits$} to {high:.digits$})", rate.percent)
         }
         _ => format!("{:.1}", rate.percent),
     }
@@ -270,7 +271,10 @@ fn coverage(tools: &Tools, totals: &[Total]) -> String {
                 format!("{:.1}", rate("adapted naga").percent),
                 format!("{:.1}", rate("adapted tint").percent),
                 format!("{:.1}", rate("edited both").percent),
-                format!("{:.1}", rate("adapted both").projects),
+                match rate("adapted both") {
+                    few if few.interval.is_none() => String::new(),
+                    rate => format!("{:.1}", rate.projects),
+                },
             ]);
         }
         out += &table.0;
