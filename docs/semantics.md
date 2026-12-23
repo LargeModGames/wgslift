@@ -205,7 +205,8 @@ wgslift warns about each of these, except where the table says so.
 
 | What | Dialect | What happens | What you can do |
 | --- | --- | --- | --- |
-| `double`, `int64_t`, `uint64_t` | `d3d11`, `modern` | 32 bits, so less range and precision | split the value in the source |
+| `double` | `d3d11`, `modern` | 32 bits, so less range and precision | split the value in the source |
+| `int64_t`, `uint64_t` | `d3d11`, `modern` | only the lower 32 bits. A shift by a constant of 32 or more is an error | keep both halves in a `uint2`; `AddUint64` adds such numbers |
 | `float16_t`, `int16_t`, `uint16_t` | `modern` | 32 bits. `(int16_t)40000` stays 40000 | mask the integers in the source |
 | `half`, `min16float` and the other minimum types | all | 32 bits, without a warning: HLSL allows it | |
 | `GroupMemoryBarrier` and the others without `WithGroupSync` | `d3d11`, `modern` | they also wait for the other threads. In a branch that only some threads take, WGSL forbids them: Tint and Chrome reject the module, naga does not | use the form `WithGroupSync` where all threads pass |

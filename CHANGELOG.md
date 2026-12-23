@@ -144,6 +144,7 @@ Messages
   `1.0 / N` and `smoothstep(0.5, 0.5, x)`.
 - `pow` with a small constant exponent keeps the sign of the base, `fmod` rounds as in
   Direct3D, and `frexp` and `sign` are exact.
+- A shift of an `int64_t` or a `uint64_t` by 32 bits or more is an error. It gave the lower half.
 - Wide members of a struct in a uniform buffer have the alignment that WGSL demands.
 - WGSL that Tint rejected: code after a `return`, the largest `float`, deep expressions, and a
   barrier in a loop with `Options::loop_limit`.

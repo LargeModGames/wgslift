@@ -2039,6 +2039,7 @@ impl Analyzer<'_> {
                     AstBinary::Shl => BinaryOp::Shl,
                     _ => BinaryOp::Shr,
                 };
+                let wide = matches!(a_scalar(&a.ty), Scalar::Int64 | Scalar::Uint64);
                 // A shift has the type of its left side.
                 let ty = match (bop, a_scalar(&a.ty)) {
                     (BinaryOp::Shl | BinaryOp::Shr, Scalar::Bool) => ty.with_scalar(Scalar::Int),
@@ -2052,6 +2053,13 @@ impl Analyzer<'_> {
                     _ => ty,
                 };
                 let b = self.convert(b, &b_ty, span, false);
+                let shifts = wide && matches!(bop, BinaryOp::Shl | BinaryOp::Shr);
+                let upper = |n: &Literal| matches!(n, Literal::Uint(n) if n % 64 >= 32);
+                if shifts && self.value_of(&b).is_some_and(|b| b.iter().any(upper)) {
+                    let message = "a shift by 32 bits or more needs the upper half of a 64-bit \
+                                   integer, and WGSL has only 32 bits";
+                    return Err(self.unsupported(span, message));
+                }
                 return Ok(self.componentwise(bop, a, b));
             }
             _ => return Err(self.unsupported(span, "this operator is not supported")),

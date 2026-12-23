@@ -25,7 +25,7 @@ fn errors(source: &str) -> Vec<String> {
 }
 
 /// Declarations that the shader needs with the first body, and not with the second.
-const PARTS: [(&str, &str, &str); 23] = [
+const PARTS: [(&str, &str, &str); 25] = [
     (
         "interface I { float f(); }; struct S : I { float f() { return 1; } };",
         "I i; x = i.f();",
@@ -136,6 +136,16 @@ const PARTS: [(&str, &str, &str); 23] = [
         "",
         "x = 0x100000000;",
         "`0x100000000` does not fit in 32 bits",
+    ),
+    (
+        "uint u; static const uint HALF = 32;",
+        "uint64_t p = (uint64_t)u * 6u; x = (uint)(p >> HALF);",
+        "a shift by 32 bits or more",
+    ),
+    (
+        "uint u;",
+        "int64_t p = u; p <<= 40; x = (uint)p;",
+        "a shift by 32 bits or more",
     ),
 ];
 
