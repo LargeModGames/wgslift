@@ -12,6 +12,9 @@ Read this first:
 - The HLSL front end of glslang is
   [deprecated since April 2026](https://github.com/KhronosGroup/glslang/issues/4210). It still got
   bug fixes in 16.7.0, the version here.
+- CrossTL and OneShader translate between many shader languages. Both write WGSL without SPIR-V in
+  between. CrossTL is a Python package and OneShader is a .NET tool, so a part of their time is the
+  start of Python or .NET.
 - wgslift was improved with the development part of the corpus. Its rate there is a training
   score. The held-out part is the fair number for coverage.
 - No single number says how much faster one program is. It depends on the size of the shader and on
@@ -73,7 +76,11 @@ Not run yet.
   same. It is left out for fewer than 5 projects.
 - "Out of its scope" means that the documentation of the program does not claim such shaders. Slang
   has generics in place of the templates of HLSL 2021. glslang lists the textures of Direct3D 9 and
-  most of shader model 6 as not implemented.
+  most of shader model 6 as not implemented. OneShader reads HLSL 2021 only. CrossTL compares its
+  HLSL with DXC and names no version, so we take HLSL 2021 and 2018 as its scope.
+
+CrossTL translates every entry point of a file. In 16 of its files the asked one is only a plain
+function, so they do not count, although the WGSL is valid.
 
 ### What happens to the shaders
 
@@ -109,10 +116,11 @@ The adapted rate in percent. `directxtk` is DirectXTK, DirectXTK12 and the copie
 Not run yet.
 <!-- /bench:projects -->
 
-41 of these shaders are valid only by another way than wgslift. 27 of them are vertex shaders
+43 of these shaders are valid only by another way than wgslift. 27 of them are vertex shaders
 without a position, which feed a hull or geometry shader. wgslift refuses them, because WebGPU has
-no such stages. Tint adds a position of zeros, so the WGSL is valid but draws nothing. 67 shaders
-are valid only with wgslift.
+no such stages. Tint adds a position of zeros, so the WGSL is valid but draws nothing. Two others
+only read an `RWStructuredBuffer` in a vertex shader. OneShader declares it as read-only, which is
+right, and wgslift refuses it. 62 shaders are valid only with wgslift.
 
 One project and one kind of file decide much of the differences:
 
@@ -141,13 +149,41 @@ There are five large reasons:
 
 We repeated all but the second one with files of a few lines.
 
+#### Why the rates of CrossTL and OneShader are low
+
+The first error of each shader that fails in every step, in the largest groups:
+
+| CrossTL | shaders |
+| --- | ---: |
+| a list of values for a matrix, almost only in Wicked Engine | 325 |
+| a type that it does not know, most of them in the DirectX SDK | 189 |
+| naga refuses the WGSL: an attribute is there twice, such as a location | 188 |
+| a storage texture without a format | 182 |
+| `ConstantBuffer<T>` | 166 |
+| `SV_VertexID` | 140 |
+| two resources get the same binding | 76 |
+
+| OneShader | shaders |
+| --- | ---: |
+| a number such as `70.0.xxx`, almost only in Wicked Engine | 318 |
+| a storage texture without a format | 223 |
+| a missing sign after a declaration, most of them in the DirectX SDK | 192 |
+| a semantic that it does not take for the input of a vertex shader | 164 |
+| the parameter list of a function, most of them in the DirectX SDK | 116 |
+| naga refuses the WGSL: it does not know an extension in `enable` | 50 |
+
+An error can hide the next one, so a fix for one group does not add the whole group to the rate.
+Wicked Engine alone is 308 of the 2,318 shaders, and one rule stops almost all of it in each of the
+two. An error in one entry point also stops CrossTL for all others of the file.
+
 ### Checks that are off
 
 HLSL allows a derivative and a subgroup operation in non-uniform control flow, and WGSL does not. A
 directive in the WGSL turns such a check off. wgslift writes
 `diagnostic(off, derivative_uniformity);` into every module, and
 `diagnostic(off, subgroup_uniformity);` into every module with subgroups. Tint writes both lines,
-because we give it the two flags for SPIR-V with such code. Slang and naga write none.
+because we give it the two flags for SPIR-V with such code. CrossTL and OneShader write them into
+some of their modules, and Slang and naga write none.
 
 <!-- bench:checks -->
 Not run yet.
@@ -167,15 +203,22 @@ Not run yet.
 <!-- /bench:storage -->
 
 More formats are possible for a texture that a shader only writes. wgslift declares it as `write`.
-The other pipelines declare every storage texture as `read_write`. It is a small defect: we changed
-this word where the shader only writes, and then 89 to 95 % of their shaders that need more than
-core WebGPU did not need it any more, and both validators still accepted them.
+The pipelines with Slang, DXC and glslang declare every storage texture as `read_write`. It is a
+small defect: we changed this word where the shader only writes, and then 89 to 95 % of their
+shaders that need more than core WebGPU did not need it any more, and both validators still accepted
+them. CrossTL and OneShader refuse a storage texture without a format, so almost none of their
+shaders has one.
 
 ## Speed
 
 Only shaders that every compared compiler translates with its strict flags are timed. The easy
 shaders are over-represented in such a set, so its size is printed. These sets are a part of "HLSL
 that DXC accepts".
+
+CrossTL and OneShader came last, and every pipeline makes the common set smaller. So we wrote a rule
+before we knew their rates: they are in the common sets when all pipelines still share 20 shaders of
+each stage. They share exactly 20 compute shaders, so they are in. The set has fewer and easier
+shaders because of that.
 
 <!-- bench:common -->
 Not run yet.
@@ -197,8 +240,8 @@ Not run yet.
 ### In a warm process
 
 One call reads the HLSL file and gives the output in memory. The compiler is loaded and has run
-before. Tint and glslang are missing here, because we did not build them as libraries. DXC to SPIR-V
-is only half of a pipeline.
+before. Tint, glslang, CrossTL and OneShader are missing here, because we ran them only as programs.
+DXC to SPIR-V is only half of a pipeline.
 
 The time compared with wgslift, which gets smaller for larger shaders:
 
@@ -230,7 +273,8 @@ Not run yet.
 ### From file to file
 
 New processes for every shader: all programs of the pipeline, one after the other. For small
-shaders this shows mostly the start of the programs.
+shaders this shows mostly the start of the programs. CrossTL has no option for a single entry point
+when it writes WGSL, so its time is for the whole file.
 
 <!-- bench:pipeline -->
 Not run yet.
@@ -240,7 +284,7 @@ Not run yet.
 
 The WGSL of the strict flags as text, for the shaders that every pipeline translates. No program
 made it smaller. The bounds checks of wgslift are in its size. Its command line has
-`--no-bounds-checks`.
+`--no-bounds-checks`. The WGSL of CrossTL has every entry point of the file.
 
 <!-- bench:sizes -->
 Not run yet.
@@ -248,8 +292,9 @@ Not run yet.
 
 ### Files and memory
 
-Only the files that the pipeline needs, not the whole download. The memory is the largest of the
-processes of a pipeline, for the shaders of "from file to file".
+Only the files that the pipeline needs, not the whole download. Python, the package `gast` and the
+.NET runtime are not in the size of CrossTL and OneShader. The memory is the largest of the
+processes of a pipeline, for the shaders of "from file to file", with the runtime.
 
 <!-- bench:footprint -->
 Not run yet.
@@ -265,7 +310,11 @@ Each round has a new device, and each object has its own name for the entry poin
 nor the driver finds an old result in a cache. A shader is left out for every pipeline when one
 object needs more than a second.
 Only compute shaders that every pipeline translates are here, and only the ones that wgpu accepts
-from all of them count for the time.
+from all of them count for the time. For 7 of the 20 shaders the WGSL of CrossTL has more than one
+compute entry point. wgpu reads all of them and makes the pipeline from the asked one.
+
+The WGSL of wgslift is among the slowest here. Most of the difference comes from the checks that it
+writes for each index: with `--no-bounds-checks` it is level with the others.
 
 <!-- bench:gpu-create -->
 Not run yet.
@@ -279,7 +328,8 @@ and a histogram of 64 MiB. The result has to be right before the time counts. Th
 timestamps of the card around one compute pass, and the pipelines take turns in a random order. Each
 pipeline has the first set of its adapted flags that gives a right result. "No result" means that
 the compiler fails, that wgpu rejects the WGSL, or that values are wrong. The last two can also be a
-defect of wgpu.
+defect of wgpu. CrossTL and OneShader fail in the filter, because its storage texture has no format,
+and CrossTL fails in the histogram.
 
 The times belong to the WGSL together with wgpu 30.0.2, its own naga 30.0.2 and the shader compiler,
 not to the WGSL alone. wgpu takes FXC for Direct3D 12 when it finds no DXC, and the two can give
@@ -289,8 +339,10 @@ table of constants.
 wgslift writes a check for each index into a buffer or a texture, unless `--no-bounds-checks` is
 given: as in Direct3D, a read outside of a buffer gives zero, and a write there does nothing. The
 WGSL of the other pipelines has no such checks in these three shaders. wgpu adds its own ones to the
-code of every pipeline. A difference of a few percent says nothing about other shaders. With Direct3D
-12 the clock has steps of 1.024 microseconds.
+code of every pipeline. In the product of matrices the inner loop only reads two buffers, so the
+checks cost the most there, and the WGSL of wgslift is the slowest of all. A difference of a few
+percent says nothing about other shaders. With Direct3D 12 the clock has steps of 1.024
+microseconds.
 
 <!-- bench:gpu-run -->
 Not run yet.
@@ -300,7 +352,7 @@ Not run yet.
 
 Each case is a small shader for one documented rule of HLSL. It runs as HLSL in Direct3D 11 and 12,
 which have to agree, and as the WGSL of each pipeline in wgpu, with the same inputs. The buffers are
-bound by their numbers.
+bound by their numbers, and for CrossTL by their names, because it chooses the numbers itself.
 
 <!-- bench:execute -->
 Not run yet.
@@ -375,15 +427,30 @@ part. To be fair to the others:
 - Tint may read SPIR-V that samples in non-uniform control flow. "Edited" turns this check off for
   every pipeline.
 - naga keeps the coordinates as they are. By default it flips y in vertex shaders.
-- Every pipeline gets the same offsets for each kind of resource, and column-major matrices. A
-  resource without a `register` gets its number from the compiler, and they choose different ones.
+- Every pipeline gets column-major matrices, and all but CrossTL the same offsets for each kind of
+  resource. A resource without a `register` gets its number from the compiler, and they choose
+  different ones.
+- OneShader has no flag for the offsets, and without them `t0` and `s0` are the same binding. So
+  macros change the number in each `register`, in its first step too. Without any macro its first
+  step translates 23.4 %. The second step also makes `RootSignature` empty, because OneShader does
+  not read these strings. The third one takes out every `register`, and then a host has to use the
+  numbers that OneShader chooses.
+- OneShader always has the buffer layout of Vulkan. CrossTL has no flag for a layout or a binding:
+  constant buffers have the layout of Direct3D, and structured buffers have std430, where a `float3`
+  takes 16 bytes.
+- CrossTL reads `float16_t` in a structured buffer as `f32` and drops the width of a bit field, both
+  without a message. Such a shader still counts as valid.
+- CrossTL and OneShader get no format for a storage texture without one. One format for all is wrong
+  for most of them, and OneShader takes one with another number of components without a message.
+- CrossTL takes `SV_VertexID` only with a project file for each shader, so we left that out.
 - Slang ignores `#pragma pack_matrix(row_major)` and says so in a warning. In 2 of its counted
   shaders, and in 11 of Slang (SPIR-V) + Tint, the WGSL therefore reads a matrix in the wrong order.
   They still count as valid, although they are wrong. The flag `-matrix-layout-row-major` gives them
   the right order.
 - The counter of a buffer has no register. wgslift gets an offset for it. DXC and glslang choose a
   free number. Slang takes the next register, which can be the place of another buffer, and has no
-  flag to change that. No shader of the development part fails because of it.
+  flag to change that. No shader of the development part fails because of it. CrossTL and OneShader
+  refuse an `AppendStructuredBuffer`.
 
 A second check of ours, with its own scripts, tried other documented flags on shaders that failed:
 
@@ -399,9 +466,13 @@ A second check of ours, with its own scripts, tried other documented flags on sh
 | glslang + naga | a random sample of 400 | 23 |
 | DXC + Tint | a random sample of 150 | 1 |
 | DXC + naga | a random sample of 150 | 1 |
+| OneShader | the 269 of a random sample of 400 that fail in its first step | 48 |
+| OneShader | the 221 of them that fail in every step, with `rgba16f` for every storage texture | 11 |
+| CrossTL | the 169 of a random sample of 240 that fail, with a project file for `SV_VertexID` | 4 |
 
-The pipelines of Slang and glslang have these flags now, so the tables above count these shaders. We
-did not change the flags of DXC: 1 of 150 is about 0.2 points.
+The pipelines of Slang and glslang have these flags now, and OneShader has the ones for the 48, so
+the tables above count these shaders. We did not change the flags of DXC: 1 of 150 is about 0.2
+points. We did not take the last two either, for the reasons above.
 
 A process has 30 seconds. A timeout counts as a failure.
 
