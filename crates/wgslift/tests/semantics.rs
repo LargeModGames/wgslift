@@ -1226,6 +1226,24 @@ fn assignments_and_inout_arguments_run_in_the_order_of_the_dialect() {
 }
 
 #[test]
+fn an_overload_can_write_elements_of_a_matrix() {
+    check_with(
+        "float f(inout float2 v) { v += 1; return v.x; }
+        float f(inout float2x2 m) { m[0] += 1; return m[1][1]; }",
+        &[
+            (
+                "float2x2 m = {1, 2, 3, 4}; float r = f(m._12_21); float q = f(m); return float4(m[0], r, q);",
+                [2., 4., 3., 4.],
+            ),
+            (
+                "float2x2 m = {1, 2, 3, 4}; float r = f(m._22_21); float q = f(m); return float4(m._21_22, r, q);",
+                [4., 5., 5., 5.],
+            ),
+        ],
+    );
+}
+
+#[test]
 fn an_enum_is_a_type_that_takes_the_type_of_the_other_operand() {
     check_both(&[
         (

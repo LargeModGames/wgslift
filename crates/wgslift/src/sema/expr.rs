@@ -489,6 +489,10 @@ fn matrix_elements(name: &str, rows: u8, cols: u8) -> Option<Vec<Component>> {
     })
 }
 
+fn distinct<T: PartialEq>(items: &[T]) -> bool {
+    (1..items.len()).all(|i| !items[..i].contains(&items[i]))
+}
+
 /// The number of scalar components of a numeric type.
 fn components(ty: &Type) -> Option<u32> {
     match ty {
@@ -2883,9 +2887,7 @@ impl Analyzer<'_> {
                     Type::Scalar(_) if matches!(name.name.as_str(), "x" | "r") => {}
                     Type::Matrix { rows, cols, .. } => {
                         let elements = matrix_elements(&name.name, rows, cols);
-                        let distinct =
-                            |e: &Vec<Component>| (1..e.len()).all(|i| !e[..i].contains(&e[i]));
-                        let Some(elements) = elements.filter(distinct) else {
+                        let Some(elements) = elements.filter(|e| distinct(e)) else {
                             let message = format!("`.{}` cannot be written", name.name);
                             return Err(self.error(name.span, message));
                         };
@@ -3478,6 +3480,23 @@ impl Analyzer<'_> {
     /// An argument that some overloads write: a place when it can be written,
     /// otherwise a value.
     fn overload_arg(&mut self, a: &ast::Expr, writes: bool) -> R<CallArg> {
+        if writes
+            && let K::Member(x, name) = &a.kind
+            && parse_matrix_member(&name.name).is_some_and(|e| e.len() > 1)
+        {
+            // The value of several elements does not show that they are a place.
+            let base = self.expr(x)?;
+            if let Type::Matrix { rows, cols, .. } = base.ty
+                && self.is_place(&base)
+                && let Some(elements) = matrix_elements(&name.name, rows, cols)
+                && distinct(&elements)
+            {
+                let mut target = self.target_of(base);
+                target.swizzle = Some(elements);
+                return Ok(CallArg::Place(target));
+            }
+            return Ok(CallArg::Value(self.member(base, name)?));
+        }
         let value = self.expr(a)?;
         let named = matches!(a.kind, K::Ident(_) | K::Member(..) | K::Index(..));
         if writes && named && self.is_place(&value) {
@@ -3499,10 +3518,7 @@ impl Analyzer<'_> {
             }
             ExprKind::Index(x, _) if matches!(x.kind, ExprKind::Swizzle(..)) => false,
             ExprKind::Field(x, _) | ExprKind::Index(x, _) => self.is_place(x),
-            ExprKind::Swizzle(x, picks) => {
-                let distinct = (1..picks.len()).all(|i| !picks[..i].contains(&picks[i]));
-                distinct && self.is_place(x)
-            }
+            ExprKind::Swizzle(x, picks) => distinct(picks) && self.is_place(x),
             _ => false,
         }
     }
