@@ -275,8 +275,8 @@ number of matches is not a score.
 ### Shaders
 
 The corpus is the one of [`corpus/`](../corpus/README.md): open source projects at fixed revisions.
-A shader is in the benchmark when FXC or DXC accepts it. Shaders with the same tokens after the
-preprocessor count once.
+A shader is in the benchmark when FXC or DXC accepts it, both from the Windows SDK 10.0.26100.0 (DXC
+1.9.2602.17). Shaders with the same tokens after the preprocessor count once.
 
 Projects also copy files from each other and change them. DirectXTK is in the corpus three times.
 So shaders with the same file name, entry point and stage in more than one project count once, in
