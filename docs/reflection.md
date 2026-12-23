@@ -81,7 +81,8 @@ Two resources in one place are an error.
 - **A Direct3D 9 sampler** gives a texture and a sampler with the same name.
 - **`sampleType`** is `float` when the shader samples the texture. Its format must then allow
   filtering. A texture that the shader only loads has `unfilterable-float` and takes every float
-  format. A texture that is compared has `depth`.
+  format. A texture that is compared has `depth`. For a layout that several shaders share, see
+  [how to merge the entries](engine-integration.md#bind-groups-that-several-shaders-share).
 - **`samplerType`** is `filtering`, `non-filtering` or `comparison`. WebGPU cannot filter a
   depth texture. So a sampler that reads the texture of a shadow map without a comparison is
   `non-filtering`, and the host creates it with `nearest`.
@@ -101,7 +102,8 @@ Two resources in one place are an error.
   `TEXCOORDn` takes n and `COLORn` takes n + 8. When the two shaders declare something else, set
   the number in both with `--location NORMAL=3` or `Options::locations`.
 
-The reflection has the result: `inputs` and `outputs` with the semantic and the location.
+A name that the shader does not have is ignored, so several shaders can share the options. The
+reflection has the result: `inputs` and `outputs` with the semantic and the location.
 
 ## The JSON
 

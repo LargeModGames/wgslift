@@ -81,13 +81,17 @@ async fn draw(instance: &wgpu::Instance) -> Result<[u8; 4], Box<dyn Error>> {
         (&pixel, wgpu::ShaderStages::FRAGMENT),
     ] {
         for binding in &output.reflection.bindings {
-            let entry = entries
+            let (known, entry) = entries
                 .entry(binding.binding)
-                .or_insert(layout_entry(binding)?);
+                .or_insert((binding, layout_entry(binding)?));
+            if *known != binding {
+                let (a, b) = (&known.name, &binding.name);
+                return Err(format!("`{a}` and `{b}` need different bindings").into());
+            }
             entry.visibility |= stage;
         }
     }
-    let entries: Vec<_> = entries.into_values().collect();
+    let entries: Vec<_> = entries.into_values().map(|(_, entry)| entry).collect();
     let group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: None,
         entries: &entries,

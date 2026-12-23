@@ -1,6 +1,8 @@
 # Engine integration
 
-How to translate HLSL while an engine runs, or in its asset pipeline. The code is from
+How to translate HLSL while an engine runs, or in its asset pipeline. The library is for Rust. An
+engine in another language starts the command and reads its JSON:
+[build scripts](build-scripts.md#c) shows this for C++ and C#. The code on this page is from
 [`examples/permutations.rs`](../crates/wgslift/examples/permutations.rs), which CI runs.
 The [demos](../demos/README.md) have a larger renderer with hot reload.
 
@@ -83,6 +85,21 @@ stage and every permutation. For an existing layout, `Bindings::Custom` takes a 
 
 `Options::group` moves all groups, for example when the groups 0 to 2 belong to the engine.
 
+**Two stages.** In Direct3D 11 each stage has its own `b0`, `t0` and `s0`. In WebGPU a vertex and a
+pixel shader that name `register(b0)` for two buffers get one place for both. Give the pixel shader
+another group: `Options::group`, or `--group 1`.
+
+**One layout from several reflections.** A reflection has only the resources that its shader uses,
+so take all entries of all reflections. When two of them have the same place:
+
+- The largest `size` wins, `float` wins over `unfilterable-float`, and `non-filtering` wins over
+  `filtering`.
+- When one `sampleType` is `depth` and the other is not, give the two shaders different bindings.
+  Chrome 159 and wgpu 31 accept no entry that fits both.
+
+A resource without a `register` can move from one permutation to the next. This includes a uniform
+buffer that was a `[[vk::push_constant]]`: add a `register(b4)` to keep its place.
+
 ## Cache
 
 The output depends on the version of wgslift, the text of the source and its includes, and the
@@ -124,7 +141,9 @@ The [fuzz targets](../fuzz) run the parser and the translator on random input ea
 ## Threads and the stack
 
 `translate` has no global state, so call it from as many threads as you like. Each call is
-independent. For a file with many permutations, give each one to a thread pool.
+independent. For a file with many permutations, give each one to a thread pool. `Options` holds the
+include resolver, which need not be `Send`: send the source, the macros and the names, and make the
+options in the thread.
 
 Deep expressions need stack. The command runs in a thread with 64 MB. When you translate the
 shaders of others on a thread with a small stack, start one with more:

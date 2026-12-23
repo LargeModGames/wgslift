@@ -68,13 +68,22 @@ for (output, stage) in [
     (&pixel, wgpu::ShaderStages::FRAGMENT),
 ] {
     for binding in &output.reflection.bindings {
-        let entry = entries
+        let (known, entry) = entries
             .entry(binding.binding)
-            .or_insert(layout_entry(binding)?);
+            .or_insert((binding, layout_entry(binding)?));
+        if *known != binding {
+            let (a, b) = (&known.name, &binding.name);
+            return Err(format!("`{a}` and `{b}` need different bindings").into());
+        }
         entry.visibility |= stage;
     }
 }
 ```
+
+In Direct3D 11 the two stages can name one register for two resources. This program then returns an
+error, and the way out is a group of its own for the pixel shader. A texture that is `float` in one
+stage and `unfilterable-float` in the other is no conflict: take `float`.
+[Bind groups](engine-integration.md#bind-groups-that-several-shaders-share) has the rules for both.
 
 wgpu can also make the layout from the WGSL, with `layout: None` in the pipeline. That is good for
 one pipeline, but its bind groups do not fit another one.
