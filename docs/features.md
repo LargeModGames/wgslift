@@ -19,16 +19,16 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 - **Validates**: naga accepts the WGSL.
 - **Compared with Direct3D**: cases of [the conformance suite](../conformance/README.md)
   that run the feature through FXC or DXC on Direct3D and through wgslift on a GPU, and
-  compare all results. The cases in `d3d9/` use the `d3d9` dialect. The others use `modern`,
-  and only `modern/any_all` and `modern/no_short_circuit` use `d3d11`. The suite needs a GPU,
-  so this test checks only that the case exists and has a dialect of the row.
+  compare all results. The cases in `d3d9/` use the `d3d9` dialect, the ones in `d3d11/` and a
+  few in `modern/` use `d3d11`, and the others use `modern`. The suite needs a GPU, so this
+  test checks only that the case exists, is not a known failure and has a dialect of the row.
 
 [semantics.md](semantics.md) says how exact the translation is.
 
 | State | Rows |
 | --- | --- |
-| Translates, and a case compares it with Direct3D | 116 |
-| Translates, and naga validates it | 150 |
+| Translates, and a case compares it with Direct3D | 147 |
+| Translates, and naga validates it | 122 |
 | Not yet | 16 |
 | No equivalent | 58 |
 
@@ -38,7 +38,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | --- | --- | --- | --- | --- | --- | --- |
 | Pixel shader | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/arithmetic](../conformance/cases/d3d9/arithmetic.hlsl), [modern/arithmetic](../conformance/cases/modern/arithmetic.hlsl) |
 | Vertex shader with `POSITION` | d3d9 | vertex | yes | yes | yes | no |
-| Vertex shader with `SV_Position` | d3d11, modern | vertex | yes | yes | yes | no |
+| Vertex shader with `SV_Position` | d3d11, modern | vertex | yes | yes | yes | [vertex/transform](../conformance/cases/vertex/transform.hlsl), [vertex/attribute_sizes](../conformance/cases/vertex/attribute_sizes.hlsl) |
 | Compute shader | d3d11, modern | compute | yes | yes | yes | [compute/thread_ids](../conformance/cases/compute/thread_ids.hlsl) |
 | Several entry points in one file | d3d11, modern | pixel | yes | yes | yes | no |
 | Geometry shader | d3d11, modern | other | yes | **no equivalent**: WebGPU has no geometry and tessellation shaders | | |
@@ -52,11 +52,11 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 
 | Feature | Dialects | Stage | Parses | Translates | Validates | Compared with Direct3D |
 | --- | --- | --- | --- | --- | --- | --- |
-| `SV_VertexID`, `SV_InstanceID` | d3d11, modern | vertex | yes | yes | yes | no |
+| `SV_VertexID`, `SV_InstanceID` | d3d11, modern | vertex | yes | yes | yes | [vertex/vertex_ids](../conformance/cases/vertex/vertex_ids.hlsl) |
 | `SV_ViewID` | modern | vertex | yes | **no equivalent**: `v` with the semantic SV_ViewID has no equivalent in WebGPU | | |
 | `SV_StartVertexLocation` | modern | vertex | yes | **no equivalent**: `v` with the semantic SV_StartVertexLocation has no equivalent in WebGPU | | |
 | `SV_StartInstanceLocation` | modern | vertex | yes | **no equivalent**: `v` with the semantic SV_StartInstanceLocation has no equivalent in WebGPU | | |
-| `SV_Position` of a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
+| `SV_Position` of a vertex shader | d3d11, modern | vertex | yes | yes | yes | [vertex/transform](../conformance/cases/vertex/transform.hlsl) |
 | `SV_ClipDistance` and `SV_ClipDistance1` of a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
 | `SV_ClipDistance` of a pixel shader | d3d11, modern | pixel | yes | **no equivalent**: `c` with the semantic SV_ClipDistance has no equivalent in WebGPU | | |
 | `SV_RenderTargetArrayIndex` | d3d11, modern | vertex | yes | **no equivalent**: `v` with the semantic SV_RenderTargetArrayIndex has no equivalent in WebGPU | | |
@@ -101,15 +101,15 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `vector` and `matrix` without arguments, `float1` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `snorm float4`, `unorm float` | d3d11, modern | pixel | yes | yes | yes | no |
 | Matrices of floats | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/matrices](../conformance/cases/d3d9/matrices.hlsl), [modern/matrices](../conformance/cases/modern/matrices.hlsl) |
-| Matrices with one row or one column | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
-| Matrices of integers and bools | d3d11, modern | pixel | yes | yes | yes | no |
+| Matrices with one row or one column | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/uniform_line_matrix](../conformance/cases/modern/uniform_line_matrix.hlsl), [modern/matrix_column_swizzle](../conformance/cases/modern/matrix_column_swizzle.hlsl) |
+| Matrices of integers and bools | d3d11, modern | pixel | yes | yes | yes | [modern/uniform_int_matrix](../conformance/cases/modern/uniform_int_matrix.hlsl), [modern/uniform_bool_matrix](../conformance/cases/modern/uniform_bool_matrix.hlsl) |
 | `half` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `min16float`, `min10float`, `min16int`, `min12int`, `min16uint` | d3d11, modern | pixel | yes | yes | yes | no |
 | `float16_t`, `int16_t`, `uint16_t`, with 32 bits | modern | pixel | yes | yes, with a warning: `float16_t` is 32-bit in WGSL | yes | [modern/half_bits](../conformance/cases/modern/half_bits.hlsl) |
 | `double`, with 32 bits | d3d11, modern | pixel | yes | yes, with a warning: `double` is 32-bit in WGSL | yes | no |
 | `int64_t`, `uint64_t`, with 32 bits | modern | pixel | yes | yes, with a warning: `int64_t` is 32-bit in WGSL | yes | no |
-| `uint8_t4_packed` | modern | pixel | yes | yes | yes | no |
-| `int8_t4_packed` | modern | pixel | yes | yes | yes | no |
+| `uint8_t4_packed` | modern | pixel | yes | yes | yes | [compute/packed_types](../conformance/cases/compute/packed_types.hlsl) |
+| `int8_t4_packed` | modern | pixel | yes | yes | yes | [compute/packed_types](../conformance/cases/compute/packed_types.hlsl) |
 | Arrays, also of arrays | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/arrays](../conformance/cases/d3d9/arrays.hlsl), [modern/arrays](../conformance/cases/modern/arrays.hlsl) |
 | Arrays with the size of their value | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Structs and nested structs | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/structs](../conformance/cases/d3d9/structs.hlsl), [compute/buffer_layouts](../conformance/cases/compute/buffer_layouts.hlsl) |
@@ -122,10 +122,11 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Enums, `enum class` and the type of an enum | modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | `typedef` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `using Color = float4;` | modern | pixel | yes | yes | yes | no |
-| Struct templates and their specializations | modern | pixel | yes | yes | yes | no |
-| Alias templates | modern | pixel | yes | yes | yes | no |
-| Bit fields | modern | pixel | yes | yes | yes | no |
-| Resources in local structs and in structs as parameters | d3d11, modern | pixel | yes | yes | yes | no |
+| Struct templates | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
+| Specializations of a struct template | modern | pixel | yes | yes | yes | no |
+| Alias templates | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
+| Bit fields | modern | pixel | yes | yes | yes | [compute/bit_fields](../conformance/cases/compute/bit_fields.hlsl) |
+| Resources in local structs and in structs as parameters | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl), [modern/buffers_with_two_names](../conformance/cases/modern/buffers_with_two_names.hlsl) |
 | Resources in global structs | d3d11, modern | pixel | yes | **not yet**: a struct with a resource is supported only as a local variable, a parameter or a result | | |
 
 ## Expressions
@@ -143,25 +144,25 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Comparisons, `!` and `?:` on matrices | d3d9, d3d11 | pixel | yes | yes | yes | no |
 | `&&` and `||` that skip the right side | modern | pixel | yes | yes | yes | [modern/short_circuit](../conformance/cases/modern/short_circuit.hlsl) |
 | `?:` that evaluates one side | modern | pixel | yes | yes | yes | no |
-| `&&` and `||` that evaluate both sides | d3d9, d3d11 | pixel | yes | yes | yes | [modern/no_short_circuit](../conformance/cases/modern/no_short_circuit.hlsl) |
-| `?:` that evaluates both sides | d3d9, d3d11 | pixel | yes | yes | yes | no |
+| `&&` and `||` that evaluate both sides | d3d9, d3d11 | pixel | yes | yes | yes | [modern/no_short_circuit](../conformance/cases/modern/no_short_circuit.hlsl), [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl) |
+| `?:` that evaluates both sides | d3d9, d3d11 | pixel | yes | yes | yes | [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl) |
 | `?:` on vectors | d3d9, d3d11 | pixel | yes | yes | yes | [d3d9/branches](../conformance/cases/d3d9/branches.hlsl), [modern/any_all](../conformance/cases/modern/any_all.hlsl) |
 | `&&`, `||` and `!` on vectors | d3d9, d3d11 | pixel | yes | yes | yes | no |
-| Assignments, `++`, `--` and the comma as values | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
-| The order of side effects | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl), [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl) |
+| Assignments, `++`, `--` and the comma as values | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl) |
+| The order of side effects | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl), [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl), [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl) |
 | Swizzles, also as targets | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/swizzles](../conformance/cases/d3d9/swizzles.hlsl), [modern/swizzles](../conformance/cases/modern/swizzles.hlsl) |
 | Swizzles of a scalar | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Matrix elements `_m01`, `_12`, `m[i][j]`, also as targets | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/matrix_elements](../conformance/cases/modern/matrix_elements.hlsl), [modern/matrix_swizzle_write](../conformance/cases/modern/matrix_swizzle_write.hlsl) |
 | Computed indexes of vectors, matrices and arrays | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/arrays](../conformance/cases/modern/arrays.hlsl), [modern/cbuffer_matrices](../conformance/cases/modern/cbuffer_matrices.hlsl) |
 | Writes to a vector or a matrix with a computed index | modern | pixel | yes | yes | yes | no |
-| Implicit conversions and casts | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/conversions](../conformance/cases/modern/conversions.hlsl) |
+| Implicit conversions and casts | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/conversions](../conformance/cases/modern/conversions.hlsl), [d3d11/conversions](../conformance/cases/d3d11/conversions.hlsl) |
 | `(S)0` for a struct | d3d9, d3d11, modern | pixel | yes | yes | yes | [compute/struct_functions](../conformance/cases/compute/struct_functions.hlsl) |
-| Casts between structs, arrays and vectors | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
+| Casts between structs, arrays and vectors | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d11/conversions](../conformance/cases/d3d11/conversions.hlsl) |
 | Initializer lists | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/arrays](../conformance/cases/modern/arrays.hlsl) |
-| Hexadecimal and octal numbers and suffixes | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
+| Hexadecimal and octal numbers and suffixes | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d11/constants](../conformance/cases/d3d11/constants.hlsl) |
 | Binary numbers, `1ull` and `1.5L` | modern | pixel | yes | yes | yes | no |
 | `Length` of an array | d3d9, d3d11 | pixel | yes | yes | yes | no |
-| `sizeof` | modern | pixel | yes | yes | yes | no |
+| `sizeof` | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
 
 ## Statements and attributes
 
@@ -169,7 +170,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | --- | --- | --- | --- | --- | --- | --- |
 | `if` and `else` | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/branches](../conformance/cases/d3d9/branches.hlsl) |
 | `for`, `while`, `do`, `break`, `continue` | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/for_loops](../conformance/cases/d3d9/for_loops.hlsl), [modern/for_loops](../conformance/cases/modern/for_loops.hlsl) |
-| A `for` variable that stays visible after the loop | d3d9, d3d11 | pixel | yes | yes | yes | [d3d9/loop_shadowing](../conformance/cases/d3d9/loop_shadowing.hlsl) |
+| A `for` variable that stays visible after the loop | d3d9, d3d11 | pixel | yes | yes | yes | [d3d9/loop_shadowing](../conformance/cases/d3d9/loop_shadowing.hlsl), [d3d11/loop_variables](../conformance/cases/d3d11/loop_variables.hlsl) |
 | `switch` | d3d11, modern | pixel | yes | yes | yes | [modern/switch_cases](../conformance/cases/modern/switch_cases.hlsl) |
 | A `case` that falls into the next one | modern | pixel | yes | yes | yes | no |
 | `discard` | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
@@ -187,10 +188,10 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 
 | Feature | Dialects | Stage | Parses | Translates | Validates | Compared with Direct3D |
 | --- | --- | --- | --- | --- | --- | --- |
-| Overloads | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/sampler_parameters](../conformance/cases/d3d9/sampler_parameters.hlsl) |
+| Overloads | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/sampler_parameters](../conformance/cases/d3d9/sampler_parameters.hlsl), [d3d11/overloads](../conformance/cases/d3d11/overloads.hlsl), [modern/overload_out_parameter](../conformance/cases/modern/overload_out_parameter.hlsl) |
 | Prototypes | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Overloads that differ only in the precision | d3d11, modern | pixel | yes | yes | yes | no |
-| `out` and `inout`, also with parts of a variable | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl) |
+| `out` and `inout`, also with parts of a variable | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl), [modern/overload_matrix_swizzle](../conformance/cases/modern/overload_matrix_swizzle.hlsl) |
 | `in`, `const` and `uniform` parameters | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Arrays as parameters and results | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | `groupshared` arrays as parameters | modern | compute | yes | yes | yes | no |
@@ -198,17 +199,17 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Methods and `this` | d3d11, modern | pixel | yes | yes | yes | [compute/struct_functions](../conformance/cases/compute/struct_functions.hlsl), [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | Methods outside of the struct | d3d11, modern | pixel | yes | yes | yes | no |
 | `static` methods and fields | d3d11, modern | pixel | yes | yes | yes | no |
-| Operators of a struct | modern | pixel | yes | yes | yes | no |
-| Function templates | modern | pixel | yes | yes | yes | no |
+| Operators of a struct | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
+| Function templates | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
 | Namespaces | d3d11, modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | `using namespace A;` | modern | pixel | yes | **not yet**: `using namespace` is not supported yet; write the namespace before the names | | |
 | `using A::f;` | modern | pixel | yes | **not yet**: `using` of a name is not supported yet; write the namespace before the name | | |
 | Textures as parameters | d3d11, modern | pixel | yes | yes | yes | [modern/offsets_in_loops](../conformance/cases/modern/offsets_in_loops.hlsl) |
-| Samplers and buffers as parameters, resources as local variables | d3d11, modern | pixel | yes | yes | yes | no |
-| Resources as the result of a function and in `out` parameters | d3d11, modern | pixel | yes | yes | yes | no |
-| Local resources that get their value later | d3d11, modern | pixel | yes | yes | yes | no |
-| Local arrays of resources | d3d11, modern | pixel | yes | yes | yes | no |
-| `static const` names for a resource | d3d11, modern | pixel | yes | yes | yes | no |
+| Samplers and buffers as parameters, resources as local variables | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl), [modern/buffers_with_two_names](../conformance/cases/modern/buffers_with_two_names.hlsl) |
+| Resources as the result of a function and in `out` parameters | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
+| Local resources that get their value later | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
+| Local arrays of resources | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
+| `static const` names for a resource | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | `static` local resources | d3d11 | pixel | yes | **not yet**: a `static` local with a resource is not supported yet | | |
 | Local resources that change in a loop | d3d11, modern | pixel | yes | **not yet**: a variable that names another resource in the next pass of a loop is not supported | | |
 | `_Static_assert` | modern | pixel | yes | yes | yes | no |
@@ -241,7 +242,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `static` and `static const` globals | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl) |
 | A write to a uniform | d3d9 | pixel | yes | yes | yes | [d3d9/written_global](../conformance/cases/d3d9/written_global.hlsl) |
 | `cbuffer` with the layout of Direct3D 10 | d3d11, modern | pixel | yes | yes | yes | [modern/constant_buffer_layout](../conformance/cases/modern/constant_buffer_layout.hlsl) |
-| Structs, arrays, matrices and bools in a `cbuffer` | d3d11, modern | pixel | yes | yes | yes | [modern/cbuffer_matrices](../conformance/cases/modern/cbuffer_matrices.hlsl) |
+| Structs, arrays, matrices and bools in a `cbuffer` | d3d11, modern | pixel | yes | yes | yes | [modern/cbuffer_matrices](../conformance/cases/modern/cbuffer_matrices.hlsl), [modern/uniform_struct_alignment](../conformance/cases/modern/uniform_struct_alignment.hlsl), [modern/uniform_bool_matrix](../conformance/cases/modern/uniform_bool_matrix.hlsl) |
 | `ConstantBuffer<T>` | modern | pixel | yes | yes | yes | no |
 | Arrays of `ConstantBuffer<T>` | modern | pixel | yes | **not yet**: arrays of constant buffers are not supported yet | | |
 | `tbuffer` | d3d11, modern | pixel | yes | yes | yes | no |
@@ -318,13 +319,15 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `GetSamplePosition` | d3d11, modern | pixel | yes | **no equivalent**: `GetSamplePosition` has no equivalent in WGSL | | |
 | `CalculateLevelOfDetail` | d3d11, modern | pixel | yes | **no equivalent**: `CalculateLevelOfDetail` has no equivalent in WGSL | | |
 | `CalculateLevelOfDetailUnclamped` | d3d11, modern | pixel | yes | **no equivalent**: `CalculateLevelOfDetailUnclamped` has no equivalent in WGSL | | |
-| `SamplerState` with states, without their effect | d3d11, modern | pixel | yes | yes | yes | no |
+| `SamplerState` with states, without their effect | d3d11, modern | pixel | yes | yes | yes | [d3d11/effect_file](../conformance/cases/d3d11/effect_file.hlsl) |
 | `RWTexture2DMS` | modern | pixel | yes | **no equivalent**: `RWTexture2DMS` has no equivalent in WGSL | | |
 | `FeedbackTexture2D` | modern | pixel | yes | **no equivalent**: `FeedbackTexture2D` has no equivalent in WGSL | | |
-| `RWTexture2D`: `Load`, `[]` and writes | d3d11, modern | compute | yes | yes | yes | no |
+| `RWTexture2D`: `[]` and writes | d3d11, modern | compute | yes | yes | yes | [compute/image_reads](../conformance/cases/compute/image_reads.hlsl), [compute/image_formats](../conformance/cases/compute/image_formats.hlsl) |
+| `Load` of an `RWTexture2D` | d3d11, modern | compute | yes | yes | yes | no |
 | Reads and writes of an `RWTexture2D<float4>` | d3d11, modern | compute | yes | yes, with a warning: `t` is read and written with the format rgba32float, which needs the WebGPU feature `texture-formats-tier2` | yes | no |
-| `RWTexture1D`, `RWTexture3D`, `RWTexture1DArray`, `RWTexture2DArray` | d3d11, modern | compute | yes | yes | yes | no |
-| `RWTexture2D<unorm float4>` | d3d11, modern | compute | yes | yes | yes | no |
+| `RWTexture3D`, `RWTexture2DArray` | d3d11, modern | compute | yes | yes | yes | [compute/image_formats](../conformance/cases/compute/image_formats.hlsl) |
+| `RWTexture1D`, `RWTexture1DArray` | d3d11, modern | compute | yes | yes | yes | no |
+| `RWTexture2D<unorm float4>` | d3d11, modern | compute | yes | yes | yes | [compute/image_formats](../conformance/cases/compute/image_formats.hlsl) |
 | `RasterizerOrderedTexture2D` | d3d11, modern | pixel | yes | **no equivalent**: `RasterizerOrderedTexture2D` has no equivalent in WGSL | | |
 | `RasterizerOrderedStructuredBuffer` | d3d11, modern | pixel | yes | **no equivalent**: `RasterizerOrderedStructuredBuffer` has no equivalent in WGSL | | |
 
@@ -347,7 +350,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Reads and writes outside of a buffer | d3d11, modern | compute | yes | yes | yes | [compute/out_of_bounds](../conformance/cases/compute/out_of_bounds.hlsl) |
 | `globallycoherent`, without an effect | d3d11, modern | compute | yes | yes | yes | no |
 | Writable buffers in a pixel shader | d3d11, modern | pixel | yes | yes | yes | no |
-| Textures and buffers in a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
+| Textures and buffers in a vertex shader | d3d11, modern | vertex | yes | yes | yes | [vertex/vertex_textures](../conformance/cases/vertex/vertex_textures.hlsl), [vertex/vertex_ids](../conformance/cases/vertex/vertex_ids.hlsl) |
 | Writable buffers in a vertex shader | d3d11, modern | vertex | yes | **no equivalent**: `b` is writable, which WebGPU does not allow in a vertex shader | | |
 | Arrays of resources | d3d11, modern | pixel | yes | yes | yes | no |
 | Arrays of arrays of resources | d3d11, modern | pixel | yes | **not yet**: nested arrays of resources are not supported | | |
@@ -363,7 +366,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `[numthreads]`, also with constants | d3d11, modern | compute | yes | yes | yes | [compute/thread_ids](../conformance/cases/compute/thread_ids.hlsl), [compute/groupshared_sum](../conformance/cases/compute/groupshared_sum.hlsl) |
 | `groupshared` scalars and arrays | d3d11, modern | compute | yes | yes | yes | [compute/groupshared_sum](../conformance/cases/compute/groupshared_sum.hlsl), [compute/atomic_signed](../conformance/cases/compute/atomic_signed.hlsl) |
 | `groupshared` structs | d3d11, modern | compute | yes | yes | yes | no |
-| `GroupMemoryBarrierWithGroupSync` | d3d11, modern | compute | yes | yes | yes | [compute/groupshared_sum](../conformance/cases/compute/groupshared_sum.hlsl), [compute/atomic_signed](../conformance/cases/compute/atomic_signed.hlsl) |
+| `GroupMemoryBarrierWithGroupSync` | d3d11, modern | compute | yes | yes | yes | [compute/groupshared_sum](../conformance/cases/compute/groupshared_sum.hlsl), [compute/atomic_signed](../conformance/cases/compute/atomic_signed.hlsl), [compute/barrier_in_loop](../conformance/cases/compute/barrier_in_loop.hlsl) |
 | `DeviceMemoryBarrierWithGroupSync`, `AllMemoryBarrierWithGroupSync` | d3d11, modern | compute | yes | yes | yes | no |
 | `GroupMemoryBarrier`, `DeviceMemoryBarrier`, `AllMemoryBarrier` | d3d11, modern | compute | yes | yes, with a warning: `GroupMemoryBarrier` also waits for the other threads in WGSL | yes | no |
 | `Barrier` | modern | compute | yes | **not yet**: unknown name `UAV_MEMORY` | | |
@@ -458,6 +461,6 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Feature | Dialects | Stage | Parses | Translates | Validates | Compared with Direct3D |
 | --- | --- | --- | --- | --- | --- | --- |
 | `technique`, `pass`, without an effect | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
-| `technique11`, without an effect | d3d11, modern | pixel | yes | yes | yes | no |
-| Annotations, without an effect | d3d9, d3d11 | pixel | yes | yes | yes | no |
-| State objects and strings that no code reads | d3d11 | pixel | yes | yes | yes | no |
+| `technique11`, without an effect | d3d11, modern | pixel | yes | yes | yes | [d3d11/effect_file](../conformance/cases/d3d11/effect_file.hlsl) |
+| Annotations, without an effect | d3d9, d3d11 | pixel | yes | yes | yes | [d3d11/effect_file](../conformance/cases/d3d11/effect_file.hlsl) |
+| State objects and strings that no code reads | d3d11 | pixel | yes | yes | yes | [d3d11/effect_file](../conformance/cases/d3d11/effect_file.hlsl) |
