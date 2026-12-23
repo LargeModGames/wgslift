@@ -105,6 +105,11 @@ The adapted rate in percent. `directxtk` is DirectXTK, DirectXTK12 and the copie
 Not run yet.
 <!-- /bench:projects -->
 
+41 of these shaders are valid only by another way than wgslift. 27 of them are vertex shaders
+without a position, which feed a hull or geometry shader. wgslift refuses them, because WebGPU has
+no such stages. Tint adds a position of zeros, so the WGSL is valid but draws nothing. 67 shaders
+are valid only with wgslift.
+
 One project and one kind of file decide much of the differences:
 
 <!-- bench:without -->
@@ -401,8 +406,8 @@ Not run yet.
   use more than 10 % during a round, the whole round is thrown away and measured again. No time has
   an influence on this. At first the second limit was 5 % too. But Windows and the virus scanner work
   for each new process of the run, and that counts as the work of others, so the run stopped in the
-  table "from file to file". With 8 threads others came close to 5 % too, but only for wgslift, so
-  the limit probably kept only its quietest rounds. None of the times of that run are on this page.
+  table "from file to file". With 8 threads others can use more than 5 % too, but only while wgslift
+  runs, so the old limit kept only its quieter rounds. This page has no time of that run.
 - The time of a shader is the median of its rounds. Ratios are geometric means over the shaders.
 - No sample is removed as an outlier. The tables show how many are far from the median.
 - One sample of the table with threads takes at least a second: the set runs as often as this needs.
