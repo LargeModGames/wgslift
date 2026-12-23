@@ -46,6 +46,7 @@ count.hlsl:4:20: error: WGSL has no atomic operations on textures; use a buffer
 | ... with the semantic SV_RenderTargetArrayIndex has no equivalent in WebGPU | Draw each layer in a pass of its own |
 | ... are both @group(0) @binding(100) | Two resources name the same register. Rename one, or use `Bindings::Packed` |
 | `float16_t` is 32-bit in WGSL, a warning | A 16-bit value gets more precision than in Direct3D, and a `double` less. Check code that depends on it |
+| `Buffer<float4>` has 32 bits for each component in WGSL, a warning | WebGPU has no formats for buffers. Data of the view format `R32G32B32A32_FLOAT` needs no change. Convert data of another format, such as RGBA8, before you upload it |
 | ... takes a free location, a warning | Set the location in both stages: [`--location`](reflection.md#what-hlsl-leaves-open) |
 
 [features.md](features.md) lists what is missing, with the message for each.

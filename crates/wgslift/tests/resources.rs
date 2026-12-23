@@ -444,6 +444,22 @@ fn a_computed_index_into_writable_resources_becomes_a_switch() {
     assert!(error.contains("`b` needs a constant index here"), "{error}");
 }
 
+#[test]
+fn a_typed_buffer_that_the_shader_uses_is_a_warning() {
+    let source = "Buffer<unorm float4> a; RWBuffer<uint> b[2]; Buffer<int> unused;
+        StructuredBuffer<uint> c;
+        [numthreads(1, 1, 1)] void main() { b[1][0] = a[0].x + c[0]; }";
+    let (output, _) = valid(source, options(Stage::Compute));
+    let messages: Vec<&str> = output.diagnostics.iter().map(|d| &d.message[..]).collect();
+    let expected = ["Buffer<float4>", "RWBuffer<uint>"].map(|ty| {
+        format!(
+            "`{ty}` has 32 bits for each component in WGSL; convert the data if the view has \
+             another format"
+        )
+    });
+    assert_eq!(messages, expected);
+}
+
 /// Element types of a structured buffer, and the strides that FXC reports.
 const STRIDES: &[(&str, u32)] = &[
     ("float", 4),

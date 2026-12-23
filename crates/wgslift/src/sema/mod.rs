@@ -33,7 +33,7 @@ use wgslift_syntax::{Diagnostic, Severity, Span};
 
 use crate::interface::without_centroid;
 use crate::ir::{self, BlockKind, BlockMember, Expr, ExprKind, ParamDir, Root, Space, Stmt};
-use crate::types::{Precision, Resource, SamplerDim, Scalar, Type};
+use crate::types::{BufferKind, Precision, Resource, SamplerDim, Scalar, Type};
 use crate::{Dialect, Stage};
 
 pub(crate) use fold::count as component_count;
@@ -1820,6 +1820,16 @@ impl Analyzer<'_> {
             {
                 self.globals.insert(name, g);
                 continue;
+            }
+            if let Some(Resource::Buffer { kind, .. }) = element(&ty).resource()
+                && *kind == BufferKind::Typed
+            {
+                let message = format!(
+                    "`{}` has 32 bits for each component in WGSL; convert the data if the view \
+                     has another format",
+                    expr::type_name(element(&ty))
+                );
+                self.warning(d.span, message);
             }
             let mut default = None;
             match (&d.init, space) {

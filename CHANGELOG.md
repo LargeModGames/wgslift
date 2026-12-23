@@ -107,6 +107,8 @@ Messages
   message names the part and says what is missing. At most 100 errors are reported.
 - A warning is about code that the entry point reaches, so a shared header does not add its own.
 - A dropped attribute that can change the result, such as `[[vk::push_constant]]`, is a warning.
+- A `Buffer<T>` or an `RWBuffer<T>` gives a warning: it has 32 bits for each component in WGSL, so
+  the host converts data of another format.
 - `Diagnostic::unsupported`, also in the JSON, tells such a gap from a mistake in the shader.
 
 ### Changed

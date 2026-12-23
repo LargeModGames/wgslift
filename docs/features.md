@@ -345,9 +345,9 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 
 | Feature | Dialects | Stage | Parses | Translates | Validates | Compared with Direct3D |
 | --- | --- | --- | --- | --- | --- | --- |
-| `Buffer` | d3d11, modern | compute | yes | yes | yes | [compute/typed_buffer](../conformance/cases/compute/typed_buffer.hlsl) |
-| `RWBuffer` | d3d11, modern | compute | yes | yes | yes | [compute/typed_buffer](../conformance/cases/compute/typed_buffer.hlsl) |
-| `Buffer<unorm float4>`, `RWBuffer<float4>`, with 32 bits for each component | d3d11, modern | compute | yes | yes | yes | no |
+| `Buffer` | d3d11, modern | compute | yes | yes, with a warning: `Buffer<float>` has 32 bits for each component in WGSL; convert the data if the view has another format | yes | [compute/typed_buffer](../conformance/cases/compute/typed_buffer.hlsl) |
+| `RWBuffer` | d3d11, modern | compute | yes | yes, with a warning: `RWBuffer<float>` has 32 bits for each component in WGSL; convert the data if the view has another format | yes | [compute/typed_buffer](../conformance/cases/compute/typed_buffer.hlsl) |
+| `Buffer<unorm float4>`, `RWBuffer<float4>`, with 32 bits for each component | d3d11, modern | compute | yes | yes, with a warning: `Buffer<float4>` has 32 bits for each component in WGSL; convert the data if the view has another format | yes | no |
 | `StructuredBuffer` | d3d11, modern | compute | yes | yes | yes | [compute/structured_struct](../conformance/cases/compute/structured_struct.hlsl), [compute/structured_float](../conformance/cases/compute/structured_float.hlsl) |
 | `RWStructuredBuffer` | d3d11, modern | compute | yes | yes | yes | [compute/structured_struct](../conformance/cases/compute/structured_struct.hlsl), [compute/buffer_layouts](../conformance/cases/compute/buffer_layouts.hlsl) |
 | Matrices, arrays and structs in a structured buffer | d3d11, modern | compute | yes | yes | yes | [compute/structured_matrix](../conformance/cases/compute/structured_matrix.hlsl), [compute/buffer_layouts](../conformance/cases/compute/buffer_layouts.hlsl) |
@@ -360,7 +360,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Reads and writes outside of a buffer | d3d11, modern | compute | yes | yes | yes | [compute/out_of_bounds](../conformance/cases/compute/out_of_bounds.hlsl) |
 | `globallycoherent`, without an effect | d3d11, modern | compute | yes | yes | yes | no |
 | Writable buffers in a pixel shader | d3d11, modern | pixel | yes | yes | yes | no |
-| Textures and buffers in a vertex shader | d3d11, modern | vertex | yes | yes | yes | [vertex/vertex_textures](../conformance/cases/vertex/vertex_textures.hlsl), [vertex/vertex_ids](../conformance/cases/vertex/vertex_ids.hlsl) |
+| Textures and buffers in a vertex shader | d3d11, modern | vertex | yes | yes, with a warning: `Buffer<float4>` has 32 bits for each component in WGSL; convert the data if the view has another format | yes | [vertex/vertex_textures](../conformance/cases/vertex/vertex_textures.hlsl), [vertex/vertex_ids](../conformance/cases/vertex/vertex_ids.hlsl) |
 | Writable buffers in a vertex shader | d3d11, modern | vertex | yes | **no equivalent**: `b` is writable, which WebGPU does not allow in a vertex shader | | |
 | Arrays of resources | d3d11, modern | pixel | yes | yes | yes | no |
 | Arrays of arrays of resources | d3d11, modern | pixel | yes | **not yet**: nested arrays of resources are not supported | | |
@@ -385,7 +385,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `InterlockedAdd`, `And`, `Or`, `Xor`, `Min`, `Max` | d3d11, modern | compute | yes | yes | yes | [compute/atomics](../conformance/cases/compute/atomics.hlsl), [compute/atomic_signed](../conformance/cases/compute/atomic_signed.hlsl) |
 | Atomics on members of structs | d3d11, modern | compute | yes | yes | yes | no |
 | `InterlockedCompareExchange` | d3d11, modern | compute | yes | yes | yes | [compute/atomics](../conformance/cases/compute/atomics.hlsl) |
-| `InterlockedExchange`, `InterlockedCompareStore`, atomics on an `RWBuffer` | d3d11, modern | compute | yes | yes | yes | no |
+| `InterlockedExchange`, `InterlockedCompareStore`, atomics on an `RWBuffer` | d3d11, modern | compute | yes | yes, with a warning: `RWBuffer<uint>` has 32 bits for each component in WGSL; convert the data if the view has another format | yes | no |
 | Atomic exchanges of floats | modern | compute | yes | yes | yes | no |
 | Atomic methods of `RWByteAddressBuffer` | d3d11, modern | compute | yes | yes | yes | [compute/atomics](../conformance/cases/compute/atomics.hlsl) |
 | Signed `InterlockedMin` on an `RWByteAddressBuffer` | d3d11, modern | compute | yes | **not yet**: `InterlockedMin` with an int is not supported on this buffer | | |

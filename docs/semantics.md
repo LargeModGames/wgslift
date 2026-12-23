@@ -134,7 +134,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | A matrix in a buffer | `d3d9` | rows, unless the source says `column_major`. This is not the default of FXC |
 | `StructuredBuffer<float3>` | `d3d11`, `modern` | `array<array<f32, 3>>`, because a `vec3f` takes 16 bytes |
 | `ByteAddressBuffer` | `d3d11`, `modern` | `array<u32>` with the address divided by 4 |
-| `Buffer<T>`, `RWBuffer<T>` | `d3d11`, `modern` | a storage buffer with 32 bits for each component: `Buffer<unorm float4>` is an `array<vec4f>`. WebGPU has no texel buffers, so the host converts data of another format, such as RGBA8 |
+| `Buffer<T>`, `RWBuffer<T>` | `d3d11`, `modern` | a storage buffer with 32 bits for each component: `Buffer<unorm float4>` is an `array<vec4f>`. WebGPU has no texel buffers, so the host converts data of another format, such as RGBA8. A warning says so |
 | `tbuffer`, `TextureBuffer<T>` | `d3d11`, `modern` | a uniform buffer, as for a `cbuffer` |
 | `Append`, `Consume`, `IncrementCounter`, `DecrementCounter` | `d3d11`, `modern` | an atomic in a second storage buffer (`BindingKind::Counter`), which the host creates and resets. `c ? b.IncrementCounter() : 0` counts always in `d3d11`, and in `modern` only when `c` is true |
 | A read past the end gives 0, a write there does nothing | `d3d11`, `modern` | a test of `arrayLength`, `textureDimensions` and `textureNumLevels`. See [`bounds_checks`](#options-that-change-results) |
