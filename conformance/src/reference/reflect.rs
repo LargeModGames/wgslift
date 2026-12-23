@@ -29,7 +29,7 @@ pub struct ConstantBuffer {
     pub leaves: Vec<Leaf>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Resource {
     pub name: String,
     pub slot: u32,
@@ -86,6 +86,26 @@ fn component(ty: D3D_REGISTER_COMPONENT_TYPE) -> Scalar {
 }
 
 impl Reflection {
+    /// Adds what the vertex shader binds. Both stages share the registers.
+    pub fn add_stage(&mut self, other: Reflection) {
+        for buffer in other.constants {
+            let same = |b: &&mut ConstantBuffer| (b.slot, b.space) == (buffer.slot, buffer.space);
+            match self.constants.iter_mut().find(same) {
+                Some(known) => {
+                    for (a, b) in known.leaves.iter_mut().zip(&buffer.leaves) {
+                        a.used |= b.used;
+                    }
+                }
+                None => self.constants.push(buffer),
+            }
+        }
+        for resource in other.resources {
+            if !self.resources.contains(&resource) {
+                self.resources.push(resource);
+            }
+        }
+    }
+
     pub fn read(from: &ID3D12ShaderReflection) -> Result<Reflection, String> {
         let mut result = Reflection::default();
         // SAFETY: every descriptor is a local that the call fills.

@@ -5,7 +5,7 @@ use conformance::directive;
 use conformance::report::{Class, Report};
 
 /// Cases that show a known defect of wgslift or naga. Remove a line when it gets the fix.
-const KNOWN_FAILURES: [(&str, Class); 29] = [
+const KNOWN_FAILURES: [(&str, Class); 31] = [
     ("compute/float_to_int_out_of_range.hlsl", Class::Mismatch),
     ("d3d9/sincos_matrix.hlsl", Class::Unsupported),
     ("d3d9/sincos_same_place.hlsl", Class::Mismatch),
@@ -35,6 +35,10 @@ const KNOWN_FAILURES: [(&str, Class); 29] = [
     ("modern/uniform_struct_matrix.hlsl", Class::ExecutionError),
     ("modern/zero_array_argument.hlsl", Class::Unsupported),
     ("modern/zero_struct_member.hlsl", Class::ExecutionError),
+    // wgpu has no clip distances on Direct3D 12.
+    ("vertex/clip_distance.hlsl", Class::WgslInvalid),
+    // wgpu 30 gives `w` and not `1 / w` on Direct3D 12; wgpu 31 is right.
+    ("vertex/interpolation.hlsl", Class::Mismatch),
 ];
 
 fn folder() -> PathBuf {

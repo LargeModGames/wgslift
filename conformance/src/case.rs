@@ -255,6 +255,32 @@ impl Tolerance {
     }
 }
 
+/// The vertex shader of a pixel shader case, from the same HLSL. It draws a list of
+/// triangles in place of the full-screen triangle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Vertex {
+    pub entry: String,
+    pub vertices: u32,
+    pub instances: u32,
+    /// The vertex buffers by semantic, such as `POSITION0`, with one element per vertex.
+    pub attributes: Vec<Buffer>,
+}
+
+impl Vertex {
+    /// The buffer of the attribute with this semantic. `POSITION` is `POSITION0`.
+    pub fn attribute(&self, semantic: &str) -> Result<&Buffer, String> {
+        let index = match semantic.ends_with(|c: char| c.is_ascii_digit()) {
+            true => "",
+            false => "0",
+        };
+        let semantic = format!("{semantic}{index}");
+        self.attributes
+            .iter()
+            .find(|a| a.name.eq_ignore_ascii_case(&semantic))
+            .ok_or(format!("the case has no attribute `{semantic}`"))
+    }
+}
+
 /// Hand-written WGSL that runs in place of wgslift's output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Wgsl {
@@ -270,6 +296,7 @@ pub struct Case {
     pub wgsl: Option<Wgsl>,
     pub stage: Stage,
     pub entry: String,
+    pub vertex: Option<Vertex>,
     pub dialect: Dialect,
     /// The `-HV` value for DXC.
     pub hlsl_version: String,
@@ -301,6 +328,7 @@ impl Case {
             wgsl: None,
             stage,
             entry: "main".to_string(),
+            vertex: None,
             dialect,
             hlsl_version: "2021".to_string(),
             model: 0,
@@ -386,6 +414,14 @@ impl Case {
             .map_or(DEFAULT_INPUT, |i| i.value)
     }
 
+    /// This case with the vertex shader as its entry point.
+    pub fn with_vertex_entry(&self, vertex: &Vertex) -> Case {
+        Case {
+            entry: vertex.entry.clone(),
+            ..self.clone()
+        }
+    }
+
     pub fn find_buffer(&self, name: &str) -> Result<&Buffer, String> {
         self.buffers
             .iter()
@@ -437,10 +473,27 @@ impl Case {
                 }
             }
         }
+        if let Some(vertex) = &self.vertex {
+            if !matches!(self.stage, Stage::Pixel { .. }) || self.wgsl.is_some() {
+                return Err("only a pixel shader in HLSL can have a vertex shader".to_string());
+            }
+            if self.references.contains(&Reference::D3d9) {
+                return Err("a Direct3D 9 case cannot have a vertex shader yet".to_string());
+            }
+            if !(1..=4096).contains(&vertex.vertices) || !(1..=256).contains(&vertex.instances) {
+                return Err("the draw is empty or too large".to_string());
+            }
+            for a in &vertex.attributes {
+                if a.words.len() < a.element.len() * vertex.vertices as usize {
+                    return Err(format!("`{}` has too few vertices", a.name));
+                }
+            }
+        }
         if self.references.is_empty() {
             return Err("the case has no reference".to_string());
         }
-        for b in &self.buffers {
+        let attributes = self.vertex.iter().flat_map(|v| &v.attributes);
+        for b in self.buffers.iter().chain(attributes) {
             if b.words.is_empty() || b.element.is_empty() || b.words.len() % b.element.len() != 0 {
                 return Err(format!("`{}` does not hold whole elements", b.name));
             }

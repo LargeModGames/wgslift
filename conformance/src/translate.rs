@@ -19,8 +19,10 @@ pub struct Program {
     /// and binding.
     pub names: BTreeMap<(u32, u32), String>,
     pub uniforms: Vec<UniformBuffer>,
-    /// The semantic of each pixel shader input, by location.
+    /// The semantic of each vertex or pixel shader input, by location.
     pub semantics: BTreeMap<u32, String>,
+    /// The vertex shader of the case. Its resources are in bind group 1.
+    pub vertex: Option<Box<Program>>,
 }
 
 #[derive(Debug, Clone)]
@@ -37,8 +39,19 @@ pub fn translate(case: &Case) -> Result<Program, String> {
         Stage::Pixel { .. } => wgslift::Stage::Fragment,
         Stage::Compute { .. } => wgslift::Stage::Compute,
     };
+    let mut program = translate_stage(case, stage, 0)?;
+    if let Some(vertex) = &case.vertex {
+        let case = case.with_vertex_entry(vertex);
+        let vertex = translate_stage(&case, wgslift::Stage::Vertex, 1)?;
+        program.vertex = Some(Box::new(vertex));
+    }
+    Ok(program)
+}
+
+fn translate_stage(case: &Case, stage: wgslift::Stage, group: u32) -> Result<Program, String> {
     let options = wgslift::Options {
         stage,
+        group,
         entry_point: case.entry.clone(),
         dialect: match case.dialect {
             Dialect::D3d9 => wgslift::Dialect::d3d9_legacy(),
@@ -92,6 +105,7 @@ pub fn translate(case: &Case) -> Result<Program, String> {
             .iter()
             .filter_map(|i| Some((i.location?, i.semantic.clone())))
             .collect(),
+        vertex: None,
         wgsl: output.wgsl,
     })
 }

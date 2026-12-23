@@ -6,7 +6,7 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::core::{Error, Interface};
+use windows::core::{Error, Interface, PCSTR};
 
 use crate::case::{Address, Buffer, Case, Compare, Dim, Sampler, Scalar, Stage, Texture};
 use crate::compare::Tensor;
@@ -15,7 +15,7 @@ use crate::report::Failure;
 
 use super::compile::{fxc, fxc_case, fxc_reflection};
 use super::reflect::{Kind, Reflection, View};
-use super::{check_dimension, created, dxgi_format, vertex_shader};
+use super::{Attribute, attributes, check_dimension, created, dxgi_format, vertex_shader};
 
 pub struct D3d11 {
     device: ID3D11Device,
@@ -33,6 +33,15 @@ struct Bindings {
     writable: Vec<(u32, Option<ID3D11UnorderedAccessView>)>,
     /// The buffers behind `writable`, by name.
     outputs: HashMap<String, ID3D11Buffer>,
+}
+
+/// The vertex shader of a draw and what it reads.
+struct Geometry<'a> {
+    code: &'a [u8],
+    shader: &'a ID3D11VertexShader,
+    attributes: Vec<Attribute>,
+    vertices: u32,
+    instances: u32,
 }
 
 impl super::Device for D3d11 {
@@ -89,7 +98,14 @@ impl D3d11 {
             Stage::Pixel { .. } => "ps_5_0",
         };
         let code = fxc_case(case, profile)?;
-        let reflection = Reflection::read(&fxc_reflection(&code)?)?;
+        let mut reflection = Reflection::read(&fxc_reflection(&code)?)?;
+        let mut vertex = None;
+        if let Some(source) = &case.vertex {
+            let code = fxc_case(&case.with_vertex_entry(source), "vs_5_0")?;
+            let stage = Reflection::read(&fxc_reflection(&code)?)?;
+            vertex = Some((source, attributes(source, &stage.inputs)?, code));
+            reflection.add_stage(stage);
+        }
         let bindings = self.bind(case, &reflection)?;
         match case.stage {
             Stage::Compute { groups } => self
@@ -103,24 +119,79 @@ impl D3d11 {
                 if !bindings.writable.is_empty() {
                     return Err(Failure::execution("a pixel shader that writes a buffer"));
                 }
+                let size = (width, height, targets);
+                if let Some((source, attributes, vertex)) = vertex {
+                    let geometry = Geometry {
+                        shader: &self.create_vertex_shader(&vertex).map_err(failure)?,
+                        code: &vertex,
+                        attributes,
+                        vertices: source.vertices,
+                        instances: source.instances,
+                    };
+                    return self
+                        .draw(&code, &geometry, &bindings, size, &reflection)
+                        .map_err(failure);
+                }
                 let source = vertex_shader(&reflection.inputs, case);
                 if !self.vertex.contains_key(&source) {
                     let code = fxc(&source, "main", "vs_5_0", &[], 0)?;
-                    let mut shader = None;
-                    // SAFETY: the pointer is to a local that receives the interface.
-                    unsafe {
-                        self.device
-                            .CreateVertexShader(&code, None, Some(&mut shader))
-                            .map_err(failure)?;
-                    }
-                    let shader = created(shader).map_err(failure)?;
+                    let shader = self.create_vertex_shader(&code).map_err(failure)?;
                     self.vertex.insert(source.clone(), shader);
                 }
-                let size = (width, height, targets);
-                self.draw(&code, &self.vertex[&source], &bindings, size, &reflection)
+                let geometry = Geometry {
+                    code: &[],
+                    shader: &self.vertex[&source],
+                    attributes: Vec::new(),
+                    vertices: 3,
+                    instances: 1,
+                };
+                self.draw(&code, &geometry, &bindings, size, &reflection)
                     .map_err(failure)
             }
         }
+    }
+
+    fn create_vertex_shader(&self, code: &[u8]) -> Result<ID3D11VertexShader, Error> {
+        let mut shader = None;
+        // SAFETY: the pointer is to a local that receives the interface.
+        unsafe {
+            self.device
+                .CreateVertexShader(code, None, Some(&mut shader))?;
+        }
+        created(shader)
+    }
+
+    /// Sets the vertex buffers and their layout.
+    fn set_attributes(&self, geometry: &Geometry<'_>) -> Result<(), Error> {
+        let mut elements = Vec::new();
+        for (slot, a) in (0..).zip(&geometry.attributes) {
+            elements.push(D3D11_INPUT_ELEMENT_DESC {
+                SemanticName: PCSTR(a.semantic.as_ptr().cast()),
+                SemanticIndex: a.index,
+                Format: a.format,
+                InputSlot: slot,
+                AlignedByteOffset: 0,
+                InputSlotClass: D3D11_INPUT_PER_VERTEX_DATA,
+                InstanceDataStepRate: 0,
+            });
+            let buffer = Some(self.buffer(&a.bytes, D3D11_BIND_VERTEX_BUFFER, 0, 0)?);
+            // SAFETY: the three arrays have one element, and the context keeps the buffer.
+            unsafe {
+                self.context
+                    .IASetVertexBuffers(slot, 1, Some(&buffer), Some(&a.stride), Some(&0));
+            }
+        }
+        if elements.is_empty() {
+            return Ok(());
+        }
+        let mut layout = None;
+        // SAFETY: the names in `elements` live in `geometry`.
+        unsafe {
+            self.device
+                .CreateInputLayout(&elements, geometry.code, Some(&mut layout))?;
+            self.context.IASetInputLayout(layout.as_ref());
+        }
+        Ok(())
     }
 
     fn bind(&self, case: &Case, reflection: &Reflection) -> Result<Bindings, Failure> {
@@ -467,7 +538,7 @@ impl D3d11 {
     fn draw(
         &self,
         code: &[u8],
-        vertex: &ID3D11VertexShader,
+        geometry: &Geometry<'_>,
         bindings: &Bindings,
         (width, height, targets): (u32, u32, u32),
         reflection: &Reflection,
@@ -490,6 +561,7 @@ impl D3d11 {
         let mut shader = None;
         let mut images = Vec::new();
         let mut views = Vec::new();
+        self.set_attributes(geometry)?;
         // SAFETY: the views and textures live past the calls, and the mapped memory
         // has `height` rows of `RowPitch` bytes, until `Unmap`.
         unsafe {
@@ -515,25 +587,39 @@ impl D3d11 {
             }
             let context = &self.context;
             context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            context.VSSetShader(vertex, None);
+            context.VSSetShader(geometry.shader, None);
             context.PSSetShader(shader.as_ref(), None);
             for (slot, buffer) in &bindings.constants {
+                context.VSSetConstantBuffers(*slot, Some(std::slice::from_ref(buffer)));
                 context.PSSetConstantBuffers(*slot, Some(std::slice::from_ref(buffer)));
             }
             for (slot, view) in &bindings.views {
+                context.VSSetShaderResources(*slot, Some(std::slice::from_ref(view)));
                 context.PSSetShaderResources(*slot, Some(std::slice::from_ref(view)));
             }
             for (slot, state) in &bindings.samplers {
+                context.VSSetSamplers(*slot, Some(std::slice::from_ref(state)));
                 context.PSSetSamplers(*slot, Some(std::slice::from_ref(state)));
             }
             context.OMSetRenderTargets(Some(&views), None);
+            // Without a state, Direct3D 11 drops the triangles that face away.
+            let both_sides = D3D11_RASTERIZER_DESC {
+                FillMode: D3D11_FILL_SOLID,
+                CullMode: D3D11_CULL_NONE,
+                DepthClipEnable: true.into(),
+                ..Default::default()
+            };
+            let mut state = None;
+            self.device
+                .CreateRasterizerState(&both_sides, Some(&mut state))?;
+            context.RSSetState(&created(state)?);
             context.RSSetViewports(Some(&[D3D11_VIEWPORT {
                 Width: width as f32,
                 Height: height as f32,
                 MaxDepth: 1.0,
                 ..Default::default()
             }]));
-            context.Draw(3, 0);
+            context.DrawInstanced(geometry.vertices, geometry.instances, 0, 0);
             let mut result = Vec::new();
             for (i, image) in (0..).zip(&images) {
                 let (scalar, mask) = reflection.target(i);

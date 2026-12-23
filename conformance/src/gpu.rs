@@ -30,6 +30,9 @@ enum Bound {
     Sampler(wgpu::Sampler),
 }
 
+/// The members of each bind group.
+type Groups = BTreeMap<u32, Vec<(wgpu::BindGroupLayoutEntry, Bound)>>;
+
 const VERTEX_UV: [[f32; 2]; 3] = [[0.0, 0.0], [2.0, 0.0], [0.0, 2.0]];
 
 impl Gpu {
@@ -51,6 +54,7 @@ impl Gpu {
         .map_err(|e| format!("wgpu has no {backend:?} adapter: {e}"))?;
         let wanted = wgpu::Features::FLOAT32_FILTERABLE
             | wgpu::Features::SHADER_F16
+            | wgpu::Features::CLIP_DISTANCES
             | wgpu::Features::SUBGROUP;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: adapter.features() & wanted,
@@ -116,34 +120,16 @@ impl Gpu {
         }
     }
 
-    fn execute(&mut self, case: &Case, program: &Program) -> Result<Vec<Tensor>, Failure> {
-        let module = naga::front::wgsl::parse_str(&program.wgsl)
-            .map_err(|e| Failure::new(Class::WgslInvalid, e.emit_to_string(&program.wgsl)))?;
-        let entry = module
-            .entry_points
-            .iter()
-            .find(|e| e.name == program.entry)
-            .ok_or_else(|| {
-                let text = format!("the WGSL has no entry point `{}`", program.entry);
-                Failure::new(Class::WgslInvalid, text)
-            })?;
-        let shader = self.checked(Class::WgslInvalid, || {
-            self.device
-                .create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: None,
-                    source: wgpu::ShaderSource::Wgsl(program.wgsl.as_str().into()),
-                })
-        })?;
-        if self.depth.is_none() && case.textures.iter().any(|t| t.format == Format::Depth32f) {
-            self.depth = Some(self.depth_pipeline());
-        }
-
-        let visibility = match case.stage {
-            Stage::Compute { .. } => wgpu::ShaderStages::COMPUTE,
-            Stage::Pixel { .. } => wgpu::ShaderStages::FRAGMENT,
-        };
-        let mut groups: BTreeMap<u32, Vec<(wgpu::BindGroupLayoutEntry, Bound)>> = BTreeMap::new();
-        let mut outputs = BTreeMap::new();
+    /// Adds the resources of one shader to `groups`, and its storage buffers to `outputs`.
+    fn bind(
+        &self,
+        case: &Case,
+        program: &Program,
+        module: &naga::Module,
+        visibility: wgpu::ShaderStages,
+        groups: &mut Groups,
+        outputs: &mut BTreeMap<String, wgpu::Buffer>,
+    ) -> Result<(), Failure> {
         for (_, global) in module.global_variables.iter() {
             let Some(at) = &global.binding else { continue };
             let name = || {
@@ -165,7 +151,8 @@ impl Gpu {
                         .find(|u| (u.group, u.binding) == (at.group, at.binding))
                         .ok_or("a uniform buffer without reflection".to_string())?;
                     let bytes = layout::write(buffer.size, &buffer.leaves, &case.uniforms)?;
-                    let bound = self.buffer(&bytes, wgpu::BufferUsages::UNIFORM);
+                    let buffer = self.buffer(&bytes, wgpu::BufferUsages::UNIFORM);
+                    let bound = Bound::Buffer(buffer);
                     (buffer_type(wgpu::BufferBindingType::Uniform), bound)
                 }
                 (AddressSpace::Storage { access }, _) => {
@@ -173,14 +160,12 @@ impl Gpu {
                     let data = case.find_buffer(&name)?;
                     let bytes: Vec<u8> = data.words.iter().flat_map(|w| w.to_le_bytes()).collect();
                     let usage = wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC;
-                    let bound = self.buffer(&bytes, usage);
-                    if let Bound::Buffer(buffer) = &bound {
-                        outputs.insert(name, buffer.clone());
-                    }
+                    let buffer = self.buffer(&bytes, usage);
+                    outputs.insert(name, buffer.clone());
                     let read_only = !access.contains(naga::StorageAccess::STORE);
                     (
                         buffer_type(wgpu::BufferBindingType::Storage { read_only }),
-                        bound,
+                        Bound::Buffer(buffer),
                     )
                 }
                 (_, TypeInner::Sampler { comparison }) => {
@@ -235,6 +220,60 @@ impl Gpu {
             };
             groups.entry(at.group).or_default().push((entry, bound));
         }
+        Ok(())
+    }
+
+    fn execute(&mut self, case: &Case, program: &Program) -> Result<Vec<Tensor>, Failure> {
+        let module = parse(program)?;
+        let entry = module
+            .entry_points
+            .iter()
+            .find(|e| e.name == program.entry)
+            .ok_or_else(|| {
+                let text = format!("the WGSL has no entry point `{}`", program.entry);
+                Failure::new(Class::WgslInvalid, text)
+            })?;
+        let shader = self.checked(Class::WgslInvalid, || {
+            self.device
+                .create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: None,
+                    source: wgpu::ShaderSource::Wgsl(program.wgsl.as_str().into()),
+                })
+        })?;
+        if self.depth.is_none() && case.textures.iter().any(|t| t.format == Format::Depth32f) {
+            self.depth = Some(self.depth_pipeline());
+        }
+
+        let visibility = match case.stage {
+            Stage::Compute { .. } => wgpu::ShaderStages::COMPUTE,
+            Stage::Pixel { .. } => wgpu::ShaderStages::FRAGMENT,
+        };
+        let mut groups = Groups::new();
+        let mut outputs = BTreeMap::new();
+        self.bind(
+            case,
+            program,
+            &module,
+            visibility,
+            &mut groups,
+            &mut outputs,
+        )?;
+        let vertex = match program.vertex.as_deref() {
+            Some(program) => {
+                let module = parse(program)?;
+                let visibility = wgpu::ShaderStages::VERTEX;
+                self.bind(
+                    case,
+                    program,
+                    &module,
+                    visibility,
+                    &mut groups,
+                    &mut outputs,
+                )?;
+                Some(program)
+            }
+            None => None,
+        };
 
         let count = groups.keys().next_back().map_or(0, |last| last + 1);
         if count > 8 {
@@ -335,14 +374,48 @@ impl Gpu {
                 targets,
             } => {
                 let written = targets_of(&module, &entry.function);
-                let vertex = vertex_shader(&module, &entry.function, case, program);
-                let vertex = self.checked(Class::ExecutionError, || {
+                let (class, text) = match vertex {
+                    Some(vertex) => (Class::WgslInvalid, vertex.wgsl.clone()),
+                    None => {
+                        let text = vertex_shader(&module, &entry.function, case, program);
+                        (Class::ExecutionError, text)
+                    }
+                };
+                let vertex_entry = vertex.map(|v| v.entry.as_str());
+                let vertex_module = self.checked(class, || {
                     self.device
                         .create_shader_module(wgpu::ShaderModuleDescriptor {
                             label: None,
-                            source: wgpu::ShaderSource::Wgsl(vertex.as_str().into()),
+                            source: wgpu::ShaderSource::Wgsl(text.as_str().into()),
                         })
                 })?;
+                let mut draw = (0..3, 0..1);
+                let mut attributes = Vec::new();
+                if let Some((source, program)) = case.vertex.as_ref().zip(vertex) {
+                    draw = (0..source.vertices, 0..source.instances);
+                    for (&location, semantic) in &program.semantics {
+                        let data = source.attribute(semantic)?;
+                        let bytes: Vec<u8> =
+                            data.words.iter().flat_map(|w| w.to_le_bytes()).collect();
+                        let buffer = self.buffer(&bytes, wgpu::BufferUsages::VERTEX);
+                        let attribute = wgpu::VertexAttribute {
+                            format: vertex_format(&data.element),
+                            offset: 0,
+                            shader_location: location,
+                        };
+                        attributes.push((data.element.len() as u64 * 4, [attribute], buffer));
+                    }
+                }
+                let buffers: Vec<_> = attributes
+                    .iter()
+                    .map(|(array_stride, attributes, _)| {
+                        Some(wgpu::VertexBufferLayout {
+                            array_stride: *array_stride,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes,
+                        })
+                    })
+                    .collect();
                 let target = |i: u32| written.get(&i).copied().unwrap_or((Scalar::F32, 0b1111));
                 let formats: Vec<_> = (0..targets)
                     .map(|i| match target(i).0 {
@@ -366,10 +439,10 @@ impl Gpu {
                             label: None,
                             layout: Some(&layout),
                             vertex: wgpu::VertexState {
-                                module: &vertex,
-                                entry_point: None,
+                                module: &vertex_module,
+                                entry_point: vertex_entry,
                                 compilation_options: Default::default(),
-                                buffers: &[],
+                                buffers: &buffers,
                             },
                             primitive: wgpu::PrimitiveState {
                                 // Direct3D counts a clockwise triangle as front.
@@ -438,7 +511,10 @@ impl Gpu {
                     for (i, group) in (0..).zip(&bind_groups) {
                         pass.set_bind_group(i, group, &[]);
                     }
-                    pass.draw(0..3, 0..1);
+                    for (i, (.., buffer)) in (0..).zip(&attributes) {
+                        pass.set_vertex_buffer(i, buffer.slice(..));
+                    }
+                    pass.draw(draw.0, draw.1);
                 }
                 let row = (width * 16).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
                 let mut copies = Vec::new();
@@ -482,7 +558,7 @@ impl Gpu {
         }
     }
 
-    fn buffer(&self, bytes: &[u8], usage: wgpu::BufferUsages) -> Bound {
+    fn buffer(&self, bytes: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: bytes.len() as u64,
@@ -490,7 +566,7 @@ impl Gpu {
             mapped_at_creation: false,
         });
         self.queue.write_buffer(&buffer, 0, bytes);
-        Bound::Buffer(buffer)
+        buffer
     }
 
     fn readback(&self, size: u64) -> wgpu::Buffer {
@@ -798,6 +874,21 @@ fn scalar_and_size(ty: &TypeInner) -> (Scalar, u32) {
         TypeInner::Scalar(s) => (scalar(s), 1),
         _ => (Scalar::F32, 1),
     }
+}
+
+fn parse(program: &Program) -> Result<naga::Module, Failure> {
+    naga::front::wgsl::parse_str(&program.wgsl)
+        .map_err(|e| Failure::new(Class::WgslInvalid, e.emit_to_string(&program.wgsl)))
+}
+
+fn vertex_format(element: &[Scalar]) -> wgpu::VertexFormat {
+    use wgpu::VertexFormat as F;
+    let formats = match element.first() {
+        Some(Scalar::I32) => [F::Sint32, F::Sint32x2, F::Sint32x3, F::Sint32x4],
+        Some(Scalar::U32) => [F::Uint32, F::Uint32x2, F::Uint32x3, F::Uint32x4],
+        _ => [F::Float32, F::Float32x2, F::Float32x3, F::Float32x4],
+    };
+    formats[element.len().clamp(1, 4) - 1]
 }
 
 /// The type and the component mask of each render target the shader writes.

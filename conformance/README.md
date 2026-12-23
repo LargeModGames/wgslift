@@ -6,8 +6,8 @@ equal inputs, and compares the outputs value by value.
 | Side | Compiler | Runs on |
 | --- | --- | --- |
 | `d3d9` | FXC, `ps_3_0` | Direct3D 9 |
-| `d3d11` | FXC, `ps_5_0` or `cs_5_0` | Direct3D 11 |
-| `d3d12` | DXC, `ps_6_x` or `cs_6_x` | Direct3D 12 |
+| `d3d11` | FXC, `ps_5_0`, `vs_5_0` or `cs_5_0` | Direct3D 11 |
+| `d3d12` | DXC, `ps_6_x`, `vs_6_x` or `cs_6_x` | Direct3D 12 |
 | `wgpu-vulkan`, `wgpu-dx12` | wgslift, or a WGSL file | wgpu 30 |
 
 The crate is not a member of the main workspace: the references need Windows, a GPU
@@ -175,7 +175,14 @@ a comment. A case needs `pixel` or `compute`; everything else has a default.
 | `texture name: 2d 16x16 rgba8 [mips=3] = noise(1)` | a texture |
 | `sampler name: linear wrap [less_equal]` | `linear clamp` by default |
 | `input TEXCOORD1: u(-1,1) v(0,4) 0.5 1` | one shader input: `u` goes from left to right, `v` from top to bottom |
+| `vertex name 36 [instances=2]` | the vertex shader in the same file, and the draw: a list of triangles |
+| `attribute POSITION0: float3[36] = ...` | a vertex buffer, after the `vertex` line |
 | `tolerance [output:] exact` | the limits, for one output or for all |
+
+A case with a `vertex` line draws its own triangles in place of the full-screen triangle,
+without culling, blending or a depth buffer. Both shaders are translated, and they find each
+other through the locations that wgslift gives to the semantics. The resources of the
+vertex shader are in bind group 1. Such a case needs `d3d11` or `d3d12` as its reference.
 
 Names are the names in the HLSL source. In the d3d9 dialect a texture and its sampler
 both have the name of the `sampler2D`. A uniform can be a path: `light.color`,

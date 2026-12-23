@@ -4,7 +4,7 @@ use std::path::Path;
 
 use crate::case::{
     Address, Buffer, Case, Compare, Content, Dialect, Dim, Format, Input, NanRule, Ramp, Reference,
-    Sampler, Scalar, Stage, Texture, Tolerance, Uniform, Wgsl,
+    Sampler, Scalar, Stage, Texture, Tolerance, Uniform, Vertex, Wgsl,
 };
 use crate::data::{Rng, special, special_count};
 use crate::report::Target;
@@ -78,6 +78,19 @@ fn apply(
             case.stage = Stage::Compute { groups };
         }
         "entry" => case.entry = rest.to_string(),
+        "vertex" => {
+            let mut words = words();
+            case.vertex = Some(Vertex {
+                entry: words.next().ok_or("needs an entry point")?.to_string(),
+                vertices: number(words.next().ok_or("needs a number of vertices")?)?,
+                instances: words.next().map_or(Ok(1), |w| option(w, "instances"))?,
+                attributes: Vec::new(),
+            });
+        }
+        "attribute" => {
+            let vertex = case.vertex.as_mut().ok_or("needs a `vertex` line first")?;
+            vertex.attributes.push(buffer(rest, false)?);
+        }
         "hlsl" => case.hlsl_version = rest.to_string(),
         "model" => {
             let minor = rest.strip_prefix("6_").ok_or("needs a model such as 6_6")?;
@@ -598,6 +611,25 @@ mod tests {
         let value = case.input("texcoord1").map(|r| r.at(0.25, 0.5));
         assert_eq!(value, [-0.5, 3.0, 3.0, 1.0]);
         assert_eq!(case.input("COLOR0")[0], Ramp::U(0.0, 1.0));
+    }
+
+    #[test]
+    fn a_vertex_shader_has_a_draw_and_attributes() {
+        let header = "//! pixel 8x8\n//! vertex vs 3 instances=2\n";
+        let more = "//! attribute UV1: float2[3] = 0 1\n//! attribute POSITION0: float[3] = 0";
+        let vertex = case(&format!("{header}{more}"))
+            .expect("the case is right")
+            .vertex
+            .expect("a vertex shader");
+        assert_eq!(
+            (vertex.entry.as_str(), vertex.vertices, vertex.instances),
+            ("vs", 3, 2)
+        );
+        assert_eq!(vertex.attribute("uv1").expect("a buffer").words.len(), 6);
+        assert!(vertex.attribute("UV0").is_err());
+        assert_eq!(vertex.attribute("POSITION"), vertex.attribute("POSITION0"));
+        assert!(case(&format!("{header}//! attribute UV1: float2[2] = 0 1")).is_err());
+        assert!(case("//! compute 1\n//! vertex vs 3").is_err());
     }
 
     #[test]

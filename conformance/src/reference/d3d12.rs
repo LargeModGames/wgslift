@@ -9,7 +9,7 @@ use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter, IDXGIFactory4};
 use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
-use windows::core::{Error, Interface};
+use windows::core::{Error, Interface, PCSTR};
 
 use crate::case::{Address, Buffer, Case, Compare, Dim, Sampler, Stage, Texture};
 use crate::compare::Tensor;
@@ -19,7 +19,7 @@ use crate::report::{Class, Failure};
 use super::compile::Dxc;
 use super::d3d11::typed_format;
 use super::reflect::{Kind, Reflection, View};
-use super::{check_dimension, created, dxgi_format, vertex_shader};
+use super::{Attribute, attributes, check_dimension, created, dxgi_format, vertex_shader};
 
 const VIEWS: u32 = 256;
 const SAMPLERS: u32 = 32;
@@ -38,6 +38,14 @@ pub struct D3d12 {
     targets: Heap,
     /// The generated vertex shaders by their source.
     vertex: HashMap<String, Vec<u8>>,
+}
+
+/// The vertex shader of a draw and what it reads.
+struct Geometry {
+    code: Vec<u8>,
+    attributes: Vec<Attribute>,
+    vertices: u32,
+    instances: u32,
 }
 
 struct Heap {
@@ -200,13 +208,29 @@ impl D3d12 {
             .dxc
             .compile(&case.hlsl, &format!("{kind}_6_{}", case.model), Some(case))
             .map_err(|e| Failure::new(Class::ReferenceRejects, e))?;
-        let reflection = Reflection::read(&self.dxc.reflection(&code)?)?;
+        let mut reflection = Reflection::read(&self.dxc.reflection(&code)?)?;
+        let mut geometry = None;
+        if let Some(vertex) = &case.vertex {
+            let case = case.with_vertex_entry(vertex);
+            let code = self
+                .dxc
+                .compile(&case.hlsl, &format!("vs_6_{}", case.model), Some(&case))
+                .map_err(|e| Failure::new(Class::ReferenceRejects, e))?;
+            let stage = Reflection::read(&self.dxc.reflection(&code)?)?;
+            geometry = Some(Geometry {
+                code,
+                attributes: attributes(vertex, &stage.inputs)?,
+                vertices: vertex.vertices,
+                instances: vertex.instances,
+            });
+            reflection.add_stage(stage);
+        }
         // SAFETY: the queue is idle, so nothing uses the allocator.
         unsafe {
             self.allocator.Reset().map_err(failure)?;
             self.list.Reset(&self.allocator, None).map_err(failure)?;
         }
-        let result = self.record(case, &code, &reflection);
+        let result = self.record(case, &code, geometry, &reflection);
         if result.is_err() {
             // An open list cannot be reset.
             // SAFETY: the list is open or already closed.
@@ -221,6 +245,7 @@ impl D3d12 {
         &mut self,
         case: &Case,
         code: &[u8],
+        geometry: Option<Geometry>,
         reflection: &Reflection,
     ) -> Result<Vec<Tensor>, Failure> {
         let mut run = Run::default();
@@ -237,14 +262,24 @@ impl D3d12 {
                 if !run.outputs.is_empty() {
                     return Err(Failure::execution("a pixel shader that writes a buffer"));
                 }
-                let source = vertex_shader(&reflection.inputs, case);
-                if !self.vertex.contains_key(&source) {
-                    let code = self.dxc.compile(&source, "vs_6_0", None)?;
-                    self.vertex.insert(source.clone(), code);
-                }
-                let vertex = self.vertex[&source].clone();
+                let geometry = match geometry {
+                    Some(geometry) => geometry,
+                    None => {
+                        let source = vertex_shader(&reflection.inputs, case);
+                        if !self.vertex.contains_key(&source) {
+                            let code = self.dxc.compile(&source, "vs_6_0", None)?;
+                            self.vertex.insert(source.clone(), code);
+                        }
+                        Geometry {
+                            code: self.vertex[&source].clone(),
+                            attributes: Vec::new(),
+                            vertices: 3,
+                            instances: 1,
+                        }
+                    }
+                };
                 let size = (width, height, targets);
-                self.draw(code, &vertex, &mut run, size, reflection)
+                self.draw(code, &geometry, &mut run, size, reflection)
                     .map_err(failure)
             }
         }
@@ -646,6 +681,7 @@ impl D3d12 {
         let desc = D3D12_ROOT_SIGNATURE_DESC {
             NumParameters: parameters.len() as u32,
             pParameters: parameters.as_ptr(),
+            Flags: D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
             ..Default::default()
         };
         let mut blob = None;
@@ -770,15 +806,40 @@ impl D3d12 {
     fn draw(
         &mut self,
         code: &[u8],
-        vertex: &[u8],
+        geometry: &Geometry,
         run: &mut Run,
         (width, height, targets): (u32, u32, u32),
         reflection: &Reflection,
     ) -> Result<Vec<Tensor>, Error> {
         let root = self.root_signature(run)?;
+        let mut elements = Vec::new();
+        let mut buffers = Vec::new();
+        for (slot, a) in (0..).zip(&geometry.attributes) {
+            elements.push(D3D12_INPUT_ELEMENT_DESC {
+                SemanticName: PCSTR(a.semantic.as_ptr().cast()),
+                SemanticIndex: a.index,
+                Format: a.format,
+                InputSlot: slot,
+                AlignedByteOffset: 0,
+                InputSlotClass: D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,
+                InstanceDataStepRate: 0,
+            });
+            let buffer = self.upload(&a.bytes)?;
+            buffers.push(D3D12_VERTEX_BUFFER_VIEW {
+                // SAFETY: the call only reads the address.
+                BufferLocation: unsafe { buffer.GetGPUVirtualAddress() },
+                SizeInBytes: a.bytes.len() as u32,
+                StrideInBytes: a.stride,
+            });
+            run.keep.push(buffer);
+        }
         let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
             pRootSignature: borrowed(&root),
-            VS: bytecode(vertex),
+            VS: bytecode(&geometry.code),
+            InputLayout: D3D12_INPUT_LAYOUT_DESC {
+                pInputElementDescs: elements.as_ptr(),
+                NumElements: elements.len() as u32,
+            },
             PS: bytecode(code),
             SampleMask: u32::MAX,
             RasterizerState: D3D12_RASTERIZER_DESC {
@@ -845,7 +906,8 @@ impl D3d12 {
                 bottom: height.cast_signed(),
             }]);
             list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-            list.DrawInstanced(3, 1, 0, 0);
+            list.IASetVertexBuffers(0, Some(&buffers));
+            list.DrawInstanced(geometry.vertices, geometry.instances, 0, 0);
             for (image, copy, format) in &images {
                 list.ResourceBarrier(&[transition(
                     image,

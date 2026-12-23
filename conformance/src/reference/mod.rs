@@ -7,9 +7,12 @@ mod d3d12;
 mod d3d9;
 mod reflect;
 
+use std::ffi::CString;
+
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::core::Error;
 
-use crate::case::{Case, Dim, Format, Reference};
+use crate::case::{Case, Dim, Format, Reference, Vertex};
 use crate::compare::Tensor;
 use crate::gpu::corners;
 use crate::report::Failure;
@@ -83,6 +86,35 @@ result.position = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.5, 1.0);
     )
 }
 
+/// The vertex buffer for each attribute that the vertex shader reads: the semantic and its
+/// index, the format, the stride and the bytes.
+fn attributes(vertex: &Vertex, inputs: &[Input]) -> Result<Vec<Attribute>, String> {
+    let own = |i: &&Input| !i.semantic.to_ascii_uppercase().starts_with("SV_");
+    inputs
+        .iter()
+        .filter(own)
+        .map(|i| {
+            let data = vertex.attribute(&format!("{}{}", i.semantic, i.index))?;
+            let size = data.element.len() as u32;
+            Ok(Attribute {
+                semantic: CString::new(i.semantic.as_str()).map_err(|e| e.to_string())?,
+                index: i.index,
+                format: d3d11::typed_format(data.element[0], size),
+                stride: size * 4,
+                bytes: data.words.iter().flat_map(|w| w.to_le_bytes()).collect(),
+            })
+        })
+        .collect()
+}
+
+struct Attribute {
+    semantic: CString,
+    index: u32,
+    format: DXGI_FORMAT,
+    stride: u32,
+    bytes: Vec<u8>,
+}
+
 /// Checks a texture dimension against the declaration in the shader.
 fn check_dimension(name: &str, case: Dim, shader: Dim) -> Result<(), Failure> {
     if case == shader {
@@ -93,7 +125,7 @@ fn check_dimension(name: &str, case: Dim, shader: Dim) -> Result<(), Failure> {
     )))
 }
 
-fn dxgi_format(format: Format) -> windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT {
+fn dxgi_format(format: Format) -> DXGI_FORMAT {
     use windows::Win32::Graphics::Dxgi::Common as dxgi;
     match format {
         Format::Rgba8 => dxgi::DXGI_FORMAT_R8G8B8A8_UNORM,
