@@ -267,11 +267,12 @@ Not run yet.
 ### Time on the graphics card
 
 Three compute shaders of ours from `demos/shaders/compute`, with the same data for every pipeline:
-a filter over 1920 x 1080 texels, a product of two matrices with 512 x 512 elements, and a histogram
-of 64 MiB. The result has to be right before the time counts. The times are the timestamps of the
-card around one compute pass, and the pipelines take turns in a random order. Each pipeline has the
-first set of its adapted flags that gives a right result. "No result" means that wgpu rejects the
-WGSL or that values are wrong. That can also be a defect of wgpu.
+a filter over 1920 x 1080 texels, a product of two matrices with 511 x 512 and 512 x 513 elements,
+and a histogram of 64 MiB. The result has to be right before the time counts. The times are the
+timestamps of the card around one compute pass, and the pipelines take turns in a random order. Each
+pipeline has the first set of its adapted flags that gives a right result. "No result" means that
+the compiler fails, that wgpu rejects the WGSL, or that values are wrong. The last two can also be a
+defect of wgpu.
 
 The times belong to the WGSL together with wgpu and its compiler, not to the WGSL alone. wgpu takes
 FXC for Direct3D 12 when it finds no DXC, and the two can give other times for the same WGSL. So each
