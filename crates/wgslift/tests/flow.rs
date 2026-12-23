@@ -239,6 +239,17 @@ fn a_parameter_can_name_another_resource_later() {
 }
 
 #[test]
+fn the_size_of_a_buffer_is_known_next_to_a_local_resource() {
+    check(&[(
+        "ByteAddressBuffer raw; uint f(StructuredBuffer<uint> x) { uint n, m; x.GetDimensions(n, m); return n; }
+         StructuredBuffer<uint> d;",
+        "uint n; raw.GetDimensions(n); Texture2D t = a; StructuredBuffer<uint> x = d;
+         return t.Sample(s, uv) * n + f(x);",
+        &["arrayLength(&raw)", "arrayLength(&d)"],
+    )]);
+}
+
+#[test]
 fn a_resource_that_is_not_known_is_an_error() {
     for (functions, body, message) in [
         (

@@ -693,6 +693,10 @@ impl Flow<'_> {
         match &mut e.kind {
             ExprKind::Var(Root::Local(id)) if holds != Holds::Data => Ok(self.values(*id)),
             ExprKind::Var(Root::Global(_)) if holds != Holds::Data => Ok(one(e.clone())),
+            ExprKind::Address(x) if holds != Holds::Data => {
+                self.data(x)?;
+                Ok(one(e.clone()))
+            }
             ExprKind::Field(x, i) => {
                 let field = *i;
                 let values = self.expr(x)?;
