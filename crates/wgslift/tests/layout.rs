@@ -313,6 +313,17 @@ fn each_buffer_has_its_own_binding() {
 }
 
 #[test]
+fn a_function_can_take_a_constant_buffer() {
+    let source = "struct Light { float3 position; float2 range[2]; }; ConstantBuffer<Light> light;
+         float far(ConstantBuffer<Light> l) { ConstantBuffer<Light> k = l; return k.range[1].y; }
+         float4 main() : SV_Target { return far(light); }";
+    let out = translate("test.hlsl", source, Options::default()).expect("it translates");
+    assert_eq!(members(&out, "light"), "position@0:12 range[2]@16:24");
+    let body = &out.wgsl[out.wgsl.find("fn far").expect("the function")..];
+    assert!(body.contains("range[1i].y"), "{}", out.wgsl);
+}
+
+#[test]
 fn the_initial_value_of_a_global_is_reflected() {
     let out = d3d11(
         "float2x2 m = { 1, 2, 3, 4 }; const int k[2] = { 5, 6 };

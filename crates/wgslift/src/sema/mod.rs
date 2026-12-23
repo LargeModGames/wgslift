@@ -603,6 +603,10 @@ impl Analyzer<'_> {
         if matches!(name, "vector" | "matrix") {
             return self.template_type(name, t);
         }
+        // A local variable or a parameter has a copy of the constants.
+        if let ("ConstantBuffer", [TypeArg::Type(inner)]) = (name, &t.args[..]) {
+            return self.resolve(inner);
+        }
         match Type::from_hlsl_name(name) {
             Some((ty, precision)) => {
                 if matches!(precision, Precision::Widened | Precision::Lowered) {
