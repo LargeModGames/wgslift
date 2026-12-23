@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::wasm_bindgen;
 use wgslift::reflection::{Feature, TextureFormat};
-use wgslift::syntax::{self, Diagnostic, IncludeResolver, Severity, SourceFiles};
+use wgslift::syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
 
 /// The files that `#include` finds: name and text.
 #[derive(Deserialize, Default)]
@@ -105,18 +105,15 @@ impl Settings {
     }
 }
 
-/// The entry points that `source` names, as a JSON array of `name` and `stage`.
+/// The entry points that `source` names, as a JSON array of `name` and `stage`. It is empty
+/// after an error, which `translate` reports.
 #[wasm_bindgen]
 pub fn entry_points(settings: &str, source: &str) -> Result<String, String> {
     let settings: Settings = serde_json::from_str(settings).map_err(|e| e.to_string())?;
-    let options = syntax::Options {
-        defines: settings.defines.clone(),
-        includes: Some(&mut &settings.files),
-        fxc: settings.dialect().fxc,
-        ..Default::default()
-    };
-    let parsed = syntax::parse(&settings.file, source, options);
-    let list = wgslift::entry_points(&parsed.unit).into_iter().map(|e| {
+    let mut files = &settings.files;
+    let mut options = settings.options(settings.target, &mut files);
+    let list = wgslift::entry_points(&settings.file, source, &mut options);
+    let list = list.unwrap_or_default().into_iter().map(|e| {
         let stage = match e.stage {
             wgslift::Stage::Vertex => "vertex",
             wgslift::Stage::Compute => "compute",

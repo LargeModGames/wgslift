@@ -115,7 +115,7 @@ wgslift bloom.hlsl
 
 <!-- output -->
 ```text
-wgslift: bloom.hlsl has no function `main`; choose one with --entry: `vs` (vertex), `bright` (pixel), `blur` (pixel)
+wgslift: bloom.hlsl has no entry point `main`; choose one with --entry: `vs` (vertex), `bright` (pixel), `blur` (pixel)
 ```
 
 ## Every entry point

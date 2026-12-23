@@ -7,7 +7,7 @@ use wgslift_syntax::ast::{
     TypeRef,
 };
 
-use crate::Stage;
+use crate::{Failed, Options, Stage};
 
 /// A function that can be the entry point of a shader.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,25 +19,98 @@ pub struct EntryPoint {
     pub stage: Stage,
 }
 
-/// The functions that say that they are a pixel, vertex or compute shader: through
-/// `[shader("...")]`, `[numthreads(...)]`, or an output that only one stage has, such as
-/// `SV_Target`. Functions in namespaces and shaders of other stages are not in the list.
-pub fn entry_points(unit: &TranslationUnit) -> Vec<EntryPoint> {
-    let structs: HashMap<&str, &StructDef> = unit
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            Item::Struct(s) => Some((s.name.name.as_str(), s)),
-            _ => None,
-        })
-        .collect();
+/// The functions in the source `text` that say that they are a pixel, vertex or compute
+/// shader: through `[shader("...")]`, `[numthreads(...)]`, or an output that only one stage
+/// has, such as `SV_Target`. Functions in namespaces and shaders of other stages are not in
+/// the list. Nor is a function with a parameter that has no semantic, because that is a
+/// helper, except [`Options::entry_point`].
+///
+/// The dialect, the macros, the prelude and the includes of `options` count as in
+/// [`translate`](crate::translate).
+///
+/// # Errors
+///
+/// The source has an error that keeps the parser from reading it.
+pub fn entry_points(
+    name: &str,
+    text: &str,
+    options: &mut Options<'_>,
+) -> Result<Vec<EntryPoint>, Failed> {
+    let mut found = Vec::new();
+    for stage in [Stage::Fragment, Stage::Vertex, Stage::Compute] {
+        let parsed = crate::parse(name, text, stage, options);
+        if parsed.has_errors() {
+            return Err(Failed {
+                diagnostics: parsed.diagnostics,
+                files: parsed.files,
+            });
+        }
+        let all = in_unit(&parsed.unit, &options.entry_point);
+        // The macros of the stage are files too, with names such as `<define NAME>`.
+        let mut files = parsed.files.iter().filter(|f| !f.name.starts_with('<'));
+        if !files.any(|f| f.text.contains("__SHADER_TARGET_STAGE")) {
+            return Ok(all);
+        }
+        found.extend(all.into_iter().filter(|e| e.stage == stage));
+    }
+    Ok(found)
+}
+
+/// The structs and the typedefs of a file.
+struct Types<'a> {
+    structs: HashMap<&'a str, &'a StructDef>,
+    typedefs: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> Types<'a> {
+    /// The semantics of the members of `name` and its bases, in upper case.
+    fn semantics(&self, mut name: &'a str) -> Vec<String> {
+        let mut all = Vec::new();
+        // The limit is for a wrong source, where a type can be its own base.
+        for _ in 0..16 {
+            if let Some(ty) = self.typedefs.get(name) {
+                name = ty;
+                continue;
+            }
+            let Some(s) = self.structs.get(name) else {
+                break;
+            };
+            let fields = s.fields.iter().flat_map(|f| &f.declarators);
+            let names = fields.filter_map(|d| d.bindings.semantic.as_ref());
+            all.extend(names.map(|s| s.name.to_ascii_uppercase()));
+            let Some(base) = s.bases.first() else { break };
+            name = &base.name.name;
+        }
+        all
+    }
+}
+
+fn in_unit(unit: &TranslationUnit, entry_point: &str) -> Vec<EntryPoint> {
+    let mut types = Types {
+        structs: HashMap::new(),
+        typedefs: HashMap::new(),
+    };
+    for item in &unit.items {
+        match item {
+            Item::Struct(s) => {
+                types.structs.insert(&s.name.name, s);
+            }
+            Item::Typedef(t) => {
+                let names = t.names.iter().filter(|(_, array)| array.is_empty());
+                let names = names.map(|(name, _)| (name.name.as_str(), t.ty.name.name.as_str()));
+                types.typedefs.extend(names);
+            }
+            _ => {}
+        }
+    }
     let mut found: Vec<EntryPoint> = Vec::new();
     for item in &unit.items {
         let Item::Function(f) = item else { continue };
-        let Some(stage) = stage_of(f, &structs).filter(|_| f.body.is_some()) else {
+        let name = &f.name.name;
+        let stage = stage_of(f, &types, name == entry_point);
+        let Some(stage) = stage.filter(|_| f.body.is_some()) else {
             continue;
         };
-        let name = &f.name.name;
         // An entry point is the last function with its name.
         found.retain(|e| e.name != *name);
         found.push(EntryPoint {
@@ -48,7 +121,8 @@ pub fn entry_points(unit: &TranslationUnit) -> Vec<EntryPoint> {
     found
 }
 
-fn stage_of(f: &Function, structs: &HashMap<&str, &StructDef>) -> Option<Stage> {
+/// The stage of `f`. Without `named`, a function that can be a helper has none.
+fn stage_of<'a>(f: &'a Function, types: &Types<'a>, named: bool) -> Option<Stage> {
     let attribute = |name: &str| {
         let mut all = f.attributes.iter();
         all.find(|a| a.name.name.eq_ignore_ascii_case(name))
@@ -66,22 +140,14 @@ fn stage_of(f: &Function, structs: &HashMap<&str, &StructDef>) -> Option<Stage> 
     if attribute("numthreads").is_some() {
         return Some(Stage::Compute);
     }
-    // A helper has parameters without a semantic.
-    let semantics = |ty: &TypeRef, bindings: &Bindings| -> Vec<String> {
-        match (&bindings.semantic, structs.get(ty.name.name.as_str())) {
-            (Some(s), _) => vec![s.name.to_ascii_uppercase()],
-            (None, Some(s)) => {
-                let names = s.fields.iter().flat_map(|f| &f.declarators);
-                let names = names.filter_map(|d| d.bindings.semantic.as_ref());
-                names.map(|s| s.name.to_ascii_uppercase()).collect()
-            }
-            (None, None) => Vec::new(),
-        }
+    let semantics = |ty: &'a TypeRef, bindings: &Bindings| match &bindings.semantic {
+        Some(s) => vec![s.name.to_ascii_uppercase()],
+        None => types.semantics(&ty.name.name),
     };
     let mut outputs = semantics(&f.return_type, &f.return_bindings);
     for p in &f.params {
         let names = semantics(&p.ty, &p.bindings);
-        if names.is_empty() && !p.modifiers.contains(&Modifier::Uniform) {
+        if names.is_empty() && !named && !p.modifiers.contains(&Modifier::Uniform) {
             return None;
         }
         if p.modifiers.contains(&Modifier::Out) {
@@ -125,10 +191,8 @@ mod tests {
     use super::*;
 
     fn found(source: &str) -> Vec<(String, Stage)> {
-        let parsed = wgslift_syntax::parse("t.hlsl", source, Default::default());
-        assert!(!parsed.has_errors(), "{source}: {:?}", parsed.diagnostics);
-        let all = entry_points(&parsed.unit).into_iter();
-        all.map(|e| (e.name, e.stage)).collect()
+        let all = entry_points("t.hlsl", source, &mut Options::default()).unwrap();
+        all.into_iter().map(|e| (e.name, e.stage)).collect()
     }
 
     #[test]
@@ -159,6 +223,10 @@ mod tests {
                 Some(Stage::Vertex),
             ),
             ("V f(float3 p) { return (V)0; }", None),
+            (
+                "typedef V W; struct X : V {}; X f(W v) { return (X)0; }",
+                Some(Stage::Vertex),
+            ),
             ("[domain(\"tri\")] V f() { return (V)0; }", None),
             ("float4 f() { return 0; }", None),
             ("float4 f() : SV_Target;", None),
@@ -174,5 +242,37 @@ mod tests {
             float4 f(float2 u : TEXCOORD) : SV_Target { return 0; }";
         let expected = ["g", "f"].map(|name| (name.to_string(), Stage::Fragment));
         assert_eq!(found(source), expected);
+    }
+
+    #[test]
+    fn the_named_entry_point_can_have_a_mistake_in_its_parameters() {
+        let source = "float4 main(float2 uv) : SV_Target { return 0; }
+            float4 f(float2 uv) : SV_Target { return 0; }";
+        assert_eq!(found(source), [("main".to_string(), Stage::Fragment)]);
+    }
+
+    #[test]
+    fn the_macros_are_those_of_a_translation() {
+        let source = "#if __SHADER_TARGET_MAJOR >= 6
+            float4 ps() : SV_Target { return 0; }
+            #endif";
+        assert_eq!(found(source), [("ps".to_string(), Stage::Fragment)]);
+        let source = "#if __SHADER_TARGET_STAGE == __SHADER_STAGE_VERTEX
+            float4 vs() : SV_Position { return 0; }
+            #elif __SHADER_TARGET_STAGE == __SHADER_STAGE_PIXEL
+            float4 ps() : SV_Target { return 0; }
+            #endif";
+        let expected = [("ps", Stage::Fragment), ("vs", Stage::Vertex)];
+        assert_eq!(
+            found(source),
+            expected.map(|(name, stage)| (name.to_string(), stage))
+        );
+    }
+
+    #[test]
+    fn a_source_with_an_error_has_no_list() {
+        let mut options = Options::default();
+        let failed = entry_points("t.hlsl", "#include \"no.hlsli\"", &mut options).unwrap_err();
+        assert!(failed.to_string().contains("no.hlsli"), "{failed}");
     }
 }

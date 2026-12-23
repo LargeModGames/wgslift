@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use wgslift::syntax::{self, IncludeResolver, SourceFiles};
+use wgslift::syntax::{IncludeResolver, SourceFiles};
 use wgslift::{Failed, Options, Output};
 
 /// Finds `"file"` next to the file that includes it, and `<file>` in a folder of the engine.
@@ -40,17 +40,15 @@ fn variant(
         .iter()
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect();
-    let parsed = syntax::parse(
-        &name,
-        &text,
-        syntax::Options {
-            defines: defines.clone(),
-            includes: Some(&mut *includes),
-            ..Default::default()
-        },
-    );
+    let mut options = Options {
+        defines: defines.clone(),
+        includes: Some(&mut *includes),
+        ..Default::default()
+    };
+    let entries = wgslift::entry_points(&name, &text, &mut options)?;
+    assert!(!entries.is_empty(), "{name} has no entry point");
     let mut outputs = Vec::new();
-    for entry in wgslift::entry_points(&parsed.unit) {
+    for entry in entries {
         let options = Options {
             stage: entry.stage,
             entry_point: entry.name,

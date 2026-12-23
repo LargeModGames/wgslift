@@ -33,7 +33,7 @@ count.hlsl:4:20: error: WGSL has no atomic operations on textures; use a buffer
 
 | Message | What to do |
 | --- | --- |
-| cannot tell the stage of `main` | The output has no semantic such as `SV_Target`. Add it, or give `--stage` |
+| no function `main` with an output that names its stage | The function has another name: give `--entry` and `--stage`. Or its output has no semantic such as `SV_Target`: add it, or give `--stage` |
 | cannot find `common.hlsli` | Give the folder with `-I`, or an [`IncludeResolver`](engine-integration.md#includes) |
 | unknown name, unknown type | Most often a macro that the engine defines: `-D NAME=1`. Also a wrong dialect |
 | WebGPU has no resource arrays without a size | Give the array a size. Each element takes a binding |

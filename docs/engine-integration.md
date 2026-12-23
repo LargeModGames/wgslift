@@ -51,11 +51,14 @@ that is missing and return an error. Load that file and start again. The
 
 One call translates one entry point with one set of macros. `entry_points` lists the ones in a
 file that say what they are, through `[shader("...")]`, `[numthreads]` or an output such as
-`SV_Target`:
+`SV_Target`. Give it the same options as the translation:
 
 <!-- from: crates/wgslift/examples/permutations.rs -->
 ```rust
-for entry in wgslift::entry_points(&parsed.unit) {
+let entries = wgslift::entry_points(&name, &text, &mut options)?;
+assert!(!entries.is_empty(), "{name} has no entry point");
+let mut outputs = Vec::new();
+for entry in entries {
     let options = Options {
         stage: entry.stage,
         entry_point: entry.name,

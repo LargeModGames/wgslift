@@ -318,17 +318,44 @@ fn used_names<'a>(predeclare: &'a [(String, String)], files: &SourceFiles) -> Ha
     used
 }
 
+/// Preprocesses and parses `text` for one stage.
+fn parse(name: &str, text: &str, stage: Stage, options: &mut Options<'_>) -> syntax::Parsed {
+    let mut defines = options.defines.clone();
+    if !options.dialect.fxc {
+        define_stages(stage, &mut defines);
+    }
+    let options = syntax::Options {
+        defines,
+        prelude: options.prelude.clone(),
+        includes: match &mut options.includes {
+            Some(resolver) => Some(&mut **resolver),
+            None => None,
+        },
+        fxc: options.dialect.fxc,
+    };
+    syntax::parse(name, text, options)
+}
+
 /// Translates the HLSL source `text` to WGSL. `name` is the file name in
 /// diagnostics.
-pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output, Failed> {
+///
+/// # Errors
+///
+/// The shader has a mistake, or a part that WGSL or wgslift does not have. The second kind has
+/// [`Diagnostic::unsupported`](syntax::Diagnostic::unsupported). [`Failed`] holds every message.
+///
+/// # Stack
+///
+/// Deep expressions need stack, and a stack overflow ends the process. In our tests 2 MiB, the
+/// default of a Rust thread, was enough. The main thread of a Windows program has 1 MiB. For the
+/// shaders of others, use `std::thread::Builder` with more: the command `wgslift` takes 64 MiB.
+pub fn translate(name: &str, text: &str, mut options: Options<'_>) -> Result<Output, Failed> {
+    let parsed = parse(name, text, options.stage, &mut options);
     let Options {
         stage,
         entry_point,
         dialect,
-        mut defines,
-        prelude,
         predeclare,
-        includes,
         loop_limit,
         target,
         group,
@@ -337,20 +364,8 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
         bounds_checks,
         input_limit,
         texture_formats,
+        ..
     } = options;
-    if !dialect.fxc {
-        define_stages(stage, &mut defines);
-    }
-    let parsed = wgslift_syntax::parse(
-        name,
-        text,
-        wgslift_syntax::Options {
-            defines,
-            prelude,
-            includes,
-            fxc: dialect.fxc,
-        },
-    );
     let mut files = parsed.files;
     let mut diagnostics = parsed.diagnostics;
     let mut units = vec![parsed.unit];

@@ -8,7 +8,7 @@ use std::process::ExitCode;
 use args::{Args, Command};
 use serde::Serialize;
 use wgslift::reflection::{Feature, Reflection};
-use wgslift::syntax::{self, Diagnostic, IncludeResolver, Severity, SourceFiles};
+use wgslift::syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
 use wgslift::{Bindings, EntryPoint, Options, Stage, Target};
 
 /// The version of the JSON that `--reflect` writes. A change that can break a reader
@@ -161,48 +161,41 @@ impl Session {
         if let (Some(entry), Some(stage)) = (&args.entry, args.stage) {
             return Ok(vec![(entry.clone(), stage)]);
         }
+        let main = args.entry.as_deref().unwrap_or("main");
         let mut includes = self.includes();
-        let options = syntax::Options {
+        let mut options = Options {
+            entry_point: main.to_string(),
+            dialect: args.dialect.clone(),
             defines: args.defines.clone(),
             includes: Some(&mut includes),
-            fxc: args.dialect.fxc,
             ..Default::default()
         };
-        let parsed = syntax::parse(name, text, options);
-        let main = args.entry.as_deref().unwrap_or("main");
-        if parsed.has_errors() {
-            // The translation reports them.
+        let Ok(mut found) = wgslift::entry_points(name, text, &mut options) else {
+            // The translation reports the errors.
             return Ok(vec![(main.to_string(), args.stage.unwrap_or_default())]);
+        };
+        let named = found.iter().find(|e| e.name == main && !args.all_entries);
+        if let Some(entry) = named {
+            return Ok(vec![(main.to_string(), args.stage.unwrap_or(entry.stage))]);
         }
-        let mut found = wgslift::entry_points(&parsed.unit);
         if let Some(stage) = args.stage {
             found.retain(|e| e.stage == stage);
         }
         let pair = |e: &EntryPoint| (e.name.clone(), e.stage);
-        if args.all_entries {
-            return match found.is_empty() {
-                true => Err(format!("{name} has no entry point that names its stage")),
-                false => Ok(found.iter().map(pair).collect()),
-            };
-        }
-        if let Some(entry) = found.iter().find(|e| e.name == main) {
-            return Ok(vec![pair(entry)]);
-        }
-        let declared = parsed
-            .unit
-            .items
-            .iter()
-            .any(|item| matches!(item, syntax::ast::Item::Function(f) if f.name.name == main));
-        match (declared, args.stage, found.as_slice()) {
-            (true, Some(stage), _) => Ok(vec![(main.to_string(), stage)]),
-            (true, None, _) => Err(format!(
-                "cannot tell the stage of `{main}` in {name}: its result has no semantic such as \
-                 `SV_Target`; give the stage with --stage"
+        match (found.as_slice(), args.stage) {
+            ([], _) if args.all_entries => {
+                Err(format!("{name} has no entry point that names its stage"))
+            }
+            (all, _) if args.all_entries => Ok(all.iter().map(pair).collect()),
+            ([only], _) if args.entry.is_none() => Ok(vec![pair(only)]),
+            // The translation says what is wrong with it.
+            ([], Some(stage)) => Ok(vec![(main.to_string(), stage)]),
+            ([], None) => Err(format!(
+                "{name} has no function `{main}` with an output that names its stage, such as \
+                 `SV_Target`; choose a function with --entry and its stage with --stage"
             )),
-            (false, _, [only]) if args.entry.is_none() => Ok(vec![pair(only)]),
-            (false, _, []) => Err(format!("{name} has no function `{main}`")),
-            (false, ..) => {
-                let names = found.iter().map(|e| {
+            (all, _) => {
+                let names = all.iter().map(|e| {
                     let stage = match e.stage {
                         Stage::Fragment => "pixel",
                         stage => name_of(stage),
@@ -210,7 +203,7 @@ impl Session {
                     format!("`{}` ({stage})", e.name)
                 });
                 Err(format!(
-                    "{name} has no function `{main}`; choose one with --entry: {}",
+                    "{name} has no entry point `{main}`; choose one with --entry: {}",
                     names.collect::<Vec<_>>().join(", ")
                 ))
             }
@@ -474,6 +467,8 @@ mod tests {
         assert!(entries(|_| (), plain).unwrap_err().contains("--stage"));
         let vertex = entries(|a| a.stage = Some(Stage::Vertex), plain);
         assert_eq!(vertex, main(Stage::Vertex));
+        let mistake = "float4 main(float2 uv) : SV_Target { return 1; }";
+        assert_eq!(entries(|_| (), mistake), main(Stage::Fragment));
         let both = Ok(vec![vs.clone(), ps.clone()]);
         assert_eq!(entries(|a| a.all_entries = true, TWO), both);
         assert_eq!(
