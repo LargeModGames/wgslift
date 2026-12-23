@@ -9,6 +9,7 @@ checks that list.
 - Resources in global structs and in arrays of structs, and arrays of constant buffers.
 - Values of an interface type, and `using namespace`.
 - 16-bit and 64-bit members in buffers.
+- An `RWStructuredBuffer` that a vertex shader only reads. It can be a read-only buffer in WGSL.
 - `f16` in the WGSL where the device has it. Today 16-bit floats become 32-bit floats, with
   a warning.
 
