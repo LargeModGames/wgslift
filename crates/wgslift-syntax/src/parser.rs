@@ -3,6 +3,7 @@
 //! After an error the parser skips to the end of the statement or item and goes
 //! on, so one run reports all independent errors.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
@@ -524,19 +525,20 @@ impl Parser<'_> {
 
     /// The name at `p` with its `::` parts, for example `N::M::x` or `::x`, and the
     /// index after it.
-    fn qualified_at(&self, mut p: usize) -> Option<(String, usize)> {
-        let mut name = String::new();
-        if self.is_at(p, Punct::ColonColon) {
-            name.push_str("::");
-            p += 1;
-        }
-        name.push_str(&self.tokens.get(p).filter(|t| is_name(t))?.text);
+    fn qualified_at(&self, mut p: usize) -> Option<(Cow<'_, str>, usize)> {
+        let outside = self.is_at(p, Punct::ColonColon);
+        p += usize::from(outside);
+        let first = &self.tokens.get(p).filter(|t| is_name(t))?.text;
+        let mut name = match outside {
+            true => Cow::Owned(format!("::{first}")),
+            false => Cow::Borrowed(first.as_str()),
+        };
         p += 1;
         while self.is_at(p, Punct::ColonColon)
             && let Some(next) = self.tokens.get(p + 1).filter(|t| is_name(t))
         {
-            name.push_str("::");
-            name.push_str(&next.text);
+            name += "::";
+            name += next.text.as_str();
             p += 2;
         }
         Some((name, p))
@@ -1095,9 +1097,8 @@ impl Parser<'_> {
         let word = self
             .peek()
             .filter(|t| t.kind == TokenKind::Ident)
-            .map(|t| t.text.clone())
-            .unwrap_or_default();
-        match word.as_str() {
+            .map_or("", |t| &t.text);
+        match word {
             "if" => self.if_stmt(),
             "for" => self.for_stmt(),
             "while" => self.while_stmt(),
@@ -1794,7 +1795,7 @@ impl Parser<'_> {
 
     /// A literal, a name or a constructor.
     fn atom(&mut self) -> PResult<Expr> {
-        let Some(t) = self.peek().cloned() else {
+        let Some(t) = self.tokens.get(self.pos) else {
             return Err(self.expected("an expression"));
         };
         let span = t.site();
@@ -1811,7 +1812,8 @@ impl Parser<'_> {
         };
         if let Some(literal) = literal {
             if matches!(t.kind, TokenKind::Int | TokenKind::Float) && !is_valid_number(&t.text) {
-                self.error(span, format!("`{}` is not a valid number", t.text));
+                let message = format!("`{}` is not a valid number", t.text);
+                self.error(span, message);
             }
             self.pos += 1;
             if let Literal::Str(mut text) = literal {
@@ -1837,6 +1839,7 @@ impl Parser<'_> {
             return Err(self.expected("an expression"));
         };
         let has_args = self.is_at(end, Punct::Lt) && self.is_template(&name);
+        let name = name.into_owned();
         if self.is_type_name(&name) && (has_args || self.is_at(end, Punct::LParen)) {
             let ty = self.type_ref()?;
             let ty_depth = self.tree_depth;

@@ -271,7 +271,7 @@ pub(crate) fn lex_lines(
             TokenKind::Char
         } else if let Some((s, punct)) = PUNCTS
             .iter()
-            .find(|(s, _)| bytes[i..].starts_with(s.as_bytes()))
+            .find(|(s, _)| s.as_bytes()[0] == b && bytes[i..].starts_with(s.as_bytes()))
         {
             i += s.len();
             TokenKind::Punct(*punct)
