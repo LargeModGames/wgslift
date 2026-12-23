@@ -23,7 +23,8 @@ Object.assign(globalThis, {
 const root = join(import.meta.dirname, "..");
 const load = (path) => import(pathToFileURL(join(root, path)));
 const { createProgram } = await load("web/js/gpu/graph.js");
-const { Camera } = await load("web/js/gpu/camera.js");
+const { Camera, cross } = await load("web/js/gpu/camera.js");
+const { mesh } = await load("web/js/gpu/defaults.js");
 const module = await load("site/pkg/wgslift_playground.js");
 await module.default({ module_or_path: readFileSync(join(root, "site/pkg/wgslift_playground_bg.wasm")) });
 const translate = async (settings, source) => JSON.parse(module.translate(JSON.stringify(settings), source));
@@ -104,3 +105,21 @@ for (const { id } of JSON.parse(readFileSync(join(root, "web/examples/index.json
     assert(used.length >= program.passes.length, "every pass runs");
   });
 }
+
+test("the mesh of the page", () => {
+  const all = ["POSITION", "NORMAL", "TANGENT", "TEXCOORD"].map((semantic) => ({ semantic, components: 4, scalar: "f32" }));
+  const { data, count } = mesh(all);
+  const vertices = Array.from({ length: count }, (_, i) => [0, 4, 8, 12].map((at) => [...data.slice(i * 16 + at, i * 16 + at + 4)]));
+  const dot = (a, b) => a.slice(0, 3).reduce((sum, x, i) => sum + x * b[i], 0);
+  const minus = (a, b) => a.slice(0, 3).map((x, i) => x - b[i]);
+  for (let i = 0; i < count; i += 3) {
+    const [a, b, c] = vertices.slice(i, i + 3);
+    assert(dot(cross(minus(b[0], a[0]), minus(c[0], a[0])), a[1]) > 0, "a triangle shows its front");
+  }
+  for (const [p, n, t, uv] of vertices) {
+    const down = cross(n, t).map((x) => x * t[3]);
+    assert(dot(p, t) * (uv[0] - 0.5) >= -1e-6, "u goes along the tangent");
+    assert(dot(p, down) * (uv[1] - 0.5) >= -1e-6, "v goes along the bitangent");
+    if (Math.abs(n[1]) < 1e-3) assert(p[1] * (0.5 - uv[1]) >= -1e-6, "a picture on a side stands upright");
+  }
+});

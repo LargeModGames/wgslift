@@ -1,6 +1,7 @@
 // What the page gives a shader that names a resource and says nothing about it: pictures,
 // numbers and a mesh. They are the same in each run.
 
+import { cross } from "./camera.js";
 import { identity, leaves, write } from "./uniforms.js";
 
 // ---- Pictures ----
@@ -190,29 +191,29 @@ export function numbers(count, stride, element) {
 // ---- Mesh ----
 
 const GRID = 10;
+// The normal of each face, and the way to the right for one who looks at it.
+const FACES = [
+  [[1, 0, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, -1]], [[0, 0, 1], [-1, 0, 0]],
+  [[0, 0, -1], [1, 0, 0]], [[0, 1, 0], [1, 0, 0]], [[0, -1, 0], [1, 0, 0]],
+];
 
 // A cube with round edges: the vertices of its triangles.
 function* cube() {
   const [inner, radius] = [0.36, 0.14];
   // More lines of the grid lie at the edges, where the surface bends.
   const line = (i) => { const t = 2 * i / GRID - 1; return Math.sign(t) * Math.abs(t) ** 0.6 * 0.5; };
-  for (let face = 0; face < 6; face++) {
-    const [axis, side] = [face >> 1, face & 1 ? 1 : -1];
+  for (const [out, right] of FACES) {
+    const down = cross(out, right);
     for (let cell = 0; cell < GRID * GRID; cell++) {
-      const corners = [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]];
-      if (side < 0) corners.reverse();
-      for (const [dx, dy] of corners) {
+      for (const [dx, dy] of [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]) {
         const [i, j] = [cell % GRID + dx, Math.floor(cell / GRID) + dy];
-        const p = [0, 0, 0];
-        [p[axis], p[(axis + 1) % 3], p[(axis + 2) % 3]] = [side * 0.5, line(i), line(j)];
+        const p = out.map((x, k) => x * 0.5 + right[k] * line(i) + down[k] * line(j));
         const core = p.map((x) => Math.min(inner, Math.max(-inner, x)));
         const away = p.map((x, k) => x - core[k]);
         const normal = away.map((x) => x / Math.hypot(...away));
-        const tangent = [0, 0, 0];
-        tangent[(axis + 1) % 3] = 1;
         yield {
           position: [...core.map((x, k) => x + radius * normal[k]), 1], normal: [...normal, 0],
-          tangent: [...tangent, side], uv: [i / GRID, j / GRID, 0, 1],
+          tangent: [...right, 1], uv: [i / GRID, j / GRID, 0, 1],
         };
       }
     }

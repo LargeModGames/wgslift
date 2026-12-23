@@ -4,7 +4,7 @@
 
 const RADIANS = Math.PI / 180;
 const clamp = (x, [low, high]) => Math.min(high, Math.max(low, x));
-const cross = ([a, b, c], [d, e, f]) => [b * f - c * e, c * d - a * f, a * e - b * d];
+export const cross = ([a, b, c], [d, e, f]) => [b * f - c * e, c * d - a * f, a * e - b * d];
 const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
 const unit = (a) => a.map((x) => x / Math.sqrt(dot(a, a)));
 const along = (a, b, t) => a.map((x, i) => x + b[i] * t);
