@@ -1014,8 +1014,8 @@ impl Analyzer<'_> {
         }
         let ty = value.ty.clone();
         if !self.in_function() {
-            self.needs_function |= has_call(&value);
             let constant = is_const_expr(&value, &self.module.globals);
+            self.needs_function |= !constant;
             let (space, init, entry_init) = if constant {
                 (Space::Const, Some(value), None)
             } else {

@@ -135,11 +135,16 @@ fn naga_counts_the_lanes_of_a_workgroup_with_a_height() {
 
 #[test]
 fn only_the_text_for_browsers_enables_subgroups() {
-    let source = "float4 main(nointerpolation int i : I) : SV_Target { return WaveActiveMin(i); }";
-    let [web, naga] =
-        [Target::WebGpu, Target::Naga].map(|target| run(source, Stage::Fragment, target).wgsl);
-    assert!(web.starts_with("enable subgroups;\n"), "{web}");
-    assert!(!naga.contains("enable"), "{naga}");
+    for source in [
+        "float4 main(nointerpolation int i : I) : SV_Target { return WaveActiveMin(i); }",
+        "static float c = QuadReadAcrossX(1.5); float4 main() : SV_Target { return c; }",
+        "float k; static float c = WaveActiveMax(k); float4 main() : SV_Target { return c; }",
+    ] {
+        let [web, naga] =
+            [Target::WebGpu, Target::Naga].map(|target| run(source, Stage::Fragment, target).wgsl);
+        assert!(web.starts_with("enable subgroups;\n"), "{web}");
+        assert!(!naga.contains("enable"), "{naga}");
+    }
 }
 
 #[test]

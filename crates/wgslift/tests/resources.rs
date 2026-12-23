@@ -659,6 +659,34 @@ fn the_value_of_a_global_can_change_a_counter() {
 }
 
 #[test]
+fn the_value_of_a_global_can_use_an_array_of_resources() {
+    for (value, code, count) in [
+        ("t[k].Sample(s[0], uv)", "textureSample(t", 2),
+        (
+            "t[NonUniformResourceIndex(k)].Sample(s[0], uv)",
+            "textureSampleGrad(t",
+            2,
+        ),
+        (
+            "t[1].SampleLevel(s[1], uv, 0)",
+            "textureSampleLevel(t_1, s_1",
+            1,
+        ),
+        ("w[1][uint2(0, 0)]", "textureLoad(w_1", 1),
+        ("b[1][k]", "b_1[", 1),
+    ] {
+        for body in ["return c;", "static const float4 d = c + 1; return d;"] {
+            let source = format!(
+                "Texture2D t[2]; SamplerState s[2]; RWTexture2D<float4> w[2]; StructuredBuffer<float4> b[2];
+                uint k; float2 uv; static float4 c = {value}; float4 main() : SV_Target {{ {body} }}"
+            );
+            let (output, _) = valid(&source, options(Stage::Fragment));
+            assert_eq!(output.wgsl.matches(code).count(), count, "{}", output.wgsl);
+        }
+    }
+}
+
+#[test]
 fn a_counter_changes_only_when_its_operand_runs() {
     let globals =
         "RWStructuredBuffer<uint> r, o; ConsumeStructuredBuffer<uint> c; cbuffer C { uint n; };

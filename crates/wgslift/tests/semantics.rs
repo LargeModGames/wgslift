@@ -609,7 +609,7 @@ fn a_static_in_a_buffer_can_read_the_members() {
     let wgsl = translate("test.hlsl", source, options).unwrap().wgsl;
     let texts = [
         "a: array<vec4<f32>, 2>,\n    b: f32,",
-        "v_1 = C.a[1i];",
+        "let v_1: vec4<f32> = C.a[1i];",
         "v.w, v_1.x,",
     ];
     for text in texts {

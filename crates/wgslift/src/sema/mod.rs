@@ -941,7 +941,7 @@ impl Analyzer<'_> {
     }
 
     /// The type and the value of the global `d`. When the value needs statements, for
-    /// example to skip a call, it comes from a new function.
+    /// example to skip a call, or uses a resource, it comes from a new function.
     fn global_value(
         &mut self,
         d: &ast::Declarator,
@@ -952,12 +952,16 @@ impl Analyzer<'_> {
         let errors = (self.errors, self.error_count, self.problem.clone());
         let outer = std::mem::replace(&mut self.needs_function, false);
         let value = lower(self);
-        if let Ok((_, Some(value))) = &value {
-            // A constant condition drops the other side, but not what a call in it does.
+        if let Ok((ty, Some(value))) = &value
+            && self.holds_resource(ty).is_none()
+        {
             visit_expr(value, &mut |e| {
-                if let ExprKind::Select { accept, reject, .. } = &e.kind {
-                    self.needs_function |= has_call(accept) || has_call(reject);
-                }
+                self.needs_function |= match &e.kind {
+                    // A constant condition drops the other side, but not what a call in it does.
+                    ExprKind::Select { accept, reject, .. } => has_call(accept) || has_call(reject),
+                    ExprKind::Builtin(name, _) => !const_expr_builtin(name),
+                    _ => is_resource(element(&e.ty)),
+                };
             });
         }
         if !std::mem::replace(&mut self.needs_function, outer) {

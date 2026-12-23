@@ -565,6 +565,9 @@ impl Analyzer<'_> {
         let mut function = function;
         // The four pixels that make a derivative can take different ways through the `switch`
         // over the textures or the samplers.
+        if implicit && one_of_several {
+            self.takes_statements(span)?;
+        }
         if implicit && one_of_several && self.state().non_uniform {
             if comparison {
                 self.warning(
