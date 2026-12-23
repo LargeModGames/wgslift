@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use wgpu::util::DeviceExt;
 
-use crate::coverage::{LIMIT, Row};
+use crate::coverage::{LIMIT, Row, entry_point};
 use crate::log::{Run, today};
 use crate::quiet::Quiet;
 use crate::shaders::{self, Listed, Shader};
@@ -156,10 +156,10 @@ fn create(
         for pipeline in tools.pipelines() {
             let more = &pipeline.step[0].more;
             let wgsl = translate(tools, &shader, pipeline, more, files)?;
-            texts.push(Text::new(&pipeline.name, &shader.id, wgsl)?);
+            texts.push(Text::new(&pipeline.name, &shader.id, &shader, wgsl)?);
             if pipeline.name == "wgslift" {
                 let wgsl = translate(tools, &shader, pipeline, NO_CHECKS, files)?;
-                texts.push(Text::new(UNCHECKED, &shader.id, wgsl)?);
+                texts.push(Text::new(UNCHECKED, &shader.id, &shader, wgsl)?);
             }
         }
     }
@@ -266,9 +266,10 @@ fn run_own(tools: &Tools, options: &Options, files: &Files) -> Result<Measured, 
         for (pipeline, name, steps) in pipelines.chain(unchecked) {
             let make = |more: &String| {
                 let wgsl = translate(tools, &shader, pipeline, more, files)?;
-                let text = Text::new(name, case.name, wgsl)?;
+                let text = Text::new(name, case.name, &shader, wgsl)?;
+                let own_numbers = pipeline.names;
                 let (pipeline, _) = gpu.pipeline(&text.wgsl, &text.entry)?;
-                let group = case.bind(&gpu, &pipeline, &resources)?;
+                let group = case.bind(&gpu, &pipeline, &resources, own_numbers)?;
                 gpu.pass(&pipeline, &group, case.groups)?;
                 // The next pipeline has to write its own result.
                 (case.check)(&resources.take(&gpu)?)?;
@@ -332,13 +333,13 @@ fn translate(
 }
 
 impl Text {
-    fn new(tool: &str, shader: &str, wgsl: String) -> Result<Text, String> {
+    fn new(tool: &str, name: &str, shader: &Shader, wgsl: String) -> Result<Text, String> {
         let module = naga::front::wgsl::parse_str(&wgsl).map_err(|e| e.to_string())?;
-        let entry = module.entry_points.first().ok_or("no entry point")?;
+        let entry = entry_point(&module, shader).ok_or("no single entry point")?;
         Ok(Text {
             tool: tool.into(),
-            shader: shader.into(),
-            entry: entry.name.clone(),
+            shader: name.into(),
+            entry: module.entry_points[entry].name.clone(),
             wgsl,
         })
     }
@@ -632,11 +633,16 @@ impl Case {
         gpu: &Gpu,
         pipeline: &wgpu::ComputePipeline,
         resources: &Resources,
+        own_numbers: bool,
     ) -> Result<wgpu::BindGroup, String> {
         let mut entries = vec![(0, resources.constants.as_entire_binding())];
         let inputs = (100..).zip(&resources.inputs);
         entries.extend(inputs.map(|(n, r)| (n, r.binding())));
         entries.push((500, resources.output.binding()));
+        if own_numbers {
+            // CrossTL counts the resources in the order of the source.
+            (0..).zip(&mut entries).for_each(|(n, entry)| entry.0 = n);
+        }
         let entries: Vec<_> = entries
             .into_iter()
             .map(|(binding, resource)| wgpu::BindGroupEntry { binding, resource })

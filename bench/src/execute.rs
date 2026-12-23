@@ -1,8 +1,8 @@
 //! Runs the WGSL of every pipeline and compares it with Direct3D.
 //!
-//! Nothing is found by its name, because the translators rename things. The case gives a
-//! register to each resource, and the shifts of `tools.toml` make it a binding. The offsets
-//! of a constant buffer come from the listing of DXC, not from wgslift.
+//! The translators rename things, so the case gives a register to each resource, and the shifts
+//! of `tools.toml` make it a binding. Only a pipeline with `names` has other bindings. The
+//! offsets of a constant buffer come from the listing of DXC, not from wgslift.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -19,9 +19,10 @@ use naga::{AddressSpace, Module, TypeInner};
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::{self, Attempt};
+use crate::inproc::validate;
 use crate::log::{Lines, Run};
 use crate::shaders::{self, Shader};
-use crate::tools::{self, End, Files, Tools};
+use crate::tools::{self, End, Files, Pipeline, Tools};
 
 /// The time for one pipeline and one case, with the start of the devices.
 const LIMIT: Duration = Duration::from_secs(120);
@@ -242,6 +243,7 @@ pub fn one(
     };
 
     let bytes = constants(tools, &case, &shader, &files)?;
+    let plan = |declared| Plan::new(&case, &shader, pipeline, &wgsl, &bytes, declared);
     let mut run = |plan: Plan| -> Result<Vec<Tensor>, (bool, String)> {
         let mut gpu = Gpu::new(backend, warp, false).map_err(|e| (false, e))?;
         let outputs = gpu.run(&plan.case, &plan.program);
@@ -252,13 +254,13 @@ pub fn one(
         let same = compare(&reference, outputs, |n| case.tolerance_of(n), 1)?;
         Ok(difference(&same))
     };
-    let (result, detail) = match Plan::new(&case, &wgsl, &bytes, false).map(&mut run) {
+    let (result, detail) = match plan(false).map(&mut run) {
         Err(error) => ("inconclusive", error),
         Ok(Err((true, error))) => ("invalid", error),
         Ok(Err((false, error))) => ("inconclusive", error),
         Ok(Ok(outputs)) => match check(&outputs)? {
             None => ("match", String::new()),
-            Some(raw) => match Plan::new(&case, &wgsl, &bytes, true).map(&mut run) {
+            Some(raw) => match plan(true).map(&mut run) {
                 Ok(Ok(outputs)) => match check(&outputs)? {
                     None => ("layout only", raw),
                     Some(text) => ("differs", text),
@@ -494,22 +496,40 @@ impl Shape {
             }
             _ => (ty, 0),
         };
-        let mut scalars = Vec::new();
-        let stride = match module.types[ty].inner {
-            TypeInner::Array { base, stride, .. } => {
-                let mut vectors = Vec::new();
-                add_vectors(module, base, 0, &mut vectors)?;
-                for (offset, lanes) in vectors {
-                    scalars.extend((0..lanes).map(|i| offset + 4 * i));
-                }
-                stride
-            }
-            _ => return Err("a storage buffer that is no array".to_string()),
-        };
+        match module.types[ty].inner {
+            TypeInner::Array {
+                base: element,
+                stride,
+                ..
+            } => Shape::of_element(module, element, base, stride),
+            _ => Err("a storage buffer that is no array".to_string()),
+        }
+    }
+
+    fn of_element(
+        module: &Module,
+        ty: naga::Handle<naga::Type>,
+        base: u32,
+        stride: u32,
+    ) -> Result<Shape, String> {
+        let mut vectors = Vec::new();
+        add_vectors(module, ty, 0, &mut vectors)?;
+        let lanes = |(at, lanes): (u32, u32)| (0..lanes).map(move |i| at + 4 * i);
         Ok(Shape {
             base,
             stride,
-            scalars,
+            scalars: vectors.into_iter().flat_map(lanes).collect(),
+        })
+    }
+
+    /// The layout of the struct with so many scalars, for a buffer that is only `array<u32>`.
+    fn of_struct(module: &Module, scalars: usize) -> Option<Shape> {
+        module.types.iter().find_map(|(ty, declared)| {
+            let TypeInner::Struct { span, .. } = declared.inner else {
+                return None;
+            };
+            let shape = Shape::of_element(module, ty, 0, span).ok()?;
+            (shape.scalars.len() == scalars).then_some(shape)
         })
     }
 
@@ -518,6 +538,24 @@ impl Shape {
         let (element, scalar) = (i / self.scalars.len(), i % self.scalars.len());
         (self.base + element as u32 * self.stride + self.scalars[scalar]) as usize / 4
     }
+}
+
+/// The locations of the inputs of an entry point, sorted.
+fn locations(module: &Module, entry: &naga::EntryPoint) -> Vec<u32> {
+    let mut out = Vec::new();
+    let mut add = |binding: &Option<naga::Binding>| {
+        if let Some(naga::Binding::Location { location, .. }) = binding {
+            out.push(*location);
+        }
+    };
+    for argument in &entry.function.arguments {
+        add(&argument.binding);
+        if let TypeInner::Struct { members, .. } = &module.types[argument.ty].inner {
+            members.iter().for_each(|m| add(&m.binding));
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 /// The offset and the length of all vectors of a type in the order of the memory, without
@@ -564,10 +602,30 @@ struct Plan {
 }
 
 impl Plan {
-    fn new(case: &Case, wgsl: &str, constants: &Constants, declared: bool) -> Result<Plan, String> {
+    fn new(
+        case: &Case,
+        shader: &Shader,
+        pipeline: &Pipeline,
+        wgsl: &str,
+        constants: &Constants,
+        declared: bool,
+    ) -> Result<Plan, String> {
         let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.to_string())?;
-        let entry = module.entry_points.first().ok_or("no entry point")?;
+        let entry = coverage::entry_point(&module, shader).ok_or("no single entry point")?;
+        let info = validate(&module)?;
+        let used = info.get_entry_point(entry);
+        let entry = &module.entry_points[entry];
         let names = registers(&case.hlsl);
+        let own = |name: &Option<String>| {
+            let name = name.as_deref()?;
+            let same = |n: &str| n == name || n == name.trim_matches('_');
+            names.iter().find(|(_, n)| same(n)).map(|(b, _)| *b)
+        };
+        let mut inputs = locations(&module, entry);
+        if !pipeline.names {
+            // The other pipelines number the inputs in the order of the source.
+            inputs = (0..8).collect();
+        }
         let mut plan = Plan {
             case: Case {
                 uniforms: Vec::new(),
@@ -576,16 +634,31 @@ impl Plan {
             program: Program {
                 wgsl: wgsl.to_string(),
                 entry: entry.name.clone(),
-                // Every pipeline numbers the inputs in the order of the source.
-                semantics: (0..8).map(|i| (i, format!("TEXCOORD{i}"))).collect(),
+                semantics: (0..)
+                    .zip(inputs)
+                    .map(|(i, at)| (at, format!("TEXCOORD{i}")))
+                    .collect(),
                 ..Default::default()
             },
             shapes: HashMap::new(),
         };
-        for (_, global) in module.global_variables.iter() {
+        for (handle, global) in module.global_variables.iter() {
             let Some(at) = &global.binding else { continue };
+            let mut register = at.binding;
+            if pipeline.names {
+                register = match (own(&global.name), case.samplers.first()) {
+                    (Some(own), _) => own,
+                    // CrossTL adds a sampler for each texture. Any one will do when it is not used.
+                    (None, Some(any)) if used[handle].is_empty() => {
+                        let at = (at.group, at.binding);
+                        plan.program.names.insert(at, any.name.clone());
+                        continue;
+                    }
+                    _ => return Err(format!("{:?} is not in the source", global.name)),
+                };
+            }
             if global.space == AddressSpace::Uniform {
-                let (vectors, size) = constants.get(&at.binding).ok_or("an unknown buffer")?;
+                let (vectors, size) = constants.get(&register).ok_or("an unknown buffer")?;
                 let mut places: Vec<u32> = vectors.keys().copied().collect();
                 if declared {
                     let mut own = Vec::new();
@@ -608,14 +681,18 @@ impl Plan {
                 plan.uniform(at.group, at.binding, (*size).max(own), words);
                 continue;
             }
-            let name = names.get(&at.binding);
+            let name = names.get(&register);
             let name = name.ok_or(format!("binding {} is not in the source", at.binding))?;
             plan.program
                 .names
                 .insert((at.group, at.binding), name.clone());
             if declared && matches!(global.space, AddressSpace::Storage { .. }) {
-                plan.shapes
-                    .insert(name.clone(), Shape::of(&module, global.ty)?);
+                let mut shape = Shape::of(&module, global.ty)?;
+                let scalars = case.find_buffer(name).map_or(1, |b| b.element.len());
+                if shape.scalars.len() < scalars {
+                    shape = Shape::of_struct(&module, scalars).unwrap_or(shape);
+                }
+                plan.shapes.insert(name.clone(), shape);
             }
         }
         for buffer in &mut plan.case.buffers {

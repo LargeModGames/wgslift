@@ -357,6 +357,15 @@ pub fn attempt(
     // slangc writes the line ends of Windows into a file.
     out.wgsl_bytes = wgsl.bytes().filter(|b| *b != b'\r').count();
     let (raw, message) = validate(tools, shader, |_| wgsl.clone(), files)?;
+    if raw.naga && pipeline.names {
+        let module = naga::front::wgsl::parse_str(&wgsl).map_err(|e| format!("naga: {e}"))?;
+        if is_plain_function(&module, &shader.entry) {
+            out.end = End::Failed(0);
+            out.at = pipeline.command[0].tool.clone();
+            out.message = "the entry point is a plain function".to_string();
+            return Ok(out);
+        }
+    }
     out.raw = Some(raw);
     out.message = message;
     if raw.tint && wgsl.contains(OFF) {
@@ -368,16 +377,44 @@ pub fn attempt(
         let edited = validate(tools, shader, |validator| edit(&wgsl, validator), files)?;
         out.edited = Some(edited.0);
     } else {
-        out.storage = storage(&wgsl)?;
+        out.storage = storage(&wgsl, shader)?;
     }
     Ok(out)
 }
 
+/// The program did not know the entry point as one: it is a function that others can call.
+fn is_plain_function(module: &naga::Module, entry: &str) -> bool {
+    let mut functions = module.functions.iter();
+    functions.any(|(_, f)| f.name.as_deref() == Some(entry))
+}
+
+/// The place of the entry point in the WGSL of a tool that gives it another name, or that
+/// translates every entry point of the file. Nothing when more than one could be it.
+pub fn entry_point(module: &naga::Module, shader: &Shader) -> Option<usize> {
+    let stage = match shader.stage.as_str() {
+        "vertex" => naga::ShaderStage::Vertex,
+        "pixel" => naga::ShaderStage::Fragment,
+        _ => naga::ShaderStage::Compute,
+    };
+    let entries = module.entry_points.iter().enumerate();
+    let own: Vec<(usize, &str)> = entries
+        .filter(|(_, e)| e.stage == stage)
+        .map(|(i, e)| (i, e.name.as_str()))
+        .collect();
+    match own[..] {
+        [(only, _)] => Some(only),
+        _ => own.iter().find(|e| e.1 == shader.entry).map(|e| e.0),
+    }
+}
+
 /// The largest need of the storage textures that the entry point uses.
-fn storage(wgsl: &str) -> Result<Option<Storage>, String> {
+fn storage(wgsl: &str, shader: &Shader) -> Result<Option<Storage>, String> {
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| format!("naga: {e}"))?;
     let info = validate_module(&module)?;
-    let used = info.get_entry_point(0);
+    let entries = match entry_point(&module, shader) {
+        Some(own) => own..own + 1,
+        None => 0..module.entry_points.len(),
+    };
     let needs = module
         .global_variables
         .iter()
@@ -386,9 +423,10 @@ fn storage(wgsl: &str) -> Result<Option<Storage>, String> {
                 return None;
             };
             match class {
-                naga::ImageClass::Storage { format, access } if !used[handle].is_empty() => {
-                    Some(need(format, access))
-                }
+                naga::ImageClass::Storage { format, access } => entries
+                    .clone()
+                    .any(|e| !info.get_entry_point(e)[handle].is_empty())
+                    .then(|| need(format, access)),
                 _ => None,
             }
         });
@@ -570,6 +608,29 @@ mod tests {
         assert_eq!(without_folders(line), line);
     }
 
+    fn compute(entry: &str) -> Shader {
+        Shader::of_file(PathBuf::new(), entry, "compute", "hlsl-2021")
+    }
+
+    #[test]
+    fn the_entry_point_is_found_by_its_stage_and_then_its_name() {
+        let entry = |names: &[&str], own: &str| {
+            let mut wgsl = "@fragment fn first() {}\n".to_string();
+            for name in names {
+                wgsl += &format!("@compute @workgroup_size(1) fn {name}() {{}}\n");
+            }
+            let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
+            entry_point(&module, &compute(own)).map(|e| module.entry_points[e].name.clone())
+        };
+        assert_eq!(
+            entry(&["compute_main"], "Own").as_deref(),
+            Some("compute_main")
+        );
+        assert_eq!(entry(&["Other", "Own"], "Own").as_deref(), Some("Own"));
+        assert_eq!(entry(&["Other", "Third"], "Own"), None);
+        assert_eq!(entry(&[], "first"), None);
+    }
+
     #[test]
     fn a_name_in_only_needs_a_program() {
         let manifest = Manifest::read().unwrap();
@@ -627,9 +688,8 @@ mod tests {
             }
             // The last one is not used.
             wgsl += "@group(1) @binding(0) var u: texture_storage_2d<rg32float, read_write>;\n";
-            storage(&format!(
-                "{wgsl}@compute @workgroup_size(1) fn main() {{ {body} }}"
-            ))
+            let wgsl = format!("{wgsl}@compute @workgroup_size(1) fn main() {{ {body} }}");
+            storage(&wgsl, &compute("main"))
         };
         assert_eq!(need(&[]), Ok(None));
         let mut textures = vec![

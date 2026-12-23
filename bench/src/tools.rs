@@ -84,6 +84,10 @@ pub struct Pipeline {
     /// The languages that the documentation of the tools names.
     pub scope: Vec<String>,
     pub step: Vec<Step>,
+    /// The program numbers the bindings and the inputs itself, so `execute` finds a resource by
+    /// its name and an input by its order.
+    #[serde(default)]
+    pub names: bool,
     pub command: Vec<Command>,
 }
 
