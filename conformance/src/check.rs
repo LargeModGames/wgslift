@@ -78,7 +78,8 @@ pub enum Rule {
     /// `?:`. FXC evaluates both.
     ConditionSelect,
     /// DXC does not cut the distance of a shift that it folds: `4 >> 33` is 0, and 2 for
-    /// FXC and at run time.
+    /// FXC and at run time. It computes integers without a type in 64 bits, and wgslift
+    /// rejects one that needs more than 32.
     LiteralWidth,
     /// FXC for shader model 3 runs the last case for a constant value, and rejects a value
     /// that it cannot prove to be positive.
@@ -695,6 +696,10 @@ impl Outline<'_> {
         if divides && matches!(&e.args[1].strip().op, Op::Literal(v) if v.contains(&0.0)) {
             return Err(rule(Rule::DivisionByZero, e.id));
         }
+        let wide = |v| i32::try_from(v).is_err();
+        if !one_compiler && self.literal_integer(e).is_some_and(wide) {
+            return Err(rule(Rule::LiteralWidth, e.id));
+        }
         let literals = e.args.iter().all(|a| self.is_literal(a));
         let mut selects = false;
         e.visit(&mut |e| selects |= e.op == Op::Select);
@@ -776,6 +781,39 @@ impl Outline<'_> {
             _ => return false,
         };
         e.ty == Type::FLOAT && args.iter().all(|a| self.is_literal(a))
+    }
+
+    /// The value of an integer without a type.
+    fn literal_integer(&self, e: &Expr) -> Option<i128> {
+        if e.ty != Type::INT {
+            return None;
+        }
+        let arg = |i: usize| self.literal_integer(&e.args[i]);
+        match &e.op {
+            Op::Literal(values) => Some(values[0] as i128),
+            Op::Var(id) => match self.program.vars[*id].kind {
+                Kind::Macro(value) => Some(value as i128),
+                _ => None,
+            },
+            Op::Neg => Some(-arg(0)?),
+            Op::Binary(op) => {
+                let (x, y) = (arg(0)?, arg(1)?);
+                match op {
+                    Binary::Add => Some(x + y),
+                    Binary::Sub => Some(x - y),
+                    Binary::Mul => x.checked_mul(y),
+                    Binary::Div => x.checked_div(y),
+                    Binary::Mod => x.checked_rem(y),
+                    Binary::Shl => x.checked_shl(u32::try_from(y).ok()?),
+                    Binary::Shr => x.checked_shr(u32::try_from(y).ok()?),
+                    Binary::BitAnd => Some(x & y),
+                    Binary::BitOr => Some(x | y),
+                    Binary::BitXor => Some(x ^ y),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
     }
 
     fn derivatives(&self, main: &[Stmt]) -> Result<(), Violation> {
@@ -1848,6 +1886,14 @@ mod tests {
                 Rule::LiteralWidth,
                 set(0, binary(Binary::Shr, int(4), int(33))),
             ),
+            (Rule::LiteralWidth, {
+                let wide = set(0, binary(Binary::Shl, int(3), int(31)));
+                Stmt::If(
+                    op(Type::BOOL, Op::Binary(Binary::Greater), vec![x(), x()]),
+                    vec![wide],
+                    Vec::new(),
+                )
+            }),
             (Rule::Uninitialised, set(2, y())),
             (
                 Rule::Inexact,
