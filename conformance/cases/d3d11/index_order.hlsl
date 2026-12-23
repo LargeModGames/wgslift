@@ -13,6 +13,9 @@ RWStructuredBuffer<uint4> rows : register(u0);
 RWStructuredBuffer<uint4> written : register(u1);
 RWStructuredBuffer<uint> result : register(u2);
 
+static uint calls = 0;
+uint add(uint n) { calls += n; return calls; }
+
 [numthreads(1, 1, 1)]
 void main()
 {
@@ -42,4 +45,14 @@ void main()
     table[i][i++] = 9;
     result[7] = table[1][1];
     result[8] = table[2][1];
+
+    uint2 c = uint2(start[0], 0);
+    result[9] = rows[c.x][++c.y];
+    i = start[0];
+    result[10] = m[i][++i];
+    result[11] = rows[add(1)][add(2)];
+    calls = 0;
+    result[12] = (rows[0] * add(1))[add(2)];
+    c = uint2(5, start[0] - 1);
+    result[13] = c.yx[c.y++];
 }

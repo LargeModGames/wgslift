@@ -1686,6 +1686,18 @@ fn indexes_conditions_and_endless_loops_run_as_in_both_compilers() {
             Some([31., 31., 31., 31.]),
             Some([31., 31., 31., 31.]),
         ),
+        (
+            "static float4x4 m={0,1,2,3,10,11,12,13,20,21,22,23,30,31,32,33};",
+            "int2 c=int2(1,0); float a=m[c.x][++c.y]; int i=1; float b=m[i][++i]; i=1; float d=m[++i][i]; return float4(a,b,d,0);",
+            Some([11., 22., 21., 0.]),
+            Some([11., 12., 22., 0.]),
+        ),
+        (
+            "static float4x4 m={0,1,2,3,10,11,12,13,20,21,22,23,30,31,32,33}; static int n=0; int g(){n=n+1;return n;} int h(){n=n*2;return n;}",
+            "return m[g()][h()];",
+            Some([10., 10., 10., 10.]),
+            Some([12., 12., 12., 12.]),
+        ),
     ]);
 }
 

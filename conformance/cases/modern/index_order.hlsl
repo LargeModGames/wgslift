@@ -5,13 +5,16 @@
 //! buffer start: uint[1] = 1
 //! output rows: uint4[4] = 10 11 12 13 20 21 22 23 30 31 32 33 40 41 42 43
 //! output written: uint4[4] = 0
-//! output result: uint[16] = 0
+//! output result: uint[20] = 0
 //! texture image: 2d 16x16 rgba8 mips=3 = noise(1)
 StructuredBuffer<uint> start : register(t0);
 Texture2D<float4> image : register(t1);
 RWStructuredBuffer<uint4> rows : register(u0);
 RWStructuredBuffer<uint4> written : register(u1);
 RWStructuredBuffer<uint> result : register(u2);
+
+static uint calls = 0;
+uint add(uint n) { calls += n; return calls; }
 
 [numthreads(1, 1, 1)]
 void main()
@@ -46,4 +49,18 @@ void main()
     table[i][i++] = 9;
     result[9] = table[1][1];
     result[10] = table[2][1];
+
+    uint2 c = uint2(start[0], 0);
+    result[11] = rows[c.x][++c.y];
+    c = uint2(start[0], 0);
+    result[12] = m[c.x][++c.y];
+    i = start[0];
+    result[13] = rows[i][++i];
+    i = start[0];
+    result[14] = m[++i][i];
+    result[15] = rows[add(1)][add(2)];
+    calls = 0;
+    result[16] = (rows[0] * add(1))[add(2)];
+    c = uint2(5, start[0] - 1);
+    result[17] = c.yx[c.y++];
 }

@@ -1168,11 +1168,6 @@ impl Analyzer<'_> {
         object
     }
 
-    /// Keeps the indexes of `target` as they were at `mark`.
-    fn settle_place(&mut self, target: &mut Target, mark: usize) {
-        self.settle(target.indexes().map(|i| (i, mark)));
-    }
-
     pub fn scalar_convert(&mut self, v: Expr, to: Scalar) -> Expr {
         if v.ty.scalar().map(Scalar::base) == Some(to.base()) {
             return Expr {
@@ -1590,6 +1585,7 @@ impl Analyzer<'_> {
             };
             let parts = parts.into_iter().rev().map(|e| (e, start));
             self.settle(parts.chain([(&mut index, mark)]));
+            let mark = self.pending_len();
             return self.index(base, index, mark, span);
         }
         let index = self.index_value(i)?;
@@ -2262,9 +2258,11 @@ impl Analyzer<'_> {
             places.push((self.place(part)?, self.pending_len()));
         }
         let mut v = self.expr(value)?;
-        for (place, mark) in &mut places {
-            self.settle_place(place, *mark);
-        }
+        let indexes = places.iter_mut().flat_map(|(place, mark)| {
+            let mark = *mark;
+            place.indexes().map(move |i| (i, mark))
+        });
+        self.settle(indexes);
         let count = |place: &Target| components(&place.value_type()).unwrap_or(0);
         let total = places.iter().map(|(place, _)| count(place)).sum();
         if matches!(ty, Type::Matrix { .. }) || components(&ty) != Some(total) {
@@ -3107,7 +3105,8 @@ impl Analyzer<'_> {
         match self.path_type(x) {
             Some(Type::Resource(r)) => !self.dialect.fxc || matches!(*r, Resource::Texture(_)),
             Some(Type::Vector(..) | Type::Matrix { .. }) => !self.dialect.fxc,
-            None => !self.dialect.fxc && from_call(x),
+            // A vector: an array has a name.
+            None => !self.dialect.fxc,
             _ => false,
         }
     }
