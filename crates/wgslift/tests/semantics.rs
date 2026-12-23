@@ -1878,6 +1878,43 @@ fn modern_warns_when_the_order_of_the_arguments_matters() {
 }
 
 #[test]
+fn constant_tables_are_at_module_scope() {
+    let list = |n: u32| {
+        let values: Vec<_> = (0..n).map(|i| (i * 7 % 1009).to_string()).collect();
+        values.join(", ")
+    };
+    let (small, large) = (list(5), list(2500));
+    let globals = format!(
+        "static const int G[2500] = {{ {large} }};
+         int at(int i) {{ static const int A[5] = {{ {small} }}; const int B[5] = {{ {small} }};
+             int C[5] = {{ {small} }}; C[i] += 1; return A[i] + B[i] * 100 + C[4 - i]; }}"
+    );
+    let body = format!(
+        "static const int L[2500] = {{ {large} }}; int i = 1; if (G[0] == 0) i += 1;
+         return float4(at(i), G[i + 2000], G[G[i + 2497]], L[i]);"
+    );
+    let result = run(&globals, &body, Dialect::modern());
+    let g = |i: u32| (i * 7 % 1009) as f32;
+    assert_eq!(result, [14. + 1400. + 15., g(2002), g(g(2499) as u32), 14.]);
+
+    let source = format!("{globals} float4 main() : SV_Target {{ {body} }}");
+    let output = translate("test.hlsl", &source, Options::default()).expect("a translation");
+    assert_eq!(
+        output.wgsl.matches("\nconst ").count(),
+        2,
+        "{}",
+        output.wgsl
+    );
+
+    let whole = format!(
+        "static const int G[2500] = {{ {large} }}; int at(int t[2500], int i) {{ return t[i]; }}
+         float4 main(float4 p : SV_Position) : SV_Target {{ return at(G, p.x); }}"
+    );
+    let failed = translate("test.hlsl", &whole, Options::default()).unwrap_err();
+    assert!(failed.to_string().contains("more than 2047 values"));
+}
+
+#[test]
 fn bit_fields_share_a_word() {
     check_both(&[
         (

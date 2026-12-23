@@ -18,6 +18,7 @@ mod resources;
 mod scope;
 mod specialize;
 mod stmt;
+mod tables;
 mod templates;
 #[cfg(test)]
 mod tests;
@@ -261,6 +262,11 @@ pub(crate) fn analyze(
     }
     if let Some(limit) = settings.input_limit {
         bounds::drop_zero_rule(&mut module, limit);
+    }
+    tables::move_tables(&mut module);
+    if let Err(problem) = tables::split_tables(&mut module) {
+        a.diagnostics.push(problem);
+        return None;
     }
     resolve_interface(&mut module, settings, a.diagnostics)?;
     check_stage(&module, settings.stage, a.diagnostics)?;
@@ -2938,37 +2944,38 @@ fn drop_write_only(module: &mut ir::Module) {
         .collect();
     if dead.contains(&true) {
         for f in &mut module.functions {
-            drop_stores(&mut f.body, &dead);
+            retain_stmts(&mut f.body, &mut |s| match s {
+                Stmt::Assign(place, value) => {
+                    !matches!(place.root, Root::Global(g) if dead[g])
+                        || has_call(value)
+                        || place
+                            .path
+                            .iter()
+                            .any(|a| matches!(a, ir::Access::Index(i) if has_call(i)))
+                }
+                _ => true,
+            });
         }
     }
 }
 
-fn drop_stores(block: &mut ir::Block, dead: &[bool]) {
-    block.retain(|s| match s {
-        Stmt::Assign(place, value) => {
-            !matches!(place.root, Root::Global(g) if dead[g])
-                || has_call(value)
-                || place
-                    .path
-                    .iter()
-                    .any(|a| matches!(a, ir::Access::Index(i) if has_call(i)))
-        }
-        _ => true,
-    });
-    for s in block.iter_mut() {
+/// Removes the statements that `keep` does not want from `block` and the blocks in it.
+fn retain_stmts(block: &mut ir::Block, keep: &mut dyn FnMut(&Stmt) -> bool) {
+    block.retain(|s| keep(s));
+    for s in block {
         match s {
             Stmt::If(_, a, b) => {
-                drop_stores(a, dead);
-                drop_stores(b, dead);
+                retain_stmts(a, keep);
+                retain_stmts(b, keep);
             }
             Stmt::Loop {
                 body, continuing, ..
             } => {
-                drop_stores(body, dead);
-                drop_stores(continuing, dead);
+                retain_stmts(body, keep);
+                retain_stmts(continuing, keep);
             }
-            Stmt::Switch(_, cases) => cases.iter_mut().for_each(|(_, b)| drop_stores(b, dead)),
-            Stmt::Block(b) => drop_stores(b, dead),
+            Stmt::Switch(_, cases) => cases.iter_mut().for_each(|(_, b)| retain_stmts(b, keep)),
+            Stmt::Block(b) => retain_stmts(b, keep),
             _ => {}
         }
     }
