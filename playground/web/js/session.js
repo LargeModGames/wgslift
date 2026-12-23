@@ -70,7 +70,7 @@ export function fetchExample(id) {
 const session = (example, free, { files = {}, values = {}, options = {} } = {}, home = "local") => ({
   example, free, home, values,
   files: { ...example.text, ...files },
-  options: { ...defaults(example), ...(free && { entry: "main", stage: "pixel" }), ...options },
+  options: { ...defaults(example), ...(free && { stage: "pixel" }), ...options },
   trusted: home === "local",
 });
 
@@ -113,9 +113,9 @@ export const isChanged = (opened) => changedFiles(opened).length > 0 || Object.k
   || Object.entries(defaults(opened.example)).some(([key, value]) => !same(value, opened.options[key]));
 
 // What `Player` and `createProgram` take.
-export const exampleOf = ({ example, free: own, files, options }) => ({
+export const exampleOf = ({ example, free: own, files, options, run }) => ({
   ...example, dialect: options.dialect, formats: options.formats, text: files,
-  ...(own && { passes: [{ file: example.files[0], [options.stage]: options.entry }] }),
+  ...(own && { passes: [{ file: example.files[0], ...run }] }),
 });
 
 export async function linkOf(opened) {

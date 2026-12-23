@@ -23,16 +23,21 @@ export function showOptions({ options, free, entries, theme, changed }, { change
   const rows = [row("Dialect", on(dialects, () => change({ dialect: dialects.value })))];
   if (free) {
     const names = element("datalist", { id: "entries" }, ...entries.map((e) => element("option", { value: e.name })));
-    const name = element("input", { value: entry, autocomplete: "off", spellcheck: false });
+    const name = element("input", { value: entry ?? "", placeholder: "automatic", autocomplete: "off", spellcheck: false });
     name.setAttribute("list", "entries");
     name.setAttribute("autocapitalize", "off");
     const stages = select(Object.fromEntries(STAGES.map((s) => [s, s[0].toUpperCase() + s.slice(1)])), stage);
     rows.push(row("Entry point", on(name, () => {
-      const known = entries.find((e) => e.name === name.value.trim());
+      const value = name.value.trim();
+      const known = entries.find((e) => e.name === value);
       if (known) stages.value = known.stage;
-      if (isName(name.value.trim())) change({ entry: name.value.trim(), stage: stages.value });
-      else name.value = entry;
-    })), row("Stage", on(stages, () => change({ entry: name.value.trim(), stage: stages.value }))), names);
+      if (!value || isName(value)) change({ entry: value || undefined, stage: stages.value });
+      else name.value = entry ?? "";
+    })), row("Stage", on(stages, () => {
+      const { value } = stages;
+      name.value = entries.find((e) => e.stage === value)?.name ?? (name.value.trim() || entries[0]?.name || "main");
+      change({ entry: name.value, stage: value });
+    })), names);
   }
   rows.push(
     row("WGSL for", on(targets, () => change({ target: targets.value }))),

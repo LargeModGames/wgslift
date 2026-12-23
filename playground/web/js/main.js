@@ -174,16 +174,48 @@ const settings = () => {
   return { translate, dialect, target, settings: { bounds_checks, loop_limit } };
 };
 
-// The entry point of a free shader is the one in its text, unless the user chose another.
-async function findEntry(opened) {
-  const { options, files, example } = opened;
-  const file = example.files[0];
-  const ask = { file, files, stage: options.stage, dialect: options.dialect, entry: options.entry, target: "webgpu", bounds_checks: true };
-  const found = await entryPoints(ask, files[file]);
+const keyOf = ({ file, entry }) => `${file} ${entry}`;
+
+// The vertex shader gives all that the pixel shader reads.
+function fits(outputs, inputs) {
+  const place = ({ location, wgslType, interpolation }) => `${location} ${wgslType} ${interpolation}`;
+  const given = outputs.map(place);
+  return inputs.every((i) => i.location === null || given.includes(place(i)));
+}
+
+// Of a free shader runs the entry point that the user chose, else the only vertex and the only
+// pixel shader when they fit, else the first pixel, compute or vertex shader. `next` is a new choice.
+async function translateFree(opened, next) {
+  const { options, files, example, run: last } = opened;
+  const [file] = example.files;
+  const found = await entryPoints({ file, files, stage: "pixel", dialect: options.dialect, entry: "main", target: "webgpu", bounds_checks: true }, files[file]);
   if (opened === session) entries = found;
-  if (!found.length || found.some((e) => e.name === options.entry && e.stage === options.stage)) return;
-  const next = found.find((e) => e.name === options.entry) ?? (options.fixed ? null : found[0]);
-  if (next) Object.assign(options, { entry: next.name, stage: next.stage });
+  const make = (run) => {
+    opened.run = run;
+    return createProgram(null, exampleOf(opened), settings());
+  };
+  // A choice waits when an edit takes its entry point away.
+  const here = found.some((e) => e.name === options.entry);
+  opened.known ||= here;
+  if (!next && options.entry && (here || !opened.known)) return make({ [options.stage]: options.entry });
+  if (!found.length) return make(last ?? { [options.stage]: "main" });
+
+  const [[pixel, ...pixels], [compute], [vertex, ...vertices]] = ["pixel", "compute", "vertex"]
+    .map((stage) => found.filter((e) => e.stage === stage).map((e) => e.name));
+  let result;
+  if (pixel && vertex && !pixels.length && !vertices.length) {
+    result = await make({ vertex, pixel });
+    const [from, to] = result.passes.map((p) => p.result.reflection);
+    // An error in one of the two does not part them.
+    if (from && to ? !fits(from.outputs, to.inputs) : !last?.vertex || !last.pixel) result = null;
+  }
+  result ??= await make(pixel ? { pixel } : compute ? { compute } : { vertex });
+  if (next && !result.passes.some((p) => p.entry === next.entry)) {
+    Object.assign(options, { entry: next.entry, stage: next.stage });
+    return make({ [next.stage]: next.entry });
+  }
+  if (next || result.passes.every((p) => p.result.reflection)) options.entry = undefined;
+  return result;
 }
 
 function takeTexts() {
@@ -192,14 +224,15 @@ function takeTexts() {
 
 async function compile() {
   clearTimeout(timer);
+  const next = wanted;
+  wanted = null;
   const mine = ++turn;
   const opened = session;
   takeTexts();
   const slow = setTimeout(() => say("", "Compiling"), 200);
   let result;
   try {
-    if (opened.free) await findEntry(opened);
-    result = await createProgram(null, exampleOf(opened), settings());
+    result = await (opened.free ? translateFree(opened, next) : createProgram(null, exampleOf(opened), settings()));
   } catch (error) {
     result = { passes: [], problems: [{ kind: "failure", message: error.message, bug: error.kind === "trap" }] };
   }
@@ -208,7 +241,8 @@ async function compile() {
   if (!opened.trusted && !opened.free && !isChanged(opened)) opened.trusted = true;
   passes = result.passes;
   collect(result.problems);
-  if (pass < 0 || pass >= passes.length) pass = Math.max(0, passOf(source.name));
+  if (opened.free) pass = passes.findIndex((p) => keyOf(p) === (next ? keyOf(next) : shownPass));
+  if (!passes[pass]) pass = Math.max(0, opened.free ? passes.length - 1 : passOf(source.name));
   const works = !errorsOf().length;
   if (works) good = passes;
   else blocked = null;
@@ -279,25 +313,32 @@ function showStatus() {
 // ---- WGSL ----
 
 let shownPass = null;
+// What the menu of the entry points lists, and the one that the user chose there.
+let menu = [];
+let wanted = null;
 
 function showOutput(flash) {
   // After an error the last good text stays, in grey.
   const list = passes[pass]?.result?.wgsl ? passes : good;
   const stale = list === good && good !== passes;
-  const now = list[pass] ?? list[0];
-  const key = now ? `${now.file} ${now.entry}` : null;
+  // The entry points of a free shader can be others after an edit.
+  const now = (stale && session.free && good.find((p) => keyOf(p) === shownPass)) || (list[pass] ?? list[0]);
+  const key = now ? keyOf(now) : null;
   output.output(now?.result.wgsl ?? "", flash && key === shownPass);
   if (key !== shownPass) output.scrollTo(0);
   shownPass = key;
   output.stale(stale);
   const text = now?.result.wgsl;
   const lines = text ? text.trimEnd().split("\n").length : 0;
+  menu = session.free && entries.length > 1
+    ? entries.map((e) => ({ file: session.example.files[0], entry: e.name, stage: e.stage })) : list;
   $("length").classList.toggle("old", stale);
-  $("length").textContent = !now ? "" : stale ? "last good WGSL" : `${now.stage}${list.length > 1 ? "" : ` ${now.entry}`}, ${count(lines, "line")}, ${
+  $("length").textContent = !now ? "" : stale ? "last good WGSL" : `${now.stage}${menu.length > 1 ? "" : ` ${now.entry}`}, ${count(lines, "line")}, ${
     (text.length / 1024).toFixed(1)} KB`;
-  $("pass").hidden = list.length < 2;
-  $("pass").replaceChildren(...list.map((p, i) => element("option", {
-    value: i, textContent: `${p.file.replace(/\.\w+$/, "")}: ${p.entry}`, selected: p === now,
+  $("pass").hidden = menu.length < 2;
+  $("pass").replaceChildren(...menu.map((p, i) => element("option", {
+    value: i, textContent: session.free ? p.entry : `${p.file.replace(/\.\w+$/, "")}: ${p.entry}`,
+    selected: session.free ? keyOf(p) === key : p === now,
   })));
   $("copy").disabled = $("download").disabled = !text || stale;
   $("no-wgsl").hidden = !!text;
@@ -569,7 +610,8 @@ async function build() {
   if (isNew && calm.matches && !acted) await player.seek(opened.example.still ?? 0);
   else if (isNew) player.play();
   if (program.blank) blocked = "A vertex shader alone draws nothing. It is translated and checked.";
-  $("browser").textContent = `WebGPU built ${passes.length > 1 ? `${passes.length} pipelines` : "it"} in ${time.toFixed(0)} ms`;
+  const pipelines = new Set(next.passes.map((p) => p.pass)).size;
+  $("browser").textContent = `WebGPU built ${pipelines > 1 ? `${pipelines} pipelines` : "it"} in ${time.toFixed(0)} ms`;
   good = passes = next.passes.length ? next.passes : passes;
   listBindings(passes[pass]);
   fillControls();
@@ -881,7 +923,7 @@ function showOptionsNow() {
   if ($("options").matches(":popover-open")) return;
   showOptions({ options: session.options, free: session.free, entries, theme: look.theme ?? "dark", changed: isChanged(session) }, {
     change(changes) {
-      if (changes.entry) changes.fixed = true;
+      session.known = false;
       Object.assign(session.options, changes);
       compile();
     },
@@ -959,7 +1001,13 @@ $("download").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 });
 $("pass").addEventListener("change", () => {
-  pass = Number($("pass").value);
+  const at = $("pass").value;
+  pass = session.free ? passes.findIndex((p) => keyOf(p) === keyOf(menu[at])) : Number(at);
+  if (pass < 0) {
+    wanted = menu[at];
+    return compile();
+  }
+  shownPass = null;
   const { file } = (good[pass] ?? passes[pass]);
   if (file !== source.name && source.textOf(file) !== undefined) {
     source.show(file);
