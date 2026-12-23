@@ -10,13 +10,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::tools::{Tools, sha256};
 
+/// What decides the results, from the folder of this crate.
+const PARTS: [&str; 3] = ["../crates", "src", "tools.toml"];
+
 /// What was measured, where and when.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Run {
     /// The day when the run started, in UTC.
     pub date: String,
+    /// The last commit that changed one of `PARTS`.
     pub commit: String,
-    /// The work tree had changes that no commit has.
+    /// `PARTS` had changes that no commit has.
     pub dirty: bool,
     pub wgslift_sha256: String,
     pub manifest_sha256: String,
@@ -34,18 +38,19 @@ impl Run {
     pub fn new(tools: &Tools, note: &str) -> Result<Run, String> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let git = |args: &[&str]| {
-            let out = Command::new("git").arg("-C").arg(root).args(args).output();
+            let mut git = Command::new("git");
+            let out = git.arg("-C").arg(root).args(args).arg("--").args(PARTS);
+            let out = out.output();
             let out = out.map_err(|e| format!("cannot run git: {e}"))?;
             Ok::<_, String>(String::from_utf8_lossy(&out.stdout).trim().to_string())
         };
-        let crates = root.join("../crates").display().to_string();
         let version = Command::new("cmd").args(["/c", "ver"]).output();
         let version = version.map_err(|e| format!("cannot run cmd: {e}"))?;
         let named = tools.manifest.tool.iter();
         Ok(Run {
             date: today(),
-            commit: git(&["rev-parse", "HEAD"])?,
-            dirty: !git(&["status", "--porcelain", "--", &crates])?.is_empty(),
+            commit: git(&["log", "-1", "--format=%H"])?,
+            dirty: !git(&["status", "--porcelain"])?.is_empty(),
             wgslift_sha256: tools.wgslift_sha256.clone(),
             manifest_sha256: sha256(&root.join("tools.toml"))?,
             processor: processor(),
