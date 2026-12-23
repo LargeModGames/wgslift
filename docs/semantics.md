@@ -151,7 +151,7 @@ origin of a texture, at the top left. wgslift flips nothing.
 | `GatherRed` with four offsets | `d3d11`, `modern` | four gathers |
 | `Texture1DArray` | `d3d11`, `modern` | a 2D array texture of height 1 |
 | An array of textures | `d3d11`, `modern` | one binding for each element. A computed index becomes a `switch` |
-| `textures[NonUniformResourceIndex(i)].Sample(s, uv)` | `modern` | `textureSampleGrad` with the derivatives from before the `switch`, so the mip level is right where `i` changes inside a 2x2 quad. This works in the function that has the `NonUniformResourceIndex`, also for an array of samplers and a texture in a struct. `SampleCmp` gives a warning, because WGSL has no form of it with gradients |
+| `textures[NonUniformResourceIndex(i)].Sample(s, uv)` | `modern` | `textureSampleGrad` with the derivatives from before the `switch`, so the mip level is right where `i` changes inside a 2x2 quad. This works in the function that has the `NonUniformResourceIndex`, also for an array of samplers and a texture in a struct. `SampleCmp` gives a warning, because WGSL has no form of it with gradients. `Sample` is an error when the shader also compares a texture of that array |
 | A sample offset that is constant after the loop is unrolled | `d3d11`, `modern` | the unrolled loop |
 | `tex2Dproj` | `d3d9`, `d3d11` | a division by `w` before the sample |
 | `ddx`, `ddy`, `fwidth` | all | `dpdxCoarse`, `dpdyCoarse`, `fwidthCoarse`: one derivative for each 2x2 quad |
