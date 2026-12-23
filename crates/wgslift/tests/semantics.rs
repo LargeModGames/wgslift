@@ -1062,6 +1062,12 @@ fn assignments_and_inout_arguments_run_in_the_order_of_the_dialect() {
     check_both(&[
         (
             "",
+            "int a=1; float x[3]={a=5,a,a++}; return float4(x[0],x[1],x[2],a);",
+            Some([5., 5., 5., 6.]),
+            Some([5., 5., 5., 6.]),
+        ),
+        (
+            "",
             "int k=0; float a[2]={1,2}; a[k++]=k; return float4(a[0],a[1],k,0);",
             Some([1., 2., 1., 0.]),
             Some([0., 2., 1., 0.]),

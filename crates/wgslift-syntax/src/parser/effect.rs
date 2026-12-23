@@ -71,14 +71,30 @@ impl Parser<'_> {
         Err(self.expected("`>` to close the annotations"))
     }
 
-    /// `{ Name = value;` comes next: the states of an object, not a list of values.
+    /// `{ Name = value;` comes next: the states of an object, not a list of values, where
+    /// `{ name = value,` is an assignment.
     pub(super) fn at_states(&self) -> bool {
-        self.at(Punct::LBrace)
+        let starts = self.at(Punct::LBrace)
             && self.peek_at(1).is_some_and(|t| t.kind == TokenKind::Ident)
             && (self.is_at(self.pos + 2, Punct::Eq)
                 || self.is_at(self.pos + 2, Punct::LBracket)
                     && self.is_at(self.pos + 4, Punct::RBracket)
-                    && self.is_at(self.pos + 5, Punct::Eq))
+                    && self.is_at(self.pos + 5, Punct::Eq));
+        let mut depth = 0;
+        starts
+            && self.tokens[self.pos + 1..].iter().find_map(|t| {
+                match t.kind {
+                    TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::LBrace) => depth += 1,
+                    TokenKind::Punct(Punct::Semi) if depth == 0 => return Some(true),
+                    TokenKind::Punct(Punct::Comma) if depth == 0 => return Some(false),
+                    TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => {
+                        depth -= 1;
+                        return (depth < 0).then_some(false);
+                    }
+                    _ => {}
+                }
+                None
+            }) == Some(true)
     }
 
     /// The states of an object, `{ Name = value; ... }`, or of each object in an array,

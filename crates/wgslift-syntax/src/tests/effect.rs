@@ -90,6 +90,11 @@ fn states_of_objects() {
         ),
         ("string s = \"a\" \"b\";", "\"ab\""),
         ("float a[2] = { x, y };", "{x y}"),
+        (
+            "float a[2] = { x = f(1, 2), y };",
+            "{(= None x (call f 1 2)) y}",
+        ),
+        ("float a[1] = { x[1] = y };", "{(= None ([] x 1) y)}"),
     ] {
         assert_eq!(first_value(text), tree, "{text}");
     }
