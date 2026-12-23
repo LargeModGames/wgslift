@@ -182,4 +182,5 @@ writes no file, and the others are written.
 - `--target naga`: for shaders with wave functions in wgpu, see [wgpu](wgpu.md#wave-functions).
 - `--depfile`: [CMake and Ninja](build-scripts.md#cmake).
 - `--no-bounds-checks`, `--input-limit`, `--loop-limit`:
-  [options that change results](semantics.md#options-that-change-results).
+  [options that change results](semantics.md#options-that-change-results). Loops that hold a
+  barrier have a limit of their own, so the total can be twice `n`.

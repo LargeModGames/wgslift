@@ -110,7 +110,8 @@ grow with the source, so limit its length, and set a time limit where a user can
 translations.
 
 On the GPU, a loop can run until the driver resets the device. `Options::loop_limit` gives each
-invocation a budget for all its loops. Keep `bounds_checks` on: they give reads out of bounds a
+invocation a budget for all its loops, and a second one of the same size for the loops that hold
+a barrier. Keep `bounds_checks` on: they give reads out of bounds a
 fixed result. WebGPU itself keeps a shader away from the memory of others.
 
 The [fuzz targets](../fuzz) run the parser and the translator on random input each week.
