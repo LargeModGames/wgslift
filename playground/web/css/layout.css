@@ -127,7 +127,8 @@ main.plain { grid-template-columns: minmax(0, var(--split)) 24px minmax(0, 1fr) 
 .line button + button { margin-left: -4px; }
 @media (hover: hover) { .line button:hover { color: var(--text); } }
 .line select { font: 370 12px/20px var(--mono); font-stretch: 75%; margin-left: -8px; color: var(--text); background: none; min-width: 0; }
-@container (max-width: 430px) { #length { display: none; } }
+#length.old { color: var(--warn); }
+@container (max-width: 430px) { #length:not(.old) { display: none; } }
 #translated.good { color: var(--lamp); }
 #translated.doubt { color: var(--warn); }
 #status .bad { color: var(--error); }

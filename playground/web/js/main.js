@@ -292,13 +292,14 @@ function showOutput(flash) {
   output.stale(stale);
   const text = now?.result.wgsl;
   const lines = text ? text.trimEnd().split("\n").length : 0;
-  $("length").textContent = !now ? "" : `${now.stage}${list.length > 1 ? "" : ` ${now.entry}`}, ${count(lines, "line")}, ${
+  $("length").classList.toggle("old", stale);
+  $("length").textContent = !now ? "" : stale ? "last good WGSL" : `${now.stage}${list.length > 1 ? "" : ` ${now.entry}`}, ${count(lines, "line")}, ${
     (text.length / 1024).toFixed(1)} KB`;
   $("pass").hidden = list.length < 2;
   $("pass").replaceChildren(...list.map((p, i) => element("option", {
     value: i, textContent: `${p.file.replace(/\.\w+$/, "")}: ${p.entry}`, selected: p === now,
   })));
-  $("copy").disabled = $("download").disabled = !text;
+  $("copy").disabled = $("download").disabled = !text || stale;
   $("no-wgsl").hidden = !!text;
   seam.update();
   listBindings(now);
