@@ -119,6 +119,10 @@ pub(crate) fn analyze(
         entry: None,
         stage_problems: Vec::new(),
         doubts: Vec::new(),
+        first_message: diagnostics.len(),
+        uses: HashSet::new(),
+        notes: HashMap::new(),
+        function_notes: Vec::new(),
         problem: None,
         globals_problem: None,
         unsupported_names: HashMap::new(),
@@ -215,10 +219,7 @@ pub(crate) fn analyze(
     a.drop_unused_values();
     a.report_stage_problems();
     for doubt in std::mem::take(&mut a.doubts) {
-        match doubt.severity {
-            Severity::Warning => a.warning(doubt.span, doubt.message),
-            _ => drop(a.error(doubt.span, doubt.message)),
-        }
+        a.error(doubt.span, doubt.message);
     }
     if let Some(f) = find_recursion(&a.module, entry) {
         let f = &a.module.functions[f];
@@ -293,6 +294,14 @@ impl From<Type> for Named {
             precision: Precision::Exact,
         }
     }
+}
+
+/// What the warnings of a declaration need: they count when the entry point reaches it.
+#[derive(Default)]
+struct Notes {
+    warnings: Vec<Diagnostic>,
+    /// The global names in the declaration that have notes too.
+    uses: HashSet<String>,
 }
 
 /// Marks that an error was reported; the caller recovers.
@@ -414,6 +423,14 @@ pub(crate) struct Analyzer<'a> {
     stage_problems: Vec<(usize, Diagnostic)>,
     /// The problems with constants, such as a division by zero, in code that may never run.
     doubts: Vec<Diagnostic>,
+    /// The number of diagnostics before the declaration that is being analyzed.
+    first_message: usize,
+    /// The [`Notes::uses`] of the declaration that is being analyzed.
+    uses: HashSet<String>,
+    /// The notes of the global names that have some.
+    notes: HashMap<String, Vec<Rc<Notes>>>,
+    /// The notes of the functions, by index.
+    function_notes: Vec<(usize, Rc<Notes>)>,
     /// The first unsupported part of the declaration that is being analyzed.
     problem: Option<Problem>,
     /// The first unsupported variable of `$Globals`: the offsets after it are not known.
@@ -540,6 +557,9 @@ impl Analyzer<'_> {
 
     /// Fails when the declaration of the global name `key` has an unsupported part.
     pub fn supported(&mut self, key: &str) -> R<()> {
+        if self.notes.contains_key(key) {
+            self.uses.insert(key.to_string());
+        }
         match self.unsupported_names.get(key).cloned() {
             Some((span, message)) => Err(self.unsupported(span, message)),
             None => Ok(()),
@@ -551,6 +571,15 @@ impl Analyzer<'_> {
     fn finish(&mut self, flat: &scope::Flat) {
         if self.errors {
             self.failed.extend(flat.names());
+        }
+        if let Some(notes) = self.take_notes() {
+            let names = flat.names();
+            if names.is_empty() {
+                self.diagnostics.extend(notes.warnings.iter().cloned());
+            }
+            for name in names {
+                self.notes.entry(name).or_default().push(notes.clone());
+            }
         }
         let Some(problem) = self.problem.take() else {
             return;
@@ -564,6 +593,16 @@ impl Analyzer<'_> {
             let problem = problem.clone();
             self.unsupported_names.entry(name).or_insert(problem);
         }
+    }
+
+    /// The notes of the current declaration, without its warnings in the diagnostics.
+    fn take_notes(&mut self) -> Option<Rc<Notes>> {
+        let own = self.diagnostics.split_off(self.first_message);
+        let (warnings, errors) = own.into_iter().partition(|d| d.severity == Severity::Warning);
+        self.diagnostics.extend::<Vec<_>>(errors);
+        let uses = std::mem::take(&mut self.uses);
+        let notes = Notes { warnings, uses };
+        (!notes.warnings.is_empty() || !notes.uses.is_empty()).then(|| Rc::new(notes))
     }
 
     pub fn warning(&mut self, span: Span, message: impl Into<String>) {
@@ -841,8 +880,11 @@ impl Analyzer<'_> {
         let scope = self.set_scope(scope);
         let (func, this) = (self.func.take(), self.this_struct.take());
         let (open, problem) = (std::mem::take(&mut self.open_enum), self.problem.take());
+        let (first, uses) = (self.first_message, std::mem::take(&mut self.uses));
         let value = f(self);
         self.open_enum = open;
+        self.first_message = first;
+        self.uses.extend(uses);
         (self.func, self.this_struct) = (func, this);
         self.set_scope(scope);
         (value, std::mem::replace(&mut self.problem, problem))
@@ -954,7 +996,7 @@ impl Analyzer<'_> {
             .map(|n| (n, "is also in the base struct"))
             .collect();
         for decl in &s.fields {
-            self.ignored_attributes(&decl.attributes);
+            self.ignored_attributes(&decl.attributes, false);
             let Ok(base) = self.resolve(&decl.ty) else {
                 continue;
             };
@@ -1156,6 +1198,8 @@ impl Analyzer<'_> {
             _ => None,
         };
         self.problem = self.unsupported_names.get(&flat.scope).cloned();
+        self.first_message = self.diagnostics.len();
+        self.uses.clear();
     }
 
     /// Declares the types of `flats`, and notes their variables.
@@ -1217,6 +1261,9 @@ impl Analyzer<'_> {
             Some(_) => None,
             None => self.declare_function(f, flat),
         };
+        if let Some(notes) = self.take_notes() {
+            self.function_notes.extend(index.map(|i| (i, notes)));
+        }
         self.finish(flat);
         if let (Some(i), Some(_)) = (index, &flat.method_of) {
             self.signatures[i].method = true;
@@ -1264,8 +1311,15 @@ impl Analyzer<'_> {
         };
         self.enter(flat);
         let outer = std::mem::replace(&mut self.current, index);
+        let doubts = self.doubts.len();
         self.define_function(index, f);
         self.current = outer;
+        let own = self.doubts.split_off(doubts);
+        let (warnings, errors) = own.into_iter().partition(|d| d.severity == Severity::Warning);
+        self.doubts.extend::<Vec<_>>(errors);
+        self.diagnostics.extend::<Vec<_>>(warnings);
+        let notes = self.take_notes();
+        self.function_notes.extend(notes.map(|notes| (index, notes)));
         if let Some((span, message)) = self.problem.take() {
             let problem = Diagnostic::unsupported(span, message);
             self.stage_problems.push((index, problem));
@@ -1595,7 +1649,7 @@ impl Analyzer<'_> {
         else {
             return;
         };
-        self.ignored_attributes(&v.attributes);
+        self.ignored_attributes(&v.attributes, false);
         let is_static = v.modifiers.contains(&Modifier::Static);
         let is_const = v.modifiers.contains(&Modifier::Const);
         let is_shared = v.modifiers.contains(&Modifier::Groupshared);
@@ -1973,6 +2027,19 @@ impl Analyzer<'_> {
                 self.report(problem);
             }
         }
+        let mut notes = std::mem::take(&mut self.function_notes);
+        notes.retain(|(function, _)| reached[*function]);
+        let mut notes: Vec<Rc<Notes>> = notes.into_iter().map(|(_, notes)| notes).collect();
+        let (mut done, mut warnings) = (HashSet::new(), Vec::new());
+        while let Some(next) = notes.pop() {
+            if done.insert(Rc::as_ptr(&next)) {
+                warnings.extend(next.warnings.iter().cloned());
+                let uses = next.uses.iter().filter_map(|name| self.notes.get(name));
+                notes.extend(uses.flatten().cloned());
+            }
+        }
+        warnings.sort_by_key(|d| (d.span.file, d.span.start));
+        self.diagnostics.append(&mut warnings);
         // A function with an unsupported part is not complete.
         let functions = self.module.functions.iter_mut().zip(reached);
         for (f, _) in functions.filter(|(_, reached)| !reached) {
@@ -1996,7 +2063,7 @@ impl Analyzer<'_> {
     /// Reports the attributes of the entry point that have no effect or name another stage.
     fn check_attributes(&mut self, f: &ast::Function) {
         let stage = self.stage;
-        self.ignored_attributes(&f.attributes);
+        self.ignored_attributes(&f.attributes, false);
         for a in &f.attributes {
             match a.name.name.to_ascii_lowercase().as_str() {
                 "shader" => {

@@ -26,7 +26,7 @@ impl Analyzer<'_> {
             space: self.register_space(&b.bindings),
         };
         self.module.blocks[block].vulkan = self.vulkan_binding(&b.attributes);
-        self.ignored_attributes(&b.attributes);
+        self.ignored_attributes(&b.attributes, !b.bindings.registers.is_empty());
         block
     }
 
@@ -66,7 +66,9 @@ impl Analyzer<'_> {
         let Ok(named) = self.resolve(inner) else {
             return;
         };
-        self.ignored_attributes(&v.attributes);
+        let mut declarators = v.declarators.iter();
+        let placed = declarators.all(|d| !d.bindings.registers.is_empty());
+        self.ignored_attributes(&v.attributes, placed);
         if !matches!(named.ty, Type::Struct(_)) {
             let message = format!(
                 "`{}` holds a struct, not {}",
@@ -202,11 +204,11 @@ impl Analyzer<'_> {
     }
 
     /// Warns about attributes for Vulkan that change the interface, which stays the one of
-    /// Direct3D.
-    pub fn ignored_attributes(&mut self, attributes: &[ast::Attribute]) {
+    /// Direct3D. A buffer that is `placed` by a register needs no warning.
+    pub fn ignored_attributes(&mut self, attributes: &[ast::Attribute], placed: bool) {
         for a in attributes {
             let result = match a.name.name.as_str() {
-                "vk::push_constant" => "this is a uniform buffer",
+                "vk::push_constant" if !placed => "this is a uniform buffer",
                 "vk::offset" => "a buffer has the offsets of Direct3D",
                 "vk::constant_id" => "this is not a specialization constant",
                 "vk::index" => "this is a color target, not a second source of blending",

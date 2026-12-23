@@ -325,3 +325,38 @@ fn an_attribute_that_is_dropped_and_can_change_the_result_is_a_warning() {
         assert!(warnings[0].message.starts_with(&start), "{warnings:?}");
     }
 }
+
+#[test]
+fn a_warning_counts_only_where_the_entry_point_gets() {
+    let main = "float4 main() : SV_Target";
+    for (parts, used, unused) in [
+        ("struct S { uint64_t a; };", "S s = (S)0;", ""),
+        ("struct S { uint64_t a; }; struct T { S s; };", "T t = (T)0;", ""),
+        ("typedef double D;", "D d = 1;", ""),
+        ("static const double d = 2;", "float x = float(d);", ""),
+        ("double f() { return 1; }", "f();", ""),
+        ("void f(double d) {}", "f(1);", ""),
+        ("void f() { double d = 1; }", "f();", ""),
+        ("int f(int a) { return a / 0; }", "f(1);", ""),
+        (
+            "template<typename T> struct S { double d; T t; };",
+            "S<float> s = (S<float>)0;",
+            "",
+        ),
+        (
+            "struct P { float a; }; ConstantBuffer<P> c; [[vk::push_constant]] ConstantBuffer<P> p;",
+            "float x = p.a;",
+            "float x = c.a;",
+        ),
+    ] {
+        for (body, count) in [(used, 1), (unused, 0)] {
+            let source = format!("{parts} {main} {{ {body} return 1; }}");
+            let warnings = diagnostics(&source, Severity::Warning);
+            assert_eq!(errors(&source), [""; 0], "{source}");
+            assert_eq!(warnings.len(), count, "{source}: {warnings:?}");
+        }
+    }
+    let placed = "struct P { float a; }; [[vk::push_constant]] ConstantBuffer<P> p : register(b4);";
+    let source = format!("{placed} {main} {{ return p.a; }}");
+    assert!(diagnostics(&source, Severity::Warning).is_empty());
+}
