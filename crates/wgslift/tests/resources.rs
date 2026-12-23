@@ -649,8 +649,14 @@ fn a_storage_texture_gets_its_format_and_access() {
 
 #[test]
 fn a_format_that_webgpu_cannot_read_and_write_is_an_error() {
-    let source = "RWTexture2D<float2> v; [numthreads(1, 1, 1)] void main() { v[uint2(0, 0)] = v[uint2(1, 1)]; }";
-    let error = error(source, Stage::Compute);
+    let body = "RWTexture2D<float2> v; [numthreads(1, 1, 1)] void main() { v[uint2(0, 0)] = v[uint2(1, 1)]; }";
+    let (output, _) = valid(body, options(Stage::Compute));
+    let text = "var v: texture_storage_2d<rgba32float, read_write>;";
+    assert!(output.wgsl.contains(text), "{}", output.wgsl);
+    let error = error(
+        &format!("[[vk::image_format(\"rg32f\")]] {body}"),
+        Stage::Compute,
+    );
     assert!(
         error.contains(
             "`v` is read and written, which WebGPU does not allow with the format rg32float"

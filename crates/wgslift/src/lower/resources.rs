@@ -121,10 +121,15 @@ const READ_WRITE: [TextureFormat; 18] = [
     TextureFormat::Rgba32Float,
 ];
 
-/// The format that holds a texel of type `ty` exactly.
-fn default_format(ty: &Type) -> TextureFormat {
+/// A format that holds a texel of type `ty` exactly.
+fn default_format(ty: &Type, access: StorageAccess) -> TextureFormat {
     use TextureFormat as F;
-    let size = ty.size().unwrap_or(4);
+    let size = match ty.size() {
+        // WebGPU cannot read and write a format with two components of 32 bits.
+        Some(1) => 1,
+        Some(2) if access != StorageAccess::ReadWrite => 2,
+        _ => 4,
+    };
     match (ty.scalar(), size) {
         (Some(Scalar::Int), 1) => F::R32Sint,
         (Some(Scalar::Int), 2) => F::Rg32Sint,
@@ -288,10 +293,15 @@ impl Lower {
         if t.writable() {
             let hlsl_name = g.element.as_ref().map_or(&g.name, |e| &e.name);
             let named = self.formats.iter().find(|(name, _)| name == hlsl_name);
+            let access = match (usage.read, usage.written) {
+                (true, true) => StorageAccess::ReadWrite,
+                (true, false) => StorageAccess::Read,
+                _ => StorageAccess::Write,
+            };
             let mut format = named
                 .map(|(_, f)| *f)
                 .or(g.format)
-                .unwrap_or_else(|| default_format(&t.texel));
+                .unwrap_or_else(|| default_format(&t.texel, access));
             if t.texel.scalar() != Some(format_scalar(format)) {
                 let message = format!(
                     "the format {} of `{}` does not hold values of its type",
@@ -299,13 +309,8 @@ impl Lower {
                     g.name
                 );
                 self.diagnostics.push(Diagnostic::error(g.span, message));
-                format = default_format(&t.texel);
+                format = default_format(&t.texel, access);
             }
-            let access = match (usage.read, usage.written) {
-                (true, true) => StorageAccess::ReadWrite,
-                (true, false) => StorageAccess::Read,
-                _ => StorageAccess::Write,
-            };
             let in_core = READ_WRITE[..3].contains(&format);
             if access == StorageAccess::ReadWrite && !READ_WRITE.contains(&format) {
                 let message = format!(
