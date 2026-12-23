@@ -14,6 +14,7 @@ use super::{Lower, New};
 use crate::ir::{
     Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, Local, Module, Place, Root, Space, Stmt,
 };
+use crate::needs::storage_feature;
 use crate::reflection::{
     BindingKind, SampleType, SamplerType, StorageAccess, TextureDimension, TextureFormat,
 };
@@ -116,8 +117,7 @@ pub(super) fn usage(module: &Module) -> Vec<Usage> {
     usage
 }
 
-/// The formats with which WebGPU lets a shader read and write a texture. The ones after the
-/// first three need `texture-formats-tier2`.
+/// The formats with which WebGPU lets a shader read and write a texture.
 const READ_WRITE: [TextureFormat; 18] = [
     TextureFormat::R32Float,
     TextureFormat::R32Sint,
@@ -334,7 +334,6 @@ impl Lower {
                 self.diagnostics.push(Diagnostic::error(g.span, message));
                 format = default_format(&t.texel, access);
             }
-            let in_core = READ_WRITE[..3].contains(&format);
             if access == StorageAccess::ReadWrite && !READ_WRITE.contains(&format) {
                 let message = format!(
                     "`{}` is read and written, which WebGPU does not allow with the format {}; \
@@ -344,12 +343,16 @@ impl Lower {
                 );
                 self.diagnostics
                     .push(Diagnostic::unsupported(g.span, message));
-            } else if access == StorageAccess::ReadWrite && !in_core {
+            } else if let Some(feature) = storage_feature(format, access) {
+                let use_ = match access {
+                    StorageAccess::ReadWrite => "is read and written with",
+                    _ => "has",
+                };
                 let message = format!(
-                    "`{}` is read and written with the format {}, which needs the WebGPU \
-                     feature `texture-formats-tier2`",
+                    "`{}` {use_} the format {}, which needs the WebGPU feature `{}`",
                     g.name,
-                    format.name()
+                    format.name(),
+                    feature.name()
                 );
                 self.diagnostics.push(Diagnostic::warning(g.span, message));
             }

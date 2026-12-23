@@ -58,7 +58,7 @@ fn calls_wave(body: &Block) -> bool {
 }
 
 /// What a storage texture needs besides the core of WebGPU.
-fn storage_feature(format: TextureFormat, access: StorageAccess) -> Option<Feature> {
+pub(crate) fn storage_feature(format: TextureFormat, access: StorageAccess) -> Option<Feature> {
     use TextureFormat as F;
     match format {
         F::R32Float | F::R32Sint | F::R32Uint => None,

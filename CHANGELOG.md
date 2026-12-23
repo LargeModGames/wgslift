@@ -109,6 +109,8 @@ Messages
 - A dropped attribute that can change the result, such as `[[vk::push_constant]]`, is a warning.
 - A `Buffer<T>` or an `RWBuffer<T>` gives a warning: it has 32 bits for each component in WGSL, so
   the host converts data of another format.
+- A storage texture whose format needs an optional feature of WebGPU gives a warning with the name of
+  the feature.
 - `Diagnostic::unsupported`, also in the JSON, tells such a gap from a mistake in the shader.
 
 ### Changed

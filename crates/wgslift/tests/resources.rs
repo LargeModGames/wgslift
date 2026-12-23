@@ -3,7 +3,7 @@
 use naga::TypeInner;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use wgslift::reflection::{
-    BindingKind, SampleType, SamplerType, StorageAccess, TextureDimension, TextureFormat,
+    BindingKind, Feature, SampleType, SamplerType, StorageAccess, TextureDimension, TextureFormat,
 };
 use wgslift::{Dialect, Options, Output, Stage, translate};
 
@@ -772,6 +772,22 @@ fn a_storage_texture_gets_its_format_and_access() {
         .collect();
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert!(warnings[0].contains("`b` is read and written with the format rgba8unorm"));
+}
+
+#[test]
+fn a_format_that_needs_a_feature_gives_a_warning() {
+    let source = "RWTexture2D<unorm float> a; RWTexture2D<unorm float4> b;
+        [numthreads(1, 1, 1)] void main() { a[uint2(0, 0)] = 1; b[uint2(0, 0)] = 1; }";
+    let (output, _) = valid(source, options(Stage::Compute));
+    let warnings: Vec<&str> = output
+        .diagnostics
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect();
+    let message =
+        "`a` has the format r8unorm, which needs the WebGPU feature `texture-formats-tier1`";
+    assert_eq!(warnings, [message]);
+    assert_eq!(output.reflection.features, [Feature::TextureFormatsTier1]);
 }
 
 #[test]
