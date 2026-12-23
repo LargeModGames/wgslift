@@ -295,6 +295,9 @@ impl Tools {
         files: &Files,
         limit: Duration,
     ) -> Result<Finished, String> {
+        if !shader.path.is_file() {
+            return Err(format!("{} is missing", shader.path.display()));
+        }
         let program = &self.programs[&command.tool];
         let args = command.line(shader, more, files);
         let mut done = run(program, &args, &files.dir, Some(&files.log), limit)
