@@ -21,7 +21,7 @@ export function layoutEntry({ binding, kind }, visibility) {
     case "counter":
       return { ...entry, buffer: { type: "storage" } };
     case "sampler":
-      return { ...entry, sampler: { type: kind.comparison ? "comparison" : "filtering" } };
+      return { ...entry, sampler: { type: kind.samplerType } };
     case "texture":
       return { ...entry, texture: {
         sampleType: kind.sampleType, viewDimension: kind.dimension,
@@ -42,8 +42,10 @@ export function texelBytes(format) {
 
 // The filter and the address mode come from the example, or else from the name, such as
 // `pointClamp`. A sampler of Direct3D 9 has the name of its texture.
-export function samplerOf(name, { comparison }, given = {}) {
-  const filter = given.filter ?? (/point|nearest/i.test(name) ? "nearest" : "linear");
+export function samplerOf(name, { samplerType }, given = {}) {
+  const comparison = samplerType === "comparison";
+  const filter = samplerType === "non-filtering" ? "nearest"
+    : given.filter ?? (/point|nearest/i.test(name) ? "nearest" : "linear");
   const address = given.address ?? (/clamp|edge/i.test(name) || comparison ? "clamp-to-edge"
     : /mirror/i.test(name) ? "mirror-repeat" : "repeat");
   const [u, v = u] = [address].flat();

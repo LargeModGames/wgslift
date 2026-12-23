@@ -543,7 +543,7 @@ mod tests {
         );
         assert_eq!(
             *kinds[2],
-            serde_json::json!({ "type": "sampler", "comparison": false })
+            serde_json::json!({ "type": "sampler", "samplerType": "filtering" })
         );
     }
 

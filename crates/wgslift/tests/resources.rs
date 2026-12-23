@@ -3,7 +3,7 @@
 use naga::TypeInner;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use wgslift::reflection::{
-    BindingKind, SampleType, StorageAccess, TextureDimension, TextureFormat,
+    BindingKind, SampleType, SamplerType, StorageAccess, TextureDimension, TextureFormat,
 };
 use wgslift::{Dialect, Options, Output, Stage, translate};
 
@@ -227,16 +227,35 @@ fn textures_and_samplers_are_reflected_by_their_use() {
     assert_eq!(texture("depths"), (D::D2, T::UnfilterableFloat, true));
     assert_eq!(texture("lines"), (D::D2Array, T::Float, false));
     assert_eq!(texture("data"), (D::D2, T::UnfilterableFloat, false));
-    let samplers: Vec<bool> = output
-        .reflection
-        .bindings
-        .iter()
-        .filter_map(|b| match b.kind {
-            BindingKind::Sampler { comparison } => Some(comparison),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(samplers, [false, true]);
+    let samplers = sampler_types(&output);
+    assert_eq!(samplers, [SamplerType::Filtering, SamplerType::Comparison]);
+}
+
+fn sampler_types(output: &Output) -> Vec<SamplerType> {
+    let bindings = output.reflection.bindings.iter();
+    let samplers = bindings.filter_map(|b| match b.kind {
+        BindingKind::Sampler { sampler_type } => Some(sampler_type),
+        _ => None,
+    });
+    samplers.collect()
+}
+
+#[test]
+fn a_sampler_of_a_depth_or_integer_texture_cannot_filter() {
+    let resources = "Texture2D<float> shadow; Texture2D<uint> ids; Texture2D color; SamplerState d; SamplerState n;";
+    let output = pixel(
+        resources,
+        "shadow.SampleLevel(d, uv.xy, 0) + shadow.SampleCmpLevelZero(c, uv.xy, 0.5)
+            + ids.Gather(n, uv.xy) + color.Sample(s, uv.xy)",
+    );
+    use SamplerType as S;
+    let expected = [
+        S::NonFiltering,
+        S::NonFiltering,
+        S::Filtering,
+        S::Comparison,
+    ];
+    assert_eq!(sampler_types(&output), expected);
 }
 
 #[test]
@@ -876,26 +895,6 @@ fn two_semantics_do_not_share_a_location() {
 }
 
 #[test]
-fn the_host_can_set_the_locations() {
-    let source = "float4 main(float3 n : NORMAL, float2 uv : TEXCOORD1, float4 t : TANGENT0) : SV_Target { return n.xyzz + uv.x + t; }";
-    let options = Options {
-        locations: vec![("normal".to_string(), 7), ("TANGENT".to_string(), 2)],
-        ..options(Stage::Fragment)
-    };
-    let (output, _) = valid(source, options);
-    let inputs = output.reflection.inputs.iter();
-    let locations: Vec<_> = inputs.map(|i| (i.semantic.as_str(), i.location)).collect();
-    assert_eq!(
-        locations,
-        [
-            ("NORMAL", Some(7)),
-            ("TEXCOORD1", Some(0)),
-            ("TANGENT0", Some(2))
-        ]
-    );
-}
-
-#[test]
 fn a_pixel_shader_can_leave_out_the_last_values() {
     let shared =
         "float4 p : SV_Position; float3 w : WORLDPOS; float4 c : COLOR0; float2 uv : TEXCOORD0;";
@@ -921,6 +920,26 @@ fn a_pixel_shader_can_leave_out_the_last_values() {
     let outputs = locations(&vs.reflection.outputs);
     assert_eq!(outputs[..3], locations(&ps.reflection.inputs)[..]);
     assert_eq!(outputs[3], ("TEXCOORD1".to_string(), Some(3)));
+}
+
+#[test]
+fn the_host_can_set_the_locations() {
+    let source = "float4 main(float3 n : NORMAL, float2 uv : TEXCOORD1, float4 t : TANGENT0) : SV_Target { return n.xyzz + uv.x + t; }";
+    let options = Options {
+        locations: vec![("normal".to_string(), 7), ("TANGENT".to_string(), 2)],
+        ..options(Stage::Fragment)
+    };
+    let (output, _) = valid(source, options);
+    let inputs = output.reflection.inputs.iter();
+    let locations: Vec<_> = inputs.map(|i| (i.semantic.as_str(), i.location)).collect();
+    assert_eq!(
+        locations,
+        [
+            ("NORMAL", Some(7)),
+            ("TEXCOORD1", Some(0)),
+            ("TANGENT0", Some(2))
+        ]
+    );
 }
 
 #[test]

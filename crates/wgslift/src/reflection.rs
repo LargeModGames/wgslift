@@ -170,8 +170,8 @@ pub enum BindingKind {
     Counter,
     /// A sampler.
     Sampler {
-        /// It compares: a `sampler_comparison`.
-        comparison: bool,
+        /// What the shader needs of it.
+        sampler_type: SamplerType,
     },
 }
 
@@ -350,6 +350,21 @@ pub enum SampleType {
     Uint,
     /// Depth values: a `texture_depth_*`.
     Depth,
+}
+
+/// What a sampler does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]
+#[non_exhaustive]
+pub enum SamplerType {
+    /// It can filter.
+    Filtering,
+    /// It takes the nearest texel: the shader uses it with a depth texture or a texture of
+    /// integers, which WebGPU cannot filter.
+    NonFiltering,
+    /// It compares: a `sampler_comparison`.
+    Comparison,
 }
 
 /// One HLSL variable in a buffer, or one field of a struct.

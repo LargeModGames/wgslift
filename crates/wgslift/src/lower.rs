@@ -21,7 +21,8 @@ use crate::ir::{
     Root, Sample, Space, Stmt, StructDef, UnaryOp, UniformBlock,
 };
 use crate::reflection::{
-    Binding, BindingKind, LayoutType, Member, Register, SampleType, TextureDimension, TextureFormat,
+    Binding, BindingKind, LayoutType, Member, Register, SampleType, SamplerType, TextureDimension,
+    TextureFormat,
 };
 use crate::sema::children_mut;
 use crate::types::{
@@ -303,7 +304,9 @@ impl Lower {
             part(
                 "sampler",
                 sampler,
-                BindingKind::Sampler { comparison: false },
+                BindingKind::Sampler {
+                    sampler_type: SamplerType::Filtering,
+                },
             ),
         )
     }

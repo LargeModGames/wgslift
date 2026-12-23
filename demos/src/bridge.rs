@@ -4,7 +4,7 @@
 use wgpu::{BindingResource, ShaderStages};
 use wgslift::Reflection;
 use wgslift::reflection::{
-    Binding, BindingKind, Feature, Layout, LayoutType, Member, SampleType, ScalarType,
+    Binding, BindingKind, Feature, Layout, LayoutType, Member, SampleType, SamplerType, ScalarType,
     StorageAccess, TextureDimension, TextureFormat,
 };
 
@@ -234,9 +234,11 @@ fn binding_type(kind: &BindingKind) -> Result<wgpu::BindingType, String> {
             format: texture_format(*format)?,
             view_dimension: view_dimension(*dimension)?,
         },
-        BindingKind::Sampler { comparison } => wgpu::BindingType::Sampler(match comparison {
-            true => wgpu::SamplerBindingType::Comparison,
-            false => wgpu::SamplerBindingType::Filtering,
+        BindingKind::Sampler { sampler_type } => wgpu::BindingType::Sampler(match sampler_type {
+            SamplerType::Filtering => wgpu::SamplerBindingType::Filtering,
+            SamplerType::NonFiltering => wgpu::SamplerBindingType::NonFiltering,
+            SamplerType::Comparison => wgpu::SamplerBindingType::Comparison,
+            other => return Err(format!("unknown sampler type {other:?}")),
         }),
         other => return Err(format!("unknown binding {other:?}")),
     })

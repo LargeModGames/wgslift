@@ -6,8 +6,8 @@ use naga::valid::ModuleInfo;
 use naga::{AddressSpace, ImageClass, ImageDimension, Module, ScalarKind, TypeInner};
 use wgslift::Reflection;
 use wgslift::reflection::{
-    Binding, BindingKind, IoBinding, Layout, LayoutType, Member, SampleType, StorageAccess,
-    TextureDimension,
+    Binding, BindingKind, IoBinding, Layout, LayoutType, Member, SampleType, SamplerType,
+    StorageAccess, TextureDimension,
 };
 
 /// The first difference.
@@ -87,8 +87,12 @@ fn resource(
             same("access", &(true, *writable), &access(*found_access))?;
             layout(element, *stride)
         }
-        (BindingKind::Sampler { comparison }, TypeInner::Sampler { comparison: found }, _) => {
-            same("comparison", comparison, found)
+        (BindingKind::Sampler { sampler_type }, TypeInner::Sampler { comparison: found }, _) => {
+            same(
+                "comparison",
+                &(*sampler_type == SamplerType::Comparison),
+                found,
+            )
         }
         (
             BindingKind::Texture {

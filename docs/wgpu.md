@@ -48,9 +48,9 @@ fn layout_entry(binding: &Binding) -> Result<wgpu::BindGroupLayoutEntry, String>
             view_dimension: wgpu::TextureViewDimension::D2,
             multisampled: *multisampled,
         },
-        BindingKind::Sampler { comparison: false } => {
-            wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering)
-        }
+        BindingKind::Sampler {
+            sampler_type: SamplerType::Filtering,
+        } => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         other => return Err(format!("`{}` is {other:?}", binding.name)),
     };
 ```

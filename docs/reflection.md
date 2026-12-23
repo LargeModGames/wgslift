@@ -81,9 +81,14 @@ Two resources in one place are an error.
 - **A Direct3D 9 sampler** gives a texture and a sampler with the same name.
 - **`sampleType`** is `float` when the shader samples the texture. Its format must then allow
   filtering. A texture that the shader only loads has `unfilterable-float` and takes every float
-  format. A texture that is compared has `depth`. The HLSL does not name the format: for a
-  sampled `r32float` or `rgba32float`, turn on the feature `float32-filterable`, or use a point
-  sampler and change the two layout entries to `unfilterable-float` and `non-filtering`.
+  format. A texture that is compared has `depth`.
+- **`samplerType`** is `filtering`, `non-filtering` or `comparison`. WebGPU cannot filter a
+  depth texture. So a sampler that reads the texture of a shadow map without a comparison is
+  `non-filtering`, and the host creates it with `nearest`.
+- **The HLSL does not name the format of a texture.** For a sampled `r32float` or `rgba32float`,
+  turn on the feature `float32-filterable`, or use a point sampler and change the two layout
+  entries to `unfilterable-float` and `non-filtering`. A depth buffer, such as `depth32float`, that
+  the shader does not compare always needs that change.
 
 ## What HLSL leaves open
 
@@ -169,7 +174,7 @@ The reflection has the result: `inputs` and `outputs` with the semantic and the 
       },
       "kind": {
         "type": "sampler",
-        "comparison": false
+        "samplerType": "filtering"
       }
     },
     {

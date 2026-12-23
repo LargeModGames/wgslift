@@ -20,7 +20,7 @@ function resource(kind) {
       return { storageTexture: { access, format, viewDimension } };
     }
     case "sampler":
-      return { sampler: { type: kind.comparison ? "comparison" : "filtering" } };
+      return { sampler: { type: kind.samplerType } };
     default:
       throw new Error(`unknown binding ${kind.type}`);
   }

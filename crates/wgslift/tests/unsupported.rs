@@ -331,7 +331,11 @@ fn a_warning_counts_only_where_the_entry_point_gets() {
     let main = "float4 main() : SV_Target";
     for (parts, used, unused) in [
         ("struct S { uint64_t a; };", "S s = (S)0;", ""),
-        ("struct S { uint64_t a; }; struct T { S s; };", "T t = (T)0;", ""),
+        (
+            "struct S { uint64_t a; }; struct T { S s; };",
+            "T t = (T)0;",
+            "",
+        ),
         ("typedef double D;", "D d = 1;", ""),
         ("static const double d = 2;", "float x = float(d);", ""),
         ("double f() { return 1; }", "f();", ""),

@@ -14,7 +14,9 @@ use super::{Lower, New};
 use crate::ir::{
     Access, Arg, BinaryOp, Expr, ExprKind, Global, Literal, Local, Module, Place, Root, Space, Stmt,
 };
-use crate::reflection::{BindingKind, SampleType, StorageAccess, TextureDimension, TextureFormat};
+use crate::reflection::{
+    BindingKind, SampleType, SamplerType, StorageAccess, TextureDimension, TextureFormat,
+};
 use crate::sema::{has_call, visit_module, zero};
 use crate::types::{
     BufferKind, Resource, Scalar, Texture, TextureKind, TextureShape, Type, round_up,
@@ -29,6 +31,8 @@ pub(super) struct Usage {
     sampled: bool,
     read: bool,
     written: bool,
+    /// It is a sampler of a texture that WebGPU cannot filter.
+    unfiltered: bool,
     /// It uses the counter of the buffer.
     counted: bool,
     /// The parts with atomic operations.
@@ -56,16 +60,26 @@ fn path(e: &Expr) -> Option<(usize, Vec<Step>)> {
 /// What `module` does with each of its globals.
 pub(super) fn usage(module: &Module) -> Vec<Usage> {
     let mut usage = vec![Usage::default(); module.globals.len()];
+    let mut pairs = Vec::new();
     visit_module(module, &mut |e| match &e.kind {
         ExprKind::Builtin(name, args) if name.starts_with("texture") => {
-            let texture = args.iter().find_map(|a| match (a.ty.resource(), &a.kind) {
-                (Some(Resource::Texture(_)), ExprKind::Var(Root::Global(g))) => Some(*g),
-                _ => None,
-            });
-            if let Some(g) = texture {
+            let (mut texture, mut sampler) = (None, None);
+            for arg in args {
+                match (arg.ty.resource(), &arg.kind) {
+                    (Some(Resource::Texture(t)), ExprKind::Var(Root::Global(g))) => {
+                        texture = Some((*g, t.texel.scalar()));
+                    }
+                    (Some(Resource::Sampler { .. }), ExprKind::Var(Root::Global(g))) => {
+                        sampler = Some(*g);
+                    }
+                    _ => {}
+                }
+            }
+            if let Some((g, _)) = texture {
                 usage[g].compared |= name.contains("Compare");
                 usage[g].sampled |= name.contains("Sample") || name.contains("Gather");
             }
+            pairs.extend(texture.zip(sampler));
         }
         ExprKind::Builtin("counter", args) => {
             if let ExprKind::Var(Root::Global(g)) = args[0].kind {
@@ -88,6 +102,10 @@ pub(super) fn usage(module: &Module) -> Vec<Usage> {
         }
         _ => {}
     });
+    for ((texture, scalar), sampler) in pairs {
+        let integers = matches!(scalar, Some(Scalar::Int | Scalar::Uint));
+        usage[sampler].unfiltered |= usage[texture].compared || integers;
+    }
     for f in &module.functions {
         crate::sema::visit_block(&f.body, &mut |_| {}, &mut |root| {
             if let Root::Global(g) = root {
@@ -209,7 +227,12 @@ impl Lower {
         let (name, register) = (g.name.clone(), g.register);
         match *resource {
             Resource::Sampler { comparison } => {
-                let kind = BindingKind::Sampler { comparison };
+                let sampler_type = match comparison {
+                    true => SamplerType::Comparison,
+                    false if usage.unfiltered => SamplerType::NonFiltering,
+                    false => SamplerType::Filtering,
+                };
+                let kind = BindingKind::Sampler { sampler_type };
                 New::Global(self.bind(g, name, register, kind))
             }
             Resource::Texture(t) => {

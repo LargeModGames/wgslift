@@ -23,7 +23,7 @@ function kindText({ type, ...kind }) {
     case "texture":
       return `${dimension} texture${kind.multisampled ? ", multisampled" : ""}, ${kind.sampleType.replace("-", " ")}`;
     case "storage-texture": return `${dimension} storage texture, ${kind.access.replace("-", " ")}`;
-    case "sampler": return kind.comparison ? "comparison sampler" : "sampler";
+    case "sampler": return kind.samplerType === "comparison" ? "comparison sampler" : "sampler";
     default: return type;
   }
 }

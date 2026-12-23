@@ -598,7 +598,9 @@ impl Analyzer<'_> {
     /// The notes of the current declaration, without its warnings in the diagnostics.
     fn take_notes(&mut self) -> Option<Rc<Notes>> {
         let own = self.diagnostics.split_off(self.first_message);
-        let (warnings, errors) = own.into_iter().partition(|d| d.severity == Severity::Warning);
+        let (warnings, errors) = own
+            .into_iter()
+            .partition(|d| d.severity == Severity::Warning);
         self.diagnostics.extend::<Vec<_>>(errors);
         let uses = std::mem::take(&mut self.uses);
         let notes = Notes { warnings, uses };
@@ -1315,11 +1317,14 @@ impl Analyzer<'_> {
         self.define_function(index, f);
         self.current = outer;
         let own = self.doubts.split_off(doubts);
-        let (warnings, errors) = own.into_iter().partition(|d| d.severity == Severity::Warning);
+        let (warnings, errors) = own
+            .into_iter()
+            .partition(|d| d.severity == Severity::Warning);
         self.doubts.extend::<Vec<_>>(errors);
         self.diagnostics.extend::<Vec<_>>(warnings);
         let notes = self.take_notes();
-        self.function_notes.extend(notes.map(|notes| (index, notes)));
+        self.function_notes
+            .extend(notes.map(|notes| (index, notes)));
         if let Some((span, message)) = self.problem.take() {
             let problem = Diagnostic::unsupported(span, message);
             self.stage_problems.push((index, problem));

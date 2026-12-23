@@ -462,9 +462,10 @@ fn samplers_of_each_dimension_bind_a_texture_and_a_sampler() {
             ("s4", 9, TextureDimension::D2),
         ]
     );
-    let samplers = reflection.bindings.iter().filter(|b| {
-        matches!(b.kind, BindingKind::Sampler { comparison: false }) && b.binding % 2 == 0
-    });
+    let samplers = reflection
+        .bindings
+        .iter()
+        .filter(|b| matches!(b.kind, BindingKind::Sampler { .. }) && b.binding % 2 == 0);
     assert_eq!(samplers.count(), 5);
 }
 
