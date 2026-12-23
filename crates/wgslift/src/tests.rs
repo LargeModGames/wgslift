@@ -1170,6 +1170,25 @@ fn a_name_is_not_visible_before_its_declaration() {
 }
 
 #[test]
+fn an_operand_of_a_logical_operator_is_tested_in_its_own_type() {
+    let source = "bool b; float f; int i;
+        float4 main() : SV_Target { bool x = b && f; bool y = i || f; return float4(x, y, 0, 1); }";
+    let options = Options {
+        dialect: Dialect::d3d11(),
+        ..Options::default()
+    };
+    let wgsl = translate("test.hlsl", source, options)
+        .expect("a translation")
+        .wgsl;
+    for expected in [
+        "let x: bool = (uniforms.b != 0u) & (!(uniforms.f == 0.0f));",
+        "let y: bool = (uniforms.i != 0i) | (!(uniforms.f == 0.0f));",
+    ] {
+        assert!(wgsl.contains(expected), "{wgsl}");
+    }
+}
+
+#[test]
 fn a_definition_outside_must_match_its_declaration() {
     for (definition, message) in [
         (

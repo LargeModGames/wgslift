@@ -1890,14 +1890,12 @@ impl Analyzer<'_> {
             AstBinary::Eq => BinaryOp::Eq,
             AstBinary::Ne => BinaryOp::Ne,
             AstBinary::And | AstBinary::Or => {
-                let a = {
-                    let v = self.convert(a, &with_shape(a_scalar(&ty), sh), span, false);
+                let mut truth = |v: Expr| {
+                    let ty = with_shape(a_scalar(&v.ty), sh);
+                    let v = self.convert(v, &ty, span, false);
                     self.truth(v, span)
                 };
-                let b = {
-                    let v = self.convert(b, &with_shape(a_scalar(&ty), sh), span, false);
-                    self.truth(v, span)
-                };
+                let (a, b) = (truth(a), truth(b));
                 let bop = if op == AstBinary::And {
                     BinaryOp::And
                 } else {
