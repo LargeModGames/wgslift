@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "id": "lighting",
+  "title": "Normal map",
+  "group": "Getting started",
+  "summary": "A light at the pointer makes flat stones look round.",
+  "about": [
+    "Two constant buffers, with packoffset for the place of each value. wgslift keeps the layout of HLSL.",
+    "Try: move the pointer over the stones, and set Gloss to 1."
+  ],
+  "shows": ["cbuffer", "packoffset", "Texture2D", "SamplerState"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 0,
+  "files": ["lighting.hlsl", "stones.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "albedoMap": { "texture": "rgba8unorm", "size": [1024, 1024] },
+    "normalMap": { "texture": "rgba16float", "size": [1024, 1024] }
+  },
+  "samplers": {
+    "linearWrap": { "filter": "linear", "address": "repeat" }
+  },
+  "passes": [
+    { "once": true, "file": "stones.hlsl", "compute": "main", "threads": "albedoMap", "bind": { "colors": "albedoMap", "normals": "normalMap" } },
+    { "file": "lighting.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "Material.lightColor": { "label": "Light", "value": [1, 0.85, 0.65], "min": 0, "max": 2 },
+    "Material.gloss": { "label": "Gloss", "value": 0.6, "min": 0, "max": 1 },
+    "Material.tiling": { "label": "Tiles", "value": 1, "min": 0.25, "max": 3 },
+    "Material.ambient": { "label": "Ambient light", "value": 0.4, "min": 0, "max": 1 }
+  }
+}

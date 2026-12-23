@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "id": "image-filter",
+  "title": "Image filter",
+  "group": "Compute",
+  "summary": "A compute shader paints a picture again with flat strokes and lines of ink.",
+  "about": [
+    "The shader reads a texture and writes a storage texture. HLSL can name the format of the storage texture in an attribute, and wgslift uses it.",
+    "Try: set Brush to 8."
+  ],
+  "shows": ["RWTexture2D", "vk::image_format", "GetDimensions", "groups of 8 x 8"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 0,
+  "files": ["filter.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "result": { "texture": "rgba8unorm", "size": [1024, 576] }
+  },
+  "passes": [
+    { "file": "filter.hlsl", "compute": "main", "threads": "result" }
+  ],
+  "parameters": {
+    "Filter.brush": { "label": "Brush", "min": 1, "max": 8 },
+    "Filter.ink": { "label": "Ink", "min": 0, "max": 1 },
+    "Filter.color": { "label": "Color", "min": 0, "max": 2 }
+  }
+}

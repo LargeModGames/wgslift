@@ -1,0 +1,758 @@
+[[source]]
+name = "directx-sdk-d3d9"
+url = "https://github.com/microsoft/DirectX-SDK-Samples"
+commit = "07e3eaa10e7dd026ec9d95fe326db2d5c4227e1b"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "d3d9"
+folders = ["C++/Direct3D"]
+files = ["C++/Direct3D/**/*.fx", "C++/Direct3D/**/*.vsh", "C++/Direct3D/**/*.psh"]
+model = "3_0"
+
+[[source.rule]]
+files = ["C++/Direct3D/*/PRT.fx"]
+defines = ["NUM_CLUSTERS=4", "NUM_PCA=24"]
+
+[[source]]
+name = "directx-sdk"
+url = "https://github.com/microsoft/DirectX-SDK-Samples"
+commit = "07e3eaa10e7dd026ec9d95fe326db2d5c4227e1b"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "rendering samples"
+folders = ["C++/Direct3D10", "C++/Direct3D11", "C++/Misc"]
+files = ["C++/**/*.fx", "C++/**/*.hlsl"]
+model = "5_0"
+exclude = ["**/ProceduralHelpers.fx"]
+
+[[source.rule]]
+files = ["**/ProceduralMaterials.fx"]
+defines = ["NUM_SLIDERS=4"]
+
+[[source.rule]]
+files = ["**/DeferredParticles.fx"]
+defines = ["MAX_INSTANCES=200", "MAX_FLASH_LIGHTS=8", "MAX_GLOWLIGHTS=8"]
+
+[[source.rule]]
+files = ["**/SubDtoBezier.fx", "**/SubD10.fx"]
+defines = ["MAX_POINTS=20", "PATCH_STRIDE=16"]
+
+[[source.rule]]
+files = ["**/TessellatorCS40_*CS.hlsl"]
+defines = ["g_partitioning=1"]
+
+[[source]]
+name = "directx-graphics-samples"
+url = "https://github.com/microsoft/DirectX-Graphics-Samples"
+commit = "6cbc15a09be3cfda26a02791e9f9321ba5e62b4e"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "rendering samples"
+folders = ["Samples", "TechniqueDemos"]
+files = ["**/*.hlsl"]
+model = "6_5"
+# These need a header of a preview SDK.
+exclude = ["Samples/Desktop/D3D12LinearAlgebra/**"]
+[[source.rule]]
+files = ["**/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/**"]
+include_dirs = [
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/RTAO/Shaders",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/SampleCore/Shaders",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/SampleCore/Shaders/util",
+    "Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingRealTimeDenoisedAmbientOcclusion/RTAO/Shaders/Ray sorting",
+]
+
+[[source]]
+name = "miniengine"
+url = "https://github.com/microsoft/DirectX-Graphics-Samples"
+commit = "6cbc15a09be3cfda26a02791e9f9321ba5e62b4e"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "engine"
+folders = ["MiniEngine"]
+files = ["**/*.hlsl"]
+model = "5_1"
+
+[[source]]
+name = "directxtk"
+url = "https://github.com/microsoft/DirectXTK"
+commit = "4b9cc47668a2a441850327d123c57e9858e60814"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "engine"
+folders = ["Src/Shaders"]
+files = ["Src/Shaders/*.fx", "Src/Shaders/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "directxtk12"
+url = "https://github.com/microsoft/DirectXTK12"
+commit = "f8813fad6376c5b2096e54b3221484eaaec6b2fa"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "engine"
+folders = ["Src/Shaders"]
+files = ["Src/Shaders/*.fx", "Src/Shaders/*.hlsl"]
+model = "5_1"
+
+[[source]]
+name = "directxtex"
+url = "https://github.com/microsoft/DirectXTex"
+commit = "95231b6eec2af31d74ef71454059efcac9402849"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "compute"
+folders = ["DirectXTex/Shaders", "DDSView"]
+files = ["**/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "xbox-atg-samples"
+url = "https://github.com/microsoft/Xbox-ATG-Samples"
+commit = "ff629a6e4876e38fe8761ead116a0e53f634ca67"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "rendering samples"
+folders = ["Kits", "PCSamples", "UWPSamples", "XDKSamples"]
+files = ["**/*.hlsl", "**/*.fx"]
+model = "5_1"
+[[source.rule]]
+files = ["**/SimpleBezier*/Assets/*.hlsl"]
+defines = ['BEZIER_HS_PARTITION="integer"']
+
+[[source]]
+name = "windows-universal-samples"
+url = "https://github.com/microsoft/Windows-universal-samples"
+commit = "4eb2fcb499c5bc549e918920cfd2b64396a650d9"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "image processing"
+folders = ["Samples", "SharedContent"]
+files = ["**/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "windows-terminal"
+url = "https://github.com/microsoft/terminal"
+commit = "0d7bbd04b477221e6cac6c79ef16a8f625596c74"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "post-processing"
+folders = ["samples/PixelShaders", "src/renderer/atlas"]
+files = ["**/*.hlsl"]
+model = "5_0"
+exclude = ["**/Broken.hlsl", "**/Error.hlsl"]
+
+[[source]]
+name = "saschawillems-vulkan"
+url = "https://github.com/SaschaWillems/Vulkan"
+commit = "4415c09b08f3042d12c018944cc6641e1cca07d3"
+licence = "MIT"
+licence_file = "LICENSE.md"
+domain = "rendering samples"
+folders = ["shaders/hlsl"]
+files = ["shaders/hlsl/**"]
+model = "6_6"
+
+[[source]]
+name = "khronos-vulkan-samples"
+url = "https://github.com/KhronosGroup/Vulkan-Samples"
+commit = "6a38c1d909a233a2a5ac26f57e6235d1733aa42c"
+licence = "Apache-2.0"
+licence_file = "LICENSE"
+domain = "rendering samples"
+folders = ["shaders"]
+files = ["shaders/**/*.hlsl"]
+model = "6_6"
+
+[[source]]
+name = "diligent-samples"
+url = "https://github.com/DiligentGraphics/DiligentSamples"
+commit = "7685796a5d257e327b8584200d382f62e554a389"
+licence = "Apache-2.0"
+licence_file = "License.txt"
+domain = "tutorials"
+folders = ["Samples", "Tutorials"]
+files = ["**/*.vsh", "**/*.psh", "**/*.csh", "**/*.hlsl", "**/*.fx"]
+model = "5_0"
+exclude = ["**/*_glsl.*"]
+include_dirs = ["Samples/Atmosphere/assets/shaders"]
+defines = ["NUM_OIT_LAYERS=4", "NUM_TEXTURES=4", "NUM_SAMPLERS=2", "THREAD_GROUP_SIZE=8", "GROUP_SIZE_WITH_BORDER=18", "GROUP_SIZE=16", "RADIUS=4", "DIST_SCALE=1.0"]
+
+[[source.rule]]
+files = ["Tutorials/Tutorial22_HybridRendering/assets/RayTracing.csh"]
+model = "6_5"
+
+[[source]]
+name = "diligent-fx"
+url = "https://github.com/DiligentGraphics/DiligentFX"
+commit = "bd72fa919991f51b72a90f3cd30f49fdfc3f9a69"
+licence = "Apache-2.0"
+licence_file = "License.txt"
+domain = "post-processing"
+folders = ["Shaders", "Hydrogent"]
+files = ["**/*.vsh", "**/*.psh", "**/*.csh", "**/*.fx"]
+model = "5_0"
+include_dirs = [
+    "Shaders/Common/private",
+    "Shaders/Common/public",
+    "Shaders/PBR/private",
+    "Shaders/PBR/private/OIT",
+    "Shaders/PBR/public",
+    "Shaders/PostProcess/Bloom/public",
+    "Shaders/PostProcess/DepthOfField/public",
+    "Shaders/PostProcess/EpipolarLightScattering/private",
+    "Shaders/PostProcess/EpipolarLightScattering/public",
+    "Shaders/PostProcess/ScreenSpaceAmbientOcclusion/private",
+    "Shaders/PostProcess/ScreenSpaceAmbientOcclusion/public",
+    "Shaders/PostProcess/ScreenSpaceReflection/private",
+    "Shaders/PostProcess/ScreenSpaceReflection/public",
+    "Shaders/PostProcess/TemporalAntiAliasing/public",
+    "Shaders/PostProcess/ToneMapping/public",
+    "Shaders/Radient/private",
+    "Shaders/Radient/public",
+    "Hydrogent/shaders",
+]
+defines = ["THREAD_GROUP_SIZE=8", "NUM_OIT_LAYERS=4", "TILE_SIZE=8", "BLOCK_SIZE=8"]
+
+[[source]]
+name = "wicked-engine"
+url = "https://github.com/turanszkij/WickedEngine"
+commit = "7e4507be2424b8c590f52cc344bf897e513d4702"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "engine"
+folders = ["WickedEngine/shaders"]
+files = ["WickedEngine/shaders/**/*.hlsl"]
+model = "6_6"
+
+[[source]]
+name = "ogre"
+url = "https://github.com/OGRECave/ogre"
+commit = "3fc5a088b78fb28c5d33f597217059e26c99f72e"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "engine"
+holdout = true
+folders = ["Media/Main", "Media/RTShaderLib", "Samples/Media/materials/programs/HLSL", "Samples/Media/materials/programs/HLSL_Cg"]
+files = ["**/*.hlsl", "**/HLSL*/*.frag", "**/HLSL*/*.vert"]
+model = "5_0"
+
+[[source]]
+name = "monogame"
+url = "https://github.com/MonoGame/MonoGame"
+commit = "d538d251b5f6965463ce9dc37abb425786fe198b"
+licence = "Ms-PL"
+licence_file = "LICENSE.txt"
+domain = "d3d9"
+holdout = true
+folders = ["MonoGame.Framework/Platform/Graphics/Effect/Resources", "Tests/Assets/Effects", "Tools/MonoGame.Content.Builder.Editor/Templates"]
+files = ["**/*.fx"]
+model = "3_0"
+
+[[source]]
+name = "donut"
+url = "https://github.com/NVIDIA-RTX/Donut"
+commit = "6feeeb6614e82397e0386b8c205bd6cb86ba67b4"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "engine"
+folders = ["include/donut/shaders", "shaders", "tests"]
+files = ["shaders/**/*.hlsl"]
+model = "6_5"
+include_dirs = ["include"]
+defines = ["QUAD_Z=0", "HISTOGRAM_BINS=256", "TYPE=float4"]
+
+[[source]]
+name = "sdl-gpu-examples"
+url = "https://github.com/TheSpydog/SDL_gpu_examples"
+commit = "c20307e1aa39990ccf338069fbe450de67c4f270"
+licence = "Zlib"
+licence_file = "LICENSE"
+domain = "tutorials"
+holdout = true
+folders = ["Content/Shaders/Source"]
+files = ["Content/Shaders/Source/*.hlsl"]
+model = "6_0"
+
+[[source]]
+name = "gpu-sorting"
+url = "https://github.com/b0nes164/GPUSorting"
+commit = "09a6081d964b682bbb58838b83ab75aebe7f4e05"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "compute"
+folders = ["GPUSortingD3D12/Shaders"]
+files = ["GPUSortingD3D12/Shaders/*.hlsl"]
+model = "6_6"
+
+[[source]]
+name = "gpu-prefix-sums"
+url = "https://github.com/b0nes164/GPUPrefixSums"
+commit = "98d93a4e9ed2f3c8353119515bf9be90a2e137ad"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "compute"
+folders = ["GPUPrefixSumsD3D12/Shaders"]
+files = ["GPUPrefixSumsD3D12/Shaders/*.hlsl"]
+model = "6_6"
+
+[[source]]
+name = "fidelityfx-sdk"
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK"
+commit = "c6efa6bf7f2027b3ec94f28578bb5965eabb9e55"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "post-processing"
+folders = ["sdk/include/FidelityFX/gpu", "sdk/src/backends/dx12/shaders", "framework", "samples"]
+files = ["**/*.hlsl"]
+model = "6_6"
+include_dirs = [
+    "sdk/include/FidelityFX/gpu",
+    "sdk/include",
+    "framework/cauldron/framework/inc/shaders",
+    "framework/rendermodules/gpuparticle",
+    "framework/rendermodules/gpuparticle/shaders",
+]
+# One of the permutations that the project compiles. FFX_GPU and FFX_HLSL are not here, because the
+# files `parallelsort_*.hlsl` define them, and glslang takes no second definition.
+defines = [
+    "FFX_HLSL_SM=66",
+    "FAR_DEPTH=0.0",
+    "NEAR_DEPTH=1.0",
+    "NUM_THREAD_X=8",
+    "NUM_THREAD_Y=8",
+    "FFX_FSR2_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2",
+    "FFX_FSR2_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1",
+    "FFX_FSR3UPSCALER_OPTION_UPSAMPLE_USE_LANCZOS_TYPE=2",
+    "FFX_FSR3UPSCALER_OPTION_REPROJECT_SAMPLERS_USE_DATA_HALF=1",
+    "FFX_BLUR_OPTION_KERNEL_DIMENSION=9",
+    "FFX_BLUR_OPTION_KERNEL_PERMUTATION=0",
+    "FFX_VARIABLESHADING_TILESIZE=8",
+]
+
+[[source.rule]]
+files = ["sdk/src/backends/dx12/shaders/**"]
+defines = ["FFX_GPU=1", "FFX_HLSL=1"]
+
+[[source.rule]]
+files = ["sdk/src/backends/dx12/shaders/**"]
+defines = ["FFX_GPU=1", "FFX_HLSL=1", "FFX_HALF=1"]
+dxc_args = ["-enable-16bit-types"]
+[[source.rule]]
+files = ["samples/brixelizergi/**"]
+defines = ["FFX_GPU=1", "FFX_HLSL=1"]
+[[source.rule]]
+files = ["samples/hybridshadows/**"]
+dxc_args = ["-enable-16bit-types"]
+
+[[source]]
+name = "gpu-particles11"
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/GPUParticles11"
+commit = "1f2ef4f0cf2025238c7823eede0ec0db7346efab"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "simulation"
+holdout = true
+folders = ["amd_sdk/src/Shaders", "gpuparticles11/src"]
+files = ["**/*.hlsl"]
+model = "5_0"
+defines = ["SORT_SIZE=512", "NUM_COARSE_TILES=64", "NUM_COARSE_CULLING_TILES_X=8", "NUM_COARSE_CULLING_TILES_Y=8"]
+
+[[source]]
+name = "forward-plus11"
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/ForwardPlus11"
+commit = "055e1c47979a7ad950be335814123d7894dad26c"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "rendering samples"
+holdout = true
+folders = ["amd_sdk/src/Shaders", "forwardplus11/src"]
+files = ["**/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "tiled-lighting11"
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/TiledLighting11"
+commit = "8ee93c04f28bc731e823b4f47a45655664ee514f"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "rendering samples"
+holdout = true
+folders = ["amd_sdk/src/Shaders", "tiledlighting11/src"]
+files = ["**/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "separable-filter11"
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/SeparableFilter11"
+commit = "820bc4fc8dbbee59bf8dc7e2c7589180b2177163"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "image processing"
+holdout = true
+folders = ["amd_sdk/src/Shaders", "amd_lib/src/Shaders", "separablefilter11/src"]
+files = ["**/*.hlsl"]
+model = "5_0"
+defines = ["KERNEL_RADIUS=8", "STEP_SIZE=2", "LDS_PRECISION=32"]
+
+[[source]]
+name = "radeon-rays"
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/RadeonRays_SDK"
+commit = "c8890b96b1f976bedd2cd280cc170dff5d655e0a"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "compute"
+holdout = true
+folders = ["src/core/src/dx", "resources/shaders", "test/test_dx"]
+files = ["**/*.hlsl"]
+model = "6_0"
+
+[[source]]
+name = "tressfx"
+url = "https://github.com/GPUOpen-Effects/TressFX"
+commit = "ba0bdacdfb964e38522fda812bf23169bc5fa603"
+licence = "MIT"
+licence_file = "license.txt"
+domain = "simulation"
+folders = ["src/Shaders"]
+files = ["src/Shaders/*.hlsl"]
+model = "6_0"
+defines = ["AMD_TRESSFX_MAX_NUM_BONES=512", "AMD_TRESSFX_MAX_HAIR_GROUP_RENDER=16", "TRESSFX_COLLISION_CAPSULES=0", "TRESSFX_DQ=0"]
+
+[[source]]
+name = "urho3d"
+url = "https://github.com/urho3d/Urho3D"
+commit = "76146c80568379f79df1cc180f00908e3119d4a8"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "d3d9"
+folders = ["bin/CoreData/Shaders/HLSL"]
+files = ["bin/CoreData/Shaders/HLSL/*.hlsl"]
+# Only included by others.
+exclude = ["**/BRDF.hlsl", "**/Constants.hlsl", "**/Fog.hlsl", "**/IBL.hlsl", "**/Lighting.hlsl", "**/PostProcess.hlsl", "**/Samplers.hlsl", "**/ScreenPos.hlsl", "**/Transform.hlsl", "**/Uniforms.hlsl", "**/PBR.hlsl"]
+model = "3_0"
+defines = ["MAXBONES=64"]
+[[source.rule]]
+files = ["**"]
+entries = ["VS"]
+stage = "vertex"
+# The engine removes the function of the other stage.
+remove = "void PS("
+defines = ["COMPILEVS"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["PS"]
+stage = "pixel"
+remove = "void VS("
+defines = ["COMPILEPS"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["VS"]
+stage = "vertex"
+remove = "void PS("
+defines = ["COMPILEVS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "DIRLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["PS"]
+stage = "pixel"
+remove = "void VS("
+defines = ["COMPILEPS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "DIRLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["VS"]
+stage = "vertex"
+remove = "void PS("
+model = "5_0"
+defines = ["D3D11", "COMPILEVS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "SPOTLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
+
+[[source.rule]]
+files = ["**"]
+entries = ["PS"]
+stage = "pixel"
+remove = "void VS("
+model = "5_0"
+defines = ["D3D11", "COMPILEPS", "PBR", "DIFFMAP", "NORMALMAP", "PERPIXEL", "SPOTLIGHT", "SHADOW", "SIMPLE_SHADOW", "SPECULAR"]
+
+[[source]]
+name = "kajiya"
+url = "https://github.com/EmbarkStudios/kajiya"
+commit = "9fdec0f074f9f822d395f9cfd041b58749e32303"
+licence = "MIT OR Apache-2.0"
+licence_file = "LICENSE-MIT"
+domain = "engine"
+holdout = true
+folders = ["assets/shaders"]
+files = ["assets/shaders/**/*.hlsl"]
+model = "6_6"
+exclude = ["assets/shaders/inc/**", "assets/shaders/old/**"]
+
+[[source]]
+name = "smaa"
+url = "https://github.com/iryoku/smaa"
+commit = "71c806a838bdd7d517df19192a20f0c61b3ca29d"
+licence = "MIT"
+licence_file = "LICENSE.txt"
+domain = "post-processing"
+folders = ["."]
+files = ["Demo/**/*.fx"]
+model = "4_1"
+include_dirs = ["."]
+
+[[source]]
+name = "separable-sss"
+url = "https://github.com/iryoku/separable-sss"
+commit = "b2174689ab22d90647825fdbada7bbd08e7e4e49"
+licence = "BSD-2-Clause"
+licence_file = "LICENSE.txt"
+domain = "post-processing"
+folders = ["."]
+files = ["Demo/Shaders/*.fx"]
+model = "4_1"
+include_dirs = ["."]
+
+[[source]]
+name = "gpu-bc6h"
+url = "https://github.com/knarkowicz/GPURealTimeBC6H"
+commit = "0416fd30fd85e29d3ae673dee2cb9d0d09a36f61"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "compute"
+holdout = true
+folders = ["bin"]
+files = ["bin/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "perftest"
+url = "https://github.com/sebbbi/perftest"
+commit = "d75b3af867cf1fe7177bb1396fda54cae7eb8f83"
+licence = "MIT"
+licence_file = "LICENSE.md"
+domain = "compute"
+holdout = true
+folders = ["perftest"]
+files = ["perftest/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "xegtao"
+url = "https://github.com/GameTechDev/XeGTAO"
+commit = "a5b1686c7ea37788eeb3576b5be47f7c03db532c"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "post-processing"
+holdout = true
+folders = ["Source/Rendering"]
+files = ["Source/Rendering/Shaders/**/*.hlsl"]
+model = "6_6"
+defines = ["VA_COMPILED_AS_SHADER_CODE=1", "VA_DIRECTX=12", "VA_DXC=1", "CMAA2_UAV_STORE_TYPED=1", "CMAA2_UAV_STORE_CONVERT_TO_SRGB=0", "CMAA2_UAV_STORE_TYPED_UNORM_FLOAT=1"]
+
+[[source]]
+name = "assao"
+url = "https://github.com/GameTechDev/ASSAO"
+commit = "c21d57a95b43c700ee01a2eb18f5589d7becefb2"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "post-processing"
+holdout = true
+folders = ["Modules/Rendering/Media/Shaders", "Modules/Rendering/Effects", "Projects/ASSAO"]
+files = ["Modules/Rendering/Media/Shaders/*.hlsl", "Projects/ASSAO/ASSAO/*.hlsl"]
+model = "5_0"
+defines = [
+    "VA_COMPILED_AS_SHADER_CODE=1",
+    "SSAO_MAX_TAPS=32",
+    "SSAO_MAX_REF_TAPS=512",
+    "SSAO_ADAPTIVE_TAP_BASE_COUNT=5",
+    "SSAO_ADAPTIVE_TAP_FLEXIBLE_COUNT=27",
+    "SSAO_DEPTH_MIP_LEVELS=4",
+    "SSAO_ENABLE_NORMAL_WORLD_TO_VIEW_CONVERSION=1",
+]
+
+[[source]]
+name = "cmaa2"
+url = "https://github.com/GameTechDev/CMAA2"
+commit = "071c6b0857559f4e36f614362e6d2aab1b61938a"
+licence = "Apache-2.0"
+licence_file = "license.txt"
+domain = "post-processing"
+holdout = true
+folders = ["Modules/Rendering", "Projects/CMAA2"]
+files = ["Modules/Rendering/Shaders/**/*.hlsl", "Projects/CMAA2/**/*.hlsl"]
+model = "5_0"
+include_dirs = ["Modules/Rendering/Shaders"]
+defines = ["VA_COMPILED_AS_SHADER_CODE=1", "VA_DIRECTX=11", "CMAA2_UAV_STORE_TYPED=1", "CMAA2_UAV_STORE_CONVERT_TO_SRGB=0", "CMAA2_UAV_STORE_TYPED_UNORM_FLOAT=1"]
+
+[[source]]
+name = "outdoor-light-scattering"
+url = "https://github.com/GameTechDev/OutdoorLightScattering"
+commit = "3b31b3b8c1aaad8580dc7249b3b79f6c0993d7a8"
+licence = "Apache-2.0"
+licence_file = "license.txt"
+domain = "rendering samples"
+folders = ["fx", "CPUT/resources/shaders"]
+files = ["fx/*.fx", "CPUT/resources/shaders/*"]
+model = "5_0"
+
+[[source]]
+name = "baking-lab"
+url = "https://github.com/TheRealMJP/BakingLab"
+commit = "c3868af50d72afc13cdfe513a1e0c6a4fafdac8c"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "rendering samples"
+holdout = true
+folders = ["BakingLab", "SampleFramework11"]
+files = ["BakingLab/*.hlsl", "SampleFramework11/v1.02/Shaders/*.hlsl"]
+model = "5_0"
+include_dirs = ["SampleFramework11/v1.02/Shaders"]
+defines = ["TGSize_=8"]
+
+[[source]]
+name = "mjp-shadows"
+url = "https://github.com/TheRealMJP/Shadows"
+commit = "a83ce99377c7b46f2faecfbd7769726004f4db81"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "rendering samples"
+holdout = true
+folders = ["Shadows"]
+files = ["Shadows/**/*.hlsl"]
+model = "5_0"
+defines = ["TGSize_=8"]
+
+[[source]]
+name = "msaa-filter"
+url = "https://github.com/TheRealMJP/MSAAFilter"
+commit = "cfc1c19411e24dc07f74272c17f423330ac96941"
+licence = "MIT"
+licence_file = "License.txt"
+domain = "post-processing"
+holdout = true
+folders = ["MSAAFilter", "SampleFramework11"]
+files = ["MSAAFilter/*.hlsl", "SampleFramework11/v1.01/Shaders/*.hlsl"]
+model = "5_0"
+include_dirs = ["SampleFramework11/v1.01/Shaders"]
+defines = ["TGSize_=8"]
+
+[[source]]
+name = "deferred-texturing"
+url = "https://github.com/TheRealMJP/DeferredTexturing"
+commit = "20788a8f0f8a1406c01bbdb7ce18ef36bb5bf3b9"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "rendering samples"
+holdout = true
+folders = ["BindlessDeferred", "SampleFramework12"]
+files = ["BindlessDeferred/*.hlsl", "SampleFramework12/v1.01/Shaders/*.hlsl"]
+model = "5_1"
+include_dirs = ["SampleFramework12/v1.01/Shaders"]
+defines = ["TGSize_=8", "MSAASamples_=4", "zTileStart=0", "zTileEnd=15"]
+
+[[source]]
+name = "d3d12-research"
+url = "https://github.com/simco50/D3D12_Research"
+commit = "02fead1a99aa9f54371d80bdd8a34ae75af7e090"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "engine"
+holdout = true
+folders = ["Resources/Shaders"]
+files = ["Resources/Shaders/**/*.hlsl"]
+model = "6_7"
+include_dirs = ["Resources/Shaders", "Resources/Shaders/Interop"]
+dxc_args = ["-enable-16bit-types"]
+defines = ["MAX_NUM_INSTANCES=65536", "GEOMETRY_SUBD_LEVEL=0", "NUM_HISTOGRAM_BINS=256", "NUM_CULL_INSTANCES_THREADS=64", "NUM_CULL_MESHLETS_THREADS=64", "MAX_NUM_MESHLETS=1048576"]
+
+[[source]]
+name = "adria"
+url = "https://github.com/mateeeeeee/Adria"
+commit = "8b8b365e1307030481085dc3504ca8973ef79af2"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "engine"
+holdout = true
+folders = ["Assets/Shaders"]
+files = ["Assets/Shaders/**/*.hlsl"]
+model = "6_8"
+include_dirs = ["Assets/Shaders"]
+dxc_args = ["-enable-16bit-types"]
+
+[[source]]
+name = "physx-flow"
+url = "https://github.com/NVIDIA-Omniverse/PhysX"
+commit = "f87feb8a733d81fe168e427656bdcc11be104187"
+licence = "BSD-3-Clause"
+licence_file = "LICENSE.md"
+domain = "simulation"
+folders = ["flow/include", "flow/source"]
+files = ["flow/source/**/*.hlsl"]
+model = "6_5"
+include_dirs = [
+    "flow/include/nvflow/shaders",
+    "flow/include/nvflowext/shaders",
+    "flow/include/nvflowext",
+    "flow/source/nvflow/shaders",
+]
+# These need the PNanoVDB header, which is not in the repository.
+exclude = ["**/SparseNanoVdb*.hlsl", "**/EmitterNanoVdb*.hlsl"]
+
+[[source]]
+name = "adaptive-sharpen"
+url = "https://github.com/bacondither/Adaptive-sharpen"
+commit = "0da6654e464c4136e3a68d80f5cd3bd7563762b9"
+licence = "BSD-2-Clause"
+licence_file = "LICENSE"
+domain = "image processing"
+folders = ["."]
+files = ["**/*.hlsl"]
+model = "3_0"
+
+[[source]]
+name = "nvidia-image-scaling"
+url = "https://github.com/NVIDIAGameWorks/NVIDIAImageScaling"
+commit = "35e13ba316c98eeecf16f37eae70ce88019911f6"
+licence = "MIT"
+licence_file = "licence.txt"
+domain = "image processing"
+folders = ["NIS", "samples/DX11", "samples/DX12/src"]
+files = ["NIS/*.hlsl", "samples/**/*.hlsl"]
+model = "5_0"
+
+[[source]]
+name = "capsaicin"
+url = "https://github.com/GPUOpen-LibrariesAndSDKs/Capsaicin"
+commit = "914b91596cd119eda85fbc1d3c7ee6ac391b1452"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "engine"
+holdout = true
+folders = ["src/core"]
+files = ["src/core/**/*.comp", "src/core/**/*.frag", "src/core/**/*.vert"]
+model = "6_6"
+include_dirs = ["src/core/src"]
+dxc_args = ["-enable-16bit-types"]
+
+[[source]]
+name = "learning-directx12"
+url = "https://github.com/jpvanoosten/LearningDirectX12"
+commit = "5afe529c52c7d35cedac426a5df356da94165fe1"
+licence = "MIT"
+licence_file = "LICENSE"
+domain = "tutorials"
+holdout = true
+folders = ["."]
+files = ["**/*.hlsl"]
+model = "5_1"
+
+[[source]]
+name = "milkdrop"
+kind = "milkdrop"
+domain = "milkdrop"
+path_env = "WGSLIFT_MILKDROP_DIR"
+files = ["**/*.milk"]

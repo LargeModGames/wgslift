@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="description" content="Write HLSL and read the WGSL that wgslift makes from it, next to the running shader. The compiler runs in your browser.">
+<meta name="theme-color" content="#0b0b0b" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#d9d9d9" media="(prefers-color-scheme: light)">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://largemodgames.github.io/wgslift/">
+<meta property="og:title" content="wgslift playground: HLSL to WGSL">
+<meta property="og:description" content="Write HLSL and read the WGSL that wgslift makes from it, next to the running shader. The compiler runs in your browser.">
+<meta property="og:image" content="https://largemodgames.github.io/wgslift/preview.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A black hole with a glowing disk. Below it, an HLSL method and the WGSL function that wgslift makes from it.">
+<meta name="twitter:card" content="summary_large_image">
+<title>wgslift playground: HLSL to WGSL</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/martian-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/plex-condensed-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/layout.css">
+<link rel="modulepreload" href="vendor/codemirror.js">
+<script src="js/start.js"></script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-down" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 16 16"><path d="M5.5 3v10M10.5 3v10"/></symbol>
+  <symbol id="i-play" viewBox="0 0 16 16"><path d="m4.5 3 8 5-8 5z"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 16 16"><path d="M3.5 3v10M13 3.5 6.5 8l6.5 4.5z"/></symbol>
+  <symbol id="i-step" viewBox="0 0 16 16"><path d="M12.5 3v10M3 3.5 9.5 8 3 12.5z"/></symbol>
+  <symbol id="i-full" viewBox="0 0 16 16"><path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3"/></symbol>
+  <symbol id="i-options" viewBox="0 0 16 16"><path d="M2 5h5M11 5h3M2 11h3M9 11h5"/><circle cx="9" cy="5" r="2"/><circle cx="7" cy="11" r="2"/></symbol>
+  <symbol id="i-back" viewBox="0 0 16 16"><path d="M10 4 6 8l4 4"/></symbol>
+  <symbol id="i-next" viewBox="0 0 16 16"><path d="m6 4 4 4-4 4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+</svg>
+
+<header class="top">
+  <h1><a class="mark" href="https://github.com/LargeModGames/wgslift">wgslift</a></h1>
+  <p class="tagline">HLSL to WGSL</p>
+  <button id="pick" class="pick" type="button" popovertarget="gallery" title="Examples"><span></span><svg><use href="#i-down"/></svg></button>
+  <button id="mine" type="button" title="Write or paste your own shader. It stays in this browser.">Your HLSL</button>
+  <div id="files" class="files" role="group" aria-label="Files"></div>
+  <span class="gap"></span>
+  <button id="share" type="button" title="Copies a link that holds the source. Nothing is uploaded.">Share</button>
+  <button id="reset" type="button" disabled>Reset</button>
+  <button id="open-options" type="button" popovertarget="options" aria-label="Compiler options"><span></span><svg><use href="#i-options"/></svg></button>
+  <div class="layouts" role="group" aria-label="Layout">
+    <button type="button" data-layout="picture" title="Alt P">Picture</button>
+    <button type="button" data-layout="compare" title="Alt C">Compare</button>
+  </div>
+  <a class="source" href="https://github.com/LargeModGames/wgslift">GitHub</a>
+</header>
+
+<main id="main">
+  <section class="hlsl" aria-label="HLSL source">
+    <div id="source" class="code"></div>
+    <div id="strip" class="strip" hidden>
+      <button id="problem" type="button"><b></b><span></span></button>
+      <a id="report" target="_blank" rel="noopener" hidden>Prepare a report</a>
+      <button id="rescue" type="button" hidden></button>
+      <div class="steps">
+        <span></span>
+        <button id="problem-back" type="button" aria-label="Previous message" title="Shift F8"><svg><use href="#i-back"/></svg></button>
+        <button id="problem-next" type="button" aria-label="Next message" title="F8"><svg><use href="#i-next"/></svg></button>
+      </div>
+    </div>
+    <footer class="line" id="status"><span id="translated" role="status">Loading</span><button id="warnings" type="button" hidden></button><span id="naga"></span><span id="browser"></span></footer>
+  </section>
+
+  <div id="seam" class="seam" role="separator" aria-orientation="vertical" aria-label="Width of the HLSL" tabindex="0" title="Drag to resize. Double click for the usual width."><svg aria-hidden="true"></svg></div>
+
+  <section class="stage" id="stage" aria-label="Picture">
+    <div class="view" id="view">
+      <div class="frame">
+        <canvas id="canvas" tabindex="0" role="img" aria-describedby="picture-keys"></canvas>
+        <img id="poster" alt="" hidden>
+      </div>
+      <div id="values" class="values" tabindex="0" role="region" aria-label="Values in the buffers" hidden></div>
+      <div id="ask" class="ask" hidden>
+        <p>This shader came from a link.<br>Read it first: it runs on your graphics card.</p>
+        <button id="run" class="primary" type="button">Run it</button>
+        <small></small>
+      </div>
+    </div>
+    <p id="picture-keys" class="aside">Space pauses, period draws one frame, zero restarts, F fills the screen, and the arrow keys turn the camera.</p>
+    <div class="bar">
+      <div id="transport" class="transport" role="group" aria-label="Animation">
+        <button id="play" type="button" title="Space on the picture"><svg><use href="#i-pause"/></svg></button>
+        <button id="restart" type="button" aria-label="Restart" title="Restart (0 on the picture)"><svg><use href="#i-restart"/></svg></button>
+        <button id="step" type="button" aria-label="Next frame" title="Next frame (. on the picture)"><svg><use href="#i-step"/></svg></button>
+        <span id="time" class="num">00:00.0</span>
+        <span class="gap"></span>
+        <span id="held" class="held" hidden>last good frame</span>
+        <span id="rate" class="num dim"></span>
+        <span id="cost" class="num dim"></span>
+        <label class="size"><span id="pixels" class="num"></span><select id="scale" aria-label="Size of the picture">
+          <option value="auto">Automatic size</option>
+          <option value="1">Full size</option>
+          <option value="0.71">Half the pixels</option>
+          <option value="0.5">Half size</option>
+          <option value="0.35">A third</option>
+        </select></label>
+      </div>
+      <div id="notice" class="notice" role="status" hidden><p></p></div>
+      <button id="full" type="button" aria-label="Full screen" title="Full screen (F on the picture)"><svg><use href="#i-full"/></svg></button>
+    </div>
+  </section>
+
+  <div class="tabs">
+    <div id="lift" class="lift" role="separator" aria-orientation="horizontal" aria-label="Height of the picture" tabindex="0"></div>
+    <div role="tablist" aria-label="Panels">
+      <button type="button" role="tab" id="tab-hlsl" data-tab="hlsl">HLSL</button>
+      <button type="button" role="tab" id="tab-wgsl" data-tab="wgsl" aria-controls="panel-wgsl">WGSL</button>
+      <button type="button" role="tab" id="tab-controls" data-tab="controls" aria-controls="panel-controls">Controls</button>
+      <button type="button" role="tab" id="tab-bindings" data-tab="bindings" aria-controls="panel-bindings">Bindings</button>
+      <button type="button" role="tab" id="tab-about" data-tab="about" aria-controls="panel-about">About</button>
+    </div>
+  </div>
+
+  <section class="wgsl" id="panel-wgsl" aria-label="WGSL output">
+    <p id="no-wgsl" class="hint" hidden>There is no WGSL yet. The messages say why.</p>
+    <div id="output" class="code"></div>
+    <footer class="line">
+      <select id="pass" aria-label="Entry point"></select>
+      <span id="length" class="num dim"></span>
+      <span class="gap"></span>
+      <button id="copy" type="button">Copy</button>
+      <button id="download" type="button">Download</button>
+    </footer>
+  </section>
+  <section class="controls" id="panel-controls" aria-label="Controls" tabindex="-1"></section>
+  <section class="panel" id="panel-bindings" aria-label="Bindings" tabindex="-1"></section>
+  <section class="panel" id="panel-about" aria-label="About" tabindex="-1">
+    <div id="about-example"></div>
+    <div id="about-wgslift">
+      <h2>wgslift</h2>
+      <p>wgslift is a compiler in Rust that translates HLSL to WGSL, the shader language of WebGPU. On this page it runs as WebAssembly, next to naga, which checks each result. Your source stays in this browser. A link that you share holds the source itself.</p>
+      <p>In a Rust project: <code>cargo add wgslift</code></p>
+      <div class="links">
+        <a href="https://github.com/LargeModGames/wgslift">Source and documentation</a>
+        <a href="https://crates.io/crates/wgslift">crates.io</a>
+        <a href="https://github.com/LargeModGames/wgslift/issues">Issues</a>
+        <button id="keyboard" type="button">Keyboard</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav id="gallery" class="gallery" popover aria-label="Examples"></nav>
+<form id="options" class="options" popover aria-label="Compiler options"></form>
+<dialog id="help" class="help" aria-labelledby="help-title">
+  <header>
+    <h2 id="help-title">Keyboard</h2>
+    <form method="dialog"><button aria-label="Close"><svg><use href="#i-close"/></svg></button></form>
+  </header>
+  <h3>Everywhere</h3>
+  <dl>
+    <dt>Ctrl Enter</dt><dd>translate now, and run a stopped shader</dd>
+    <dt>Ctrl S</dt><dd>save in this browser. The page saves by itself, too</dd>
+    <dt>F8, Shift F8</dt><dd>next and previous message</dd>
+    <dt>Alt 1 to 5</dt><dd>HLSL, WGSL, controls, bindings, about</dd>
+    <dt>Alt P, Alt C</dt><dd>picture layout, compare layout</dd>
+    <dt>\</dt><dd>only the picture, and back</dd>
+    <dt>?</dt><dd>this list</dd>
+  </dl>
+  <h3>In the editor</h3>
+  <dl>
+    <dt>Esc, then Tab</dt><dd>leave the editor</dd>
+    <dt>Ctrl F</dt><dd>search</dd>
+    <dt>Ctrl /</dt><dd>comment</dd>
+    <dt>Ctrl Shift [ ]</dt><dd>fold and unfold</dd>
+    <dt>Ctrl Z, Ctrl Y</dt><dd>undo and redo</dd>
+  </dl>
+  <h3>On the picture</h3>
+  <dl>
+    <dt>Space</dt><dd>pause and play</dd>
+    <dt>.</dt><dd>one frame</dd>
+    <dt>0</dt><dd>restart</dd>
+    <dt>F</dt><dd>full screen</dd>
+    <dt>Arrows</dt><dd>turn the camera</dd>
+  </dl>
+  <h3>On the seam</h3>
+  <dl>
+    <dt>Arrows</dt><dd>move the border</dd>
+    <dt>Home, End</dt><dd>close one side</dd>
+  </dl>
+</dialog>
+</body>
+</html>

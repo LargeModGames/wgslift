@@ -5,64 +5,140 @@ mod entry;
 mod names;
 #[cfg(test)]
 mod tests;
-mod uniforms;
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
+use std::rc::Rc;
 
-use crate::ir::{self, Space};
-use crate::reflection::{Reflection, TextureBinding};
-use crate::types::{SamplerDim, Type};
-use crate::{Stage, Uniformity};
+use wgslift_syntax::Diagnostic;
+
+use crate::ir::{self, ExprKind, Literal, Root, Space};
+use crate::reflection::{Feature, IoBinding};
+use crate::types::{Resource, Type};
+use crate::{Stage, Target, Uniformity};
 
 use body::Body;
+pub(crate) use body::written_locals;
 use names::Namer;
-use uniforms::{NameTable, Uniforms};
 
 /// Settings for the printer.
-pub(crate) struct PrintOptions {
+pub(crate) struct PrintOptions<'a> {
     /// The stage of the entry point.
     pub stage: Stage,
     /// The uniformity policy.
     pub uniformity: Uniformity,
     /// The loop budget of one invocation.
     pub loop_limit: Option<u32>,
-    /// The bind group of every resource.
-    pub group: u32,
+    /// The features of the module, which can need a directive.
+    pub features: &'a [Feature],
+    /// Who reads the text.
+    pub target: Target,
 }
 
-/// Prints `module` as WGSL and reports its bindings and interface.
-pub(crate) fn print(module: &ir::Module, options: &PrintOptions) -> (String, Reflection) {
-    Printer::new(module, options.loop_limit, options.group).print(options.uniformity, options.stage)
+impl PrintOptions<'_> {
+    /// The entry point counts the lanes to get the lane index: naga has no
+    /// `subgroup_invocation_id` for a workgroup with a height or a depth.
+    pub fn counts_lanes(&self, module: &ir::Module) -> bool {
+        let [_, y, z] = module.workgroup_size.unwrap_or([1; 3]);
+        self.target == Target::Naga && (y > 1 || z > 1)
+    }
+}
+
+/// The text of a module and its interface.
+#[derive(Default)]
+pub(crate) struct Printed {
+    pub wgsl: String,
+    /// The name of the entry point.
+    pub entry_point: String,
+    pub inputs: Vec<IoBinding>,
+    pub outputs: Vec<IoBinding>,
+}
+
+/// Reports the functions whose statements nest deeper than WGSL allows.
+pub(crate) fn check_nesting(module: &ir::Module, diagnostics: &mut Vec<Diagnostic>) {
+    for f in &module.functions {
+        if body::nesting(&f.body) > body::MAX_NESTING {
+            let message = format!("the statements of `{}` nest too deep for WGSL", f.name);
+            diagnostics.push(Diagnostic::unsupported(f.span, message));
+        }
+    }
+}
+
+/// Prints `module` as WGSL.
+pub(crate) fn print(module: &ir::Module, options: &PrintOptions<'_>) -> Printed {
+    Printer::new(module, options.loop_limit).print(options)
+}
+
+/// Answers whether `block` runs a barrier. `functions` are those known to reach one.
+fn holds_barrier(block: &[ir::Stmt], functions: &[bool]) -> bool {
+    let mut found = false;
+    let mut visit = |e: &ir::Expr| match &e.kind {
+        ExprKind::Builtin(name, _) => found |= name.ends_with("Barrier"),
+        ExprKind::Call(f, _) => found |= functions[*f],
+        _ => {}
+    };
+    crate::sema::visit_block(block, &mut visit, &mut |_| {});
+    found
+}
+
+/// The globals with an input value that each function reads, or passes to another one.
+fn inputs(module: &ir::Module) -> Vec<Vec<usize>> {
+    let mut inputs = vec![Vec::new(); module.functions.len()];
+    let is_input = |g: &usize| module.globals[*g].builtin.is_some();
+    if !(0..module.globals.len()).any(|g| is_input(&g)) {
+        return inputs;
+    }
+    loop {
+        let before = inputs.clone();
+        for (i, f) in module.functions.iter().enumerate() {
+            let mut needs = BTreeSet::new();
+            let mut visit = |e: &ir::Expr| match &e.kind {
+                ExprKind::Var(Root::Global(g)) => needs.extend(Some(*g).filter(is_input)),
+                ExprKind::Call(f, _) => needs.extend(&before[*f]),
+                _ => {}
+            };
+            crate::sema::visit_block(&f.body, &mut visit, &mut |_| {});
+            inputs[i] = needs.into_iter().collect();
+        }
+        if inputs == before {
+            return inputs;
+        }
+    }
 }
 
 /// The WGSL names of everything at module scope.
 struct Names {
     structs: Vec<String>,
     fields: Vec<Vec<String>>,
-    /// Globals; for a sampler global, the texture name.
     globals: Vec<String>,
-    /// For a sampler global, the sampler name.
-    samplers: Vec<String>,
     functions: Vec<String>,
     /// The name of the generated `@fragment` function.
     wrapper: String,
-    uniform_var: String,
     /// The private global that counts down the loop budget, and the budget.
     loop_budget: Option<(String, u32)>,
+    /// The budget of the loops that hold a barrier. The functions get it by pointer: WGSL
+    /// allows a barrier only in uniform control flow, and a private global is never uniform.
+    barrier_budget: String,
+    /// The functions that reach a barrier, if there is a loop budget.
+    barriers: Vec<bool>,
+    /// The globals with an input value that each function needs. They are parameters for the
+    /// same reason as the budget.
+    inputs: Vec<Vec<usize>>,
+    /// A private vector with the bits of infinity and NaN. WGSL has no literal for
+    /// them, and rejects a const-expression with such a value.
+    special_floats: Option<String>,
     /// Every module-scope name, to seed the namers of function scopes.
-    module: Namer,
+    module: Rc<Namer>,
 }
 
-/// A module with its names and uniform plan.
+/// A module with its names.
 struct Printer<'m> {
     module: &'m ir::Module,
     names: Names,
-    uniforms: Uniforms,
-    group: u32,
 }
 
 impl<'m> Printer<'m> {
-    fn new(module: &'m ir::Module, loop_limit: Option<u32>, group: u32) -> Printer<'m> {
+    fn new(module: &'m ir::Module, loop_limit: Option<u32>) -> Printer<'m> {
         let mut namer = Namer::default();
         let structs: Vec<String> = module.structs.iter().map(|s| namer.name(&s.name)).collect();
         let fields: Vec<Vec<String>> = module
@@ -73,22 +149,7 @@ impl<'m> Printer<'m> {
                 s.fields.iter().map(|f| members.name(&f.name)).collect()
             })
             .collect();
-        let mut globals = Vec::new();
-        let mut samplers = Vec::new();
-        // Uniforms are fields of one struct, so they take no names from module scope.
-        let mut uniform_fields = Namer::members();
-        for g in &module.globals {
-            if g.space == Space::Uniform {
-                globals.push(uniform_fields.name(&g.name));
-                samplers.push(String::new());
-            } else if g.space == Space::Resource {
-                globals.push(namer.name(&format!("{}_texture", g.name)));
-                samplers.push(namer.name(&format!("{}_sampler", g.name)));
-            } else {
-                globals.push(namer.name(&g.name));
-                samplers.push(String::new());
-            }
-        }
+        let globals = module.globals.iter().map(|g| namer.name(&g.name)).collect();
         let wrapper = match module.functions.get(module.entry) {
             Some(f) => namer.name(&f.name),
             None => namer.name("main"),
@@ -98,87 +159,97 @@ impl<'m> Printer<'m> {
             .iter()
             .map(|f| namer.name(&f.name))
             .collect();
-        let uniform_struct = namer.name("Uniforms");
-        let uniform_var = namer.name("uniforms");
         let loop_budget = loop_limit.map(|limit| (namer.name("loop_budget"), limit));
-        let members: Vec<(usize, String)> = module
-            .globals
-            .iter()
-            .enumerate()
-            .filter(|(_, g)| g.space == Space::Uniform)
-            .map(|(i, _)| (i, globals[i].clone()))
-            .collect();
-        let uniforms = Uniforms::plan(
-            module,
-            &members,
-            &NameTable {
-                structs: &structs,
-                fields: &fields,
-            },
-            &mut namer,
-            &uniform_struct,
-            &uniform_var,
-            group,
-        );
+        let mut barriers = vec![false; module.functions.len()];
+        while loop_limit.is_some()
+            && let Some(i) = (0..barriers.len())
+                .find(|&i| !barriers[i] && holds_barrier(&module.functions[i].body, &barriers))
+        {
+            barriers[i] = true;
+        }
+        let barrier_budget = match barriers.contains(&true) {
+            true => namer.name("barrier_budget"),
+            false => String::new(),
+        };
+        let inputs = inputs(module);
+        let mut special = false;
+        crate::sema::visit_module(module, &mut |e| {
+            special |= matches!(e.kind, ExprKind::Literal(Literal::Float(f)) if !f.is_finite());
+        });
+        let special_floats = special.then(|| namer.name("special_floats"));
         Printer {
             module,
             names: Names {
                 structs,
                 fields,
                 globals,
-                samplers,
                 functions,
                 wrapper,
-                uniform_var,
                 loop_budget,
-                module: namer,
+                barrier_budget,
+                barriers,
+                inputs,
+                special_floats,
+                module: Rc::new(namer),
             },
-            uniforms,
-            group,
-        }
-    }
-
-    fn table(&self) -> NameTable<'_> {
-        NameTable {
-            structs: &self.names.structs,
-            fields: &self.names.fields,
         }
     }
 
     /// The WGSL spelling of a type.
     fn ty(&self, ty: &Type) -> String {
-        self.table().ty(ty)
+        ty.wgsl(&|i| self.names.structs[i].clone()).to_string()
     }
 
-    fn print(mut self, uniformity: Uniformity, stage: Stage) -> (String, Reflection) {
+    fn print(mut self, options: &PrintOptions<'_>) -> Printed {
         let mut out = String::new();
-        let mut reflection = Reflection {
-            entry_point: self.names.wrapper.clone(),
-            uniform_buffer: self.uniforms.reflection.take(),
-            group: self.group,
-            ..Reflection::default()
-        };
-        if uniformity == Uniformity::DirectiveOff {
-            out.push_str("diagnostic(off, derivative_uniformity);\n\n");
+        let mut subgroups = false;
+        for feature in options.features {
+            let extension = match feature {
+                Feature::PrimitiveIndex => "primitive_index",
+                Feature::ClipDistances => "clip_distances",
+                Feature::Subgroups if options.target == Target::WebGpu => {
+                    subgroups = true;
+                    "subgroups"
+                }
+                _ => continue,
+            };
+            let _ = writeln!(out, "enable {extension};");
+        }
+        if options.uniformity == Uniformity::DirectiveOff {
+            out.push_str("diagnostic(off, derivative_uniformity);\n");
+            if subgroups {
+                out.push_str("diagnostic(off, subgroup_uniformity);\n");
+            }
+        }
+        if !out.is_empty() {
+            out.push('\n');
         }
         self.print_structs(&mut out);
-        out.push_str(&self.uniforms.decls);
-        self.print_textures(&mut out, &mut reflection);
-        self.names.module = self.print_globals(&mut out);
+        self.print_bindings(&mut out);
+        self.names.module = Rc::new(self.print_globals(&mut out));
         if let Some((name, _)) = &self.names.loop_budget {
             let _ = writeln!(out, "var<private> {name}: u32;\n");
+        }
+        if let Some(name) = &self.names.special_floats {
+            let _ = writeln!(
+                out,
+                "var<private> {name}: vec2<u32> = vec2<u32>(0x7f800000u, 0x7fc00000u);\n"
+            );
         }
         for f in 0..self.module.functions.len() {
             out.push_str(&Body::function(&self, f));
             out.push('\n');
         }
+        let mut printed = Printed::default();
         if self.module.functions.get(self.module.entry).is_some() {
-            let (text, inputs, outputs) = entry::wrapper(&self, stage);
+            let (text, inputs, outputs) = entry::wrapper(&self, options);
             out.push_str(&text);
-            reflection.inputs = inputs;
-            reflection.outputs = outputs;
+            printed.inputs = inputs;
+            printed.outputs = outputs;
         }
-        (out, reflection)
+        printed.wgsl = out;
+        printed.entry_point = self.names.wrapper;
+        printed
     }
 
     fn print_structs(&self, out: &mut String) {
@@ -192,9 +263,13 @@ impl<'m> Printer<'m> {
                 out.push_str("    pad: u32,\n");
             }
             for (f, field) in s.fields.iter().enumerate() {
+                let align = field.align.map(|a| format!("@align({a}) "));
+                let size = field.size.map(|s| format!("@size({s}) "));
                 let _ = writeln!(
                     out,
-                    "    {}: {},",
+                    "    {}{}{}: {},",
+                    align.unwrap_or_default(),
+                    size.unwrap_or_default(),
                     self.names.fields[i][f],
                     self.ty(&field.ty)
                 );
@@ -203,43 +278,32 @@ impl<'m> Printer<'m> {
         }
     }
 
-    fn print_textures(&self, out: &mut String, reflection: &mut Reflection) {
-        let mut binding = u32::from(reflection.uniform_buffer.is_some());
-        for (i, g) in self.module.globals.iter().enumerate() {
-            if g.space != Space::Resource {
+    fn print_bindings(&self, out: &mut String) {
+        let mut any = false;
+        for (g, name) in self.module.globals.iter().zip(&self.names.globals) {
+            let Some((group, binding)) = g.binding else {
                 continue;
-            }
-            let dim = match g.ty {
-                Type::Sampler(SamplerDim::Any) => SamplerDim::D2,
-                Type::Sampler(dim) => dim,
-                _ => SamplerDim::D2,
             };
-            let texture = match dim {
-                SamplerDim::D1 => "texture_1d<f32>",
-                SamplerDim::D3 => "texture_3d<f32>",
-                SamplerDim::Cube => "texture_cube<f32>",
-                SamplerDim::D2 | SamplerDim::Any => "texture_2d<f32>",
+            any = true;
+            let space = match (g.space, g.ty.resource()) {
+                (Space::Uniform, _) => "<uniform>",
+                (
+                    _,
+                    Some(Resource::Buffer {
+                        writable: false, ..
+                    }),
+                ) => "<storage, read>",
+                (_, Some(Resource::Buffer { .. }) | None) => "<storage, read_write>",
+                _ => "",
             };
+            let ty = self.ty(&g.ty);
             let _ = writeln!(
                 out,
-                "@group({}) @binding({binding}) var {}: {texture};",
-                self.group, self.names.globals[i]
+                "@group({group}) @binding({binding}) var{space} {name}: {ty};"
             );
-            let _ = writeln!(
-                out,
-                "@group({}) @binding({}) var {}: sampler;\n",
-                self.group,
-                binding + 1,
-                self.names.samplers[i]
-            );
-            reflection.textures.push(TextureBinding {
-                name: g.name.clone(),
-                dim,
-                texture_binding: binding,
-                sampler_binding: binding + 1,
-                register: g.register.clone(),
-            });
-            binding += 2;
+        }
+        if any {
+            out.push('\n');
         }
     }
 
@@ -250,7 +314,9 @@ impl<'m> Printer<'m> {
         let mut any = false;
         for (i, g) in self.module.globals.iter().enumerate() {
             let keyword = match g.space {
+                Space::Private if g.builtin.is_some() => continue,
                 Space::Private => "var<private>",
+                Space::Workgroup => "var<workgroup>",
                 Space::Const => "const",
                 Space::Uniform | Space::Resource => continue,
             };

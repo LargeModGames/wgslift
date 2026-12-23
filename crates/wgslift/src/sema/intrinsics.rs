@@ -5,9 +5,13 @@
 
 use wgslift_syntax::Span;
 
+use super::expr::{from_scalars, type_name};
+use super::has_call;
 use super::lowerer::{IntrinsicArg, Lowered, Lowerer};
-use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Root, Sample, Stmt, UnaryOp};
+use crate::ir::{BinaryOp, Expr, ExprKind, Literal, Place, Sample, Stmt};
 use crate::types::{SamplerDim, Scalar, Type};
+
+mod bits;
 
 /// Lowers a call of `name` with `args`, or answers that it is not an intrinsic.
 pub(crate) fn lower(
@@ -16,88 +20,264 @@ pub(crate) fn lower(
     args: Vec<IntrinsicArg>,
     span: Span,
 ) -> Lowered {
-    if cx.stage() == crate::Stage::Vertex {
-        let fragment_only = matches!(name, "ddx" | "ddy" | "fwidth" | "clip")
+    if let Some(reason) = unsupported(name, args.len()) {
+        cx.unsupported(span, format!("`{name}` is not supported: {reason}"));
+        return Lowered::Failed;
+    }
+    let Some(counts) = argument_counts(name) else {
+        return Lowered::NotIntrinsic;
+    };
+    if !counts.contains(&args.len()) {
+        let counts: Vec<String> = counts.iter().map(usize::to_string).collect();
+        let (takes, found) = (counts.join(" or "), args.len());
+        let s = if takes == "1" { "" } else { "s" };
+        cx.error(
+            span,
+            format!("`{name}` takes {takes} argument{s}, found {found}"),
+        );
+        return Lowered::Failed;
+    }
+    if cx.stage() != crate::Stage::Fragment {
+        let fragment_only = matches!(name, "fwidth" | "clip")
+            || name.starts_with("dd")
             || texture_function(name, args.len())
                 .is_some_and(|(_, form)| !matches!(form, Form::Level | Form::Grad));
         if fragment_only {
-            cx.error(span, format!("`{name}` works only in a pixel shader"));
-            return Lowered::Failed;
+            cx.stage_error(span, format!("`{name}` works only in a pixel shader"));
         }
     }
     if let Some((dim, form)) = texture_function(name, args.len()) {
         return sample(cx, name, dim, form, args);
     }
-    let result = if let Some((wgsl, elem, abs_input)) = componentwise(name, args.len()) {
+    let result = if let Some((wgsl, elem, abs_input)) = componentwise(name) {
         lower_componentwise(cx, name, wgsl, elem, abs_input, args, span)
     } else {
-        match (name, args.len()) {
-            ("mul", 2) => mul(cx, args, span),
-            ("pow", 2) => pow(cx, args, span),
-            ("fmod", 2) => fmod(cx, args, span),
-            ("log10", 1) => log10(cx, args, span),
-            ("sign", 1) => sign(cx, args, span),
-            ("dot", 2) => dot(cx, args, span),
-            // A scalar normalizes to x / |x|, which is its sign.
-            ("normalize", 1) if args[0].value.ty.size() == Some(1) => {
-                let x = cx.coerce(args[0].value.clone(), &Type::FLOAT, span);
-                Some(Expr {
-                    kind: ExprKind::Builtin("sign", vec![x]),
-                    ty: Type::FLOAT,
-                })
+        match name {
+            "mul" => mul(cx, args, span),
+            "pow" => pow(cx, args, span),
+            "fmod" => fmod(cx, args, span),
+            "log10" => log10(cx, args, span),
+            "sign" => sign(cx, args, span),
+            "dot" => dot(cx, args, span),
+            "dot2add" => dot2add(cx, args),
+            "length" | "distance" | "normalize" | "reflect" => geometric(cx, name, args, span),
+            "cross" => cross(cx, args),
+            "determinant" | "transpose" => matrix_function(cx, name, args),
+            "all" | "any" => all_any(cx, name, args),
+            "and" | "or" => and_or(cx, name, args, span),
+            "select" => select_function(cx, args, span),
+            "isnan" | "isinf" | "isfinite" | "isnormal" => bits::classify(cx, name, args, span),
+            "refract" | "faceforward" => refract_faceforward(cx, name, args, span),
+            "ldexp" | "rcp" | "mad" => arithmetic(cx, name, args, span),
+            "frexp" => frexp(cx, args, span),
+            "dst" => dst(cx, args),
+            "D3DCOLORtoUBYTE4" => color_to_ubyte4(cx, args),
+            "lit" => lit(cx, args),
+            "modf" => modf(cx, args, span),
+            "sincos" => sincos(cx, args, span),
+            "clip" => clip(cx, args, span),
+            "NonUniformResourceIndex" => {
+                let index = args.into_iter().next().expect("one argument");
+                param(cx, name, index, &Type::Scalar(Scalar::Uint))
             }
-            ("length", 1) | ("distance", 2) | ("normalize", 1) | ("reflect", 2) => {
-                geometric(cx, name, args, span)
-            }
-            ("cross", 2) => Some(cross(cx, args)),
-            ("determinant", 1) | ("transpose", 1) => matrix_function(cx, name, args),
-            ("all", 1) | ("any", 1) => all_any(cx, name, args),
-            ("isnan", 1) | ("isinf", 1) | ("isfinite", 1) => isnan_isinf(cx, name, args, span),
-            ("refract", 3) | ("faceforward", 3) => refract_faceforward(cx, name, args, span),
-            ("ldexp", 2) | ("rcp", 1) | ("mad", 3) => arithmetic(cx, name, args, span),
-            ("frexp", 2) => frexp(cx, args, span),
-            ("dst", 2) => Some(dst(cx, args)),
-            ("D3DCOLORtoUBYTE4", 1) => Some(color_to_ubyte4(cx, args)),
-            ("noise", 1) => {
-                cx.error(
-                    span,
-                    "`noise` exists only in texture shaders (tx_1_0)".to_string(),
-                );
-                None
-            }
-            ("lit", 3) => Some(lit(cx, args)),
-            ("modf", 2) => modf(cx, args, span),
-            ("sincos", 3) => sincos(cx, args, span),
-            ("clip", 1) => clip(cx, args, span),
-            _ => return Lowered::NotIntrinsic,
+            _ => bits::lower(cx, name, args, span),
         }
     };
     match result {
-        Some(expr) if name == "clamp" => Lowered::Done(clamp_as_min_max(expr)),
+        Some(expr) if name == "clamp" => Lowered::Done(clamp_as_min_max(cx, expr)),
         Some(expr) => Lowered::Done(expr),
         None => Lowered::Failed,
     }
 }
 
+/// How many arguments an intrinsic takes; `None` for a name that is not one.
+fn argument_counts(name: &str) -> Option<&'static [usize]> {
+    Some(match name {
+        "D3DCOLORtoUBYTE4"
+        | "NonUniformResourceIndex"
+        | "abs"
+        | "acos"
+        | "all"
+        | "any"
+        | "asfloat"
+        | "asfloat16"
+        | "asin"
+        | "asint"
+        | "asint16"
+        | "asuint"
+        | "asuint16"
+        | "atan"
+        | "ceil"
+        | "clip"
+        | "cos"
+        | "cosh"
+        | "countbits"
+        | "ddx"
+        | "ddx_coarse"
+        | "ddx_fine"
+        | "ddy"
+        | "ddy_coarse"
+        | "ddy_fine"
+        | "degrees"
+        | "determinant"
+        | "exp"
+        | "exp2"
+        | "f16tof32"
+        | "f32tof16"
+        | "firstbithigh"
+        | "firstbitlow"
+        | "floor"
+        | "frac"
+        | "fwidth"
+        | "isfinite"
+        | "isinf"
+        | "isnan"
+        | "isnormal"
+        | "length"
+        | "log"
+        | "log10"
+        | "log2"
+        | "normalize"
+        | "pack_clamp_s8"
+        | "pack_clamp_u8"
+        | "pack_s8"
+        | "pack_u8"
+        | "radians"
+        | "rcp"
+        | "reversebits"
+        | "round"
+        | "rsqrt"
+        | "saturate"
+        | "sign"
+        | "sin"
+        | "sinh"
+        | "sqrt"
+        | "tan"
+        | "tanh"
+        | "transpose"
+        | "trunc"
+        | "unpack_s8s16"
+        | "unpack_s8s32"
+        | "unpack_u8u16"
+        | "unpack_u8u32" => &[1],
+        "AddUint64" | "and" | "atan2" | "cross" | "distance" | "dot" | "dst" | "fmod" | "frexp"
+        | "ldexp" | "max" | "min" | "modf" | "mul" | "or" | "pow" | "reflect" | "step" => &[2],
+        "clamp" | "dot2add" | "dot4add_i8packed" | "dot4add_u8packed" | "faceforward" | "fma"
+        | "lerp" | "lit" | "mad" | "msad4" | "refract" | "select" | "sincos" | "smoothstep" => &[3],
+        "tex1D" | "tex2D" | "tex3D" | "texCUBE" => &[2, 4],
+        "tex1Dgrad" | "tex2Dgrad" | "tex3Dgrad" | "texCUBEgrad" => &[4],
+        "tex1Dbias" | "tex1Dlod" | "tex1Dproj" | "tex2Dbias" | "tex2Dlod" | "tex2Dproj"
+        | "tex3Dbias" | "tex3Dlod" | "tex3Dproj" | "texCUBEbias" | "texCUBElod" | "texCUBEproj" => {
+            &[2]
+        }
+        _ => return None,
+    })
+}
+
+/// `name` is an intrinsic that takes `count` arguments.
+pub(crate) fn takes(name: &str, count: usize) -> bool {
+    argument_counts(name).is_some_and(|counts| counts.contains(&count))
+}
+
+/// Why WGSL cannot express an intrinsic.
+fn unsupported(name: &str, arity: usize) -> Option<&'static str> {
+    Some(match name {
+        "noise" => "it exists only in texture shaders (tx_1_0)",
+        "asdouble" => "WGSL has no 64-bit floats",
+        "asuint" if arity == 3 => {
+            "with three arguments it splits a double, and WGSL has no 64-bit floats"
+        }
+        "EvaluateAttributeAtCentroid"
+        | "EvaluateAttributeAtSample"
+        | "EvaluateAttributeCentroid"
+        | "EvaluateAttributeSnapped" => "WGSL has the value of an input at one position only",
+        "GetAttributeAtVertex" => "WGSL has no input values of the single vertices",
+        "GetRenderTargetSampleCount" | "GetRenderTargetSamplePosition" => {
+            "WGSL cannot read the samples of the render target"
+        }
+        "IsHelperLane" => "WGSL cannot tell the helper invocations from the others",
+        "abort" | "errorf" | "printf" => "WGSL has no debug messages",
+        "Process2DQuadTessFactorsAvg"
+        | "Process2DQuadTessFactorsMax"
+        | "Process2DQuadTessFactorsMin"
+        | "ProcessIsolineTessFactors"
+        | "ProcessQuadTessFactorsAvg"
+        | "ProcessQuadTessFactorsMax"
+        | "ProcessQuadTessFactorsMin"
+        | "ProcessTriTessFactorsAvg"
+        | "ProcessTriTessFactorsMax"
+        | "ProcessTriTessFactorsMin" => "WGSL has no hull shaders",
+        "CheckAccessFullyMapped" => "WGSL has no status of a texture access",
+        "DispatchMesh" | "SetMeshOutputCounts" => "WGSL has no mesh shaders",
+        "WaveMatch"
+        | "WaveMultiPrefixBitAnd"
+        | "WaveMultiPrefixBitOr"
+        | "WaveMultiPrefixBitXor"
+        | "WaveMultiPrefixCountBits"
+        | "WaveMultiPrefixProduct"
+        | "WaveMultiPrefixSum" => "WGSL has no operations for a mask of lanes",
+        "AcceptHitAndEndSearch"
+        | "AllocateRayQuery"
+        | "CallShader"
+        | "DispatchRaysDimensions"
+        | "DispatchRaysIndex"
+        | "GeometryIndex"
+        | "HitKind"
+        | "IgnoreHit"
+        | "InstanceID"
+        | "InstanceIndex"
+        | "ObjectRayDirection"
+        | "ObjectRayOrigin"
+        | "ObjectToWorld"
+        | "ObjectToWorld3x4"
+        | "ObjectToWorld4x3"
+        | "PrimitiveIndex"
+        | "RayFlags"
+        | "RayTCurrent"
+        | "RayTMin"
+        | "ReportHit"
+        | "TraceRay"
+        | "WorldRayDirection"
+        | "WorldRayOrigin"
+        | "WorldToObject"
+        | "WorldToObject3x4"
+        | "WorldToObject4x3" => "WGSL has no ray tracing",
+        _ => return None,
+    })
+}
+
 /// HLSL's `clamp(x, low, high)` is `min(max(x, low), high)`, also when `low` is
-/// above `high`. WGSL rejects a constant `clamp` with `low` above `high`.
-fn clamp_as_min_max(e: Expr) -> Expr {
+/// above `high`. WGSL rejects a constant `clamp` with `low` above `high`. There fxc
+/// and dxc compute `low` for three constants with `x` below `low`, but dxc not for
+/// uints.
+fn clamp_as_min_max(cx: &dyn Lowerer, e: Expr) -> Expr {
     match e.kind {
         ExprKind::Builtin("clamp", args) if args.len() == 3 => {
             let [x, low, high]: [Expr; 3] = args.try_into().expect("three arguments");
-            let max = Expr {
-                kind: ExprKind::Builtin("max", vec![x, low]),
-                ty: e.ty.clone(),
+            let below = |a: &Expr, b: &Expr| {
+                let bools = e.ty.with_scalar(Scalar::Bool);
+                binary(BinaryOp::Lt, a.clone(), b.clone(), bools)
             };
+            let x_below = below(&x, &low);
+            let swapped = cx.constant(&below(&high, &low));
+            let swapped = swapped.is_some_and(|c| c.contains(&Literal::Bool(true)));
+            let signed = e.ty.scalar() != Some(Scalar::Uint);
+            let to_low = signed && swapped && cx.constant(&x).is_some();
+            let max = call("max", vec![x, low.clone()], e.ty.clone());
+            let clamped = call("min", vec![max, high], e.ty);
+            if to_low {
+                select(x_below, low, clamped)
+            } else {
+                clamped
+            }
+        }
+        ExprKind::Construct(parts) => {
+            let columns = parts.into_iter().map(|p| clamp_as_min_max(cx, p));
             Expr {
-                kind: ExprKind::Builtin("min", vec![max, high]),
+                kind: ExprKind::Construct(columns.collect()),
                 ty: e.ty,
             }
         }
-        ExprKind::Construct(parts) => Expr {
-            kind: ExprKind::Construct(parts.into_iter().map(clamp_as_min_max).collect()),
-            ty: e.ty,
-        },
         kind => Expr { kind, ty: e.ty },
     }
 }
@@ -105,12 +285,14 @@ fn clamp_as_min_max(e: Expr) -> Expr {
 /// The component types an intrinsic takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Elem {
+    /// Bool only: a number converts to whether it is not 0.
+    Bool,
     /// Float only: other inputs convert to float.
     Float,
-    /// Int, uint or float; bool becomes int.
+    /// Int, uint or float. Bools alone become floats.
     Number,
-    /// Int or float; bool and uint become int.
-    Signed,
+    /// The widest type of the inputs.
+    Any,
 }
 
 /// The shape of an argument or a result.
@@ -127,7 +309,7 @@ impl Shape {
         match ty {
             Type::Scalar(_) => Some(Shape::Vector(1)),
             Type::Vector(_, n) => Some(Shape::Vector(*n)),
-            Type::Matrix { rows, cols } => Some(Shape::Matrix(*rows, *cols)),
+            Type::Matrix { rows, cols, .. } => Some(Shape::Matrix(*rows, *cols)),
             _ => None,
         }
     }
@@ -135,7 +317,7 @@ impl Shape {
     fn ty(self, scalar: Scalar) -> Type {
         match self {
             Shape::Vector(n) => Type::vector(scalar, n),
-            Shape::Matrix(rows, cols) => Type::Matrix { rows, cols },
+            Shape::Matrix(rows, cols) => Type::Matrix { scalar, rows, cols },
         }
     }
 }
@@ -143,45 +325,47 @@ impl Shape {
 /// The intrinsics that map one to one to a component-wise WGSL built-in: the
 /// WGSL name, the component types, and whether the first input takes `abs()`
 /// under `abs_domain_math`.
-fn componentwise(name: &str, arity: usize) -> Option<(&'static str, Elem, bool)> {
+fn componentwise(name: &str) -> Option<(&'static str, Elem, bool)> {
     use Elem::{Float, Number};
-    Some(match (name, arity) {
-        ("abs", 1) => ("abs", Number, false),
-        ("saturate", 1) => ("saturate", Float, false),
-        ("frac", 1) => ("fract", Float, false),
-        ("rsqrt", 1) => ("inverseSqrt", Float, true),
-        ("sqrt", 1) => ("sqrt", Float, true),
-        ("log", 1) => ("log", Float, true),
-        ("log2", 1) => ("log2", Float, true),
-        ("exp", 1) => ("exp", Float, false),
-        ("exp2", 1) => ("exp2", Float, false),
-        ("ddx", 1) => ("dpdx", Float, false),
-        ("ddy", 1) => ("dpdy", Float, false),
-        ("fwidth", 1) => ("fwidth", Float, false),
-        ("sin", 1) => ("sin", Float, false),
-        ("cos", 1) => ("cos", Float, false),
-        ("tan", 1) => ("tan", Float, false),
-        ("sinh", 1) => ("sinh", Float, false),
-        ("cosh", 1) => ("cosh", Float, false),
-        ("tanh", 1) => ("tanh", Float, false),
-        ("asin", 1) => ("asin", Float, false),
-        ("acos", 1) => ("acos", Float, false),
-        ("atan", 1) => ("atan", Float, false),
-        ("floor", 1) => ("floor", Float, false),
-        ("ceil", 1) => ("ceil", Float, false),
-        // WGSL rounds halfway cases to even, as the HLSL page says. fxc for
-        // ps_2_0 and ps_3_0 has no round instruction and may round .5 up.
-        ("round", 1) => ("round", Float, false),
-        ("trunc", 1) => ("trunc", Float, false),
-        ("degrees", 1) => ("degrees", Float, false),
-        ("radians", 1) => ("radians", Float, false),
-        ("atan2", 2) => ("atan2", Float, false),
-        ("step", 2) => ("step", Float, false),
-        ("min", 2) => ("min", Number, false),
-        ("max", 2) => ("max", Number, false),
-        ("lerp", 3) => ("mix", Float, false),
-        ("smoothstep", 3) => ("smoothstep", Float, false),
-        ("clamp", 3) => ("clamp", Number, false),
+    Some(match name {
+        "abs" => ("abs", Number, false),
+        "saturate" => ("saturate", Float, false),
+        "frac" => ("fract", Float, false),
+        "rsqrt" => ("inverseSqrt", Float, true),
+        "sqrt" => ("sqrt", Float, true),
+        "log" => ("log", Float, true),
+        "log2" => ("log2", Float, true),
+        "exp" => ("exp", Float, false),
+        "exp2" => ("exp2", Float, false),
+        // Direct3D takes one derivative for each 2x2 quad; `dpdx` leaves the choice open.
+        "ddx" | "ddx_coarse" => ("dpdxCoarse", Float, false),
+        "ddy" | "ddy_coarse" => ("dpdyCoarse", Float, false),
+        "ddx_fine" => ("dpdxFine", Float, false),
+        "ddy_fine" => ("dpdyFine", Float, false),
+        "fwidth" => ("fwidthCoarse", Float, false),
+        "sin" => ("sin", Float, false),
+        "cos" => ("cos", Float, false),
+        "tan" => ("tan", Float, false),
+        "sinh" => ("sinh", Float, false),
+        "cosh" => ("cosh", Float, false),
+        "tanh" => ("tanh", Float, false),
+        "asin" => ("asin", Float, false),
+        "acos" => ("acos", Float, false),
+        "atan" => ("atan", Float, false),
+        "floor" => ("floor", Float, false),
+        "ceil" => ("ceil", Float, false),
+        "round" => ("round", Float, false),
+        "trunc" => ("trunc", Float, false),
+        "degrees" => ("degrees", Float, false),
+        "radians" => ("radians", Float, false),
+        "atan2" => ("atan2", Float, false),
+        "step" => ("step", Float, false),
+        "min" => ("min", Number, false),
+        "max" => ("max", Number, false),
+        "fma" => ("fma", Float, false),
+        "lerp" => ("mix", Float, false),
+        "smoothstep" => ("smoothstep", Float, false),
+        "clamp" => ("clamp", Number, false),
         _ => return None,
     })
 }
@@ -198,16 +382,64 @@ fn lower_componentwise(
     let (shape, scalar) = common(cx, name, &args, elem, span)?;
     let values = fit(cx, args, shape, scalar);
     let abs = abs_input && cx.dialect().abs_domain_math;
-    Some(apply(cx, shape, scalar, values, &mut |_, mut parts, ty| {
-        if abs {
-            abs_first(&mut parts);
-        }
-        call(wgsl, parts, ty.clone())
-    }))
+    // FXC folds the `round` of a constant to the number above a half in every model.
+    let half_up = wgsl == "round"
+        && (cx.dialect().legacy_intrinsics
+            || cx.dialect().fxc && cx.constant(&values[0]).is_some());
+    Some(apply(
+        cx,
+        shape,
+        scalar,
+        values,
+        &mut |cx, mut parts, ty| {
+            if abs {
+                abs_first(&mut parts);
+            }
+            if half_up {
+                let half = splat(Expr::float(0.5), ty);
+                let x = binary(BinaryOp::Add, parts.remove(0), half, ty.clone());
+                return call("floor", vec![x], ty.clone());
+            }
+            if wgsl == "smoothstep" && !distinct_edges(cx, &parts) {
+                return step_between(cx, parts, ty);
+            }
+            call(wgsl, parts, ty.clone())
+        },
+    ))
+}
+
+/// Two constant edges that differ in every component. For equal edges, also -0 and 0,
+/// the WGSL `smoothstep` is an error or has any value, also outside 0 to 1.
+fn distinct_edges(cx: &dyn Lowerer, args: &[Expr]) -> bool {
+    let (low, high) = (cx.constant(&args[0]), cx.constant(&args[1]));
+    let differ = |pair| matches!(pair, (Literal::Float(a), Literal::Float(b)) if a != b);
+    low.zip(high)
+        .is_some_and(|(low, high)| low.into_iter().zip(high).all(differ))
+}
+
+/// `smoothstep` written out, as fxc compiles it. Between equal edges it is a step:
+/// drivers have no exact value for a division by a constant 0. The bits tell 0 from
+/// -0, where the sign of the quotient counts.
+fn step_between(cx: &mut dyn Lowerer, args: Vec<Expr>, ty: &Type) -> Expr {
+    let [low, high, x]: [Expr; 3] = args.try_into().expect("three arguments");
+    let (low, high, x) = (repeat(cx, low), repeat(cx, high), repeat(cx, x));
+    let of = |op, a, b| binary(op, a, b, ty.clone());
+    let bools = ty.with_scalar(Scalar::Bool);
+    let bits = |x: &Expr| bitcast(x.clone(), Scalar::Uint);
+    let equal = binary(BinaryOp::Eq, bits(&low), bits(&high), bools.clone());
+    let above = binary(BinaryOp::Gt, x.clone(), low.clone(), bools);
+    let from_low = of(BinaryOp::Sub, x, low.clone());
+    let ratio = of(BinaryOp::Div, from_low, of(BinaryOp::Sub, high, low));
+    let ratio = call("saturate", vec![ratio], ty.clone());
+    let t = cx.temp(select(equal, convert(above, Scalar::Float), ratio));
+    let number = |f| splat(Expr::float(f), ty);
+    let twice = of(BinaryOp::Mul, number(2.0), t.clone());
+    let factor = of(BinaryOp::Sub, number(3.0), twice);
+    of(BinaryOp::Mul, of(BinaryOp::Mul, t.clone(), t), factor)
 }
 
 /// The common shape and component type of `args`, as HLSL converts them: scalars
-/// splat, vectors truncate to the shortest, and a matrix makes the result float.
+/// splat, and vectors and matrices truncate to the smallest.
 fn common(
     cx: &mut dyn Lowerer,
     name: &str,
@@ -238,25 +470,26 @@ fn common(
             cx.error(span, format!("`{name}` cannot mix vectors and matrices"));
             return None;
         }
-        (Some((rows, cols)), None) => return Some((Shape::Matrix(rows, cols), Scalar::Float)),
+        (Some((rows, cols)), None) => Shape::Matrix(rows, cols),
         (None, size) => Shape::Vector(size.unwrap_or(1)),
     };
     let widest = args.iter().filter_map(|a| a.value.ty.scalar()).max();
     let scalar = match (elem, widest) {
-        (Elem::Float, _) | (_, None) | (Elem::Signed, Some(Scalar::Float)) => Scalar::Float,
-        (Elem::Number, Some(s)) => s.max(Scalar::Int),
-        (Elem::Signed, Some(_)) => Scalar::Int,
+        (Elem::Bool, _) => Scalar::Bool,
+        (Elem::Any, Some(s)) => s,
+        (Elem::Number, Some(s)) if s != Scalar::Bool => s,
+        _ => Scalar::Float,
     };
     Some((shape, scalar))
 }
 
-/// Coerces every argument to `shape`. Under a matrix shape a scalar stays a float
-/// scalar, and `apply` splats it per column.
+/// Coerces every argument to `shape`. Under a matrix shape a scalar stays a scalar,
+/// and `apply` splats it per column.
 fn fit(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, shape: Shape, scalar: Scalar) -> Vec<Expr> {
     args.into_iter()
         .map(|a| {
             let to = match shape {
-                Shape::Matrix(..) if a.value.ty.size() == Some(1) => Type::FLOAT,
+                Shape::Matrix(..) if a.value.ty.size() == Some(1) => Type::Scalar(scalar),
                 _ => shape.ty(scalar),
             };
             cx.coerce(a.value, &to, a.span)
@@ -281,22 +514,23 @@ fn apply(
         Shape::Matrix(rows, cols) => (rows, cols),
     };
     let args: Vec<Expr> = args.into_iter().map(|a| share(cx, a)).collect();
-    let column_ty = Type::Vector(Scalar::Float, cols);
+    let column_ty = Type::vector(scalar, cols);
     let mut columns = Vec::new();
     for i in 0..rows {
         let parts = args
             .iter()
             .map(|a| match a.ty {
-                Type::Matrix { .. } => column(a.clone(), i, cols),
-                _ => splat(a.clone(), &column_ty),
+                Type::Matrix { .. } => a.clone().row(i),
+                _ => splat(
+                    a.clone(),
+                    &Type::vector(a.ty.scalar().unwrap_or(scalar), cols),
+                ),
             })
             .collect();
         columns.push(f(cx, parts, &column_ty));
     }
-    Expr {
-        kind: ExprKind::Construct(columns),
-        ty: Type::Matrix { rows, cols },
-    }
+    let scalar = columns[0].ty.scalar().unwrap_or(scalar);
+    Expr::construct(columns, Type::Matrix { scalar, rows, cols })
 }
 
 /// Checks that the arguments are scalars or vectors, then coerces them to their
@@ -306,27 +540,33 @@ fn vectors(
     name: &str,
     args: Vec<IntrinsicArg>,
     elem: Elem,
-    allow_scalar: bool,
     span: Span,
 ) -> Option<(u8, Scalar, Vec<Expr>)> {
     let (shape, scalar) = common(cx, name, &args, elem, span)?;
-    let size = match shape {
-        Shape::Vector(n) if n > 1 || allow_scalar => n,
-        Shape::Vector(_) => {
-            cx.error(span, format!("`{name}` takes a vector"));
-            return None;
-        }
-        Shape::Matrix(..) => {
-            cx.error(span, format!("`{name}` does not take a matrix"));
-            return None;
-        }
+    let Shape::Vector(size) = shape else {
+        cx.error(span, format!("`{name}` does not take a matrix"));
+        return None;
     };
     let values = fit(cx, args, shape, scalar);
     Some((size, scalar, values))
 }
 
+/// Coerces an argument to a scalar or a vector type: a scalar splats, and a longer
+/// vector is truncated to a vector.
+fn param(cx: &mut dyn Lowerer, name: &str, arg: IntrinsicArg, to: &Type) -> Option<Expr> {
+    let wanted = to.size().expect("a scalar or a vector");
+    let fits = |n: u8| n == 1 || (wanted > 1 && n >= wanted);
+    if arg.value.ty.size().is_some_and(fits) {
+        return Some(cx.coerce(arg.value, to, arg.span));
+    }
+    let found = type_name(&arg.value.ty);
+    let message = format!("`{name}` takes {} here, not {found}", type_name(to));
+    cx.error(arg.span, message);
+    None
+}
+
 /// `mul` after the matrix model: HLSL rows are WGSL columns, so the WGSL operands
-/// of a matrix product swap.
+/// of a matrix product swap. What is not a WGSL matrix multiplies row by row.
 fn mul(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
     let shapes = [Shape::of(&args[0].value.ty), Shape::of(&args[1].value.ty)];
     let (a, b) = match shapes {
@@ -352,60 +592,54 @@ fn mul(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     if let (Shape::Vector(_), Shape::Vector(_)) = (a, b) {
         return dot(cx, args, span);
     }
+    let widest = args.iter().filter_map(|a| a.value.ty.scalar()).max();
+    let scalar = widest
+        .filter(|s| *s != Scalar::Bool)
+        .unwrap_or(Scalar::Float);
     let mut args = args.into_iter();
     let (x, y) = (args.next().unwrap(), args.next().unwrap());
-    let float = |n| Type::Vector(Scalar::Float, n);
-    let matrix = |rows, cols| Type::Matrix { rows, cols };
-    let legacy = cx.dialect().legacy_multiply;
-    Some(match (a, b) {
+    // The operands with their common inner size `k`, and the type of the result.
+    let (left, right, k, ty) = match (a, b) {
         (Shape::Vector(n), Shape::Matrix(rows, cols)) => {
             let k = n.min(rows);
-            let v = cx.coerce(x.value, &float(k), x.span);
-            let m = cx.coerce(y.value, &matrix(k, cols), y.span);
-            if legacy {
-                let (m, v) = (repeat(cx, m), repeat(cx, v));
-                return Some(columns_times(cx, &m, &v, k, cols));
-            }
-            binary(BinaryOp::MatMul, m, v, float(cols))
+            let ty = Shape::Vector(cols);
+            (Shape::Vector(k), Shape::Matrix(k, cols), k, ty)
         }
         (Shape::Matrix(rows, cols), Shape::Vector(n)) => {
             let k = n.min(cols);
-            let m = cx.coerce(x.value, &matrix(rows, k), x.span);
-            let v = cx.coerce(y.value, &float(k), y.span);
-            if legacy {
-                let (m, v) = (repeat(cx, m), repeat(cx, v));
-                let dots = (0..rows)
-                    .map(|c| dot_of(cx, v.clone(), column(m.clone(), c, k)))
-                    .collect();
-                return Some(Expr {
-                    kind: ExprKind::Construct(dots),
-                    ty: float(rows),
-                });
-            }
-            binary(BinaryOp::MatMul, v, m, float(rows))
+            let ty = Shape::Vector(rows);
+            (Shape::Matrix(rows, k), Shape::Vector(k), k, ty)
         }
         (Shape::Matrix(rows, k1), Shape::Matrix(k2, cols)) => {
             let k = k1.min(k2);
-            let l = cx.coerce(x.value, &matrix(rows, k), x.span);
-            let r = cx.coerce(y.value, &matrix(k, cols), y.span);
-            if legacy {
-                let (l, r) = (repeat(cx, l), repeat(cx, r));
-                let columns = (0..rows)
-                    .map(|c| columns_times(cx, &r, &column(l.clone(), c, k), k, cols))
-                    .collect();
-                return Some(Expr {
-                    kind: ExprKind::Construct(columns),
-                    ty: matrix(rows, cols),
-                });
-            }
-            binary(BinaryOp::MatMul, r, l, matrix(rows, cols))
+            let ty = Shape::Matrix(rows, cols);
+            (Shape::Matrix(rows, k), Shape::Matrix(k, cols), k, ty)
         }
         (Shape::Vector(_), Shape::Vector(_)) => unreachable!("handled as a dot product"),
+    };
+    let ty = ty.ty(scalar);
+    let l = cx.coerce(x.value, &left.ty(scalar), x.span);
+    let r = cx.coerce(y.value, &right.ty(scalar), y.span);
+    let in_wgsl = |s: Shape| matches!(s, Shape::Vector(_)) || s.ty(scalar).is_wgsl_matrix();
+    if in_wgsl(left) && in_wgsl(right) && !cx.dialect().legacy_multiply {
+        return Some(binary(BinaryOp::MatMul, r, l, ty));
+    }
+    let (l, r) = (repeat(cx, l), repeat(cx, r));
+    Some(match (left, right) {
+        (Shape::Vector(_), _) => rows_times(cx, &l, &r, k),
+        (Shape::Matrix(rows, _), Shape::Vector(_)) => {
+            let dots = (0..rows).map(|c| dot_of(cx, r.clone(), l.clone().row(c)));
+            from_scalars(dots.collect(), &ty)
+        }
+        (Shape::Matrix(rows, _), _) => {
+            let rows = (0..rows).map(|c| rows_times(cx, &l.clone().row(c), &r, k));
+            Expr::construct(rows.collect(), ty)
+        }
     })
 }
 
 fn dot(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let (size, _, mut values) = vectors(cx, "dot", args, Elem::Number, true, span)?;
+    let (size, _, mut values) = vectors(cx, "dot", args, Elem::Number, span)?;
     let b = values.pop().unwrap();
     let a = values.pop().unwrap();
     Some(if size == 1 {
@@ -415,8 +649,18 @@ fn dot(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr
     })
 }
 
-/// `length` and `distance` take scalars too; `normalize` and `reflect` take
-/// vectors only.
+/// `dot2add(a, b, c)` is `dot(a, b) + c`.
+fn dot2add(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Option<Expr> {
+    let float2 = Type::Vector(Scalar::Float, 2);
+    let types = [&float2, &float2, &Type::FLOAT];
+    let mut values = Vec::new();
+    for (a, ty) in args.into_iter().zip(types) {
+        values.push(param(cx, "dot2add", a, ty)?);
+    }
+    let [a, b, c]: [Expr; 3] = values.try_into().expect("three arguments");
+    Some(binary(BinaryOp::Add, dot_of(cx, a, b), c, Type::FLOAT))
+}
+
 fn geometric(
     cx: &mut dyn Lowerer,
     name: &str,
@@ -429,12 +673,25 @@ fn geometric(
         "normalize" => ("normalize", false),
         _ => ("reflect", false),
     };
-    let (size, scalar, mut values) = vectors(cx, name, args, Elem::Float, to_scalar, span)?;
+    let (size, scalar, mut values) = vectors(cx, name, args, Elem::Float, span)?;
     let ty = if to_scalar {
         Type::FLOAT
     } else {
         Type::vector(scalar, size)
     };
+    if wgsl == "normalize" && size == 1 {
+        let x = values.pop().unwrap();
+        if cx.dialect().legacy_multiply {
+            return Some(call("sign", vec![x], ty));
+        }
+        let x = repeat(cx, x);
+        let square = product(cx, x.clone(), x.clone());
+        return Some(product(
+            cx,
+            x,
+            call("inverseSqrt", vec![square], ty.clone()),
+        ));
+    }
     if wgsl == "normalize" && cx.dialect().legacy_multiply {
         // `x * rsqrt(dot(x, x))`, where the zero components of `x` stay 0.
         let x = repeat(cx, values.pop().unwrap());
@@ -447,62 +704,157 @@ fn geometric(
         );
         return Some(select(is_zero, zero, call(wgsl, vec![x], ty)));
     }
+    if wgsl == "reflect" {
+        return Some(on_vectors(wgsl, values, ty));
+    }
     Some(call(wgsl, values, ty))
 }
 
-fn cross(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
-    let float3 = Type::Vector(Scalar::Float, 3);
-    let values = args
-        .into_iter()
-        .map(|a| cx.coerce(a.value, &float3, a.span))
-        .collect();
-    call("cross", values, float3)
+/// A call of a WGSL built-in that takes no scalars: a scalar is the x of a vector.
+fn on_vectors(wgsl: &'static str, mut values: Vec<Expr>, ty: Type) -> Expr {
+    if ty.size() != Some(1) {
+        return call(wgsl, values, ty);
+    }
+    let float2 = Type::Vector(Scalar::Float, 2);
+    let count = if wgsl == "faceForward" { 3 } else { 2 };
+    for x in &mut values[..count] {
+        *x = Expr::construct(vec![x.clone(), Expr::float(0.0)], float2.clone());
+    }
+    call(wgsl, values, float2).swizzle(vec![0])
 }
 
-/// `pow`. A literal whole exponent from 1 to 4 becomes products, which keep the
-/// sign of the base as fxc does. Otherwise the base takes `abs()` under
-/// `abs_domain_math`, like the D3D9 `pow` instruction.
+fn cross(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Option<Expr> {
+    let float3 = Type::Vector(Scalar::Float, 3);
+    let mut values = Vec::new();
+    for a in args {
+        values.push(param(cx, "cross", a, &float3)?);
+    }
+    Some(call("cross", values, float3))
+}
+
+/// Whether `value` is a float constant without a 0.
+fn never_zero(cx: &dyn Lowerer, value: &Expr) -> bool {
+    cx.constant(value).is_some_and(|parts| {
+        let nonzero = |p: &Literal| matches!(p, Literal::Float(f) if *f != 0.0);
+        parts.iter().all(nonzero)
+    })
+}
+
+/// `pow`. A small whole constant exponent becomes products, which keep the sign of
+/// the base as fxc does. Otherwise the base takes `abs()` under `abs_domain_math`,
+/// like the D3D9 `pow` instruction.
 fn pow(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let power = small_power(&args[1].value);
     let (shape, scalar) = common(cx, "pow", &args, Elem::Float, span)?;
+    let power = small_power(cx, &args[1].value);
     let mut values = fit(cx, args, shape, scalar);
     if let Some(n) = power {
         values.pop();
         return Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
-            let base = share(cx, p.pop().unwrap());
-            (1..n).fold(base.clone(), |acc, _| {
-                binary(BinaryOp::Mul, acc, base.clone(), ty.clone())
-            })
+            let one = || splat(Expr::float(1.0), ty);
+            if n == 0 {
+                return one();
+            }
+            let times =
+                |a: &Expr, b: &Expr| binary(BinaryOp::Mul, a.clone(), b.clone(), ty.clone());
+            let x = share(cx, p.pop().unwrap());
+            let mut square = |x: &Expr| share(cx, times(x, x));
+            let result = match n.unsigned_abs() {
+                1 => x,
+                2 => times(&x, &x),
+                3 => times(&times(&x, &x), &x),
+                4 => {
+                    let x2 = square(&x);
+                    times(&x2, &x2)
+                }
+                5 => {
+                    let x2 = square(&x);
+                    times(&times(&x2, &x2), &x)
+                }
+                6 => {
+                    let x2 = square(&x);
+                    times(&times(&x2, &x2), &x2)
+                }
+                _ => {
+                    let x2 = square(&x);
+                    let x4 = square(&x2);
+                    times(&x4, &x4)
+                }
+            };
+            if n < 0 {
+                quotient(cx, one(), result)
+            } else {
+                result
+            }
         }));
     }
-    let abs = cx.dialect().abs_domain_math;
-    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
+    let base = cx.constant(&values[0]);
+    // fxc and dxc compute `pow` of two constants, also for a negative base.
+    let constant = base.is_some() && cx.constant(&values[1]).is_some();
+    let abs = cx.dialect().abs_domain_math && !constant;
+    let legacy = cx.dialect().legacy_multiply && !constant;
+    // For fxc a constant 0 to any power is 0.
+    let zero_base = base.is_some_and(|x| {
+        x.iter()
+            .all(|c| matches!(c, Literal::Float(f) if *f == 0.0))
+    });
+    Some(apply(cx, shape, scalar, values, &mut |cx, mut p, ty| {
+        if legacy && zero_base {
+            drop_value(cx, p.pop().unwrap());
+            return splat(zero(Scalar::Float), ty);
+        }
+        let exact = !legacy || p.iter().any(|v| never_zero(cx, v));
         if abs {
             abs_first(&mut p);
         }
-        call("pow", p, ty.clone())
+        if exact {
+            return call("pow", p, ty.clone());
+        }
+        // `exp2(y * log2(x))` is 1 for a 0 in `y`, and WGSL has no value for `pow(0, 0)`.
+        let y = repeat(cx, p.pop().unwrap());
+        let none = splat(zero(Scalar::Float), ty);
+        let is_zero = binary(BinaryOp::Eq, y.clone(), none, ty.with_scalar(Scalar::Bool));
+        p.push(y);
+        select(
+            is_zero,
+            splat(Expr::float(1.0), ty),
+            call("pow", p, ty.clone()),
+        )
     }))
 }
 
-/// The exponent when it is a literal whole number from 1 to 4.
-fn small_power(e: &Expr) -> Option<u32> {
-    let n = match e.kind {
-        ExprKind::Literal(Literal::Int(n)) => i64::from(n),
-        ExprKind::Literal(Literal::Uint(n)) => i64::from(n),
-        ExprKind::Literal(Literal::Float(f)) if f.fract() == 0.0 && f.abs() <= 4.0 => f as i64,
-        _ => return None,
+/// A constant exponent that fxc turns into products, the same for all components.
+fn small_power(cx: &dyn Lowerer, e: &Expr) -> Option<i32> {
+    let value = cx.constant(e)?;
+    let number = |c: &Literal| match *c {
+        Literal::Int(n) => Some(n as f32),
+        Literal::Uint(n) => Some(n as f32),
+        Literal::Float(f) => Some(f),
+        Literal::Bool(_) => None,
     };
-    (1..=4).contains(&n).then_some(n as u32)
+    let n = number(&value[0])?;
+    let whole = n.fract() == 0.0 && value.iter().all(|c| number(c) == Some(n));
+    (whole && (-4.0..=8.0).contains(&n) && n != 7.0).then_some(n as i32)
 }
 
-/// `fmod` is the WGSL `%` on floats: `x - y * trunc(x / y)`, with the sign of x.
 fn fmod(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
     let (shape, scalar) = common(cx, "fmod", &args, Elem::Float, span)?;
     let values = fit(cx, args, shape, scalar);
-    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
-        let y = p.pop().unwrap();
-        binary(BinaryOp::Rem, p.pop().unwrap(), y, ty.clone())
+    Some(apply(cx, shape, scalar, values, &mut |cx, p, _| {
+        let [x, y] = p.try_into().expect("two arguments");
+        fraction_times(cx, x, y)
     }))
+}
+
+/// The fraction of `x / y` with its sign, times `y`. The WGSL `%` is
+/// `x - y * trunc(x / y)`, which rounds another way.
+fn fraction_times(cx: &mut dyn Lowerer, x: Expr, y: Expr) -> Expr {
+    let ty = x.ty.clone();
+    let y = repeat(cx, y);
+    let ratio = quotient(cx, x, y.clone());
+    let ratio = cx.temp(ratio);
+    let whole = call("trunc", vec![ratio.clone()], ty.clone());
+    let fraction = binary(BinaryOp::Sub, ratio, whole, ty);
+    product(cx, fraction, y)
 }
 
 /// WGSL has no `log10`: it is `log2(x) * log10(2)`.
@@ -526,38 +878,56 @@ fn log10(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Ex
 
 /// HLSL `sign` returns int components for every input; WGSL keeps the input type.
 fn sign(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let (size, scalar, values) = vectors(cx, "sign", args, Elem::Signed, true, span)?;
-    let ty = Type::vector(scalar, size);
-    let result = call("sign", values, ty.clone());
-    Some(if scalar == Scalar::Int {
-        result
-    } else {
-        Expr {
-            kind: ExprKind::Convert(Box::new(result)),
-            ty: ty.with_scalar(Scalar::Int),
+    let (shape, scalar) = common(cx, "sign", &args, Elem::Number, span)?;
+    let values = fit(cx, args, shape, scalar);
+    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
+        let result = match scalar {
+            Scalar::Uint => {
+                p.push(splat(uint(1), ty));
+                call("min", p, ty.clone())
+            }
+            _ => call("sign", p, ty.clone()),
+        };
+        if scalar == Scalar::Int {
+            return result;
         }
-    })
+        convert(result, Scalar::Int)
+    }))
 }
 
 fn matrix_function(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>) -> Option<Expr> {
     let a = args.into_iter().next().unwrap();
     let (wgsl, ty) = match (name, &a.value.ty) {
-        ("determinant", Type::Matrix { rows, cols }) if rows == cols => {
-            ("determinant", Type::FLOAT)
+        // A scalar is a matrix of one element.
+        ("determinant", Type::Scalar(_)) => {
+            return Some(cx.coerce(a.value, &Type::FLOAT, a.span));
         }
-        ("transpose", Type::Matrix { rows, cols }) => (
-            "transpose",
-            Type::Matrix {
-                rows: *cols,
-                cols: *rows,
-            },
-        ),
-        ("determinant", _) => {
-            cx.error(a.span, "`determinant` takes a square matrix".into());
-            return None;
+        ("transpose", Type::Scalar(_)) => return Some(a.value),
+        ("determinant", Type::Matrix { rows, cols, .. }) => {
+            let size = *rows.min(cols);
+            let value = cx.coerce(a.value.clone(), &Type::matrix(size, size), a.span);
+            if size == 1 {
+                return Some(value.row(0));
+            }
+            return Some(call("determinant", vec![value], Type::FLOAT));
         }
-        _ => {
-            cx.error(a.span, format!("`{name}` takes a matrix"));
+        ("transpose", &Type::Matrix { scalar, rows, cols }) => {
+            let ty = Type::Matrix {
+                scalar,
+                rows: cols,
+                cols: rows,
+            };
+            if !ty.is_wgsl_matrix() {
+                let m = share(cx, a.value);
+                let columns = (0..cols).flat_map(|c| (0..rows).map(move |r| (r, c)));
+                let parts = columns.map(|(r, c)| m.clone().row(r).swizzle(vec![c]));
+                return Some(from_scalars(parts.collect(), &ty));
+            }
+            ("transpose", ty)
+        }
+        (_, ty) => {
+            let found = type_name(ty);
+            cx.error(a.span, format!("`{name}` takes a matrix, not {found}"));
             return None;
         }
     };
@@ -583,6 +953,38 @@ fn all_any(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>) -> Option<
     Some(reduce(cx, wgsl, join, BinaryOp::Ne, a.value))
 }
 
+/// `and(a, b)` and `or(a, b)` work by component and compute both sides.
+fn and_or(cx: &mut dyn Lowerer, name: &str, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let (shape, scalar) = common(cx, name, &args, Elem::Bool, span)?;
+    let values = fit(cx, args, shape, scalar);
+    let op = if name == "and" {
+        BinaryOp::And
+    } else {
+        BinaryOp::Or
+    };
+    Some(apply(cx, shape, scalar, values, &mut |_, mut p, ty| {
+        let b = p.pop().unwrap();
+        binary(op, p.pop().unwrap(), b, ty.clone())
+    }))
+}
+
+/// `select(cond, a, b)`: `a` where `cond` is true, by component.
+fn select_function(cx: &mut dyn Lowerer, mut args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let (shape, _) = common(cx, "select", &args, Elem::Any, span)?;
+    let cond = args.remove(0);
+    let (_, scalar) = common(cx, "select", &args, Elem::Any, span)?;
+    let bools = match cond.value.ty.size() {
+        Some(1) => Type::BOOL,
+        _ => shape.ty(Scalar::Bool),
+    };
+    let mut values = vec![cx.coerce(cond.value, &bools, cond.span)];
+    values.extend(fit(cx, args, shape, scalar));
+    Some(apply(cx, shape, scalar, values, &mut |_, mut p, _| {
+        let (reject, accept) = (p.pop().unwrap(), p.pop().unwrap());
+        select(p.pop().unwrap(), accept, reject)
+    }))
+}
+
 /// Tests every component of `value` against zero with `cmp` (a bool is its own
 /// test) and joins the answers with the WGSL `all` or `any`. Matrix columns are
 /// joined with `join`.
@@ -593,11 +995,11 @@ fn reduce(
     cmp: BinaryOp,
     value: Expr,
 ) -> Expr {
-    if let Type::Matrix { rows, cols } = value.ty {
+    if let Type::Matrix { rows, .. } = value.ty {
         let m = share(cx, value);
         let mut result = None;
         for i in 0..rows {
-            let test = reduce(cx, wgsl, join, cmp, column(m.clone(), i, cols));
+            let test = reduce(cx, wgsl, join, cmp, m.clone().row(i));
             result = Some(match result {
                 None => test,
                 Some(acc) => binary(join, acc, test, Type::BOOL),
@@ -620,44 +1022,22 @@ fn reduce(
     }
 }
 
-/// WGSL has no `isnan` or `isinf`: `x != x` and `abs(x) > f32::MAX`. Under the
-/// WGSL finite-math assumption both may always be false.
-fn isnan_isinf(
-    cx: &mut dyn Lowerer,
-    name: &str,
-    args: Vec<IntrinsicArg>,
-    span: Span,
-) -> Option<Expr> {
-    let (size, _, mut values) = vectors(cx, name, args, Elem::Float, true, span)?;
-    cx.warn(
-        span,
-        format!("`{name}` may always be false: WGSL may assume that no value is NaN or infinite"),
-    );
-    let ty = Type::vector(Scalar::Float, size);
-    let bools = Type::vector(Scalar::Bool, size);
-    let x = values.pop().unwrap();
-    Some(if name == "isnan" {
-        let x = share(cx, x);
-        binary(BinaryOp::Ne, x.clone(), x, bools)
-    } else if name == "isfinite" {
-        let max = splat(Expr::float(f32::MAX), &ty);
-        binary(BinaryOp::Le, call("abs", vec![x], ty), max, bools)
+/// `lit(n_dot_l, n_dot_h, m)`: (1, diffuse, specular, 1) from the HLSL page. The
+/// Direct3D 9 one has no specular light for a dot product of 0.
+fn lit(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Option<Expr> {
+    let mut values = Vec::new();
+    for a in args {
+        values.push(param(cx, "lit", a, &Type::FLOAT)?);
+    }
+    let [n_dot_l, n_dot_h, m]: [Expr; 3] = values.try_into().expect("three arguments");
+    let n_dot_l = share(cx, n_dot_l);
+    let n_dot_h = share(cx, n_dot_h);
+    let op = if cx.dialect().legacy_intrinsics {
+        BinaryOp::Le
     } else {
-        let max = splat(Expr::float(f32::MAX), &ty);
-        binary(BinaryOp::Gt, call("abs", vec![x], ty), max, bools)
-    })
-}
-
-/// `lit(n_dot_l, n_dot_h, m)`: (1, diffuse, specular, 1) from the HLSL page.
-fn lit(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
-    let mut values: Vec<Expr> = args
-        .into_iter()
-        .map(|a| cx.coerce(a.value, &Type::FLOAT, a.span))
-        .collect();
-    let m = values.pop().unwrap();
-    let n_dot_h = share(cx, values.pop().unwrap());
-    let n_dot_l = share(cx, values.pop().unwrap());
-    let below = |e: &Expr| binary(BinaryOp::Lt, e.clone(), Expr::float(0.0), Type::BOOL);
+        BinaryOp::Lt
+    };
+    let below = |e: &Expr| binary(op, e.clone(), Expr::float(0.0), Type::BOOL);
     let diffuse = select(below(&n_dot_l), Expr::float(0.0), n_dot_l.clone());
     let either = binary(BinaryOp::Or, below(&n_dot_l), below(&n_dot_h), Type::BOOL);
     let specular = select(
@@ -665,10 +1045,8 @@ fn lit(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
         Expr::float(0.0),
         call("pow", vec![n_dot_h, m], Type::FLOAT),
     );
-    Expr {
-        kind: ExprKind::Construct(vec![Expr::float(1.0), diffuse, specular, Expr::float(1.0)]),
-        ty: Type::Vector(Scalar::Float, 4),
-    }
+    let parts = vec![Expr::float(1.0), diffuse, specular, Expr::float(1.0)];
+    Some(Expr::construct(parts, Type::Vector(Scalar::Float, 4)))
 }
 
 /// The place of an `out` argument, or an error.
@@ -682,44 +1060,63 @@ fn out_place(cx: &mut dyn Lowerer, name: &str, arg: &IntrinsicArg) -> Option<Pla
     arg.place.clone()
 }
 
-/// The float value of the first argument of `modf` or `sincos`.
-fn float_input(cx: &mut dyn Lowerer, name: &str, arg: IntrinsicArg, span: Span) -> Option<Expr> {
-    let (_, _, mut values) = vectors(cx, name, vec![arg], Elem::Float, true, span)?;
-    values.pop()
+/// Stores a result in an `out` argument, which can be shorter and of another type.
+fn store(
+    cx: &mut dyn Lowerer,
+    name: &str,
+    place: Place,
+    value: Expr,
+    out: &IntrinsicArg,
+) -> Option<()> {
+    let (from, to) = (&value.ty, &out.value.ty);
+    if from.size() < to.size() && from.size() != Some(1) {
+        let (from, to) = (type_name(from), type_name(to));
+        let message = format!("the {from} of `{name}` does not fill this {to}");
+        cx.error(out.span, message);
+        return None;
+    }
+    let value = cx.coerce(value, &out.value.ty, out.span);
+    cx.emit(Stmt::Assign(place, value), out.span);
+    Some(())
 }
 
 /// `modf(x, out ip)`. The IR has no field of a built-in struct, so the parts are
 /// `trunc(x)` and `x - trunc(x)`, as WGSL `modf` defines them.
-fn modf(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let mut args = args.into_iter();
-    let (x, ip) = (args.next().unwrap(), args.next().unwrap());
-    let place = out_place(cx, "modf", &ip)?;
-    let x = float_input(cx, "modf", x, span)?;
+fn modf(cx: &mut dyn Lowerer, mut args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let place = out_place(cx, "modf", &args[1])?;
+    let (shape, scalar) = common(cx, "modf", &args, Elem::Float, span)?;
+    let ip = args.pop().unwrap();
+    let x = fit(cx, args, shape, scalar).pop().unwrap();
     let x = literal_or_temp(cx, x);
-    let whole = cx.temp(call("trunc", vec![x.clone()], x.ty.clone()));
-    let stored = cx.coerce(whole.clone(), &ip.value.ty, ip.span);
-    cx.emit(Stmt::Assign(place, stored), ip.span);
-    let ty = x.ty.clone();
-    Some(binary(BinaryOp::Sub, x, whole, ty))
+    let whole = apply(cx, shape, scalar, vec![x.clone()], &mut |_, p, ty| {
+        call("trunc", p, ty.clone())
+    });
+    let whole = cx.temp(whole);
+    store(cx, "modf", place, whole.clone(), &ip)?;
+    let parts = vec![x, whole];
+    Some(apply(cx, shape, scalar, parts, &mut |_, mut p, ty| {
+        let whole = p.pop().unwrap();
+        binary(BinaryOp::Sub, p.pop().unwrap(), whole, ty.clone())
+    }))
 }
 
 /// `sincos(x, out s, out c)` assigns `sin(x)` and `cos(x)`.
-fn sincos(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let mut args = args.into_iter();
-    let (x, s, c) = (
-        args.next().unwrap(),
-        args.next().unwrap(),
-        args.next().unwrap(),
-    );
-    let sin_place = out_place(cx, "sincos", &s);
-    let cos_place = out_place(cx, "sincos", &c);
+fn sincos(cx: &mut dyn Lowerer, mut args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let sin_place = out_place(cx, "sincos", &args[1]);
+    let cos_place = out_place(cx, "sincos", &args[2]);
     let (sin_place, cos_place) = (sin_place?, cos_place?);
-    let x = float_input(cx, "sincos", x, span)?;
+    let (shape, scalar) = common(cx, "sincos", &args, Elem::Float, span)?;
+    let outs = args.split_off(1);
+    let x = fit(cx, args, shape, scalar).pop().unwrap();
     let x = literal_or_temp(cx, x);
-    for (wgsl, place, out) in [("sin", sin_place, s), ("cos", cos_place, c)] {
-        let value = call(wgsl, vec![x.clone()], x.ty.clone());
-        let value = cx.coerce(value, &out.value.ty, out.span);
-        cx.emit(Stmt::Assign(place, value), out.span);
+    for ((wgsl, place), out) in [("sin", sin_place), ("cos", cos_place)]
+        .into_iter()
+        .zip(outs)
+    {
+        let value = apply(cx, shape, scalar, vec![x.clone()], &mut |_, p, ty| {
+            call(wgsl, p, ty.clone())
+        });
+        store(cx, "sincos", place, value, &out)?;
     }
     Some(void())
 }
@@ -784,19 +1181,16 @@ fn sample(
 ) -> Lowered {
     let mut args = args.into_iter();
     let s = args.next().unwrap();
-    let sampler = match (&s.value.kind, &s.value.ty) {
-        (ExprKind::Var(Root::Global(index)), Type::Sampler(_)) => *index,
-        _ => {
-            cx.error(
-                s.span,
-                format!("the first argument of `{name}` must be a sampler"),
-            );
-            return Lowered::Failed;
-        }
-    };
-    if !cx.use_sampler(sampler, dim, s.span) {
+    if !matches!(s.value.ty, Type::Sampler(d) if d == dim || d == SamplerDim::Any) {
+        let (dim, found) = (dim.name(), type_name(&s.value.ty));
+        let message = format!("the first argument of `{name}` must be a {dim}, not {found}");
+        cx.error(s.span, message);
         return Lowered::Failed;
     }
+    let sampler = Expr {
+        kind: s.value.kind,
+        ty: Type::Sampler(dim),
+    };
     let size = match dim {
         SamplerDim::D1 => 1,
         SamplerDim::D2 => 2,
@@ -832,12 +1226,19 @@ fn sample(
     };
     Lowered::Done(Expr {
         kind: ExprKind::Sample {
-            sampler,
+            sampler: Box::new(sampler),
             coords: Box::new(coords),
             kind,
         },
         ty: Type::Vector(Scalar::Float, 4),
     })
+}
+
+/// Keeps the calls in a value that the result does not need.
+fn drop_value(cx: &mut dyn Lowerer, value: Expr) {
+    if has_call(&value) {
+        cx.temp(value);
+    }
 }
 
 /// The value itself when it is cheap to read twice, otherwise a temp.
@@ -921,9 +1322,22 @@ pub(crate) fn quotient(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
     select(either, zero, binary(BinaryOp::Div, a, b, ty))
 }
 
+/// `a % b` for two values of one type: 0 where `b` is 0 under `legacy_multiply`.
+pub(crate) fn remainder(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
+    let float = a.ty.scalar() == Some(Scalar::Float);
+    if cx.dialect().legacy_multiply && float && !nonzero_literal(&b) {
+        return fraction_times(cx, a, b);
+    }
+    let ty = a.ty.clone();
+    binary(BinaryOp::Rem, a, b, ty)
+}
+
 /// `dot(a, b)` for two vectors of one type, with the products of `product`.
 fn dot_of(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
     let ty = Type::Scalar(a.ty.scalar().unwrap_or(Scalar::Float));
+    if a.ty == ty {
+        return product(cx, a, b);
+    }
     if a == b || !legacy_product(cx, &a, &b) {
         return call("dot", vec![a, b], ty);
     }
@@ -932,17 +1346,17 @@ fn dot_of(cx: &mut dyn Lowerer, a: Expr, b: Expr) -> Expr {
     call("dot", vec![products, ones], ty)
 }
 
-/// The WGSL product `m * v` with the products of `product`: the sum of the first
-/// `count` columns of `m`, each `len` long, times the components of `v`.
-fn columns_times(cx: &mut dyn Lowerer, m: &Expr, v: &Expr, count: u8, len: u8) -> Expr {
-    let ty = Type::Vector(Scalar::Float, len);
+/// The HLSL product of the row vector `v` and the matrix `m` with the products of
+/// `product`: the sum of the first `count` rows of `m` times the components of `v`.
+fn rows_times(cx: &mut dyn Lowerer, v: &Expr, m: &Expr, count: u8) -> Expr {
+    let ty = m.ty.element().expect("a matrix");
     (0..count)
-        .map(|c| {
-            let x = splat(swizzle(v.clone(), vec![c], Type::FLOAT), &ty);
-            product(cx, column(m.clone(), c, len), x)
+        .map(|r| {
+            let x = splat(v.clone().swizzle(vec![r]), &ty);
+            product(cx, m.clone().row(r), x)
         })
         .reduce(|sum, p| binary(BinaryOp::Add, sum, p, ty.clone()))
-        .expect("a matrix has columns")
+        .expect("a matrix has rows")
 }
 
 /// Wraps the first part in `abs()`.
@@ -985,16 +1399,8 @@ fn swizzle(value: Expr, components: Vec<u8>, ty: Type) -> Expr {
     }
 }
 
-/// WGSL column `i` of a matrix, which is HLSL row `i`.
-fn column(matrix: Expr, i: u8, cols: u8) -> Expr {
-    Expr {
-        kind: ExprKind::Index(Box::new(matrix), Box::new(Expr::int(i32::from(i)))),
-        ty: Type::Vector(Scalar::Float, cols),
-    }
-}
-
 /// A scalar repeated to `ty` when `ty` is a vector.
-fn splat(value: Expr, ty: &Type) -> Expr {
+pub(super) fn splat(value: Expr, ty: &Type) -> Expr {
     match ty {
         Type::Vector(..) => Expr {
             kind: ExprKind::Splat(Box::new(value)),
@@ -1004,12 +1410,35 @@ fn splat(value: Expr, ty: &Type) -> Expr {
     }
 }
 
+fn uint(value: u32) -> Expr {
+    Expr {
+        kind: ExprKind::Literal(Literal::Uint(value)),
+        ty: Type::Scalar(Scalar::Uint),
+    }
+}
+
+/// The bits of `value` with another component type.
+fn bitcast(value: Expr, scalar: Scalar) -> Expr {
+    Expr {
+        ty: value.ty.with_scalar(scalar),
+        kind: ExprKind::Bitcast(Box::new(value)),
+    }
+}
+
+/// `value` converted to another component type.
+fn convert(value: Expr, scalar: Scalar) -> Expr {
+    Expr {
+        ty: value.ty.with_scalar(scalar),
+        kind: ExprKind::Convert(Box::new(value)),
+    }
+}
+
 fn zero(scalar: Scalar) -> Expr {
-    let literal = match scalar {
+    let literal = match scalar.base() {
         Scalar::Bool => Literal::Bool(false),
         Scalar::Int => Literal::Int(0),
         Scalar::Uint => Literal::Uint(0),
-        Scalar::Float => Literal::Float(0.0),
+        _ => Literal::Float(0.0),
     };
     Expr {
         kind: ExprKind::Literal(literal),
@@ -1033,18 +1462,23 @@ fn refract_faceforward(
     mut args: Vec<IntrinsicArg>,
     span: Span,
 ) -> Option<Expr> {
-    let eta = (name == "refract").then(|| {
-        let eta = args.pop().unwrap();
-        cx.coerce(eta.value, &Type::FLOAT, eta.span)
-    });
-    let (size, scalar, mut values) = vectors(cx, name, args, Elem::Float, false, span)?;
+    let mut eta = None;
+    if name == "refract" {
+        let mut arg = args.pop().unwrap();
+        // fxc takes the first component of a vector.
+        if arg.value.ty.size() > Some(1) {
+            arg.value = cx.coerce(arg.value, &Type::FLOAT, arg.span);
+        }
+        eta = Some(param(cx, name, arg, &Type::FLOAT)?);
+    }
+    let (size, scalar, mut values) = vectors(cx, name, args, Elem::Float, span)?;
     values.extend(eta);
     let wgsl = if name == "refract" {
         "refract"
     } else {
         "faceForward"
     };
-    Some(call(wgsl, values, Type::vector(scalar, size)))
+    Some(on_vectors(wgsl, values, Type::vector(scalar, size)))
 }
 
 /// `ldexp(x, e)` is `x * exp2(e)`, `rcp(x)` is `1 / x` and `mad(a, b, c)` is
@@ -1055,7 +1489,12 @@ fn arithmetic(
     args: Vec<IntrinsicArg>,
     span: Span,
 ) -> Option<Expr> {
-    let (shape, scalar) = common(cx, name, &args, Elem::Float, span)?;
+    let elem = if name == "mad" {
+        Elem::Number
+    } else {
+        Elem::Float
+    };
+    let (shape, scalar) = common(cx, name, &args, elem, span)?;
     let values = fit(cx, args, shape, scalar);
     let name = name.to_string();
     Some(apply(
@@ -1080,68 +1519,84 @@ fn arithmetic(
     ))
 }
 
-/// `frexp(x, out e)`: the mantissa in [0.5, 1) with the sign of `x`, and in `e`
-/// the exponent, both 0 for a zero `x`.
-fn frexp(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
-    let mut args = args.into_iter();
-    let (x, e) = (args.next().unwrap(), args.next().unwrap());
-    let place = out_place(cx, "frexp", &e)?;
-    let x = float_input(cx, "frexp", x, span)?;
+/// `frexp(x, out e)`.
+fn frexp(cx: &mut dyn Lowerer, mut args: Vec<IntrinsicArg>, span: Span) -> Option<Expr> {
+    let place = out_place(cx, "frexp", &args[1])?;
+    let (shape, scalar) = common(cx, "frexp", &args, Elem::Float, span)?;
+    let e = args.pop().unwrap();
+    let x = fit(cx, args, shape, scalar).pop().unwrap();
     let x = literal_or_temp(cx, x);
-    let ty = x.ty.clone();
-    let zero = splat(zero(Scalar::Float), &ty);
-    let one = splat(Expr::float(1.0), &ty);
-    let bools = ty.with_scalar(Scalar::Bool);
-    let is_zero = binary(BinaryOp::Eq, x.clone(), zero.clone(), bools);
-    let log = call(
-        "log2",
-        vec![call("abs", vec![x.clone()], ty.clone())],
-        ty.clone(),
-    );
-    let exponent = binary(
-        BinaryOp::Add,
-        call("floor", vec![log], ty.clone()),
-        one,
-        ty.clone(),
-    );
-    let exponent = cx.temp(select(is_zero, zero, exponent));
-    let stored = cx.coerce(exponent.clone(), &e.value.ty, e.span);
-    cx.emit(Stmt::Assign(place, stored), e.span);
-    let negated = Expr {
-        kind: ExprKind::Unary(UnaryOp::Neg, Box::new(exponent)),
-        ty: ty.clone(),
+    let (mantissa, exponent) = match (shape, &x.ty) {
+        (Shape::Matrix(rows, _), Type::Matrix { .. }) => {
+            let parts: Vec<_> = (0..rows)
+                .map(|r| mantissa_and_exponent(cx, x.clone().row(r)))
+                .collect();
+            let (mantissas, exponents) = parts.into_iter().unzip();
+            let ty = x.ty.clone();
+            (
+                Expr::construct(mantissas, ty.clone()),
+                Expr::construct(exponents, ty),
+            )
+        }
+        _ => mantissa_and_exponent(cx, x),
     };
-    Some(binary(
-        BinaryOp::Mul,
-        x,
-        call("exp2", vec![negated], ty.clone()),
-        ty,
-    ))
+    let mantissa = cx.temp(mantissa);
+    store(cx, "frexp", place, exponent, &e)?;
+    Some(mantissa)
+}
+
+/// For a zero `x` both parts are 0. Otherwise the mantissa is `x` without its sign,
+/// scaled to [0.5, 1) by its exponent bits. The Direct3D 9 code of fxc keeps the
+/// sign, and scales to (0.5, 1].
+fn mantissa_and_exponent(cx: &mut dyn Lowerer, x: Expr) -> (Expr, Expr) {
+    let ty = x.ty.clone();
+    let none = splat(zero(Scalar::Float), &ty);
+    let bools = ty.with_scalar(Scalar::Bool);
+    let is_zero = binary(BinaryOp::Eq, x.clone(), none.clone(), bools);
+    if cx.dialect().legacy_intrinsics {
+        let size = call("abs", vec![x.clone()], ty.clone());
+        let log = call("log2", vec![size], ty.clone());
+        let exponent = select(is_zero, none, call("ceil", vec![log], ty.clone()));
+        let exponent = cx.temp(exponent);
+        let scale = call("exp2", vec![exponent.clone()], ty.clone());
+        return (binary(BinaryOp::Div, x, scale, ty), exponent);
+    }
+    let uints = ty.with_scalar(Scalar::Uint);
+    let bits = cx.temp(bitcast(x, Scalar::Uint));
+    let mask = |mask, op, by| {
+        let mask = splat(uint(mask), &uints);
+        let masked = binary(BinaryOp::And, bits.clone(), mask, uints.clone());
+        binary(op, masked, splat(uint(by), &uints), uints.clone())
+    };
+    let exponent = convert(mask(0x7f80_0000, BinaryOp::Shr, 23), Scalar::Float);
+    let bias = splat(Expr::float(126.0), &ty);
+    let exponent = binary(BinaryOp::Sub, exponent, bias, ty);
+    let exponent = cx.temp(select(is_zero.clone(), none.clone(), exponent));
+    let mantissa = bitcast(mask(0x007f_ffff, BinaryOp::Or, 0x3f00_0000), Scalar::Float);
+    (select(is_zero, none, mantissa), exponent)
 }
 
 /// `dst(a, b)`: the distance vector `(1, a.y * b.y, a.z, b.w)`.
-fn dst(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
+fn dst(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Option<Expr> {
     let float4 = Type::Vector(Scalar::Float, 4);
-    let mut values: Vec<Expr> = args
-        .into_iter()
-        .map(|a| cx.coerce(a.value, &float4, a.span))
-        .collect();
-    let b = share(cx, values.pop().unwrap());
-    let a = share(cx, values.pop().unwrap());
+    let mut values = Vec::new();
+    for a in args {
+        values.push(param(cx, "dst", a, &float4)?);
+    }
+    let [a, b]: [Expr; 2] = values.try_into().expect("two arguments");
+    let (a, b) = (share(cx, a), share(cx, b));
     let at = |v: &Expr, i: u8| swizzle(v.clone(), vec![i], Type::FLOAT);
     let y = product(cx, at(&a, 1), at(&b, 1));
-    Expr {
-        kind: ExprKind::Construct(vec![Expr::float(1.0), y, at(&a, 2), at(&b, 3)]),
-        ty: float4,
-    }
+    let parts = vec![Expr::float(1.0), y, at(&a, 2), at(&b, 3)];
+    Some(Expr::construct(parts, float4))
 }
 
 /// `D3DCOLORtoUBYTE4(c)`: the components of a color swizzled to BGRA and scaled
 /// to 0..255, as integers.
-fn color_to_ubyte4(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
+fn color_to_ubyte4(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Option<Expr> {
     let float4 = Type::Vector(Scalar::Float, 4);
-    let a = args.into_iter().next().unwrap();
-    let c = cx.coerce(a.value, &float4, a.span);
+    let c = args.into_iter().next().unwrap();
+    let c = param(cx, "D3DCOLORtoUBYTE4", c, &float4)?;
     let bgra = swizzle(c, vec![2, 1, 0, 3], float4.clone());
     let scaled = binary(
         BinaryOp::Mul,
@@ -1149,10 +1604,7 @@ fn color_to_ubyte4(cx: &mut dyn Lowerer, args: Vec<IntrinsicArg>) -> Expr {
         splat(Expr::float(255.001_95), &float4),
         float4,
     );
-    Expr {
-        kind: ExprKind::Convert(Box::new(scaled)),
-        ty: Type::Vector(Scalar::Int, 4),
-    }
+    Some(convert(scaled, Scalar::Int))
 }
 
 /// The value itself when it is a literal, otherwise a temp: an `out` argument can
@@ -1165,899 +1617,4 @@ fn literal_or_temp(cx: &mut dyn Lowerer, value: Expr) -> Expr {
 }
 
 #[cfg(test)]
-mod tests {
-    use wgslift_syntax::FileId;
-
-    use super::*;
-    use crate::Dialect;
-
-    /// Temps start here, so they never clash with the locals a test passes in.
-    const TEMP: usize = 100;
-
-    struct Mock {
-        dialect: Dialect,
-        stmts: Vec<Stmt>,
-        errors: Vec<String>,
-        warnings: Vec<String>,
-        locals: usize,
-        samplers: Vec<(usize, SamplerDim)>,
-        sampler_ok: bool,
-    }
-
-    impl Mock {
-        fn legacy() -> Mock {
-            Mock {
-                dialect: Dialect::d3d9_legacy(),
-                stmts: Vec::new(),
-                errors: Vec::new(),
-                warnings: Vec::new(),
-                locals: TEMP,
-                samplers: Vec::new(),
-                sampler_ok: true,
-            }
-        }
-
-        fn modern() -> Mock {
-            let mut cx = Mock::legacy();
-            cx.dialect.abs_domain_math = false;
-            cx.dialect.legacy_multiply = false;
-            cx
-        }
-    }
-
-    impl Lowerer for Mock {
-        fn dialect(&self) -> &Dialect {
-            &self.dialect
-        }
-
-        fn stage(&self) -> crate::Stage {
-            crate::Stage::Fragment
-        }
-
-        fn coerce(&mut self, value: Expr, to: &Type, span: Span) -> Expr {
-            if &value.ty == to {
-                return value;
-            }
-            let convert = |value: Expr| Expr {
-                kind: ExprKind::Convert(Box::new(value)),
-                ty: to.clone(),
-            };
-            match (value.ty.clone(), to) {
-                (Type::Scalar(_), Type::Vector(s, _)) => {
-                    let v = self.coerce(value, &Type::Scalar(*s), span);
-                    splat(v, to)
-                }
-                (Type::Vector(s, n), _) if to.size().is_some_and(|m| m < n) => {
-                    self.warn(span, "truncated".into());
-                    let m = to.size().unwrap();
-                    let v = swizzle(value, (0..m).collect(), Type::vector(s, m));
-                    self.coerce(v, to, span)
-                }
-                (Type::Matrix { rows, cols }, Type::Matrix { rows: r, cols: c })
-                    if *r <= rows && *c <= cols =>
-                {
-                    self.warn(span, "truncated".into());
-                    convert(value)
-                }
-                (from, _) if from.size().is_some() && from.size() == to.size() => convert(value),
-                _ => {
-                    self.errors.push("no conversion".into());
-                    convert(value)
-                }
-            }
-        }
-
-        fn error(&mut self, _span: Span, message: String) {
-            self.errors.push(message);
-        }
-
-        fn warn(&mut self, _span: Span, message: String) {
-            self.warnings.push(message);
-        }
-
-        fn temp(&mut self, value: Expr) -> Expr {
-            let id = self.locals;
-            self.locals += 1;
-            let ty = value.ty.clone();
-            self.stmts.push(Stmt::Local {
-                id,
-                init: Some(value),
-            });
-            local(id, ty)
-        }
-
-        fn emit(&mut self, stmt: Stmt, _span: Span) {
-            self.stmts.push(stmt);
-        }
-
-        fn use_sampler(&mut self, global: usize, dim: SamplerDim, _span: Span) -> bool {
-            self.samplers.push((global, dim));
-            self.sampler_ok
-        }
-    }
-
-    fn span() -> Span {
-        Span::new(FileId(0), 0, 0)
-    }
-
-    fn local(id: usize, ty: Type) -> Expr {
-        Expr {
-            kind: ExprKind::Var(Root::Local(id)),
-            ty,
-        }
-    }
-
-    fn float(n: u8) -> Type {
-        Type::vector(Scalar::Float, n)
-    }
-
-    fn int(n: u8) -> Type {
-        Type::vector(Scalar::Int, n)
-    }
-
-    fn bools(n: u8) -> Type {
-        Type::vector(Scalar::Bool, n)
-    }
-
-    fn mat(rows: u8, cols: u8) -> Type {
-        Type::Matrix { rows, cols }
-    }
-
-    fn convert(value: Expr, ty: Type) -> Expr {
-        Expr {
-            kind: ExprKind::Convert(Box::new(value)),
-            ty,
-        }
-    }
-
-    fn construct(parts: Vec<Expr>, ty: Type) -> Expr {
-        Expr {
-            kind: ExprKind::Construct(parts),
-            ty,
-        }
-    }
-
-    fn place(id: usize) -> Place {
-        Place {
-            root: Root::Local(id),
-            path: Vec::new(),
-        }
-    }
-
-    fn arg(value: Expr) -> IntrinsicArg {
-        IntrinsicArg {
-            value,
-            place: None,
-            span: span(),
-        }
-    }
-
-    fn out(id: usize, ty: Type) -> IntrinsicArg {
-        IntrinsicArg {
-            value: local(id, ty),
-            place: Some(place(id)),
-            span: span(),
-        }
-    }
-
-    fn sampler(index: usize, dim: SamplerDim) -> Expr {
-        Expr {
-            kind: ExprKind::Var(Root::Global(index)),
-            ty: Type::Sampler(dim),
-        }
-    }
-
-    fn lowered(cx: &mut Mock, name: &str, args: Vec<Expr>) -> Lowered {
-        lower(cx, name, args.into_iter().map(arg).collect(), span())
-    }
-
-    fn done(cx: &mut Mock, name: &str, args: Vec<Expr>) -> Expr {
-        match lowered(cx, name, args) {
-            Lowered::Done(e) => e,
-            other => panic!("`{name}` gave {other:?}, errors {:?}", cx.errors),
-        }
-    }
-
-    fn failed(cx: &mut Mock, name: &str, args: Vec<Expr>) {
-        assert_eq!(lowered(cx, name, args), Lowered::Failed, "{name}");
-        assert!(!cx.errors.is_empty(), "`{name}` failed without an error");
-    }
-
-    fn abs(e: Expr) -> Expr {
-        let ty = e.ty.clone();
-        call("abs", vec![e], ty)
-    }
-
-    fn times(a: Expr, b: Expr) -> Expr {
-        let ty = a.ty.clone();
-        binary(BinaryOp::Mul, a, b, ty)
-    }
-
-    #[test]
-    fn unknown_names_and_argument_counts_are_not_intrinsics() {
-        let mut cx = Mock::legacy();
-        let x = local(0, Type::FLOAT);
-        assert_eq!(
-            lowered(&mut cx, "foo", vec![x.clone()]),
-            Lowered::NotIntrinsic
-        );
-        let two = vec![x.clone(), x.clone()];
-        assert_eq!(lowered(&mut cx, "sin", two), Lowered::NotIntrinsic);
-        let s = sampler(0, SamplerDim::D2);
-        let three = vec![s, x.clone(), x];
-        assert_eq!(lowered(&mut cx, "tex2D", three), Lowered::NotIntrinsic);
-        assert!(cx.errors.is_empty() && cx.stmts.is_empty());
-    }
-
-    #[test]
-    fn one_argument_intrinsics_map_to_their_wgsl_names() {
-        let table = [
-            ("saturate", "saturate"),
-            ("frac", "fract"),
-            ("rsqrt", "inverseSqrt"),
-            ("sqrt", "sqrt"),
-            ("log", "log"),
-            ("log2", "log2"),
-            ("exp", "exp"),
-            ("exp2", "exp2"),
-            ("ddx", "dpdx"),
-            ("ddy", "dpdy"),
-            ("fwidth", "fwidth"),
-            ("sin", "sin"),
-            ("cos", "cos"),
-            ("tan", "tan"),
-            ("asin", "asin"),
-            ("acos", "acos"),
-            ("atan", "atan"),
-            ("floor", "floor"),
-            ("ceil", "ceil"),
-            ("round", "round"),
-            ("trunc", "trunc"),
-            ("degrees", "degrees"),
-            ("radians", "radians"),
-            ("abs", "abs"),
-        ];
-        for (hlsl, wgsl) in table {
-            let mut cx = Mock::modern();
-            let x = local(0, float(2));
-            let expected = call(wgsl, vec![x.clone()], float(2));
-            assert_eq!(done(&mut cx, hlsl, vec![x]), expected, "{hlsl}");
-        }
-    }
-
-    #[test]
-    fn hyperbolic_intrinsics_map_to_their_wgsl_names() {
-        for name in ["sinh", "cosh", "tanh"] {
-            let mut cx = Mock::modern();
-            let x = local(0, float(3));
-            let expected = call(name, vec![x.clone()], float(3));
-            assert_eq!(done(&mut cx, name, vec![x]), expected, "{name}");
-        }
-    }
-
-    #[test]
-    fn two_and_three_argument_intrinsics_keep_their_argument_order() {
-        let (a, b, c) = (local(0, float(3)), local(1, float(3)), local(2, float(3)));
-        for name in ["atan2", "step", "min", "max"] {
-            let mut cx = Mock::modern();
-            let expected = call(name, vec![a.clone(), b.clone()], float(3));
-            assert_eq!(done(&mut cx, name, vec![a.clone(), b.clone()]), expected);
-        }
-        let mut cx = Mock::modern();
-        let args = vec![a.clone(), b.clone(), c.clone()];
-        let expected = call("smoothstep", args.clone(), float(3));
-        assert_eq!(done(&mut cx, "smoothstep", args.clone()), expected);
-        let expected = min_max(a.clone(), b.clone(), c.clone(), float(3));
-        assert_eq!(done(&mut cx, "clamp", args), expected);
-    }
-
-    /// HLSL's clamp: `min(max(x, low), high)`.
-    fn min_max(x: Expr, low: Expr, high: Expr, ty: Type) -> Expr {
-        call("min", vec![call("max", vec![x, low], ty.clone()), high], ty)
-    }
-
-    #[test]
-    fn lerp_lowers_to_mix_with_a_splatted_weight() {
-        let mut cx = Mock::legacy();
-        let (a, b, s) = (
-            local(0, float(3)),
-            local(1, float(3)),
-            local(2, Type::FLOAT),
-        );
-        let expected = call(
-            "mix",
-            vec![a.clone(), b.clone(), splat(s.clone(), &float(3))],
-            float(3),
-        );
-        assert_eq!(done(&mut cx, "lerp", vec![a, b, s]), expected);
-    }
-
-    #[test]
-    fn vectors_of_different_sizes_truncate_to_the_shortest() {
-        let mut cx = Mock::legacy();
-        let (a, b) = (local(0, float(4)), local(1, float(2)));
-        let expected = call(
-            "min",
-            vec![swizzle(a.clone(), vec![0, 1], float(2)), b.clone()],
-            float(2),
-        );
-        assert_eq!(done(&mut cx, "min", vec![a, b]), expected);
-        assert_eq!(cx.warnings, ["truncated"]);
-    }
-
-    #[test]
-    fn int_arguments_stay_int_where_wgsl_takes_ints() {
-        let mut cx = Mock::legacy();
-        let (a, b) = (local(0, int(2)), local(1, Type::INT));
-        let expected = call("max", vec![a.clone(), splat(b.clone(), &int(2))], int(2));
-        assert_eq!(done(&mut cx, "max", vec![a, b]), expected);
-        let flag = local(2, Type::BOOL);
-        let expected = call("abs", vec![convert(flag.clone(), Type::INT)], Type::INT);
-        assert_eq!(done(&mut cx, "abs", vec![flag]), expected);
-    }
-
-    #[test]
-    fn mixed_int_and_float_arguments_become_float() {
-        let mut cx = Mock::legacy();
-        let (i, f) = (local(0, Type::INT), local(1, Type::FLOAT));
-        let as_float = convert(i.clone(), Type::FLOAT);
-        let expected = call("min", vec![as_float.clone(), f.clone()], Type::FLOAT);
-        assert_eq!(done(&mut cx, "min", vec![i.clone(), f]), expected);
-        let expected = call("sin", vec![as_float], Type::FLOAT);
-        assert_eq!(done(&mut cx, "sin", vec![i]), expected);
-    }
-
-    #[test]
-    fn component_wise_intrinsics_run_per_column_on_matrices() {
-        let mut cx = Mock::legacy();
-        let m = local(0, mat(2, 3));
-        let row = |i| call("saturate", vec![column(m.clone(), i, 3)], float(3));
-        let expected = construct(vec![row(0), row(1)], mat(2, 3));
-        assert_eq!(done(&mut cx, "saturate", vec![m.clone()]), expected);
-
-        let (lo, hi) = (Expr::float(0.0), Expr::float(1.0));
-        let row = |i| {
-            min_max(
-                column(m.clone(), i, 3),
-                splat(lo.clone(), &float(3)),
-                splat(hi.clone(), &float(3)),
-                float(3),
-            )
-        };
-        let expected = construct(vec![row(0), row(1)], mat(2, 3));
-        assert_eq!(
-            done(&mut cx, "clamp", vec![m.clone(), lo.clone(), hi.clone()]),
-            expected
-        );
-    }
-
-    #[test]
-    fn a_computed_matrix_is_read_once_through_a_temp() {
-        let mut cx = Mock::legacy();
-        let product = binary(
-            BinaryOp::MatMul,
-            local(0, mat(2, 2)),
-            local(1, mat(2, 2)),
-            mat(2, 2),
-        );
-        let result = done(&mut cx, "frac", vec![product.clone()]);
-        let init = Some(product);
-        assert_eq!(cx.stmts, [Stmt::Local { id: TEMP, init }]);
-        let t = local(TEMP, mat(2, 2));
-        let row = |i| call("fract", vec![column(t.clone(), i, 2)], float(2));
-        assert_eq!(result, construct(vec![row(0), row(1)], mat(2, 2)));
-    }
-
-    #[test]
-    fn mixing_vectors_and_matrices_or_passing_a_sampler_is_an_error() {
-        let mut cx = Mock::legacy();
-        failed(
-            &mut cx,
-            "max",
-            vec![local(0, float(2)), local(1, mat(2, 2))],
-        );
-        let mut cx = Mock::legacy();
-        failed(&mut cx, "sin", vec![sampler(0, SamplerDim::D2)]);
-    }
-
-    #[test]
-    fn abs_domain_math_wraps_the_input_of_pow_log_sqrt_and_rsqrt() {
-        let (x, y) = (local(0, float(2)), local(1, float(2)));
-        for (hlsl, wgsl) in [
-            ("sqrt", "sqrt"),
-            ("rsqrt", "inverseSqrt"),
-            ("log", "log"),
-            ("log2", "log2"),
-        ] {
-            let mut cx = Mock::legacy();
-            let expected = call(wgsl, vec![abs(x.clone())], float(2));
-            assert_eq!(done(&mut cx, hlsl, vec![x.clone()]), expected, "{hlsl}");
-        }
-        let mut cx = Mock::legacy();
-        let expected = call("pow", vec![abs(x.clone()), y.clone()], float(2));
-        assert_eq!(done(&mut cx, "pow", vec![x.clone(), y]), expected);
-        let factor = splat(Expr::float(std::f32::consts::LOG10_2), &float(2));
-        let expected = times(call("log2", vec![abs(x.clone())], float(2)), factor);
-        assert_eq!(done(&mut cx, "log10", vec![x.clone()]), expected);
-        let expected = call("exp", vec![x.clone()], float(2));
-        assert_eq!(done(&mut cx, "exp", vec![x]), expected);
-    }
-
-    #[test]
-    fn without_abs_domain_math_inputs_pass_unchanged() {
-        let mut cx = Mock::modern();
-        let (x, y) = (local(0, Type::FLOAT), local(1, Type::FLOAT));
-        let expected = call("pow", vec![x.clone(), y.clone()], Type::FLOAT);
-        assert_eq!(done(&mut cx, "pow", vec![x.clone(), y]), expected);
-        let factor = Expr::float(std::f32::consts::LOG10_2);
-        let expected = times(call("log2", vec![x.clone()], Type::FLOAT), factor);
-        assert_eq!(done(&mut cx, "log10", vec![x]), expected);
-    }
-
-    #[test]
-    fn pow_with_a_whole_literal_exponent_from_one_to_four_multiplies() {
-        for mut cx in [Mock::legacy(), Mock::modern()] {
-            let x = local(0, float(3));
-            let cube = times(times(x.clone(), x.clone()), x.clone());
-            assert_eq!(done(&mut cx, "pow", vec![x.clone(), Expr::int(3)]), cube);
-            let square = times(x.clone(), x.clone());
-            assert_eq!(
-                done(&mut cx, "pow", vec![x.clone(), Expr::float(2.0)]),
-                square
-            );
-            assert_eq!(done(&mut cx, "pow", vec![x.clone(), Expr::int(1)]), x);
-        }
-        let mut cx = Mock::modern();
-        let x = local(0, Type::FLOAT);
-        for exponent in [Expr::int(5), Expr::int(0), Expr::float(2.5)] {
-            let result = done(&mut cx, "pow", vec![x.clone(), exponent]);
-            assert!(matches!(result.kind, ExprKind::Builtin("pow", _)));
-        }
-    }
-
-    #[test]
-    fn pow_reads_a_computed_base_once() {
-        let mut cx = Mock::legacy();
-        let base = call("sin", vec![local(0, Type::FLOAT)], Type::FLOAT);
-        let result = done(&mut cx, "pow", vec![base.clone(), Expr::int(2)]);
-        let t = local(TEMP, Type::FLOAT);
-        assert_eq!(result, times(t.clone(), t));
-        let init = Some(base);
-        assert_eq!(cx.stmts, [Stmt::Local { id: TEMP, init }]);
-    }
-
-    #[test]
-    fn sign_returns_int_components() {
-        let mut cx = Mock::legacy();
-        let x = local(0, float(3));
-        let expected = convert(call("sign", vec![x.clone()], float(3)), int(3));
-        assert_eq!(done(&mut cx, "sign", vec![x]), expected);
-        let i = local(1, Type::INT);
-        let expected = call("sign", vec![i.clone()], Type::INT);
-        assert_eq!(done(&mut cx, "sign", vec![i]), expected);
-        let u = local(2, Type::Scalar(Scalar::Uint));
-        let expected = call("sign", vec![convert(u.clone(), Type::INT)], Type::INT);
-        assert_eq!(done(&mut cx, "sign", vec![u]), expected);
-    }
-
-    #[test]
-    fn fmod_is_the_wgsl_remainder() {
-        let mut cx = Mock::legacy();
-        let (x, y) = (local(0, float(2)), local(1, Type::FLOAT));
-        let expected = binary(
-            BinaryOp::Rem,
-            x.clone(),
-            splat(y.clone(), &float(2)),
-            float(2),
-        );
-        assert_eq!(done(&mut cx, "fmod", vec![x, y]), expected);
-    }
-
-    #[test]
-    fn geometric_intrinsics_have_their_result_types() {
-        let mut cx = Mock::modern();
-        let (a, b) = (local(0, float(3)), local(1, float(3)));
-        let one = || vec![a.clone()];
-        let two = || vec![a.clone(), b.clone()];
-        assert_eq!(
-            done(&mut cx, "length", one()),
-            call("length", one(), Type::FLOAT)
-        );
-        assert_eq!(
-            done(&mut cx, "distance", two()),
-            call("distance", two(), Type::FLOAT)
-        );
-        assert_eq!(done(&mut cx, "dot", two()), call("dot", two(), Type::FLOAT));
-        assert_eq!(
-            done(&mut cx, "normalize", one()),
-            call("normalize", one(), float(3))
-        );
-        assert_eq!(
-            done(&mut cx, "reflect", two()),
-            call("reflect", two(), float(3))
-        );
-        assert_eq!(
-            done(&mut cx, "cross", two()),
-            call("cross", two(), float(3))
-        );
-        let ints = vec![local(2, int(2)), local(3, int(2))];
-        assert_eq!(
-            done(&mut cx, "dot", ints.clone()),
-            call("dot", ints, Type::INT)
-        );
-        let (s, t) = (local(4, Type::FLOAT), local(5, Type::FLOAT));
-        assert_eq!(
-            done(&mut cx, "dot", vec![s.clone(), t.clone()]),
-            times(s.clone(), t)
-        );
-        assert!(cx.errors.is_empty());
-        assert_eq!(
-            done(&mut cx, "normalize", vec![s.clone()]),
-            call("sign", vec![s], Type::FLOAT)
-        );
-        let mut cx = Mock::legacy();
-        failed(&mut cx, "length", vec![local(0, mat(3, 3))]);
-    }
-
-    #[test]
-    fn cross_truncates_a_longer_vector() {
-        let mut cx = Mock::legacy();
-        let (a, b) = (local(0, float(4)), local(1, float(3)));
-        let xyz = swizzle(a.clone(), vec![0, 1, 2], float(3));
-        let expected = call("cross", vec![xyz, b.clone()], float(3));
-        assert_eq!(done(&mut cx, "cross", vec![a, b]), expected);
-        assert_eq!(cx.warnings, ["truncated"]);
-    }
-
-    #[test]
-    fn transpose_swaps_the_shape_and_determinant_needs_a_square_matrix() {
-        let mut cx = Mock::legacy();
-        let m = local(0, mat(2, 3));
-        let expected = call("transpose", vec![m.clone()], mat(3, 2));
-        assert_eq!(done(&mut cx, "transpose", vec![m.clone()]), expected);
-        let square = local(1, mat(3, 3));
-        let expected = call("determinant", vec![square.clone()], Type::FLOAT);
-        assert_eq!(done(&mut cx, "determinant", vec![square]), expected);
-        failed(&mut cx, "determinant", vec![m]);
-        let mut cx = Mock::legacy();
-        failed(&mut cx, "transpose", vec![local(0, float(3))]);
-    }
-
-    #[test]
-    fn all_and_any_compare_numbers_with_zero() {
-        let mut cx = Mock::legacy();
-        let v = local(0, float(3));
-        let ne = binary(
-            BinaryOp::Ne,
-            v.clone(),
-            splat(Expr::float(0.0), &float(3)),
-            bools(3),
-        );
-        assert_eq!(
-            done(&mut cx, "any", vec![v]),
-            call("any", vec![ne], Type::BOOL)
-        );
-        let b = local(1, bools(3));
-        assert_eq!(
-            done(&mut cx, "all", vec![b.clone()]),
-            call("all", vec![b], Type::BOOL)
-        );
-        let i = local(2, Type::INT);
-        let expected = binary(BinaryOp::Ne, i.clone(), Expr::int(0), Type::BOOL);
-        assert_eq!(done(&mut cx, "all", vec![i]), expected);
-        let m = local(3, mat(2, 2));
-        let row = |k| {
-            let zero = splat(Expr::float(0.0), &float(2));
-            let ne = binary(BinaryOp::Ne, column(m.clone(), k, 2), zero, bools(2));
-            call("all", vec![ne], Type::BOOL)
-        };
-        let expected = binary(BinaryOp::And, row(0), row(1), Type::BOOL);
-        assert_eq!(done(&mut cx, "all", vec![m.clone()]), expected);
-    }
-
-    #[test]
-    fn isnan_and_isinf_become_comparisons_with_a_warning() {
-        let mut cx = Mock::legacy();
-        let x = local(0, float(2));
-        let expected = binary(BinaryOp::Ne, x.clone(), x.clone(), bools(2));
-        assert_eq!(done(&mut cx, "isnan", vec![x.clone()]), expected);
-        let max = splat(Expr::float(f32::MAX), &float(2));
-        let expected = binary(BinaryOp::Gt, abs(x.clone()), max, bools(2));
-        assert_eq!(done(&mut cx, "isinf", vec![x]), expected);
-        assert_eq!(cx.warnings.len(), 2);
-        let mut cx = Mock::legacy();
-        failed(&mut cx, "isnan", vec![local(0, mat(2, 2))]);
-    }
-
-    #[test]
-    fn lit_builds_the_lighting_vector() {
-        let mut cx = Mock::legacy();
-        let (l, h, m) = (
-            local(0, Type::FLOAT),
-            local(1, Type::FLOAT),
-            local(2, Type::FLOAT),
-        );
-        let below = |e: &Expr| binary(BinaryOp::Lt, e.clone(), Expr::float(0.0), Type::BOOL);
-        let diffuse = select(below(&l), Expr::float(0.0), l.clone());
-        let either = binary(BinaryOp::Or, below(&l), below(&h), Type::BOOL);
-        let power = call("pow", vec![h.clone(), m.clone()], Type::FLOAT);
-        let specular = select(either, Expr::float(0.0), power);
-        let one = Expr::float(1.0);
-        let expected = construct(vec![one.clone(), diffuse, specular, one], float(4));
-        assert_eq!(done(&mut cx, "lit", vec![l, h, m]), expected);
-    }
-
-    #[test]
-    fn mul_with_a_scalar_is_a_product() {
-        let mut cx = Mock::modern();
-        let (s, t) = (local(0, Type::FLOAT), local(1, Type::FLOAT));
-        assert_eq!(
-            done(&mut cx, "mul", vec![s.clone(), t.clone()]),
-            times(s.clone(), t)
-        );
-        let v = local(2, float(3));
-        let s3 = splat(s.clone(), &float(3));
-        assert_eq!(
-            done(&mut cx, "mul", vec![s.clone(), v.clone()]),
-            times(s3.clone(), v.clone())
-        );
-        assert_eq!(
-            done(&mut cx, "mul", vec![v.clone(), s.clone()]),
-            times(v, s3)
-        );
-        let m = local(3, mat(2, 2));
-        let row = |i| times(splat(s.clone(), &float(2)), column(m.clone(), i, 2));
-        let expected = construct(vec![row(0), row(1)], mat(2, 2));
-        assert_eq!(done(&mut cx, "mul", vec![s.clone(), m.clone()]), expected);
-    }
-
-    #[test]
-    fn mul_of_two_vectors_is_a_dot_product() {
-        let mut cx = Mock::modern();
-        let (a, b) = (local(0, float(4)), local(1, float(4)));
-        let expected = call("dot", vec![a.clone(), b.clone()], Type::FLOAT);
-        assert_eq!(done(&mut cx, "mul", vec![a, b]), expected);
-    }
-
-    #[test]
-    fn mul_with_matrices_swaps_the_wgsl_operands() {
-        let mut cx = Mock::modern();
-        let v = local(0, float(4));
-        let m = local(1, mat(4, 3));
-        let expected = binary(BinaryOp::MatMul, m.clone(), v.clone(), float(3));
-        assert_eq!(done(&mut cx, "mul", vec![v.clone(), m]), expected);
-        let m = local(2, mat(3, 4));
-        let expected = binary(BinaryOp::MatMul, v.clone(), m.clone(), float(3));
-        assert_eq!(done(&mut cx, "mul", vec![m, v]), expected);
-        let (a, b) = (local(3, mat(2, 3)), local(4, mat(3, 4)));
-        let expected = binary(BinaryOp::MatMul, b.clone(), a.clone(), mat(2, 4));
-        assert_eq!(done(&mut cx, "mul", vec![a, b]), expected);
-        assert!(cx.warnings.is_empty() && cx.errors.is_empty());
-    }
-
-    #[test]
-    fn mul_truncates_a_long_vector_or_a_large_matrix() {
-        let mut cx = Mock::modern();
-        let v = local(0, float(4));
-        let m = local(1, mat(3, 3));
-        let xyz = swizzle(v.clone(), vec![0, 1, 2], float(3));
-        let expected = binary(BinaryOp::MatMul, m.clone(), xyz, float(3));
-        assert_eq!(done(&mut cx, "mul", vec![v, m]), expected);
-
-        let v = local(2, float(3));
-        let big = local(3, mat(4, 4));
-        let cut = convert(big.clone(), mat(3, 4));
-        let expected = binary(BinaryOp::MatMul, cut, v.clone(), float(4));
-        assert_eq!(done(&mut cx, "mul", vec![v.clone(), big]), expected);
-
-        let int_v = local(4, int(2));
-        let m = local(5, mat(2, 2));
-        let as_float = convert(int_v.clone(), float(2));
-        let expected = binary(BinaryOp::MatMul, as_float, m.clone(), float(2));
-        assert_eq!(done(&mut cx, "mul", vec![m, int_v]), expected);
-        assert_eq!(cx.warnings, ["truncated", "truncated"]);
-        failed(&mut cx, "mul", vec![sampler(0, SamplerDim::D2), v]);
-    }
-
-    #[test]
-    fn modf_assigns_the_whole_part_and_returns_the_fraction() {
-        let mut cx = Mock::legacy();
-        let x = local(0, float(2));
-        let args = vec![arg(x.clone()), out(1, float(2))];
-        let Lowered::Done(result) = lower(&mut cx, "modf", args, span()) else {
-            panic!("modf failed: {:?}", cx.errors);
-        };
-        // x is copied first: the out place can be x itself.
-        let copy = local(TEMP, float(2));
-        let whole = local(TEMP + 1, float(2));
-        let init = Some(call("trunc", vec![copy.clone()], float(2)));
-        let expected = [
-            Stmt::Local {
-                id: TEMP,
-                init: Some(x),
-            },
-            Stmt::Local { id: TEMP + 1, init },
-            Stmt::Assign(place(1), whole.clone()),
-        ];
-        assert_eq!(cx.stmts, expected);
-        assert_eq!(result, binary(BinaryOp::Sub, copy, whole, float(2)));
-    }
-
-    #[test]
-    fn sincos_assigns_both_outputs_and_returns_nothing() {
-        let mut cx = Mock::legacy();
-        let x = local(0, Type::FLOAT);
-        let args = vec![arg(x.clone()), out(1, Type::FLOAT), out(2, Type::FLOAT)];
-        assert_eq!(
-            lower(&mut cx, "sincos", args, span()),
-            Lowered::Done(void())
-        );
-        let copy = local(TEMP, Type::FLOAT);
-        let expected = [
-            Stmt::Local {
-                id: TEMP,
-                init: Some(x),
-            },
-            Stmt::Assign(place(1), call("sin", vec![copy.clone()], Type::FLOAT)),
-            Stmt::Assign(place(2), call("cos", vec![copy], Type::FLOAT)),
-        ];
-        assert_eq!(cx.stmts, expected);
-    }
-
-    #[test]
-    fn an_out_argument_without_a_place_is_an_error() {
-        let mut cx = Mock::legacy();
-        let x = local(0, Type::FLOAT);
-        let args = vec![arg(x.clone()), arg(Expr::float(1.0))];
-        assert_eq!(lower(&mut cx, "modf", args, span()), Lowered::Failed);
-        let args = vec![arg(x), out(1, Type::FLOAT), arg(Expr::float(1.0))];
-        assert_eq!(lower(&mut cx, "sincos", args, span()), Lowered::Failed);
-        assert_eq!(cx.errors.len(), 2);
-        assert!(cx.stmts.is_empty());
-    }
-
-    #[test]
-    fn clip_discards_when_any_component_is_below_zero() {
-        let mut cx = Mock::legacy();
-        let x = local(0, float(3));
-        assert_eq!(done(&mut cx, "clip", vec![x.clone()]), void());
-        let below = binary(
-            BinaryOp::Lt,
-            x,
-            splat(Expr::float(0.0), &float(3)),
-            bools(3),
-        );
-        let cond = call("any", vec![below], Type::BOOL);
-        assert_eq!(cx.stmts, [Stmt::If(cond, vec![Stmt::Discard], Vec::new())]);
-
-        let mut cx = Mock::legacy();
-        let s = local(1, Type::FLOAT);
-        done(&mut cx, "clip", vec![s.clone()]);
-        let cond = binary(BinaryOp::Lt, s, Expr::float(0.0), Type::BOOL);
-        assert_eq!(cx.stmts, [Stmt::If(cond, vec![Stmt::Discard], Vec::new())]);
-    }
-
-    fn sampled(sampler: usize, coords: Expr, kind: Sample) -> Expr {
-        Expr {
-            kind: ExprKind::Sample {
-                sampler,
-                coords: Box::new(coords),
-                kind,
-            },
-            ty: float(4),
-        }
-    }
-
-    #[test]
-    fn plain_tex_functions_sample_with_their_dimension() {
-        let table = [
-            ("tex1D", SamplerDim::D1, 1),
-            ("tex2D", SamplerDim::D2, 2),
-            ("tex3D", SamplerDim::D3, 3),
-            ("texCUBE", SamplerDim::Cube, 3),
-        ];
-        for (name, dim, size) in table {
-            let mut cx = Mock::legacy();
-            let t = local(0, float(size));
-            let expected = sampled(2, t.clone(), Sample::Plain);
-            assert_eq!(
-                done(&mut cx, name, vec![sampler(2, SamplerDim::Any), t]),
-                expected
-            );
-            assert_eq!(cx.samplers, [(2, dim)], "{name}");
-        }
-    }
-
-    #[test]
-    fn tex2d_with_gradients_and_tex2dgrad_sample_with_gradients() {
-        for name in ["tex2D", "tex2Dgrad"] {
-            let mut cx = Mock::legacy();
-            let (t, dx, dy) = (local(0, float(2)), local(1, float(2)), local(2, float(2)));
-            let expected = sampled(
-                0,
-                t.clone(),
-                Sample::Grad(Box::new(dx.clone()), Box::new(dy.clone())),
-            );
-            let args = vec![sampler(0, SamplerDim::D2), t, dx, dy];
-            assert_eq!(done(&mut cx, name, args), expected, "{name}");
-            assert_eq!(cx.samplers, [(0, SamplerDim::D2)]);
-        }
-    }
-
-    #[test]
-    fn lod_and_bias_functions_take_w_as_the_level_or_bias() {
-        let table = [
-            ("tex2Dlod", SamplerDim::D2, true),
-            ("tex3Dlod", SamplerDim::D3, true),
-            ("texCUBElod", SamplerDim::Cube, true),
-            ("tex2Dbias", SamplerDim::D2, false),
-            ("tex3Dbias", SamplerDim::D3, false),
-            ("texCUBEbias", SamplerDim::Cube, false),
-        ];
-        for (name, dim, level) in table {
-            let mut cx = Mock::legacy();
-            let t = local(0, float(4));
-            let size = if dim == SamplerDim::D2 { 2 } else { 3 };
-            let coords = swizzle(t.clone(), (0..size).collect(), float(size));
-            let w = Box::new(swizzle(t.clone(), vec![3], Type::FLOAT));
-            let kind = if level {
-                Sample::Level(w)
-            } else {
-                Sample::Bias(w)
-            };
-            let expected = sampled(1, coords, kind);
-            assert_eq!(
-                done(&mut cx, name, vec![sampler(1, dim), t]),
-                expected,
-                "{name}"
-            );
-            assert_eq!(cx.samplers, [(1, dim)], "{name}");
-        }
-    }
-
-    #[test]
-    fn tex2dproj_divides_by_w() {
-        let mut cx = Mock::legacy();
-        let t = local(0, float(4));
-        let xy = swizzle(t.clone(), vec![0, 1], float(2));
-        let w = splat(swizzle(t.clone(), vec![3], Type::FLOAT), &float(2));
-        let expected = sampled(0, binary(BinaryOp::Div, xy, w, float(2)), Sample::Plain);
-        assert_eq!(
-            done(&mut cx, "tex2Dproj", vec![sampler(0, SamplerDim::D2), t]),
-            expected
-        );
-    }
-
-    #[test]
-    fn tex_coordinates_are_coerced_to_the_dimension() {
-        let mut cx = Mock::legacy();
-        let t = local(0, float(4));
-        let expected = sampled(0, swizzle(t.clone(), vec![0, 1], float(2)), Sample::Plain);
-        assert_eq!(
-            done(&mut cx, "tex2D", vec![sampler(0, SamplerDim::D2), t]),
-            expected
-        );
-        assert_eq!(cx.warnings, ["truncated"]);
-
-        let computed = call("fract", vec![local(1, float(4))], float(4));
-        done(
-            &mut cx,
-            "tex2Dlod",
-            vec![sampler(0, SamplerDim::D2), computed.clone()],
-        );
-        let init = Some(computed);
-        assert_eq!(cx.stmts, [Stmt::Local { id: TEMP, init }]);
-    }
-
-    #[test]
-    fn tex_functions_need_a_sampler_global_of_a_matching_dimension() {
-        let mut cx = Mock::legacy();
-        let t = local(1, float(2));
-        failed(&mut cx, "tex2D", vec![local(0, float(2)), t.clone()]);
-        let mut cx = Mock::legacy();
-        cx.sampler_ok = false;
-        let args = vec![sampler(0, SamplerDim::D3), t];
-        assert_eq!(lowered(&mut cx, "tex2D", args), Lowered::Failed);
-        assert_eq!(cx.samplers, [(0, SamplerDim::D2)]);
-    }
-}
+mod tests;

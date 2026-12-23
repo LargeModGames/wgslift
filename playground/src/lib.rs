@@ -1,87 +1,356 @@
 //! The browser playground: wgslift compiled to WebAssembly.
 
-use wasm_bindgen::prelude::wasm_bindgen;
-use wgslift::{Dialect, Options, Stage};
+use std::collections::BTreeMap;
 
-/// Translates `source` and returns JSON with `wgsl`, `reflection`, `diagnostics`
-/// and `naga`: the naga validation error, or null when naga accepts the WGSL.
-#[wasm_bindgen]
-pub fn translate(source: &str, entry: &str, modern: bool, vertex: bool) -> String {
-    let options = Options {
-        stage: if vertex {
-            Stage::Vertex
-        } else {
-            Stage::Fragment
-        },
-        entry_point: entry.to_string(),
-        dialect: if modern {
-            Dialect::modern()
-        } else {
-            Dialect::d3d9_legacy()
-        },
-        loop_limit: Some(100_000),
-        ..Default::default()
-    };
-    let result = match wgslift::translate("shader.hlsl", source, options) {
-        Ok(output) => {
-            let naga = validate(&output.wgsl).err();
-            serde_json::json!({
-                "wgsl": output.wgsl,
-                "reflection": output.reflection,
-                "diagnostics": output.diagnostics.iter()
-                    .map(|d| d.render(&output.files).to_string())
-                    .collect::<Vec<_>>(),
-                "naga": naga,
-            })
-        }
-        Err(failed) => serde_json::json!({
-            "wgsl": null,
-            "reflection": null,
-            "diagnostics": failed.diagnostics.iter()
-                .map(|d| d.render(&failed.files).to_string())
-                .collect::<Vec<_>>(),
-            "naga": null,
-        }),
-    };
-    result.to_string()
+use serde::Deserialize;
+use serde_json::{Value, json};
+use wasm_bindgen::prelude::wasm_bindgen;
+use wgslift::reflection::{Feature, TextureFormat};
+use wgslift::syntax::{Diagnostic, IncludeResolver, Severity, SourceFiles};
+
+/// The files that `#include` finds: name and text.
+#[derive(Deserialize, Default)]
+struct Includes(BTreeMap<String, String>);
+
+impl IncludeResolver for &Includes {
+    fn resolve(&mut self, path: &str, _: bool, _: &str) -> Result<(String, String), String> {
+        let name = path.trim_start_matches("./");
+        let text = self.0.get(name);
+        text.map(|text| (name.to_string(), text.clone()))
+            .ok_or_else(|| format!("there is no file `{name}`"))
+    }
 }
 
+#[derive(Deserialize)]
+struct Settings {
+    /// The name of the source in the messages.
+    #[serde(default = "default_file")]
+    file: String,
+    #[serde(default)]
+    files: Includes,
+    #[serde(default)]
+    defines: Vec<(String, String)>,
+    #[serde(default)]
+    group: u32,
+    #[serde(default)]
+    locations: Vec<(String, u32)>,
+    stage: Stage,
+    dialect: Dialect,
+    entry: String,
+    target: Target,
+    bounds_checks: bool,
+    loop_limit: Option<u32>,
+    #[serde(default)]
+    texture_formats: BTreeMap<String, TextureFormat>,
+}
+
+fn default_file() -> String {
+    "shader.hlsl".to_string()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Stage {
+    Pixel,
+    Vertex,
+    Compute,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Dialect {
+    D3d9,
+    D3d11,
+    Modern,
+}
+
+#[derive(Clone, Copy, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum Target {
+    WebGpu,
+    Naga,
+}
+
+impl Settings {
+    fn options<'a>(&self, target: Target, files: &'a mut &Includes) -> wgslift::Options<'a> {
+        wgslift::Options {
+            stage: match self.stage {
+                Stage::Pixel => wgslift::Stage::Fragment,
+                Stage::Vertex => wgslift::Stage::Vertex,
+                Stage::Compute => wgslift::Stage::Compute,
+            },
+            entry_point: self.entry.clone(),
+            dialect: self.dialect(),
+            defines: self.defines.clone(),
+            includes: Some(files),
+            group: self.group,
+            locations: self.locations.clone(),
+            target: match target {
+                Target::WebGpu => wgslift::Target::WebGpu,
+                Target::Naga => wgslift::Target::Naga,
+            },
+            bounds_checks: self.bounds_checks,
+            loop_limit: self.loop_limit,
+            texture_formats: self.texture_formats.clone().into_iter().collect(),
+            ..Default::default()
+        }
+    }
+
+    fn dialect(&self) -> wgslift::Dialect {
+        match self.dialect {
+            Dialect::D3d9 => wgslift::Dialect::d3d9_legacy(),
+            Dialect::D3d11 => wgslift::Dialect::d3d11(),
+            Dialect::Modern => wgslift::Dialect::modern(),
+        }
+    }
+}
+
+/// The entry points that `source` names, as a JSON array of `name` and `stage`. It is empty
+/// after an error, which `translate` reports.
+#[wasm_bindgen]
+pub fn entry_points(settings: &str, source: &str) -> Result<String, String> {
+    let settings: Settings = serde_json::from_str(settings).map_err(|e| e.to_string())?;
+    let mut files = &settings.files;
+    let mut options = settings.options(settings.target, &mut files);
+    let list = wgslift::entry_points(&settings.file, source, &mut options);
+    let list = list.unwrap_or_default().into_iter().map(|e| {
+        let stage = match e.stage {
+            wgslift::Stage::Vertex => "vertex",
+            wgslift::Stage::Compute => "compute",
+            _ => "pixel",
+        };
+        json!({ "name": e.name, "stage": stage })
+    });
+    Ok(Value::from_iter(list).to_string())
+}
+
+/// Translates `source` with the JSON object `settings` and returns JSON: `wgsl` and
+/// `reflection` (null after an error), `diagnostics`, the counts of `errors` and
+/// `warnings`, `milliseconds` and `naga`, the error of the naga validation, or null.
+#[wasm_bindgen]
+pub fn translate(settings: &str, source: &str) -> Result<String, String> {
+    let settings: Settings = serde_json::from_str(settings).map_err(|e| e.to_string())?;
+    let run = |target| {
+        let mut files = &settings.files;
+        wgslift::translate(&settings.file, source, settings.options(target, &mut files))
+    };
+    let start = now();
+    let result = run(settings.target);
+    let milliseconds = now() - start;
+    let (output, list, files) = match &result {
+        Ok(output) => (Some(output), &output.diagnostics, &output.files),
+        Err(failed) => (None, &failed.diagnostics, &failed.files),
+    };
+    let naga = output.and_then(|output| {
+        // naga cannot read the `enable subgroups;` of the text for WebGPU.
+        let same = settings.target == Target::Naga
+            || !output.reflection.features.contains(&Feature::Subgroups);
+        match same {
+            true => validate(&output.wgsl).err(),
+            false => validate(&run(Target::Naga).expect("the same source").wgsl).err(),
+        }
+    });
+    let warnings = list
+        .iter()
+        .filter(|d| d.severity == Severity::Warning)
+        .count();
+    let json = json!({
+        "wgsl": output.map(|o| &o.wgsl),
+        "reflection": output.map(|o| &o.reflection),
+        "diagnostics": diagnostics(list, files),
+        "errors": list.len() - warnings,
+        "warnings": warnings,
+        "milliseconds": milliseconds,
+        "naga": naga,
+    });
+    Ok(json.to_string())
+}
+
+/// The first 100 of them, errors before warnings. `start` and `length` count UTF-16
+/// units, as JavaScript does.
+fn diagnostics(list: &[Diagnostic], files: &SourceFiles) -> Vec<Value> {
+    let one = |d: &Diagnostic| {
+        let file = files.get(d.span.file).filter(|f| !f.name.starts_with('<'));
+        let (line, column) = file.map(|f| f.line_column(d.span.start)).unzip();
+        let before = file.and_then(|f| f.text.get(..d.span.start as usize));
+        json!({
+            "severity": match d.severity {
+                Severity::Warning => "warning",
+                _ => "error",
+            },
+            "unsupported": d.unsupported,
+            "file": file.map(|f| &f.name),
+            "line": line,
+            "column": column,
+            "start": before.map(|text| text.encode_utf16().count()),
+            "length": files.text(d.span).encode_utf16().count(),
+            "message": d.message,
+            "rendered": d.render(files).to_string(),
+        })
+    };
+    let (warnings, errors): (Vec<_>, Vec<_>) =
+        list.iter().partition(|d| d.severity == Severity::Warning);
+    errors
+        .into_iter()
+        .chain(warnings)
+        .take(100)
+        .map(one)
+        .collect()
+}
+
+/// Checks the WGSL as `wgslift --validate` does.
 fn validate(wgsl: &str) -> Result<(), String> {
+    use naga::valid::{
+        Capabilities, ShaderStages, SubgroupOperationSet, ValidationFlags, Validator,
+    };
+
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::default(),
-    )
-    .validate(&module)
-    .map(|_| ())
-    .map_err(|e| e.emit_to_string(wgsl))
+    let features = Capabilities::SUBGROUP
+        | Capabilities::PRIMITIVE_INDEX
+        | Capabilities::CLIP_DISTANCES
+        | Capabilities::SHADER_FLOAT16_IN_FLOAT32
+        | Capabilities::STORAGE_TEXTURE_16BIT_NORM_FORMATS;
+    Validator::new(ValidationFlags::all(), Capabilities::default() | features)
+        .subgroup_stages(ShaderStages::COMPUTE | ShaderStages::FRAGMENT)
+        .subgroup_operations(SubgroupOperationSet::all())
+        .validate(&module)
+        .map(|_| ())
+        .map_err(|e| e.emit_to_string(wgsl))
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = performance)]
+    fn now() -> f64;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn now() -> f64 {
+    0.0
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn a_shader_translates_to_valid_wgsl() {
-        let json = super::translate(
-            "float4 main(float2 uv : TEXCOORD0) : COLOR0 { return uv.xyxy; }",
-            "main",
-            false,
-            false,
-        );
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(value["wgsl"].as_str().unwrap().contains("@fragment"));
-        assert!(value["naga"].is_null(), "{json}");
+    use serde_json::{Value, json};
+
+    fn run(stage: &str, dialect: &str, change: Value, source: &str) -> Value {
+        let mut settings = json!({
+            "stage": stage, "dialect": dialect, "entry": "main", "target": "webgpu",
+            "bounds_checks": true, "loop_limit": null,
+        });
+        let change = change.as_object().unwrap().clone();
+        settings.as_object_mut().unwrap().extend(change);
+        let json = super::translate(&settings.to_string(), source).unwrap();
+        serde_json::from_str(&json).unwrap()
     }
 
     #[test]
-    fn an_error_comes_back_as_a_diagnostic() {
-        let json = super::translate("float4 main() : COLOR0 { return x; }", "main", true, false);
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert!(value["wgsl"].is_null());
-        assert!(
-            value["diagnostics"][0]
-                .as_str()
-                .unwrap()
-                .contains("unknown name")
+    fn a_diagnostic_has_its_place_in_utf_16() {
+        let source = "/* \u{1f600} */\nfloat4 main() : COLOR0 { /* \u{e9} */ return nope; }";
+        let error = &run("pixel", "d3d9", json!({}), source)["diagnostics"][0];
+        assert_eq!(error["severity"], "error");
+        assert_eq!((&error["line"], &error["column"]), (&json!(2), &json!(41)));
+        assert_eq!((&error["start"], &error["length"]), (&json!(49), &json!(4)));
+        assert!(error["message"].as_str().unwrap().contains("nope"));
+        assert!(error["rendered"].as_str().unwrap().contains("^^^^"));
+    }
+
+    #[test]
+    fn an_error_comes_before_100_warnings() {
+        let mut source: String = (0..110).map(|i| format!("float u{i} = {i};\n")).collect();
+        let used: String = (0..110).map(|i| format!("u{i} + ")).collect();
+        source += &format!("float4 main() : SV_Target {{ return {used}nope; }}");
+        let result = run("pixel", "d3d11", json!({}), &source);
+        assert_eq!(
+            (&result["errors"], &result["warnings"]),
+            (&json!(1), &json!(110))
         );
+        assert_eq!(result["diagnostics"].as_array().unwrap().len(), 100);
+        assert_eq!(result["diagnostics"][0]["severity"], "error");
+        assert_eq!(result["diagnostics"][1]["severity"], "warning");
+    }
+
+    #[test]
+    fn the_settings_reach_the_translator() {
+        let source = "RWTexture2D<float4> image; Buffer<float> values;
+            [numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID)
+            { for (uint i = 0; i < id.x; i++) image[id.xy] = WaveActiveSum(values[i]); }";
+        let text = |change| {
+            let result = run("compute", "modern", change, source);
+            assert!(result["naga"].is_null(), "{result}");
+            result["wgsl"].as_str().unwrap().to_string()
+        };
+        let plain = text(json!({}));
+        assert!(plain.contains("enable subgroups;") && plain.contains("rgba32float"));
+        assert!(plain.contains("arrayLength") && !plain.contains("loop_budget"));
+        let changed = text(json!({
+            "target": "naga", "bounds_checks": false, "loop_limit": 50,
+            "texture_formats": { "image": "rgba8unorm" },
+        }));
+        assert!(!changed.contains("enable") && changed.contains("rgba8unorm"));
+        assert!(!changed.contains("arrayLength") && changed.contains("loop_budget = 50u"));
+    }
+
+    #[test]
+    fn a_message_names_the_file_that_it_is_in() {
+        let change = |value| {
+            json!({
+                "file": "main.hlsl", "defines": [["VALUE", value]], "group": 2,
+                "files": { "common.hlsli": "Texture2D t;\nfloat f() { return VALUE; }" },
+            })
+        };
+        let source = "#include \"common.hlsli\"
+            float4 main(float2 u : UV) : SV_Target { return t[u] * f(); }";
+        let result = run("pixel", "modern", change("1"), source);
+        assert!(result["wgsl"].as_str().unwrap().contains("@group(2)"));
+        let error = &run("pixel", "modern", change("nope"), source)["diagnostics"][0];
+        assert_eq!(
+            (&error["file"], &error["line"]),
+            (&json!("common.hlsli"), &json!(2))
+        );
+    }
+
+    #[test]
+    fn the_entry_points_are_listed() {
+        let settings = json!({
+            "stage": "pixel", "dialect": "modern", "entry": "main", "target": "webgpu",
+            "bounds_checks": true,
+        });
+        let source = "[numthreads(1, 1, 1)] void a() {} float4 b() : SV_Target { return 1; }";
+        let list = super::entry_points(&settings.to_string(), source).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        let expected = json!([
+            { "name": "a", "stage": "compute" }, { "name": "b", "stage": "pixel" },
+        ]);
+        assert_eq!(list, expected);
+    }
+
+    #[test]
+    fn a_feature_has_its_webgpu_name() {
+        let source = "RWTexture2D<float4> image;
+            [numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { image[id.xy] = 1; }";
+        let change = json!({ "texture_formats": { "image": "bgra8unorm" } });
+        let result = run("compute", "d3d11", change, source);
+        assert_eq!(
+            result["reflection"]["features"],
+            json!(["bgra8unorm-storage"])
+        );
+    }
+
+    #[test]
+    fn naga_checks_clip_distances() {
+        let wgsl = "enable clip_distances;
+            struct Output {
+                @builtin(position) position: vec4<f32>,
+                @builtin(clip_distances) clip: array<f32, 1>,
+            }
+            @vertex fn main() -> Output { return Output(); }";
+        assert_eq!(super::validate(wgsl), Ok(()));
+    }
+
+    #[test]
+    fn wrong_settings_are_an_error() {
+        assert!(super::translate("{}", "").is_err());
     }
 }

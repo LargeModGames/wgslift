@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "prefix-sum",
+  "title": "Prefix sum",
+  "group": "Compute",
+  "summary": "64 threads add up 64 values in 6 steps. Orange are the values, blue are the totals.",
+  "about": [
+    "The threads of a group share two rows of memory. A barrier between the steps makes sure that all have written before one reads.",
+    "Open Numbers at the buffer totals in Bindings.",
+    "Try: remove the barrier. The result can become wrong, and it is wrong on some devices only."
+  ],
+  "shows": ["groupshared", "GroupMemoryBarrierWithGroupSync", "RWStructuredBuffer", "SV_GroupIndex"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 1,
+  "files": ["sum.hlsl", "chart.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "values": { "buffer": 64 },
+    "totals": { "buffer": 64 }
+  },
+  "passes": [
+    { "file": "chart.hlsl", "compute": "Fill", "threads": "values", "bind": { "written": "values" } },
+    { "file": "sum.hlsl", "compute": "Sum", "threads": "totals" },
+    { "file": "chart.hlsl", "pixel": "Chart", "to": "screen" }
+  ],
+  "parameters": {
+    "Input.speed": { "label": "Speed", "min": 0, "max": 4 },
+    "Input.peaks": { "label": "Peaks", "min": 1, "max": 8 }
+  }
+}

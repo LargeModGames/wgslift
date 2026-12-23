@@ -1,0 +1,17 @@
+# Not members of the main workspace: they need wgpu, Bevy and wasm-bindgen.
+[workspace]
+resolver = "3"
+members = ["bevy", "browser", "build-script", "wgpu"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+wgslift = { path = "../crates/wgslift" }
+
+# The parts of Bevy and wgpu that are not under test.
+[profile.dev.package."*"]
+debug = false

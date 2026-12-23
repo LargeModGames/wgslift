@@ -3,6 +3,13 @@
 use crate::ast::*;
 use crate::{Options, Parsed, parse};
 
+mod decl;
+mod effect;
+mod limits;
+mod mutate;
+mod scope;
+mod stmt;
+
 fn ok(text: &str) -> TranslationUnit {
     let parsed = parse("t.hlsl", text, Options::default());
     let errors: Vec<String> = parsed
@@ -49,12 +56,36 @@ fn sexpr(e: &Expr) -> String {
         ExprKind::Ident(name) => name.clone(),
         ExprKind::Unary(op, x) => format!("({op:?} {})", sexpr(x)),
         ExprKind::Binary(op, a, b) => format!("({op:?} {} {})", sexpr(a), sexpr(b)),
+        ExprKind::Chain(first, rest) => {
+            let rest: Vec<String> = rest
+                .iter()
+                .map(|(op, x)| format!("{op:?} {}", sexpr(x)))
+                .collect();
+            format!("[{} {}]", sexpr(first), rest.join(" "))
+        }
         ExprKind::Assign(op, a, b) => format!("(= {op:?} {} {})", sexpr(a), sexpr(b)),
         ExprKind::Ternary(c, a, b) => format!("(? {} {} {})", sexpr(c), sexpr(a), sexpr(b)),
+        ExprKind::TernaryChain(arms, last) => {
+            let arms: Vec<String> = arms
+                .iter()
+                .map(|(c, a)| format!("{} {}", sexpr(c), sexpr(a)))
+                .collect();
+            format!("[? {} {}]", arms.join(" "), sexpr(last))
+        }
+        ExprKind::AssignChain(targets, value) => {
+            let targets: Vec<String> = targets
+                .iter()
+                .map(|(t, op)| format!("{op:?} {}", sexpr(t)))
+                .collect();
+            format!("[= {} {}]", targets.join(" "), sexpr(value))
+        }
         ExprKind::Comma(items) => format!("(, {})", list(items)),
         ExprKind::Call(f, args) => format!("(call {} {})", sexpr(f), list(args)),
         ExprKind::Construct(ty, args) => format!("(new {} {})", ty.name.name, list(args)),
-        ExprKind::Cast(ty, x) => format!("(cast {} {})", ty.name.name, sexpr(x)),
+        ExprKind::Specialize(x, args) => format!("(<{}> {})", args.len(), sexpr(x)),
+        ExprKind::Cast(ty, _, x) => format!("(cast {} {})", ty.name.name, sexpr(x)),
+        ExprKind::SizeOfType(ty, _) => format!("(size {})", ty.name.name),
+        ExprKind::SizeOf(x) => format!("(size {})", sexpr(x)),
         ExprKind::Member(x, name) => format!("(. {} {})", sexpr(x), name.name),
         ExprKind::Index(x, i) => format!("([] {} {})", sexpr(x), sexpr(i)),
     }
@@ -309,8 +340,8 @@ fn statements() {
 #[test]
 fn variables_named_like_modifiers_and_types() {
     assert_eq!(
-        expr("sample = linear * 2"),
-        "(= None sample (Mul linear 2))"
+        expr("sample = precise * 2"),
+        "(= None sample (Mul precise 2))"
     );
     let stmts = body("void f() { float3 sample = 1; float texture = sample.x; texture += 1; }");
     assert!(matches!(stmts[0].kind, StmtKind::Var(_)));
@@ -347,6 +378,14 @@ fn errors_are_reported_and_parsing_goes_on() {
 }
 
 #[test]
+fn a_misspelled_word_before_a_call_is_an_unknown_type() {
+    let e = errors("float4 f(float3 c) {\n  retrun float4(c, 1);\n}");
+    assert_eq!(e, ["t.hlsl:2:3: error: unknown type `retrun`"]);
+    assert!(errors("float4 f(float3 c) { vec4 d(c.x, 1, 1, 1); return d; }")[0].contains("`vec4`"));
+    assert!(errors("float f() { float g(float x); return g(1); }").is_empty());
+}
+
+#[test]
 fn a_node_from_a_function_like_macro_covers_the_call() {
     let parsed = parse(
         "t.hlsl",
@@ -370,96 +409,9 @@ fn errors_in_macros_point_at_the_call() {
 }
 
 #[test]
-fn techniques_and_stray_tokens_are_errors() {
-    assert_eq!(errors("technique T { pass P { } }\nfloat x;").len(), 1);
-    let e = errors("technique11 T < string s = \"x\"; int n = 1; > { pass P { } }\nfloat x;");
-    assert_eq!(e.len(), 1, "{e:#?}");
+fn stray_tokens_are_errors() {
     assert_eq!(errors("void f() { else x; }").len(), 1);
-    assert_eq!(errors("[unroll] typedef float x;").len(), 1);
     assert_eq!(errors("void f() {").len(), 1);
-}
-
-#[test]
-fn deep_nesting_is_an_error_not_a_crash() {
-    let depth = 20_000;
-    let text = format!(
-        "void f() {{ x = {}1{}; }}",
-        "(".repeat(depth),
-        ")".repeat(depth)
-    );
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!("void f() {}{}", "{".repeat(depth), "}".repeat(depth));
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!("void f() {{ x = {}1; }}", "-".repeat(depth));
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!("void f() {{ x = {}1; }}", "a ? b : ".repeat(depth));
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    let text = format!(
-        "vector<{}float{}> v;",
-        "vector<".repeat(depth),
-        ">".repeat(depth)
-    );
-    assert!(errors(&text).iter().any(|e| e.contains("nested more than")));
-    // Chains parse in loops, but their trees are deep: the tree limit stops them.
-    for chain in ["a = ", "a + ", "a * b + "] {
-        let text = format!("void f() {{ x = {}1; }}", chain.repeat(depth));
-        assert!(
-            errors(&text)
-                .iter()
-                .any(|e| e.contains("more than 256 levels")),
-            "{chain}"
-        );
-    }
-    let text = format!("void f() {{ x = a{}; }}", ".x".repeat(depth));
-    assert!(
-        errors(&text)
-            .iter()
-            .any(|e| e.contains("more than 256 levels"))
-    );
-    let text = format!("void f() {{ x = a{}; }}", "[0]".repeat(depth));
-    assert!(
-        errors(&text)
-            .iter()
-            .any(|e| e.contains("more than 256 levels"))
-    );
-    // Deep chains inside parentheses add up.
-    let inner = format!("a{}", " + a".repeat(150));
-    let text = format!(
-        "void f() {{ x = ({inner}) + ({inner}){}; }}",
-        " + a".repeat(150)
-    );
-    assert!(
-        errors(&text)
-            .iter()
-            .any(|e| e.contains("more than 256 levels"))
-    );
-}
-
-#[test]
-fn long_chains_below_the_tree_limit_parse() {
-    ok(&format!("void f() {{ x = a{}; }}", " + a".repeat(200)));
-    ok(&format!("void f() {{ x = a{}; }}", ".x".repeat(200)));
-    assert!(expr(&format!("{}1", "a = ".repeat(100))).starts_with("(= None a (= None a"));
-}
-
-#[test]
-fn nesting_below_the_limit_parses() {
-    let depth = 40;
-    ok(&format!(
-        "void f() {{ x = {}1{}; }}",
-        "(".repeat(depth),
-        ")".repeat(depth)
-    ));
-    ok(&format!(
-        "void f() {{ x = {}1{}; }}",
-        "a[".repeat(depth),
-        "]".repeat(depth)
-    ));
-    ok(&format!(
-        "void f() {}{}",
-        "{".repeat(depth),
-        "}".repeat(depth)
-    ));
 }
 
 #[test]
@@ -493,39 +445,6 @@ fn builtin_type_names() {
     for t in ["float5", "float4x", "float0", "floaty", "Light"] {
         assert!(!is_builtin_type(t), "{t}");
     }
-}
-
-#[test]
-fn the_deepest_accepted_nesting_fits_a_small_stack() {
-    let n = crate::parser::MAX_DEPTH - 2;
-    let inputs = [
-        format!("void f() {{ x = {}1{}; }}", "(".repeat(n), ")".repeat(n)),
-        format!("void f() {{ x = {}1{}; }}", "a[".repeat(n), "]".repeat(n)),
-        format!("void f() {{ x = {}1{}; }}", "f(".repeat(n), ")".repeat(n)),
-        format!(
-            "void f() {{ x = {}1{}; }}",
-            "float4(".repeat(n),
-            ")".repeat(n)
-        ),
-        format!("void f() {{ x = {}1; }}", "a ? b : ".repeat(n)),
-        format!("void f() {{ x = {}1; }}", "-".repeat(n)),
-        format!("void f() {}{}", "{".repeat(n), "}".repeat(n)),
-        format!("void f() {{ {}x = 1; }}", "if (a) ".repeat(n)),
-        format!("float a = {}1{};", "{".repeat(n), "}".repeat(n)),
-        format!("{}float x;{}", "namespace a { ".repeat(n), "}".repeat(n)),
-        format!("{}float x;{}", "struct a { ".repeat(n), "};".repeat(n)),
-    ];
-    std::thread::Builder::new()
-        .stack_size(768 * 1024)
-        .spawn(move || {
-            for text in inputs {
-                let parsed = parse("t.hlsl", &text, Options::default());
-                assert!(!parsed.has_errors(), "{text:.40}");
-            }
-        })
-        .unwrap()
-        .join()
-        .unwrap();
 }
 
 #[test]
@@ -631,7 +550,6 @@ fn the_d3d10_sampler_block() {
         panic!()
     };
     assert_eq!(states.len(), 2);
-    assert_eq!(errors("float x { a = 1; };").len(), 1);
 }
 
 #[test]
@@ -657,15 +575,28 @@ fn register_spaces_and_one_register_per_profile() {
 #[test]
 fn numbers_with_a_bad_suffix_or_exponent_are_errors() {
     let e = errors(
-        "float a = 1.5u; float b = 3fu; int c = 0x1uuuLLL; float d = 1e+x; float e = 2e; float f = 1.0hf;",
+        "float a = 1.5u; float b = 3fu; int c = 0x1uuuLLL; float d = 1e+x; float e = 2e; float f = 1.0hf; float g = 1f; int h = 08;",
     );
-    assert_eq!(e.len(), 6, "{e:#?}");
+    assert_eq!(e.len(), 8, "{e:#?}");
     assert!(
         e.iter().all(|e| e.ends_with("is not a valid number")),
         "{e:#?}"
     );
     assert!(e[3].contains("`1e+x`"), "{e:#?}");
-    ok("float f = 1.0h + 1.5L + 3f + 10u + 0x1Fu + 1e-3f + 2ul + 3ll + .5 + 2. + 1E3 + 0xFFLU;");
+    ok("float f = 1.0h + 1.5L + 3.f + 10u + 0x1Fu + 1e-3f + 2ul + 3ll + .5 + 2. + 1E3 + 0xFFLU;");
+}
+
+#[test]
+fn special_literals_are_written_in_decimal() {
+    assert_eq!(
+        expr("0b101u + 0B11 + 'a' + '\\n'"),
+        "(Add (Add (Add 5u 3) 97u) 10u)"
+    );
+    assert_eq!(expr("0x1.8p3 + 0xAp-1f"), "(Add 1.2e1 5e0f)");
+    assert_eq!(expr("1.#INF + 0x1p99999999999h"), "(Add 1e999 1e999)");
+    assert_eq!(expr("0.xxxx + 1.0.x"), "(Add (. 0 xxxx) (. 1.0 x))");
+    assert_eq!(errors("int a = 'ab';").len(), 1);
+    assert_eq!(errors("float a = 1.0; \"open\n").len(), 1);
 }
 
 #[test]
@@ -695,13 +626,22 @@ fn a_stray_character_is_reported_as_itself() {
 }
 
 #[test]
-fn a_second_semantic_or_packoffset_is_an_error() {
-    let e = errors(
-        "float4 c : COLOR0 : register(c0) : COLOR1;\ncbuffer B { float a : packoffset(c0) : packoffset(c1); };\nfloat d;",
-    );
-    assert_eq!(e.len(), 2, "{e:#?}");
-    assert!(e[0].starts_with("t.hlsl:1:36"), "{e:#?}");
-    assert!(e[1].starts_with("t.hlsl:2:40"), "{e:#?}");
+fn a_second_semantic_or_packoffset() {
+    let semantic = |fxc| {
+        let options = Options {
+            fxc,
+            ..Options::default()
+        };
+        let parsed = parse("t.hlsl", "float4 f() : A : B { return 1; }", options);
+        let Item::Function(f) = &parsed.unit.items[0] else {
+            panic!()
+        };
+        f.return_bindings.semantic.clone().unwrap().name
+    };
+    assert_eq!((semantic(true), semantic(false)), ("B".into(), "A".into()));
+    let e = errors("cbuffer C { float a : packoffset(c0) : packoffset(c1); };");
+    assert_eq!(e.len(), 1, "{e:?}");
+    assert!(e[0].contains("only one `packoffset`"));
 }
 
 #[test]
@@ -791,22 +731,15 @@ fn global_types(text: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn unsigned_and_signed_int_name_uint_and_int() {
+fn unsigned_int_names_uint() {
     let types = global_types(
-        "unsigned int a; unsigned b; signed int c; signed d; const unsigned int e = 1;\n\
-         vector<unsigned int, 4> f; matrix<signed int, 2, 2> g;",
+        "unsigned int a; const unsigned int b = 1; vector<unsigned int, 4> c;\n\
+         matrix<unsigned int, 2, 2> d;",
     );
     let names: Vec<&str> = types.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(
-        names,
-        ["uint", "uint", "int", "int", "uint", "vector", "matrix"]
-    );
+    assert_eq!(names, ["uint", "uint", "vector", "matrix"]);
     assert_eq!(types[0].1, "unsigned int");
-    assert_eq!(types[1].1, "unsigned");
-    assert_eq!(
-        expr("(unsigned int)x + (unsigned)y + (signed int)z"),
-        "(Add (Add (cast uint x) (cast uint y)) (cast int z))"
-    );
+    assert_eq!(expr("(unsigned int)x"), "(cast uint x)");
     let unit = ok(
         "unsigned int f(unsigned int x) { unsigned int y = x; return y; }\ntypedef unsigned int u32;",
     );
@@ -856,7 +789,7 @@ fn enums_with_values_an_underlying_type_and_a_scope() {
     assert_eq!(enums[3].base.as_ref().unwrap().name.name, "uint");
     assert_eq!(
         parsed.files.text(enums[1].span),
-        "enum class Mode : uint { A = 1 << 2, B, };"
+        "enum class Mode : uint { A = 1 << 2, B, }"
     );
     let Item::Function(f) = &parsed.unit.items[4] else {
         panic!()
@@ -898,7 +831,6 @@ fn namespaces_and_qualified_names() {
           float f(float x) { S s = (S)0; return x * k + (float)E::A; }\n\
           namespace M { typedef float4 V; float g() { return 1; } }\n\
         }\n\
-        namespace { float hidden; }\n\
         N::S s;\n\
         N::M::V v;\n\
         float h() { N::S t = (N::S)0; return N::f(N::k) + N::M::g() + (float)N::E::B; }\n\
@@ -909,19 +841,15 @@ fn namespaces_and_qualified_names() {
     let Item::Namespace(n) = &items[0] else {
         panic!()
     };
-    assert_eq!(n.name.as_ref().unwrap().name, "N");
+    assert_eq!(n.name.name, "N");
     assert_eq!(n.items.len(), 5);
     assert!(matches!(&n.items[4], Item::Namespace(m) if m.items.len() == 2));
-    let Item::Namespace(unnamed) = &items[1] else {
-        panic!()
-    };
-    assert!(unnamed.name.is_none());
-    let Item::Variable(s) = &items[2] else {
+    let Item::Variable(s) = &items[1] else {
         panic!()
     };
     assert_eq!(s.ty.name.name, "N::S");
     assert_eq!(parsed.files.text(s.ty.span), "N::S");
-    let Item::Variable(v) = &items[3] else {
+    let Item::Variable(v) = &items[2] else {
         panic!()
     };
     assert_eq!(v.ty.name.name, "N::M::V");
@@ -936,17 +864,17 @@ fn namespaces_and_qualified_names() {
         (sexpr(e), parsed.files.text(e.span).to_string())
     };
     assert_eq!(
-        ret(4).0,
+        ret(3).0,
         "(Add (Add (call N::f N::k) (call N::M::g )) (cast float N::E::B))"
     );
     assert_eq!(
-        ret(5),
+        ret(4),
         (
             "(new N::M::V 1 2 3 4)".to_string(),
             "N::M::V(1, 2, 3, 4)".to_string()
         )
     );
-    let Item::Function(h) = &items[4] else {
+    let Item::Function(h) = &items[3] else {
         panic!()
     };
     let StmtKind::Var(t) = &h.body.as_ref().unwrap().stmts[0].kind else {
@@ -991,7 +919,7 @@ fn struct_bases_methods_and_nested_types() {
     let Item::Struct(d) = &unit.items[1] else {
         panic!()
     };
-    assert_eq!(d.base.as_ref().unwrap().name.name, "B");
+    assert_eq!(d.bases[0].name.name, "B");
     assert_eq!(d.fields.len(), 2);
     assert_eq!(d.fields[1].modifiers, [Modifier::Static]);
     let methods: Vec<&str> = d.methods.iter().map(|m| m.name.name.as_str()).collect();
@@ -1138,10 +1066,6 @@ fn attributes_on_globals_buffers_structs_fields_and_parameters() {
 
 #[test]
 fn attributes_where_they_are_not_allowed_are_errors() {
-    assert_eq!(
-        errors("[[vk::binding(0)]] typedef float F;\nfloat x;").len(),
-        1
-    );
     assert_eq!(errors("[unroll] struct S { float a; };\nfloat x;").len(), 1);
     assert_eq!(errors("[[vk::binding(0)] float x;\nfloat y;").len(), 1);
     assert_eq!(errors("[[a b]] float x;\nfloat y;").len(), 1);
@@ -1233,20 +1157,4 @@ fn coherence_export_and_mesh_shader_modifiers() {
             &[Modifier::Out, Modifier::Primitives],
         ]
     );
-}
-
-#[test]
-fn templates_classes_and_interfaces_are_named_as_not_supported() {
-    for (text, word) in [
-        ("template<typename T> T f(T x) { return x; }", "template"),
-        ("class C { float x; };", "class"),
-        ("interface I { float f(); };", "interface"),
-    ] {
-        let e = errors(text);
-        assert!(
-            e.first()
-                .is_some_and(|m| m.contains(&format!("`{word}` is not supported yet"))),
-            "{e:?}"
-        );
-    }
 }

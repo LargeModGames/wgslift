@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 414" width="760" height="414" role="img" font-family="system-ui, 'Segoe UI', sans-serif" font-size="13">
+<title>Held-out part: shaders whose WGSL naga and Tint accept, for HLSL that DXC accepts</title>
+<rect width="760" height="414" fill="#ffffff"/>
+<text x="16.0" y="26.0" text-anchor="start" fill="#191919">Held-out part: shaders whose WGSL naga and Tint accept, for HLSL that DXC accepts</text>
+<circle cx="22.0" cy="46.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<text x="34.0" y="50.0" text-anchor="start" fill="#666666">strict</text>
+<circle cx="92.0" cy="46.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="104.0" y="50.0" text-anchor="start" fill="#666666">adapted</text>
+<line x1="172.0" y1="46.0" x2="196.0" y2="46.0" stroke="#8a8a8a" stroke-width="2"/>
+<text x="204.0" y="50.0" text-anchor="start" fill="#666666">95 % interval over the projects, adapted</text>
+<line x1="176.0" y1="66.0" x2="176.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="176.0" y="402.0" text-anchor="middle" fill="#666666">0 %</text>
+<line x1="306.0" y1="66.0" x2="306.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="306.0" y="402.0" text-anchor="middle" fill="#666666">25 %</text>
+<line x1="436.0" y1="66.0" x2="436.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="436.0" y="402.0" text-anchor="middle" fill="#666666">50 %</text>
+<line x1="566.0" y1="66.0" x2="566.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="566.0" y="402.0" text-anchor="middle" fill="#666666">75 %</text>
+<line x1="696.0" y1="66.0" x2="696.0" y2="384.0" stroke="#e4e4e4" stroke-width="1"/>
+<text x="696.0" y="402.0" text-anchor="middle" fill="#666666">100 %</text>
+<text x="162.0" y="90.0" text-anchor="end" fill="#191919">wgslift</text>
+<line x1="374.1" y1="86.0" x2="612.7" y2="86.0" stroke="#257de0" stroke-width="2"/>
+<circle cx="477.8" cy="86.0" r="5" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+<circle cx="477.8" cy="86.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="90.0" text-anchor="end" fill="#191919">58.0 %</text>
+<text x="162.0" y="124.0" text-anchor="end" fill="#191919">Slang</text>
+<line x1="253.1" y1="120.0" x2="387.7" y2="120.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="308.2" cy="120.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="308.2" cy="120.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="124.0" text-anchor="end" fill="#191919">25.4 %</text>
+<text x="162.0" y="158.0" text-anchor="end" fill="#191919">Slang (SPIR-V) + Tint</text>
+<line x1="276.2" y1="154.0" x2="442.2" y2="154.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="293.8" cy="154.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="341.9" cy="154.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="158.0" text-anchor="end" fill="#191919">31.9 %</text>
+<text x="162.0" y="192.0" text-anchor="end" fill="#191919">DXC + Tint</text>
+<line x1="314.5" y1="188.0" x2="487.3" y2="188.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="381.1" cy="188.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="388.6" cy="188.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="192.0" text-anchor="end" fill="#191919">40.9 %</text>
+<text x="162.0" y="226.0" text-anchor="end" fill="#191919">DXC + naga</text>
+<line x1="356.6" y1="222.0" x2="540.2" y2="222.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="423.5" cy="222.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="448.5" cy="222.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="226.0" text-anchor="end" fill="#191919">52.4 %</text>
+<text x="162.0" y="260.0" text-anchor="end" fill="#191919">glslang + Tint</text>
+<line x1="245.5" y1="256.0" x2="375.0" y2="256.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="292.0" cy="256.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="297.6" cy="256.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="260.0" text-anchor="end" fill="#191919">23.4 %</text>
+<text x="162.0" y="294.0" text-anchor="end" fill="#191919">glslang + naga</text>
+<line x1="247.4" y1="290.0" x2="383.2" y2="290.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="292.0" cy="290.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="301.9" cy="290.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="294.0" text-anchor="end" fill="#191919">24.2 %</text>
+<text x="162.0" y="328.0" text-anchor="end" fill="#191919">CrossTL</text>
+<line x1="186.9" y1="324.0" x2="242.5" y2="324.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="207.2" cy="324.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="207.2" cy="324.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="328.0" text-anchor="end" fill="#191919">6.0 %</text>
+<text x="162.0" y="362.0" text-anchor="end" fill="#191919">OneShader</text>
+<line x1="242.2" y1="358.0" x2="361.5" y2="358.0" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="278.9" cy="358.0" r="5" fill="#ffffff" stroke="#8a8a8a" stroke-width="2"/>
+<circle cx="288.9" cy="358.0" r="5" fill="#8a8a8a" stroke="#ffffff" stroke-width="2"/>
+<text x="752.0" y="362.0" text-anchor="end" fill="#191919">21.7 %</text>
+</svg>

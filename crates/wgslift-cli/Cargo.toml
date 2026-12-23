@@ -1,14 +1,15 @@
 [package]
 name = "wgslift-cli"
-description = "The wgslift command: translates Direct3D 9 era HLSL shaders to WGSL"
+description = "The wgslift command: compiles HLSL shaders to WGSL, with their reflection as JSON"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-readme = "../../README.md"
-keywords = ["hlsl", "wgsl", "shader", "translator", "cli"]
+homepage.workspace = true
+readme = "README.md"
+keywords = ["hlsl", "wgsl", "shader", "webgpu", "cli"]
 categories = ["graphics", "command-line-utilities", "compilers"]
 
 [[bin]]
@@ -16,8 +17,9 @@ name = "wgslift"
 path = "src/main.rs"
 
 [dependencies]
-wgslift = { path = "../wgslift", version = "0.2.0", features = ["serde"] }
+wgslift = { path = "../wgslift", version = "0.3.0", features = ["serde"] }
 naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [lints]

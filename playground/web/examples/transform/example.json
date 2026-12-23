@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "id": "transform",
+  "title": "Instances",
+  "group": "Getting started",
+  "summary": "A compute shader places 900 cubes, and a vertex and a pixel shader draw them.",
+  "about": [
+    "The compute shader writes a structured buffer with a matrix for each cube. The vertex shader reads the matrix of its instance.",
+    "wgslift links the outputs of the vertex shader to the inputs of the pixel shader by their semantics.",
+    "Try: change GoldenAngle to 2.4."
+  ],
+  "shows": ["StructuredBuffer", "row_major", "SV_InstanceID", "nointerpolation", "vertex and pixel stage"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 3,
+  "files": ["transform.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "cubes": { "buffer": 900 },
+    "depth": { "texture": "depth32float", "size": "screen" }
+  },
+  "passes": [
+    { "file": "transform.hlsl", "compute": "Place", "threads": "cubes", "bind": { "placed": "cubes" } },
+    { "file": "transform.hlsl", "vertex": "Vertex", "pixel": "Pixel", "to": "screen", "depth": "depth", "clear": [0.105, 0.118, 0.142, 1], "draw": { "instances": "cubes" } }
+  ],
+  "parameters": {
+    "Look.height": { "label": "Height", "min": 0, "max": 1 },
+    "Look.ripples": { "label": "Ripples", "min": 0.2, "max": 3 },
+    "Look.size": { "label": "Size", "min": 0.03, "max": 0.2 }
+  },
+  "camera": {
+    "start": [30, 25, 6.2], "pitch": [4, 85], "distance": [3, 12], "target": [0, 0.25, 0], "fov": 42,
+    "drift": { "pitch": 3, "yaw": 25, "seconds": 60 }
+  }
+}

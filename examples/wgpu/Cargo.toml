@@ -1,0 +1,15 @@
+[package]
+name = "wgpu-triangle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bytemuck = "1"
+pollster = "1"
+wgpu = "31"
+wgslift.workspace = true
+
+[dev-dependencies]
+wgpu = { version = "31", features = ["noop"] }

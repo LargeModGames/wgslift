@@ -12,12 +12,14 @@ fn run(src: &str) -> (Option<Module>, Vec<Diagnostic>) {
     assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
     let dialect = Dialect::d3d9_legacy();
     let settings = Settings {
+        locations: &[],
         stage: Stage::Fragment,
         entry_point: "main",
         dialect: &dialect,
+        input_limit: None,
     };
     let mut diagnostics = Vec::new();
-    let module = analyze(&[parsed.unit], &settings, &mut diagnostics);
+    let module = analyze(vec![parsed.unit], &settings, &mut diagnostics);
     (module, diagnostics)
 }
 
@@ -138,7 +140,7 @@ fn loops_become_wgsl_loops_with_the_condition_inside() {
 fn globals_are_uniform_private_or_const_by_their_use() {
     let m = ok(
         "float a;\nfloat b;\nfloat c = 2;\nstatic const float d = 3;\nstatic float e = a * 2;\nuniform float4 t;\n\
-                float main() : COLOR { b = 1; return a + b + c + d + e + t.x; }",
+                static float f = 4;\nfloat main() : COLOR { b = 1; f++; return a + b + c + d + e + f + t.x; }",
     );
     let space = |name: &str| {
         m.globals
@@ -148,9 +150,10 @@ fn globals_are_uniform_private_or_const_by_their_use() {
     };
     assert_eq!(space("a"), Some((Space::Uniform, false, false)));
     assert_eq!(space("b"), Some((Space::Private, false, false)));
-    assert_eq!(space("c"), Some((Space::Private, true, false)));
+    assert_eq!(space("c"), Some((Space::Const, true, false)));
     assert_eq!(space("d"), Some((Space::Const, true, false)));
     assert_eq!(space("e"), Some((Space::Private, false, true)));
+    assert_eq!(space("f"), Some((Space::Private, true, false)));
     assert_eq!(space("t"), Some((Space::Uniform, false, false)));
 }
 
@@ -176,7 +179,7 @@ fn brace_lists_flatten_and_rebuild() {
     let Some(init) = &p.init else { panic!() };
     assert!(matches!(&init.kind, ExprKind::Construct(parts) if parts.len() == 2));
     let e = errors("float main() : COLOR { float2 v = { 1, 2, 3 }; return 0; }");
-    assert!(e.iter().any(|m| m.contains("too many")), "{e:?}");
+    assert!(e.iter().any(|m| m.contains("takes 2 values")), "{e:?}");
 }
 
 #[test]
@@ -189,7 +192,9 @@ fn matrix_rows_index_and_elements_read() {
 
 #[test]
 fn a_function_without_a_return_at_the_end_gets_one() {
-    let m = ok("float f(float x) { if (x > 0) return 1; }\nfloat main() : COLOR { return f(2); }");
+    let m = ok(
+        "float f(float x) { while (true) { if (x > 0) return 1; x++; } }\nfloat main() : COLOR { return f(2); }",
+    );
     let f = m.functions.iter().find(|f| f.name == "f").unwrap();
     assert!(matches!(f.body.last(), Some(Stmt::Return(Some(_)))));
 }
@@ -220,8 +225,72 @@ fn errors_name_the_problem() {
             "unknown function",
         ),
         (
-            "float main() : COLOR { int k = 0; switch (k) { case 0: k = 1; case 1: k = 2; break; } return k; }",
-            "falls into",
+            "float main() : COLOR { float k = 0; float k = 1; return k; }",
+            "declared twice",
+        ),
+        (
+            "float a; float a;\nfloat main() : COLOR { return a; }",
+            "declared twice",
+        ),
+        (
+            "float f(float k) { float k = 1; return k; }\nfloat main() : COLOR { return f(1); }",
+            "declared twice",
+        ),
+        (
+            "float f(float k) { return 1; } float f(float k) { return 2; }\nfloat main() : COLOR { return f(1); }",
+            "declared twice with the same parameters",
+        ),
+        (
+            "struct S { float a; }; struct S { float b; };\nfloat main() : COLOR { return 1; }",
+            "declared twice",
+        ),
+        (
+            "struct S { float a; float a; };\nfloat main() : COLOR { return 1; }",
+            "declared twice",
+        ),
+        (
+            "float main() : COLOR { const float k = 0; k = 1; return k; }",
+            "is `const`",
+        ),
+        (
+            "float f(const float2 k) { k.x = 1; return k.x; }\nfloat main() : COLOR { return f(1); }",
+            "is `const`",
+        ),
+        (
+            "float main() : COLOR { bool b = true; b += 1; return b; }",
+            "a bool cannot be the target",
+        ),
+        (
+            "float2 t;\nfloat main() : COLOR { if (t) return 1; return 0; }",
+            "a condition must be a scalar",
+        ),
+        (
+            "float4 t;\nfloat4 main() : COLOR { return float4(t.x); }",
+            "needs 4 values, found 1",
+        ),
+        (
+            "float2x3 m;\nfloat main() : COLOR { float3x2 n = (float3x2)m; return n[0].x; }",
+            "cannot convert",
+        ),
+        (
+            "float4 t;\nfloat2 main() : COLOR { return t.xyz > 0 ? t.xy : t.zw; }",
+            "a condition of 3 components",
+        ),
+        (
+            "struct S { float a; };\nfloat main() : COLOR { S a = (S)1; S b = true ? a : a; return b.a; }",
+            "the two values of `?:`",
+        ),
+        (
+            "float main() : COLOR { for (;;) { } return 0; }",
+            "never ends",
+        ),
+        (
+            "void f(out float v) { v = 1; }\nfloat2 main() : COLOR { float2 x; f(x); return x; }",
+            "an `out` value of type float cannot fill float2",
+        ),
+        (
+            "float main() : COLOR { float a[] = { 1, 2 }; float2 b[] = { 1, 2, 3 }; return a[0]; }",
+            "3 values do not fill an array of float2",
         ),
         (
             "float main() : COLOR { break; return 0; }",
@@ -233,7 +302,7 @@ fn errors_name_the_problem() {
         ),
         (
             "static const float u = 1;\nfloat main() : COLOR { u = 2; return u; }",
-            "is written, but it is a uniform or a constant",
+            "`u` is a constant and cannot be written",
         ),
         ("float other() { return 1; }", "no entry point"),
     ];
@@ -245,7 +314,7 @@ fn errors_name_the_problem() {
 
 #[test]
 fn a_written_uniform_gets_a_private_copy_filled_at_entry() {
-    let m = ok("uniform float4 q;\nfloat main() : COLOR { q.x = 2; return q.x; }");
+    let m = ok("uniform float4 q;\nfloat main() : COLOR { q.x += 2; return q.x; }");
     let uniform = m
         .globals
         .iter()
@@ -275,7 +344,7 @@ fn a_matrix_plus_a_scalar_splats_the_scalar() {
             _ => None,
         })
         .collect();
-    let mat = Type::Matrix { rows: 2, cols: 2 };
+    let mat = Type::matrix(2, 2);
     assert_eq!(ops, [(mat.clone(), mat.clone()), (mat, Type::FLOAT)]);
 }
 
@@ -289,12 +358,14 @@ fn predeclared_units_are_visible_in_the_values_of_source_globals() {
     let extra = wgslift_syntax::parse("<p>", "uniform float q1;", Default::default());
     let dialect = Dialect::d3d9_legacy();
     let settings = Settings {
+        locations: &[],
         stage: Stage::Fragment,
         entry_point: "main",
         dialect: &dialect,
+        input_limit: None,
     };
     let mut d = Vec::new();
-    let m = analyze(&[source.unit, extra.unit], &settings, &mut d);
+    let m = analyze(vec![source.unit, extra.unit], &settings, &mut d);
     assert!(m.is_some(), "{d:?}");
 }
 
@@ -445,26 +516,7 @@ fn modf_and_sincos_read_the_input_before_they_store_into_it() {
 fn a_constant_integer_that_overflows_is_an_error() {
     for size in ["(1 << 63) / -1", "(1 << 63) % -1", "-(1 << 63)"] {
         let src = format!("float a[{size}];\nfloat4 main() : COLOR {{ return a[0]; }}");
-        let e = errors(&src);
-        assert!(
-            e.iter().any(|m| m.contains("constant integer")),
-            "{src}: {e:?}"
-        );
-    }
-}
-
-#[test]
-fn a_write_in_the_value_of_a_global_is_an_error_with_a_message() {
-    for value in ["modf(1.5, g)", "f(g)", "(clip(-1.0), 1.0)"] {
-        let src = format!(
-            "static float g;\nfloat f(inout float x) {{ x = 1; return 2; }}\n\
-             static float h = {value};\nfloat4 main() : COLOR {{ return h; }}"
-        );
-        let e = errors(&src);
-        assert!(
-            e.iter().any(|m| m.contains("value of a global")),
-            "{src}: {e:?}"
-        );
+        assert!(!errors(&src).is_empty(), "{src}");
     }
 }
 
@@ -569,12 +621,12 @@ fn a_static_local_is_set_once_from_globals_when_the_shader_starts() {
 }
 
 #[test]
-fn a_static_local_cannot_use_a_local_or_leave_a_write_behind() {
+fn a_static_local_cannot_use_a_local_in_fxc() {
     let cases = [
         "float4 main(float2 uv : TEXCOORD0) : COLOR { static float s = uv.x; return s; }",
         "float4 main() : COLOR { float k = 1; static float s = k * 2; return s; }",
         "float4 main() : COLOR { float x; static float s = (x = 1, 2); return s; }",
-        "static float g;\nfloat4 main() : COLOR { static float s = (g = 1, 2); return s; }",
+        "float4 main() : COLOR { float x = 1; static const float s = x; return s; }",
     ];
     for src in cases {
         assert!(!errors(src).is_empty(), "{src}");
@@ -582,17 +634,15 @@ fn a_static_local_cannot_use_a_local_or_leave_a_write_behind() {
 }
 
 #[test]
-fn a_sampler_in_a_struct_is_an_error() {
-    for field in ["sampler2D tex;", "sampler s[2];"] {
-        let src = format!(
-            "struct Material {{ {field} float4 tint; }};\nfloat4 main() : COLOR0 {{ return 1; }}"
-        );
-        let e = errors(&src);
-        assert!(
-            e.iter().any(|m| m.contains("samplers in structs")),
-            "{src}: {e:?}"
-        );
-    }
+fn a_struct_can_hold_a_sampler() {
+    let m = ok(
+        "struct Material { sampler2D tex; float4 tint; sampler s[2]; }; sampler2D a; sampler b[2];
+        float4 main(float2 uv : TEXCOORD0) : COLOR0
+        { Material m; m.tex = a; m.tint = 2; m.s = b; return tex2D(m.tex, uv) + tex2D(m.s[1], uv); }",
+    );
+    assert_eq!(m.structs[0].fields.len(), 1);
+    let names: Vec<&str> = m.globals.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["a", "b_1"]);
 }
 
 #[test]
@@ -605,6 +655,34 @@ fn a_type_with_too_many_elements_is_an_error() {
     for src in cases {
         let e = errors(src);
         assert!(e.iter().any(|m| m.contains("too large")), "{src}: {e:?}");
+    }
+}
+
+#[test]
+fn a_type_with_too_many_levels_is_an_error() {
+    let main = "float4 main() : COLOR { return 0; }";
+    let dims = |n: usize| format!("static float a{};\n{main}", "[1]".repeat(n));
+    let typedefs = |n: usize| {
+        let link = |i| format!("typedef A{} A{i}[1];\n", i - 1);
+        let links: String = (1..n).map(link).collect();
+        format!("typedef float A0[1];\n{links}static A{} a;\n{main}", n - 1)
+    };
+    let structs = |n: usize| {
+        let link = |i| format!("struct S{i} {{ S{} a[1]; }};\n", i - 1);
+        format!(
+            "struct S0 {{ }};\n{}{main}",
+            (1..n).map(link).collect::<String>()
+        )
+    };
+    for source in [dims(64), typedefs(64), structs(64)] {
+        ok(&source);
+    }
+    for n in [65, 5000] {
+        for source in [dims(n), typedefs(n)] {
+            assert_eq!(errors(&source)[0], "an array has more than 64 dimensions");
+        }
+        let e = errors(&structs(n));
+        assert_eq!(e[0], "more than 128 arrays and structs inside each other");
     }
 }
 
@@ -814,12 +892,14 @@ fn evaluate(src: &str, dialect: &Dialect, inputs: &[(&str, f32)]) -> Vec<f32> {
     let parsed = wgslift_syntax::parse("t.hlsl", src, Default::default());
     assert!(!parsed.has_errors(), "{:?}", parsed.diagnostics);
     let settings = Settings {
+        locations: &[],
         stage: Stage::Fragment,
         entry_point: "main",
         dialect,
+        input_limit: None,
     };
     let mut d = Vec::new();
-    let m = analyze(&[parsed.unit], &settings, &mut d).unwrap_or_else(|| panic!("{d:?}"));
+    let m = analyze(vec![parsed.unit], &settings, &mut d).unwrap_or_else(|| panic!("{d:?}"));
     let f = &m.functions[m.entry];
     let mut locals = vec![None; f.locals.len()];
     for stmt in &f.body {

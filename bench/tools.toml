@@ -1,0 +1,367 @@
+# Every program of the benchmark and every flag it gets. `bench check` compares the hashes,
+# and no command runs a program with another hash. naga has no download, so your own build
+# counts when `--version` prints `reports`. run.json has the hash of every program that ran.
+#
+# Words in an `args` line:
+#   {input} {spv} {wgsl}    the files
+#   {entry} {model}         the entry point, and the shader model such as 6_6
+#   {stage}                 from `stages`
+#   {includes} {defines}    `include` for each folder, `define` for each macro
+#   {when}                  the entries of `when` for the stage and for the language
+#   {project}               `project`, for shaders whose project turns on 16-bit types
+#   {registers}             `register` for each register, with its number and the one it gets
+#   {more}                  the flags of the step
+#
+# A pipeline runs its steps in order and stops at the first one that both validators accept.
+# The first step is the strict configuration. The macros of later steps name types and functions
+# that a program does not have. The steps were chosen on the development part of the corpus and
+# then frozen. Every pipeline gets the same bindings: one group,
+# b + 0, t + 100, s + 300, u + 500, and matrices in column-major order, the default of HLSL.
+# Only wgslift has a flag for the place of a counter, and CrossTL has none for any binding.
+
+[[tool]]
+name = "wgslift"
+version = "this repository"
+url = "https://github.com/LargeModGames/wgslift"
+licence = "MIT OR Apache-2.0"
+program = "wgslift.exe" # `--wgslift <file>`; run.json has its hash
+crash = 101 # a panic
+files = []
+
+[[tool]]
+name = "slangc"
+version = "2026.24.2 (2026-12-18)"
+url = "https://github.com/shader-slang/slang/releases/download/v2026.24.2/slang-2026.24.2-windows-x86_64.zip"
+archive_sha256 = "fb138ece3d9d67ecd34006a19cd08e60e089e3bbe2fab6949f6ae7f09bada757"
+licence = "Apache-2.0 WITH LLVM-exception"
+program = "slang-2026.24.2/bin/slangc.exe"
+crash = 3 # its help: "an internal compiler error, an assertion, an exception or an abort"
+files = [
+    { path = "slang-2026.24.2/bin/slangc.exe", sha256 = "c5731f3f70a4fb75e1dce5962ab5931ff2f848b9c085d6849f898518b39e206c" },
+    { path = "slang-2026.24.2/bin/slang-compiler.dll", sha256 = "e30e2c4c62f9a111a370df3da7ffe78d686b4d33c084650f4c3569fba45cbfb2" },
+    { path = "slang-2026.24.2/bin/slang-glslang.dll", sha256 = "08087ac4cd660dd6ed25fa72a045165d4c710251698c5757c88aab957200c543", pipeline = "slang-tint" }, # spirv-opt
+]
+
+[[tool]]
+name = "dxc"
+version = "1.10.2611 (2026-12-02)"
+url = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+archive_sha256 = "c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113"
+licence = "MIT, LLVM and Microsoft terms"
+program = "dxc-1.10.2611/bin/x64/dxc.exe"
+files = [
+    { path = "dxc-1.10.2611/bin/x64/dxc.exe", sha256 = "b72f208e5df4d40c7eb52a241942f49f88dccc377af6701b4b575f80a8b1cc0c" },
+    { path = "dxc-1.10.2611/bin/x64/dxcompiler.dll", sha256 = "518cca724267f5d89e1ab5610b70cdcb29311ed65bb9f20ce956f451e7245238" },
+]
+
+[[tool]]
+name = "glslang"
+version = "16.7.0 (2026-12-01)"
+url = "https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-windows-x86_64-release.zip"
+archive_sha256 = "33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1"
+licence = "BSD-3-Clause and others"
+program = "glslang-16.7.0/bin/glslang.exe"
+files = [
+    { path = "glslang-16.7.0/bin/glslang.exe", sha256 = "df70126aa068f81fcd6e09103465e558d440756d9aeddf7195c57ad077685d66" },
+]
+
+[[tool]]
+name = "tint"
+version = "Dawn v20261221.172529, revision 3cc310ee3f68"
+url = "https://github.com/google/dawn/releases/download/v20261221.172529/Dawn-3cc310ee3f687b57d306d3d855551654abbf1a77-windows-latest-Release.tar.gz"
+archive_sha256 = "cb07459011721180887166f912a82487d837a59b9e52838f5f1c2377cad2b310"
+licence = "BSD-3-Clause"
+program = "dawn-tint-20261221.172529/tint.exe"
+files = [
+    { path = "dawn-tint-20261221.172529/tint.exe", sha256 = "3973e9c28801273f455d1b252741848bc0b326187e194be2f328017914d2061e" },
+]
+
+# Built with `cargo install naga-cli --version 31.0.1 --locked` and rustc 1.100.1.
+[[tool]]
+name = "naga"
+version = "naga-cli 31.0.1 (2026-12-05)"
+reports = "31.0.1"
+url = "https://crates.io/crates/naga-cli/31.0.1"
+licence = "MIT OR Apache-2.0"
+program = "naga-cli-31.0.1/bin/naga.exe"
+crash = 101 # a panic
+files = [
+    { path = "naga-cli-31.0.1/bin/naga.exe", sha256 = "9aa3e3c4eced0f7d1490f7cb690dddf7d82d9cf6af08d33185b26b705943d1f1" },
+]
+
+# Without the program a pipeline is left out, and the report says so.
+[[tool]]
+name = "crosstl"
+version = "3.9.1 (2026-12-22)"
+url = "https://files.pythonhosted.org/packages/f9/5c/f75669ac3a3be8bb2c2a18c07bb64e12fdfee35fe209dcb774a4bd18c698/crosstl-3.9.1-py3-none-any.whl"
+archive_sha256 = "831100019f31346e108bd3ee01cbc58e82dcd1ddc54614075da70257d34f070e"
+licence = "Apache-2.0"
+program = "crosstl-3.9.1/python/python.exe" # 3.12.10, see README.md
+usage = 2
+files = [
+    { path = "crosstl-3.9.1/python/python.exe", sha256 = "4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a", runtime = true },
+    { path = "crosstl-3.9.1/python/python312.dll", sha256 = "9a0e3435aaa680d868150f87ab3e388ad2eebc22f87e036155c7b4eda8cd2120", runtime = true },
+    { path = "crosstl-3.9.1/crosstl-3.9.1-py3-none-any.whl", sha256 = "831100019f31346e108bd3ee01cbc58e82dcd1ddc54614075da70257d34f070e" },
+]
+
+[[tool]]
+name = "oneshader"
+version = "1.7.3 (2026-12-04)"
+url = "https://www.nuget.org/packages/RecursiveAI.OneShader.Tool/1.7.3"
+archive_sha256 = "ec3f89fc7f704c44f57270ccacfddeed06c2d0b0966d3dd21089c4e865dce647"
+licence = "MIT OR Apache-2.0"
+program = "oneshader-net-1.7.3/oneshader.exe" # made by the installation, so it has no hash here
+crash = -532462766 # 0xE0434352, an exception of .NET
+usage = 2
+files = [
+    { path = "oneshader-net-1.7.3/.store/recursiveai.oneshader.tool/1.7.3/recursiveai.oneshader.tool/1.7.3/tools/net10.0/any/OneShader.Tool.dll", sha256 = "a8d19b26a13113bc45706b4ce0a3936b4c8bf36bd0f43d46f2e8312bc1c59c3d" },
+    { path = "oneshader-net-1.7.3/.store/recursiveai.oneshader.tool/1.7.3/recursiveai.oneshader.tool/1.7.3/tools/net10.0/any/OneShader.dll", sha256 = "5a00e99361f0b90eedb86b1ffd572e7ee212529c9a076aebe83c4d45bb060ec4" },
+]
+
+# What the build of a project defines and its shaders do not. Every pipeline gets it.
+[[project]]
+name = "wicked-engine"
+# The numbers of the descriptor sets for `__spirv__`, which globals.hlsli expects from outside.
+define = [
+    ["DESCRIPTOR_SET_BINDLESS_SAMPLER", "1"],
+    ["DESCRIPTOR_SET_BINDLESS_STORAGE_BUFFER", "2"],
+    ["DESCRIPTOR_SET_BINDLESS_UNIFORM_TEXEL_BUFFER", "3"],
+    ["DESCRIPTOR_SET_BINDLESS_SAMPLED_IMAGE", "4"],
+    ["DESCRIPTOR_SET_BINDLESS_STORAGE_IMAGE", "5"],
+    ["DESCRIPTOR_SET_BINDLESS_STORAGE_TEXEL_BUFFER", "6"],
+    ["DESCRIPTOR_SET_BINDLESS_ACCELERATION_STRUCTURE", "7"],
+]
+
+# Projects with the same shaders count as one family in the means and the intervals. A member is
+# a project and the start of its files.
+[[family]]
+name = "directxtk"
+members = [["directxtk", ""], ["directxtk12", ""], ["xbox-atg-samples", "Kits/DirectXTK"]]
+
+# The validators read the WGSL of every pipeline.
+[[validator]]
+tool = "naga"
+args = "{wgsl}"
+
+[[validator]]
+tool = "tint"
+args = "--format wgsl -o {wgsl}.out {wgsl}"
+
+# Decides the language of a shader: HLSL 2021 when DXC compiles it to DXIL so, else HLSL 2018.
+[classifier]
+tool = "dxc"
+args = "-nologo -T {stage}_{model} -E {entry} {more} {project} {includes} {defines} -Fo NUL {input}"
+project = "-enable-16bit-types"
+include = "-I {dir}"
+define = "-D {name}={value}"
+stages = { vertex = "vs", pixel = "ps", compute = "cs" }
+
+# Prints the offsets of the constant buffers of a case for `bench execute`.
+[listing]
+tool = "dxc"
+args = "-nologo -HV 2021 -T {stage}_{model} -E {entry} {input}"
+stages = { vertex = "vs", pixel = "ps", compute = "cs" }
+
+[[pipeline]]
+name = "wgslift"
+title = "wgslift"
+scope = ["hlsl-2021", "hlsl-2018", "sm4-5", "d3d9"]
+step = [{ name = "Direct3D layout", more = "" }]
+
+[[pipeline.command]]
+tool = "wgslift"
+args = "{input} -o {wgsl} --entry {entry} --stage {stage} {when} --target webgpu --bindings registers --shift b=0 --shift t=100 --shift s=300 --shift u=500 --shift counter=700 {more} {includes} {defines}"
+include = "-I {dir}"
+define = "-D {name}={value}"
+stages = { vertex = "vertex", pixel = "pixel", compute = "compute" }
+when = { hlsl-2021 = "--dialect modern", hlsl-2018 = "--dialect d3d11", sm4-5 = "--dialect d3d11", d3d9 = "--dialect d3d9" }
+
+[[pipeline]]
+name = "slang"
+title = "Slang"
+scope = ["hlsl-2018"]
+step = [
+    { name = "std140 and std430 layout", more = "" },
+    { name = "std140 and std430 layout, macros", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DFFX_NO_16_BIT_CAST" },
+    { name = "std140 and std430 layout, macros, unchecked capabilities", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -ignore-capabilities -DFFX_NO_16_BIT_CAST" },
+]
+
+[[pipeline.command]]
+tool = "slangc"
+args = "{input} -lang hlsl -target wgsl -entry {entry} -stage {stage} -profile sm_{model} -matrix-layout-column-major -unscoped-enum -fvk-b-shift 0 all -fvk-t-shift 100 all -fvk-s-shift 300 all -fvk-u-shift 500 all -fvk-bind-globals 99 0 {when} {more} {includes} {defines} -o {wgsl}"
+include = "-I {dir}"
+define = "-D{name}={value}"
+stages = { vertex = "vertex", pixel = "fragment", compute = "compute" }
+when = { pixel = "-fvk-use-dx-position-w", hlsl-2018 = "-disable-short-circuit", sm4-5 = "-disable-short-circuit -Gec", d3d9 = "-disable-short-circuit -Gec" }
+
+[[pipeline]]
+name = "slang-tint"
+title = "Slang (SPIR-V) + Tint"
+scope = ["hlsl-2018"]
+step = [
+    { name = "Direct3D layout", more = "-fvk-use-dx-layout" },
+    { name = "std140 and std430 layout", more = "" },
+    { name = "Direct3D layout, macros", more = "-fvk-use-dx-layout -Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6" },
+    { name = "Direct3D layout, macros, unchecked capabilities", more = "-fvk-use-dx-layout -Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -ignore-capabilities" },
+    # Tint rejects the capability DrawParameters, which Slang needs to subtract the first vertex and
+    # instance, and storage textures without a format, which get a format on the way through GLSL.
+    # That way always has the std140 and std430 layout, also with `-fvk-use-dx-layout`. It is not
+    # used with `-ignore-capabilities`, because then an SV_Position input is lost without an error.
+    { name = "Direct3D layout, macros, names", more = "-fvk-use-dx-layout -Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DSV_VertexID=SV_VulkanVertexID -DSV_VertexId=SV_VulkanVertexID -DSV_InstanceID=SV_VulkanInstanceID -DSV_InstanceId=SV_VulkanInstanceID -DFFX_NO_16_BIT_CAST" },
+    { name = "std140 and std430 layout, macros, names", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DSV_VertexID=SV_VulkanVertexID -DSV_VertexId=SV_VulkanVertexID -DSV_InstanceID=SV_VulkanInstanceID -DSV_InstanceId=SV_VulkanInstanceID -DFFX_NO_16_BIT_CAST" },
+    { name = "std140 and std430 layout, macros, names, through GLSL", more = "-Dsampler=SamplerState -Dmin16float=float -Dmin16float2=float2 -Dmin16float3=float3 -Dmin16float4=float4 -Dmin16float3x3=float3x3 -Dmin16float4x4=float4x4 -D__SHADER_TARGET_MAJOR=6 -D__SHADER_TARGET_MINOR=6 -DSV_VertexID=SV_VulkanVertexID -DSV_VertexId=SV_VulkanVertexID -DSV_InstanceID=SV_VulkanInstanceID -DSV_InstanceId=SV_VulkanInstanceID -DFFX_NO_16_BIT_CAST -emit-spirv-via-glsl" },
+]
+
+[[pipeline.command]]
+tool = "slangc"
+args = "{input} -lang hlsl -target spirv -entry {entry} -stage {stage} -profile spirv_1_3 -matrix-layout-column-major -unscoped-enum -fvk-b-shift 0 all -fvk-t-shift 100 all -fvk-s-shift 300 all -fvk-u-shift 500 all -fvk-bind-globals 99 0 {when} {more} {includes} {defines} -o {spv}"
+include = "-I {dir}"
+define = "-D{name}={value}"
+stages = { vertex = "vertex", pixel = "fragment", compute = "compute" }
+when = { pixel = "-fvk-use-dx-position-w", hlsl-2018 = "-disable-short-circuit", sm4-5 = "-disable-short-circuit -Gec", d3d9 = "-disable-short-circuit -Gec" }
+
+[[pipeline.command]]
+tool = "tint"
+args = "--allow-non-uniform-derivatives true --allow-non-uniform-subgroups true --input-format spirv --format wgsl -o {wgsl} {spv}"
+
+[[pipeline]]
+name = "dxc-tint"
+title = "DXC + Tint"
+scope = ["hlsl-2021", "hlsl-2018"]
+step = [
+    { name = "Direct3D layout", more = "-fvk-use-dx-layout" },
+    { name = "Direct3D layout, flat arrays", more = "-fvk-use-dx-layout -fspv-flatten-resource-arrays" },
+    { name = "Vulkan layout", more = "" },
+    { name = "Vulkan layout, flat arrays", more = "-fspv-flatten-resource-arrays" },
+]
+
+[[pipeline.command]]
+tool = "dxc"
+args = "-nologo -spirv -T {stage}_{model} -E {entry} -Zpc -O3 -fspv-target-env=vulkan1.1 -fvk-b-shift 0 all -fvk-t-shift 100 all -fvk-s-shift 300 all -fvk-u-shift 500 all -fvk-auto-shift-bindings -fvk-bind-globals 99 0 {when} {more} {project} {includes} {defines} -Fo {spv} {input}"
+project = "-enable-16bit-types"
+include = "-I {dir}"
+define = "-D {name}={value}"
+stages = { vertex = "vs", pixel = "ps", compute = "cs" }
+when = { hlsl-2021 = "-HV 2021", hlsl-2018 = "-HV 2018", sm4-5 = "-HV 2018", d3d9 = "-HV 2018", pixel = "-fvk-use-dx-position-w" }
+
+[[pipeline.command]]
+tool = "tint"
+args = "--allow-non-uniform-derivatives true --allow-non-uniform-subgroups true --input-format spirv --format wgsl -o {wgsl} {spv}"
+
+[[pipeline]]
+name = "dxc-naga"
+title = "DXC + naga"
+scope = ["hlsl-2021", "hlsl-2018"]
+step = [
+    { name = "Direct3D layout", more = "-fvk-use-dx-layout" },
+    { name = "Direct3D layout, flat arrays", more = "-fvk-use-dx-layout -fspv-flatten-resource-arrays" },
+    { name = "std140 and std430 layout", more = "-fvk-use-gl-layout" },
+    { name = "std140 and std430 layout, flat arrays", more = "-fvk-use-gl-layout -fspv-flatten-resource-arrays" },
+]
+
+[[pipeline.command]]
+tool = "dxc"
+args = "-nologo -spirv -T {stage}_{model} -E {entry} -Zpc -O3 -fspv-target-env=vulkan1.1 -fvk-b-shift 0 all -fvk-t-shift 100 all -fvk-s-shift 300 all -fvk-u-shift 500 all -fvk-auto-shift-bindings -fvk-bind-globals 99 0 {when} {more} {project} {includes} {defines} -Fo {spv} {input}"
+project = "-enable-16bit-types"
+include = "-I {dir}"
+define = "-D {name}={value}"
+stages = { vertex = "vs", pixel = "ps", compute = "cs" }
+when = { hlsl-2021 = "-HV 2021", hlsl-2018 = "-HV 2018", sm4-5 = "-HV 2018", d3d9 = "-HV 2018", pixel = "-fvk-use-dx-position-w" }
+
+[[pipeline.command]]
+tool = "naga"
+args = "--keep-coordinate-space {spv} {wgsl}"
+
+[[pipeline]]
+name = "glslang-tint"
+title = "glslang + Tint"
+scope = ["hlsl-2018"]
+step = [
+    { name = "Direct3D layout", more = "--hlsl-offsets" },
+    { name = "Direct3D layout, flat arrays", more = "--hlsl-offsets --flatten-uniform-arrays" },
+    { name = "std140 and std430 layout", more = "" },
+    { name = "std140 and std430 layout, flat arrays", more = "--flatten-uniform-arrays" },
+    { name = "Direct3D layout, macro", more = "--hlsl-offsets -Dselect(c,a,b)=((c)?(a):(b))" },
+    { name = "Direct3D layout, macros, optimized for size", more = "--hlsl-offsets -Os -Dselect(c,a,b)=((c)?(a):(b)) -Dfloat32_t=float -Dfloat32_t2=float2 -Dfloat32_t3=float3 -Dfloat32_t4=float4 -Dint32_t=int -Dint32_t2=int2 -Dint32_t3=int3 -Dint32_t4=int4 -Duint32_t=uint -Duint32_t2=uint2 -Duint32_t3=uint3 -Duint32_t4=uint4" },
+]
+
+[[pipeline.command]]
+tool = "glslang"
+args = "-D -V --target-env vulkan1.1 -S {stage} -e {entry} --hlsl-iomap --auto-map-bindings --auto-map-locations --shift-ubo-binding 0 --shift-texture-binding 100 --shift-sampler-binding 300 --shift-image-binding 500 --shift-ssbo-binding 500 --shift-uav-binding 500 {when} {more} {project} {includes} {defines} -o {spv} {input}"
+project = "--hlsl-enable-16bit-types"
+include = "-I{dir}"
+define = "-D{name}={value}"
+stages = { vertex = "vert", pixel = "frag", compute = "comp" }
+when = { d3d9 = "--hlsl-dx9-compatible", pixel = "--hlsl-dx-position-w" }
+
+[[pipeline.command]]
+tool = "tint"
+args = "--allow-non-uniform-derivatives true --allow-non-uniform-subgroups true --input-format spirv --format wgsl -o {wgsl} {spv}"
+
+[[pipeline]]
+name = "glslang-naga"
+title = "glslang + naga"
+scope = ["hlsl-2018"]
+step = [
+    { name = "Direct3D layout", more = "--hlsl-offsets" },
+    { name = "Direct3D layout, flat arrays", more = "--hlsl-offsets --flatten-uniform-arrays" },
+    { name = "std140 and std430 layout", more = "" },
+    { name = "std140 and std430 layout, flat arrays", more = "--flatten-uniform-arrays" },
+    { name = "Direct3D layout, macro", more = "--hlsl-offsets -Dselect(c,a,b)=((c)?(a):(b))" },
+    { name = "Direct3D layout, macros, optimized for size", more = "--hlsl-offsets -Os -Dselect(c,a,b)=((c)?(a):(b)) -Dfloat32_t=float -Dfloat32_t2=float2 -Dfloat32_t3=float3 -Dfloat32_t4=float4 -Dint32_t=int -Dint32_t2=int2 -Dint32_t3=int3 -Dint32_t4=int4 -Duint32_t=uint -Duint32_t2=uint2 -Duint32_t3=uint3 -Duint32_t4=uint4" },
+]
+
+[[pipeline.command]]
+tool = "glslang"
+args = "-D -V --target-env vulkan1.1 -S {stage} -e {entry} --hlsl-iomap --auto-map-bindings --auto-map-locations --shift-ubo-binding 0 --shift-texture-binding 100 --shift-sampler-binding 300 --shift-image-binding 500 --shift-ssbo-binding 500 --shift-uav-binding 500 {when} {more} {project} {includes} {defines} -o {spv} {input}"
+project = "--hlsl-enable-16bit-types"
+include = "-I{dir}"
+define = "-D{name}={value}"
+stages = { vertex = "vert", pixel = "frag", compute = "comp" }
+when = { d3d9 = "--hlsl-dx9-compatible", pixel = "--hlsl-dx-position-w" }
+
+[[pipeline.command]]
+tool = "naga"
+args = "--keep-coordinate-space {spv} {wgsl}"
+
+[[pipeline]]
+name = "crosstl"
+title = "CrossTL"
+names = true
+scope = ["hlsl-2021", "hlsl-2018"]
+# Its coverage pages compare its HLSL with DXC. It translates every entry point of the file, and
+# has no option for one when the output is WGSL.
+step = [{ name = "Direct3D layout, std430 for structured buffers", more = "" }]
+
+[[pipeline.command]]
+tool = "crosstl"
+args = "-I -m crosstl translate {input} --backend wgsl --source-backend directx --no-format {more} {includes} {defines} --output {wgsl}"
+include = "--include-dir {dir}"
+define = "--define {name}={value}"
+
+[pipeline.entries]
+tool = "crosstl"
+args = "-I -m crosstl translate {input} --backend cgl --source-backend directx --no-format {includes} {defines} --output {wgsl}"
+include = "--include-dir {dir}"
+define = "--define {name}={value}"
+
+[[pipeline]]
+name = "oneshader"
+title = "OneShader"
+scope = ["hlsl-2021"]
+# It has no flag for the shifts. `t0` and `s0` would be the same binding, so macros write other
+# registers. In the last step it numbers the bindings itself.
+step = [
+    { name = "Vulkan layout", more = "-Dregister(...)=R_(__VA_ARGS__) -DR_(r,...)=register(R_##r,##__VA_ARGS__)" },
+    { name = "Vulkan layout, no root signature", more = "-Dregister(...)=R_(__VA_ARGS__) -DR_(r,...)=register(R_##r,##__VA_ARGS__) -DRootSignature(...)=RootSignature(\"\")" },
+    { name = "Vulkan layout, no root signature, no registers", more = "-Dregister(...)=UNUSED -DRootSignature(...)=RootSignature(\"\")" },
+]
+
+[[pipeline.command]]
+tool = "oneshader"
+args = "-T {stage}_{model} -E {entry} --target wgsl -HV 2021 -Zpc {registers} {more} {project} {includes} {defines} -Fo {wgsl} {input}"
+project = "-enable-16bit-types"
+include = "-I {dir}"
+define = "-D {name}={value}"
+register = "-DR_{from}={to}"
+stages = { vertex = "vs", pixel = "ps", compute = "cs" }

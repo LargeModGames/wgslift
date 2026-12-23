@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "id": "spiral",
+  "title": "Spiral",
+  "group": "Featured",
+  "summary": "A galaxy of 300,000 stars that move through its arms, with gas and dust.",
+  "about": [
+    "The arms are waves. Stars slow down there, gather, and go on, so the arms keep their shape while the stars turn.",
+    "A compute shader writes all stars to a structured buffer. The vertex shader makes a small square from each, and blending adds up the light.",
+    "Try: set Arms to 5 and Winding to 30."
+  ],
+  "shows": ["StructuredBuffer", "packed colors", "SV_VertexID", "SV_InstanceID", "additive blending", "ray marching"],
+  "dialect": "modern",
+  "cost": "medium",
+  "poster": "poster.webp",
+  "still": 10,
+  "files": ["stars.hlsl", "gas.hlsl", "bloom.hlsl", "tonemap.hlsl", "noise.hlsl", "common.hlsli"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "noises": { "texture": "rgba16float", "size": [512, 512] },
+    "stars": { "buffer": 300000 },
+    "gas": { "texture": "rgba16float", "size": ["screen", 0.6] },
+    "hdr": { "texture": "rgba16float", "size": "screen" },
+    "bloom": { "texture": "rgba16float", "size": ["screen", 0.5], "mips": 7 }
+  },
+  "samplers": {
+    "linearClamp": { "filter": "linear", "address": "clamp-to-edge" },
+    "linearWrap": { "filter": "linear", "address": "repeat" }
+  },
+  "passes": [
+    { "once": true, "file": "noise.hlsl", "compute": "Noise", "threads": "noises", "bind": { "result": "noises" } },
+    { "file": "stars.hlsl", "compute": "Move", "threads": "stars", "bind": { "moved": "stars" } },
+    { "file": "gas.hlsl", "pixel": "main", "to": "gas" },
+    { "file": "gas.hlsl", "pixel": "Enlarge", "to": "hdr" },
+    { "file": "stars.hlsl", "vertex": "Quad", "pixel": "Point", "to": "hdr", "blend": "add", "draw": { "vertices": 4, "instances": "stars", "topology": "triangle-strip" } },
+    { "file": "bloom.hlsl", "pixel": "Down", "to": "bloom", "bind": { "source": "hdr" } },
+    { "file": "bloom.hlsl", "pixel": "Down", "mips": "bloom", "to": "bloom.mip", "bind": { "source": "bloom.above" } },
+    { "file": "bloom.hlsl", "pixel": "Up", "mips": "bloom.reverse", "to": "bloom.mip", "blend": "alpha", "bind": { "source": "bloom.below" } },
+    { "file": "tonemap.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "Galaxy.arms": { "label": "Arms", "min": 1, "max": 6 },
+    "Galaxy.winding": { "label": "Winding", "min": 8, "max": 45, "unit": "°" },
+    "Galaxy.dusty": { "label": "Dust", "min": 0, "max": 2 },
+    "Galaxy.young": { "label": "Young stars", "min": 0, "max": 2 },
+    "Galaxy.turning": { "label": "Speed", "min": -4, "max": 4 },
+    "Look.exposure": { "label": "Exposure", "min": 0.2, "max": 5, "curve": "log" },
+    "Look.glow": { "label": "Glow", "min": 0, "max": 0.5 }
+  },
+  "camera": {
+    "start": [36, 20, 3.5], "pitch": [-85, 85], "distance": [0.8, 6], "roll": -14, "fov": 46,
+    "drift": { "pitch": 2, "yaw": 8, "seconds": 120 }
+  }
+}

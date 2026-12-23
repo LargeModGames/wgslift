@@ -1,0 +1,43 @@
+@font-face {
+  font-family: "Martian Mono"; src: url("../fonts/martian-mono.woff2") format("woff2");
+  font-weight: 100 800; font-stretch: 75% 112.5%; font-display: swap;
+}
+@font-face {
+  font-family: "Plex Condensed"; src: url("../fonts/plex-condensed-400.woff2") format("woff2");
+  font-weight: 400; font-display: swap;
+}
+@font-face {
+  font-family: "Plex Condensed"; src: url("../fonts/plex-condensed-600.woff2") format("woff2");
+  font-weight: 600; font-display: swap;
+}
+
+/* test.mjs computes the contrast of these colors. */
+:root {
+  color-scheme: light dark;
+  --void: light-dark(#d9d9d9, #0b0b0b);
+  --bench: light-dark(#fafafa, #141414);
+  --raised: light-dark(#efefef, #1e1e1e);
+  --line: light-dark(#cfcfcf, #2c2c2c);
+  --edge: light-dark(#6a6a6a, #747474);
+  --thread: light-dark(#6e6e6e, #707070);
+  --text: light-dark(#161616, #e4e4e4);
+  --code: light-dark(#1f1f1f, #d6d6d6);
+  --muted: light-dark(#4c4c4c, #a3a3a3);
+  --number-line: light-dark(#6b6b6b, #8a8a8a);
+  --lamp: light-dark(#435800, #c2db7a);
+  --warn: light-dark(#7a4200, #f0b26b);
+  --error: light-dark(#a31f18, #ff8c78);
+  --comment: light-dark(#5a6155, #959c8f);
+  --keyword: light-dark(#8a3468, #d9a8c4);
+  --type: light-dark(#1f5f7a, #8fc2d8);
+  --number: light-dark(#7e4a0c, #e2b98a);
+  --lit: light-dark(#edf2dc, #1f2316);
+  --lit-new: light-dark(#dfe9bf, #2b3218);
+  --wrong: light-dark(#fbe6e2, #2a1714);
+  --select: light-dark(#cfd8b4, #3a3f30);
+  --mono: "Martian Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
+  --sans: "Plex Condensed", "Arial Narrow", system-ui, sans-serif;
+}
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

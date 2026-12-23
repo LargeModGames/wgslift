@@ -3,46 +3,38 @@
 //! After an error the parser skips to the end of the statement or item and goes
 //! on, so one run reports all independent errors.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
 use crate::lexer::{Punct, Token, TokenKind, is_valid_number};
+use crate::pp::{char_value, parse_int};
 use crate::span::Span;
 
-/// The deepest nesting of expressions and statements the parser accepts.
-pub const MAX_DEPTH: usize = 64;
-/// The deepest expression tree the parser builds. Any recursive walk over a
-/// tree, `Drop` included, then stays within a small stack.
-pub const MAX_TREE_DEPTH: usize = 256;
+mod decl;
+mod effect;
+mod scope;
 
-const KEYWORDS: [&str; 25] = [
-    "if",
-    "else",
-    "for",
-    "while",
-    "do",
-    "switch",
-    "case",
-    "default",
-    "break",
-    "continue",
-    "discard",
-    "return",
-    "struct",
-    "enum",
-    "namespace",
-    "typedef",
-    "cbuffer",
-    "tbuffer",
-    "true",
-    "false",
-    "technique",
-    "technique10",
-    "technique11",
-    "pass",
-    "sampler_state",
-];
+use scope::Scope;
+
+/// The deepest nesting that the parser accepts, counted over the statements, the
+/// brackets and the operators around a token. A recursive walk over the tree, `Drop`
+/// included, then stays within a small stack.
+pub const MAX_DEPTH: usize = 128;
+
+/// The words that can come before the name of a type.
+const ELABORATED: [&str; 4] = ["struct", "class", "enum", "typename"];
+
+/// The longest row of binary operators or `else if` tests that nests. Longer ones are
+/// lists.
+const MAX_ROW: usize = 16;
+
+/// The most `=` and compound assignments in one row. FXC stops at fewer than 5000.
+const MAX_ASSIGNMENTS: usize = 4096;
+
+/// Parsing stops after this many errors.
+const MAX_ERRORS: usize = 100;
 
 const SCALARS: [&str; 21] = [
     "bool",
@@ -69,7 +61,7 @@ const SCALARS: [&str; 21] = [
 ];
 
 /// Types that take arguments in `<>`.
-const TEMPLATE_TYPES: [&str; 28] = [
+const TEMPLATE_TYPES: [&str; 43] = [
     "vector",
     "matrix",
     "Texture1D",
@@ -92,15 +84,32 @@ const TEMPLATE_TYPES: [&str; 28] = [
     "RWTexture2D",
     "RWTexture2DArray",
     "RWTexture3D",
+    "RasterizerOrderedBuffer",
+    "RasterizerOrderedStructuredBuffer",
+    "RasterizerOrderedTexture1D",
+    "RasterizerOrderedTexture1DArray",
+    "RasterizerOrderedTexture2D",
+    "RasterizerOrderedTexture2DArray",
+    "RasterizerOrderedTexture3D",
+    "RWTexture2DMS",
+    "RWTexture2DMSArray",
+    "FeedbackTexture2D",
+    "FeedbackTexture2DArray",
     "ConstantBuffer",
+    "TextureBuffer",
     "PointStream",
     "LineStream",
     "TriangleStream",
     "InputPatch",
     "OutputPatch",
+    "RayQuery",
+    "SubpassInput",
+    "SubpassInputMS",
 ];
 
-const OTHER_TYPES: [&str; 15] = [
+const OTHER_TYPES: [&str; 20] = [
+    "int8_t4_packed",
+    "uint8_t4_packed",
     "void",
     "string",
     "sampler",
@@ -116,14 +125,41 @@ const OTHER_TYPES: [&str; 15] = [
     "texture3D",
     "textureCUBE",
     "ByteAddressBuffer",
+    "BuiltInTriangleIntersectionAttributes",
+    "RayDesc",
+    "RaytracingAccelerationStructure",
 ];
 
-fn is_keyword(word: &str) -> bool {
-    KEYWORDS.contains(&word)
+/// `word` is reserved, so it cannot be a name. FXC and DXC both reject these. Words
+/// such as `precise`, `sample` and `pass`, and the names of types, can be names.
+#[rustfmt::skip]
+fn is_reserved(word: &str) -> bool {
+    matches!(
+        word,
+        "if" | "else" | "for" | "while" | "do" | "switch" | "case" | "default" | "break"
+            | "continue" | "discard" | "return" | "struct" | "enum" | "namespace" | "typedef"
+            | "cbuffer" | "tbuffer" | "true" | "false" | "technique" | "technique10"
+            | "technique11" | "Technique" | "sampler_state" | "asm" | "static" | "uniform"
+            | "extern" | "const" | "shared" | "volatile" | "groupshared" | "inline"
+            | "row_major" | "column_major" | "nointerpolation" | "linear" | "centroid"
+            | "noperspective" | "in" | "out" | "inout" | "snorm" | "unorm" | "point" | "line"
+            | "triangle" | "lineadj" | "triangleadj" | "export" | "register" | "packoffset"
+            | "class" | "interface" | "template" | "typename" | "using" | "operator" | "auto"
+            | "catch" | "const_cast" | "delete" | "dynamic_cast" | "explicit" | "friend"
+            | "goto" | "mutable" | "new" | "private" | "protected" | "public"
+            | "reinterpret_cast" | "signed" | "sizeof" | "static_cast" | "throw" | "try"
+            | "union" | "unsigned" | "virtual" | "void"
+    )
 }
 
-fn is_sampler_type(word: &str) -> bool {
-    word.starts_with("sampler") || word == "SamplerState" || word == "SamplerComparisonState"
+/// The token can be a name.
+fn is_name(t: &Token) -> bool {
+    t.kind == TokenKind::Ident && !is_reserved(&t.text)
+}
+
+/// `word` is `int`, or a vector or matrix of it, so it can follow `unsigned`.
+fn takes_unsigned(word: &str) -> bool {
+    word.starts_with("int") && !word.ends_with("_t") && is_builtin_type(word)
 }
 
 fn is_template_type(word: &str) -> bool {
@@ -147,35 +183,90 @@ pub fn is_builtin_type(word: &str) -> bool {
     })
 }
 
+/// `outer::inner`, with the span of both.
+fn join(mut outer: Ident, inner: Ident) -> Ident {
+    outer.name.push_str("::");
+    outer.name.push_str(&inner.name);
+    outer.span = outer.span.to(inner.span);
+    outer
+}
+
+/// The place of an `if`, its condition and its statement.
+type Arm = (Span, Expr, Stmt);
+
+/// `first op a op b ...`, where each operator takes all before it as its left operand.
+struct Row {
+    first: Expr,
+    /// Each operator with its right operand and the depth of that.
+    rest: Vec<(BinaryOp, Expr, usize)>,
+    /// The depth of `first`.
+    depth: usize,
+}
+
+impl Row {
+    fn new(first: Expr, depth: usize) -> Row {
+        Row {
+            first,
+            rest: Vec::new(),
+            depth,
+        }
+    }
+
+    fn push(&mut self, op: BinaryOp, right: Expr, depth: usize) {
+        self.rest.push((op, right, depth));
+    }
+}
+
 /// An error was reported; the caller recovers.
 struct Stop;
 
 type PResult<T> = Result<T, Stop>;
 
-/// Parses preprocessed tokens into a syntax tree. `eof` is where an error at the end
+/// Parses preprocessed tokens into a syntax tree. `fxc` selects the rules of FXC where
+/// it and DXC differ. `eof` is where an error at the end
 /// of the input points: the end of the main file.
 pub fn parse_tokens(
     mut tokens: Vec<Token>,
+    fxc: bool,
     eof: Span,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> TranslationUnit {
+    // The depth of the braces of an `asm` block, which has a syntax of its own.
+    let mut asm: Option<usize> = None;
+    let mut strays = 0;
     tokens.retain(|t| {
-        if t.kind == TokenKind::Other {
-            diagnostics.push(Diagnostic::error(
-                t.site(),
-                format!("unexpected character `{}`", t.text),
-            ));
+        asm = match asm {
+            _ if t.is_word("asm") => Some(0),
+            Some(depth) if t.is(Punct::LBrace) => Some(depth + 1),
+            Some(depth) if t.is(Punct::RBrace) && depth > 1 => Some(depth - 1),
+            Some(0) => None,
+            Some(_) if t.is(Punct::RBrace) => None,
+            asm => asm,
+        };
+        if t.kind == TokenKind::Other && asm.is_none() && strays < MAX_ERRORS {
+            strays += 1;
+            let message = if t.text.starts_with('"') {
+                "this string has no closing quote".to_string()
+            } else {
+                format!("unexpected character `{}`", t.text)
+            };
+            diagnostics.push(Diagnostic::error(t.site(), message));
         }
         t.kind != TokenKind::Other
     });
     let mut parser = Parser {
         tokens,
         pos: 0,
-        types: HashSet::new(),
-        path: Vec::new(),
-        vars: Vec::new(),
-        var_count: HashMap::new(),
+        fxc,
+        scopes: vec![Scope::default()],
+        open: vec![0],
+        method_templates: HashSet::new(),
+        method_bodies: Vec::new(),
+        unnamed: 0,
+        in_struct: false,
+        angles: 0,
         diagnostics,
+        errors: 0,
         depth: 0,
         tree_depth: 0,
         eof,
@@ -193,19 +284,36 @@ pub fn parse_tokens(
     TranslationUnit { items }
 }
 
+/// The body of a method, which is parsed after its struct.
+struct MethodBody {
+    span: Span,
+    /// The token of the `{`.
+    pos: usize,
+    /// The open scopes at the `{`.
+    open: Vec<usize>,
+}
+
 struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
-    /// Struct, typedef and enum names declared so far, also with the names of
-    /// the namespaces they are in, for example `S` and `N::S`.
-    types: HashSet<String>,
-    /// The namespaces and structs the parser is in, outermost first.
-    path: Vec<String>,
-    /// The variables in scope, innermost last.
-    vars: Vec<String>,
-    /// How many variables in scope have each name.
-    var_count: HashMap<String, usize>,
+    fxc: bool,
+    /// The names that are declared so far. The first scope is the one of the file.
+    scopes: Vec<Scope>,
+    /// The scopes that the parser is in, innermost last.
+    open: Vec<usize>,
+    /// The names of the methods that are templates.
+    method_templates: HashSet<String>,
+    /// The bodies of the methods of the struct that the parser is in.
+    method_bodies: Vec<MethodBody>,
+    /// How many structs without a name there were.
+    unnamed: usize,
+    /// The parser is in the body of a struct.
+    in_struct: bool,
+    /// How many `<...>` lists are open since the last bracket: `>` closes them.
+    angles: usize,
     diagnostics: &'a mut Vec<Diagnostic>,
+    errors: usize,
+    /// How many levels deep the parser is.
     depth: usize,
     /// The depth of the expression tree that was built last.
     tree_depth: usize,
@@ -225,6 +333,10 @@ impl Parser<'_> {
 
     fn at(&self, punct: Punct) -> bool {
         self.peek().is_some_and(|t| t.is(punct))
+    }
+
+    fn is_at(&self, p: usize, punct: Punct) -> bool {
+        self.tokens.get(p).is_some_and(|t| t.is(punct))
     }
 
     fn at_word(&self, word: &str) -> bool {
@@ -277,9 +389,41 @@ impl Parser<'_> {
         start.to(self.prev())
     }
 
+    /// Reports an error. After too many, the parser jumps to the end of the input.
     fn error(&mut self, span: Span, message: impl Into<String>) -> Stop {
-        self.diagnostics.push(Diagnostic::error(span, message));
+        self.report(Diagnostic::error(span, message))
+    }
+
+    fn unsupported(&mut self, span: Span, message: impl Into<String>) -> Stop {
+        self.report(Diagnostic::unsupported(span, message))
+    }
+
+    fn report(&mut self, problem: Diagnostic) -> Stop {
+        if self.errors < MAX_ERRORS {
+            let span = problem.span;
+            self.diagnostics.push(problem);
+            self.errors += 1;
+            if self.errors == MAX_ERRORS {
+                self.give_up(span, "there are too many errors");
+            }
+        }
         Stop
+    }
+
+    /// Reports the last error, and jumps to the end of the input.
+    fn give_up(&mut self, span: Span, message: impl Into<String>) -> Stop {
+        self.diagnostics.push(Diagnostic::error(span, message));
+        self.errors = MAX_ERRORS;
+        self.pos = self.tokens.len();
+        Stop
+    }
+
+    fn too_deep(&mut self, span: Span) -> Stop {
+        if self.errors == MAX_ERRORS {
+            return Stop;
+        }
+        let message = format!("the code is nested more than {MAX_DEPTH} levels deep");
+        self.give_up(span, message)
     }
 
     fn expected(&mut self, what: &str) -> Stop {
@@ -303,10 +447,7 @@ impl Parser<'_> {
     fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> PResult<T>) -> PResult<T> {
         if self.depth >= MAX_DEPTH {
             let here = self.here();
-            return Err(self.error(
-                here,
-                format!("the code is nested more than {MAX_DEPTH} levels deep"),
-            ));
+            return Err(self.too_deep(here));
         }
         self.depth += 1;
         let result = f(self);
@@ -355,17 +496,15 @@ impl Parser<'_> {
 
     // Names and types.
 
+    fn at_name(&self) -> bool {
+        self.peek().is_some_and(is_name)
+    }
+
     fn ident(&mut self) -> PResult<Ident> {
-        match self.peek() {
-            Some(t) if t.kind == TokenKind::Ident && !is_keyword(&t.text) => {
-                let ident = Ident {
-                    name: t.text.clone(),
-                    span: t.site(),
-                };
-                self.pos += 1;
-                Ok(ident)
-            }
-            _ => Err(self.expected("a name")),
+        if self.at_name() {
+            self.word()
+        } else {
+            Err(self.expected("a name"))
         }
     }
 
@@ -384,144 +523,169 @@ impl Parser<'_> {
         }
     }
 
-    fn is_type_name(&self, name: &str) -> bool {
-        is_builtin_type(name) || self.types.contains(name)
-    }
-
-    /// The name at `p` with its `::` parts, for example `N::M::x`, and the index
-    /// after it.
-    fn qualified_at(&self, mut p: usize) -> Option<(String, usize)> {
-        let is_name = |t: &Token| t.kind == TokenKind::Ident && !is_keyword(&t.text);
-        let mut name = self.tokens.get(p).filter(|t| is_name(t))?.text.clone();
+    /// The name at `p` with its `::` parts, for example `N::M::x` or `::x`, and the
+    /// index after it.
+    fn qualified_at(&self, mut p: usize) -> Option<(Cow<'_, str>, usize)> {
+        let outside = self.is_at(p, Punct::ColonColon);
+        p += usize::from(outside);
+        let first = &self.tokens.get(p).filter(|t| is_name(t))?.text;
+        let mut name = match outside {
+            true => Cow::Owned(format!("::{first}")),
+            false => Cow::Borrowed(first.as_str()),
+        };
         p += 1;
-        while let (Some(sep), Some(next)) = (self.tokens.get(p), self.tokens.get(p + 1)) {
-            if !sep.is(Punct::ColonColon) || !is_name(next) {
-                break;
-            }
-            name.push_str("::");
-            name.push_str(&next.text);
+        while self.is_at(p, Punct::ColonColon)
+            && let Some(next) = self.tokens.get(p + 1).filter(|t| is_name(t))
+        {
+            name += "::";
+            name += next.text.as_str();
             p += 2;
         }
         Some((name, p))
     }
 
-    /// If the tokens at `p` name a type, the index after the name, before any `<`.
+    /// If the tokens at `p` name a type, the index after it, with its arguments in `<>`.
     fn type_at(&self, p: usize) -> Option<usize> {
         let t = self.tokens.get(p)?;
-        if t.is_word("unsigned") || t.is_word("signed") {
-            let int = self.tokens.get(p + 1).is_some_and(|n| n.is_word("int"));
-            return Some(p + 1 + usize::from(int));
+        if t.is_word("unsigned") {
+            let next = self.tokens.get(p + 1)?;
+            return takes_unsigned(&next.text).then_some(p + 2);
+        }
+        if t.is_word("void") {
+            return Some(p + 1);
         }
         let (name, end) = self.qualified_at(p)?;
-        self.is_type_name(&name).then_some(end)
-    }
-
-    /// Records the name of a struct, typedef or enum, also with the names of the
-    /// enclosing namespaces and structs.
-    fn declare_type(&mut self, name: &str) {
-        let mut qualified = name.to_string();
-        self.types.insert(qualified.clone());
-        for outer in self.path.iter().rev() {
-            qualified = format!("{outer}::{qualified}");
-            self.types.insert(qualified.clone());
+        if !self.is_type_name(&name) {
+            return None;
         }
+        if self.is_template(&name) && self.is_at(end, Punct::Lt) {
+            return self.after_template_args(end);
+        }
+        Some(end)
     }
 
-    /// The name of a type. `unsigned int` and `unsigned` are `uint`; `signed int`
-    /// and `signed` are `int`.
+    /// The type argument at `p` ends where one can end: it is not the start of an
+    /// expression such as `float(3) && a`.
+    fn type_arg_at(&self, mut p: usize) -> bool {
+        while self.modifier_at(p).is_some() {
+            p += 1;
+        }
+        let keyword = |t: &Token| ELABORATED.iter().any(|w| t.is_word(w));
+        self.tokens.get(p).is_some_and(keyword)
+            || self.type_at(p).is_some_and(|end| {
+                [Punct::Comma, Punct::Gt, Punct::Shr, Punct::LBracket]
+                    .into_iter()
+                    .any(|punct| self.is_at(end, punct))
+            })
+    }
+
+    /// The name of a type. `unsigned int2` is `uint2`.
     fn type_name(&mut self) -> PResult<Ident> {
         let start = self.here();
-        if let Some(name) = ["unsigned", "signed"].into_iter().find(|w| self.at_word(w)) {
-            self.pos += 1;
-            self.eat_word("int");
-            let name = if name == "unsigned" { "uint" } else { "int" };
+        if self.eat_word("unsigned") {
+            if !self.peek().is_some_and(|t| takes_unsigned(&t.text)) {
+                return Err(self.expected("`int` after `unsigned`"));
+            }
+            let int = self.word()?;
             return Ok(Ident {
-                name: name.to_string(),
+                name: format!("u{}", int.name),
                 span: self.since(start),
             });
         }
-        let mut name = self.ident().map_err(|_| {
-            self.diagnostics.pop();
-            self.expected("a type")
-        })?;
-        while self.at(Punct::ColonColon) {
-            self.pos += 1;
-            let part = self.ident()?;
-            name.name = format!("{}::{}", name.name, part.name);
-            name.span = name.span.to(part.span);
+        if self.at_word("void") {
+            return self.word();
+        }
+        let global = self.eat(Punct::ColonColon);
+        if !self.at_name() {
+            return Err(self.expected("a type"));
+        }
+        let mut name = self.word()?;
+        if global {
+            let qualified = format!("::{}", name.name);
+            if self.find(&qualified).is_some() || !is_builtin_type(&name.name) {
+                name.name = qualified;
+            }
+            name.span = start.to(name.span);
+        }
+        while self.eat(Punct::ColonColon) {
+            name = join(name, self.ident()?);
         }
         Ok(name)
     }
 
-    fn declare(&mut self, name: &str) {
-        self.vars.push(name.to_string());
-        *self.var_count.entry(name.to_string()).or_default() += 1;
-    }
-
-    fn declare_all(&mut self, decl: &VarDecl) {
-        for d in &decl.declarators {
-            self.declare(&d.name.name);
-        }
-    }
-
-    /// Ends the scopes opened since `vars` had `mark` names.
-    fn end_scope(&mut self, mark: usize) {
-        while self.vars.len() > mark {
-            let name = self.vars.pop().expect("longer than mark");
-            if let Some(count) = self.var_count.get_mut(&name) {
-                *count -= 1;
-                if *count == 0 {
-                    self.var_count.remove(&name);
-                }
-            }
-        }
-    }
-
     /// Parses a type. Leaves the depth of its deepest expression argument in `tree_depth`.
     fn type_ref(&mut self) -> PResult<TypeRef> {
+        let start = self.here();
+        let kind = ELABORATED.into_iter().find(|w| self.at_word(w));
+        self.pos += usize::from(kind.is_some());
         let name = self.type_name()?;
+        if kind.is_some_and(|k| k != "typename") && self.find(&name.name).is_none() {
+            // `struct S;` declares a struct that is defined later.
+            self.declare_type(&name.name);
+        }
         let mut args = Vec::new();
-        let mut span = name.span;
-        let mut deepest = 0;
-        if is_template_type(&name.name) && self.eat(Punct::Lt) {
+        let mut span = self.since(start);
+        self.tree_depth = 0;
+        if self.at(Punct::Lt) && (self.is_template(&name.name) || !self.is_type_name(&name.name)) {
             let close;
-            (args, close) = self.nested(|p| {
-                let mut args = Vec::new();
-                loop {
-                    args.push(p.type_arg()?);
-                    deepest = deepest.max(p.tree_depth);
-                    if let Some(close) = p.eat_gt() {
-                        return Ok((args, close));
-                    }
-                    p.expect(Punct::Comma)?;
-                }
-            })?;
+            (args, close) = self.template_args()?;
             span = span.to(close);
         }
-        self.tree_depth = deepest;
         Ok(TypeRef { span, name, args })
     }
 
-    /// One template argument: a type, a type after `unorm` or `snorm`, or a constant.
+    /// The arguments in `<...>` and the place of the `>`. Leaves the depth of the
+    /// deepest argument in `tree_depth`.
+    fn template_args(&mut self) -> PResult<(Vec<TypeArg>, Span)> {
+        self.expect(Punct::Lt)?;
+        let mut args = Vec::new();
+        let mut deepest = 0;
+        if let Some(close) = self.eat_gt() {
+            return Ok((args, close));
+        }
+        let close = self.nested(|p| {
+            loop {
+                args.push(p.in_angles(Self::type_arg)?);
+                deepest = deepest.max(p.tree_depth);
+                if let Some(close) = p.eat_gt() {
+                    return Ok(close);
+                }
+                p.expect(Punct::Comma)?;
+            }
+        })?;
+        self.tree_depth = deepest;
+        Ok((args, close))
+    }
+
+    /// Runs `f` for an argument in a `<...>` list, where `>` closes the list.
+    fn in_angles<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.angles;
+        self.angles += 1;
+        let result = f(self);
+        self.angles = outer;
+        result
+    }
+
+    /// One template argument: a type, a type after a modifier, or a constant.
     fn type_arg(&mut self) -> PResult<TypeArg> {
-        let mut after = self.pos;
-        while self
-            .tokens
-            .get(after)
-            .is_some_and(|t| t.is_word("unorm") || t.is_word("snorm"))
-        {
-            after += 1;
+        if !self.type_arg_at(self.pos) {
+            return Ok(TypeArg::Expr(self.ternary()?));
         }
-        if self.type_at(after).is_none() {
-            // Above the comparisons and shifts, so that `>` closes the list.
-            return Ok(TypeArg::Expr(self.binary(8)?));
-        }
-        let modifiers: Vec<Modifier> = self.tokens[self.pos..after]
-            .iter()
-            .filter_map(|t| Modifier::from_word(&t.text))
-            .collect();
-        self.pos = after;
+        let mut modifiers = self.modifiers();
         let ty = self.type_ref()?;
+        if self.at(Punct::LBracket) {
+            let mut deepest = self.tree_depth;
+            let mut sizes = Vec::new();
+            while self.eat(Punct::LBracket) {
+                sizes.push(self.ternary()?);
+                deepest = deepest.max(self.tree_depth);
+                self.expect(Punct::RBracket)?;
+            }
+            self.tree_depth = deepest;
+            return Ok(TypeArg::Array(ty, sizes));
+        }
+        // `const` changes nothing for a value that is only read.
+        modifiers.retain(|m| *m != Modifier::Const);
         Ok(if modifiers.is_empty() {
             TypeArg::Type(ty)
         } else {
@@ -529,311 +693,104 @@ impl Parser<'_> {
         })
     }
 
+    /// The modifiers before a type.
     fn modifiers(&mut self) -> Vec<Modifier> {
         let mut modifiers = Vec::new();
-        while let (Some(t), Some(next)) = (self.peek(), self.peek_at(1)) {
-            match Modifier::from_word(&t.text) {
-                Some(m) if t.kind == TokenKind::Ident && next.kind == TokenKind::Ident => {
-                    modifiers.push(m);
-                    self.pos += 1;
-                }
-                _ => break,
-            }
+        while let Some(m) = self.modifier_at(self.pos) {
+            modifiers.push(m);
+            self.pos += 1;
         }
         modifiers
+    }
+
+    /// The modifier at `p`. The ones that can also be names, such as `precise`, need
+    /// a word after them.
+    fn modifier_at(&self, p: usize) -> Option<Modifier> {
+        let t = self.tokens.get(p).filter(|t| t.kind == TokenKind::Ident)?;
+        let before_word = || {
+            self.tokens
+                .get(p + 1)
+                .is_some_and(|n| n.kind == TokenKind::Ident)
+        };
+        Modifier::from_word(&t.text).filter(|_| is_reserved(&t.text) || before_word())
+    }
+
+    /// Takes the modifiers between a type and a name, as in `float const x`.
+    fn modifiers_after_type(&mut self, modifiers: &mut Vec<Modifier>) {
+        while let (Some(t), Some(next)) = (self.peek(), self.peek_at(1))
+            && next.kind == TokenKind::Ident
+            && is_reserved(&t.text)
+            && let Some(m) = Modifier::from_word(&t.text)
+        {
+            modifiers.push(m);
+            self.pos += 1;
+        }
     }
 
     /// The tokens from here start a declaration: modifiers, then a type and a name.
     fn at_declaration(&self) -> bool {
         let mut p = self.pos;
-        while let (Some(t), Some(next)) = (self.tokens.get(p), self.tokens.get(p + 1)) {
-            if t.kind == TokenKind::Ident
-                && next.kind == TokenKind::Ident
-                && Modifier::from_word(&t.text).is_some()
-            {
-                p += 1;
-            } else {
-                break;
+        while let Some(t) = self.tokens.get(p)
+            && self.modifier_at(p).is_some()
+        {
+            if is_reserved(&t.text) {
+                return true;
             }
+            p += 1;
         }
-        let Some((name, end)) = self.qualified_at(p) else {
-            return false;
-        };
-        p = end;
-        if is_template_type(&name) && self.tokens.get(p).is_some_and(|n| n.is(Punct::Lt)) {
-            // Skip the template arguments: `vector<float, 2> v` declares, but
-            // `vector<float, 2>(1, 2)` constructs.
-            let Some(end) = self.after_template_args(p) else {
-                return false;
-            };
-            p = end;
+        let word = |w: &str| self.tokens.get(p).is_some_and(|t| t.is_word(w));
+        if [
+            "struct",
+            "class",
+            "enum",
+            "typedef",
+            "using",
+            "unsigned",
+            "signed",
+            "_Static_assert",
+        ]
+        .into_iter()
+        .any(word)
+        {
+            return true;
         }
-        self.tokens
-            .get(p)
-            .is_some_and(|n| n.kind == TokenKind::Ident && !is_keyword(&n.text))
+        let end = self.type_at(p).or_else(|| {
+            let (_, end) = self.qualified_at(p)?;
+            Some(end)
+        });
+        end.and_then(|end| self.tokens.get(end))
+            .is_some_and(|n| is_name(n) || n.is_word("const") || n.is_word("static"))
     }
 
     /// The index after the `>` that closes the `<` at `p`, if the list closes
     /// before a `;` or a brace.
     fn after_template_args(&self, mut p: usize) -> Option<usize> {
-        let mut depth = 0usize;
-        while let Some(n) = self.tokens.get(p) {
+        let mut angles = 0usize;
+        let mut brackets = 0usize;
+        // No real list is longer, and a line of open lists stays linear.
+        for t in self.tokens[p..].iter().take(1000) {
             p += 1;
-            match n.kind {
-                TokenKind::Punct(Punct::Lt) => depth += 1,
-                TokenKind::Punct(Punct::Gt) => depth -= 1,
-                TokenKind::Punct(Punct::Shr) => depth = depth.saturating_sub(2),
+            match t.kind {
+                TokenKind::Punct(Punct::LParen | Punct::LBracket) => brackets += 1,
+                TokenKind::Punct(Punct::RParen | Punct::RBracket) => {
+                    brackets = brackets.checked_sub(1)?;
+                }
                 TokenKind::Punct(Punct::Semi | Punct::LBrace | Punct::RBrace) => return None,
+                TokenKind::Punct(Punct::Lt) if brackets == 0 => angles += 1,
+                TokenKind::Punct(Punct::Gt) if brackets == 0 => angles -= 1,
+                // With one open list, `>>` is a shift.
+                TokenKind::Punct(Punct::Shr) if brackets == 0 && angles > 1 => angles -= 2,
+                // The first half closes this list, and the second one the list around it.
+                TokenKind::Punct(Punct::Shr) if brackets == 0 && self.angles > 0 => {
+                    return Some(p - 1);
+                }
                 _ => {}
             }
-            if depth == 0 {
+            if angles == 0 {
                 return Some(p);
             }
         }
         None
-    }
-
-    // Items.
-
-    fn item(&mut self, items: &mut Vec<Item>) -> PResult<()> {
-        if self.eat(Punct::Semi) {
-            return Ok(());
-        }
-        let start = self.here();
-        let attributes = self.attributes()?;
-        self.no_attributes_before_type(&attributes)?;
-        if self.at_word("namespace") {
-            let namespace = self.namespace()?;
-            items.push(Item::Namespace(namespace));
-            return Ok(());
-        }
-        self.other_item(start, attributes, items)
-    }
-
-    /// Any item but a namespace, after its attributes.
-    fn other_item(
-        &mut self,
-        start: Span,
-        attributes: Vec<Attribute>,
-        items: &mut Vec<Item>,
-    ) -> PResult<()> {
-        if self.at_word("struct") {
-            let def = self.struct_def()?;
-            let vars = self.struct_vars(start, &def);
-            items.push(Item::Struct(def));
-            if let Some(decl) = vars? {
-                items.push(Item::Variable(decl));
-            }
-            return Ok(());
-        }
-        if self.at_word("typedef") {
-            let typedef = self.typedef()?;
-            items.push(Item::Typedef(typedef));
-            return Ok(());
-        }
-        if self.at_word("enum") {
-            let def = self.enum_def()?;
-            items.push(Item::Enum(def));
-            return Ok(());
-        }
-        if self.at_word("cbuffer") || self.at_word("tbuffer") {
-            let buffer = self.buffer(start, attributes)?;
-            items.push(Item::Buffer(buffer));
-            return Ok(());
-        }
-        if ["technique", "technique10", "technique11"]
-            .iter()
-            .any(|w| self.at_word(w))
-        {
-            let stop = self.error(start, "effect techniques are not supported");
-            // Skip the name and the annotations; recovery then skips the body.
-            self.pos += 1;
-            if self.peek().is_some_and(|t| t.kind == TokenKind::Ident) {
-                self.pos += 1;
-            }
-            if self.at(Punct::Lt) {
-                self.annotations()?;
-            }
-            return Err(stop);
-        }
-        if let Some(word) = ["template", "class", "interface"]
-            .into_iter()
-            .find(|w| self.at_word(w))
-        {
-            return Err(self.error(start, format!("`{word}` is not supported yet")));
-        }
-        let modifiers = self.modifiers();
-        let ty = self.type_ref()?;
-        let name = self.ident()?;
-        if self.at(Punct::LParen) {
-            let mark = self.vars.len();
-            let function = self.function(start, attributes, modifiers, ty, name);
-            self.end_scope(mark);
-            items.push(Item::Function(function?));
-            return Ok(());
-        }
-        let declarators = self.declarators(name, &ty)?;
-        self.expect(Punct::Semi)?;
-        let decl = VarDecl {
-            attributes,
-            modifiers,
-            ty,
-            declarators,
-            span: self.since(start),
-        };
-        self.declare_all(&decl);
-        items.push(Item::Variable(decl));
-        Ok(())
-    }
-
-    fn struct_def(&mut self) -> PResult<StructDef> {
-        let start = self.here();
-        self.pos += 1;
-        let attributes = self.attributes()?;
-        let name = self.ident()?;
-        self.declare_type(&name.name);
-        let base = if self.eat(Punct::Colon) {
-            Some(self.type_ref()?)
-        } else {
-            None
-        };
-        self.expect(Punct::LBrace)?;
-        let mut def = StructDef {
-            attributes,
-            name,
-            base,
-            fields: Vec::new(),
-            methods: Vec::new(),
-            nested: Vec::new(),
-            span: start,
-        };
-        // The fields are in scope in the methods.
-        let mark = self.vars.len();
-        self.path.push(def.name.name.clone());
-        let parsed = self.nested(|p| p.body_list(|p| p.member(&mut def)));
-        self.path.pop();
-        self.end_scope(mark);
-        parsed?;
-        def.span = self.since(start);
-        Ok(def)
-    }
-
-    /// The variables after a struct definition, through the `;`.
-    fn struct_vars(&mut self, start: Span, def: &StructDef) -> PResult<Option<VarDecl>> {
-        if self.eat(Punct::Semi) {
-            return Ok(None);
-        }
-        let ty = TypeRef {
-            name: def.name.clone(),
-            args: Vec::new(),
-            span: def.name.span,
-        };
-        let first = self.ident()?;
-        let declarators = self.declarators(first, &ty)?;
-        self.expect(Punct::Semi)?;
-        let decl = VarDecl {
-            attributes: Vec::new(),
-            modifiers: Vec::new(),
-            ty,
-            declarators,
-            span: self.since(start),
-        };
-        self.declare_all(&decl);
-        Ok(Some(decl))
-    }
-
-    /// Reports attributes before `struct`, `typedef`, `enum` or `namespace`.
-    fn no_attributes_before_type(&mut self, attributes: &[Attribute]) -> PResult<()> {
-        match attributes.first() {
-            Some(a)
-                if ["struct", "typedef", "enum", "namespace"]
-                    .iter()
-                    .any(|w| self.at_word(w)) =>
-            {
-                Err(self.error(a.span, "attributes are not allowed here"))
-            }
-            _ => Ok(()),
-        }
-    }
-
-    /// One field, method, struct, enum or typedef in a struct body.
-    fn member(&mut self, def: &mut StructDef) -> PResult<()> {
-        let start = self.here();
-        let attributes = self.attributes()?;
-        self.no_attributes_before_type(&attributes)?;
-        if self.at_word("struct") {
-            let inner = self.struct_def()?;
-            let vars = self.struct_vars(start, &inner);
-            def.nested.push(Item::Struct(inner));
-            def.fields.extend(vars?);
-            return Ok(());
-        }
-        self.other_member(start, attributes, def)
-    }
-
-    /// A field, method, enum or typedef in a struct body, after its attributes.
-    fn other_member(
-        &mut self,
-        start: Span,
-        attributes: Vec<Attribute>,
-        def: &mut StructDef,
-    ) -> PResult<()> {
-        if self.at_word("enum") {
-            def.nested.push(Item::Enum(self.enum_def()?));
-            return Ok(());
-        }
-        if self.at_word("typedef") {
-            def.nested.push(Item::Typedef(self.typedef()?));
-            return Ok(());
-        }
-        let modifiers = self.modifiers();
-        let ty = self.type_ref()?;
-        let name = self.ident()?;
-        if self.at(Punct::LParen) {
-            let mark = self.vars.len();
-            let method = self.function(start, attributes, modifiers, ty, name);
-            self.end_scope(mark);
-            def.methods.push(method?);
-            return Ok(());
-        }
-        let declarators = self.declarators(name, &ty)?;
-        self.expect(Punct::Semi)?;
-        let decl = VarDecl {
-            attributes,
-            modifiers,
-            ty,
-            declarators,
-            span: self.since(start),
-        };
-        self.declare_all(&decl);
-        def.fields.push(decl);
-        Ok(())
-    }
-
-    /// `namespace [Name] { items }`.
-    fn namespace(&mut self) -> PResult<Namespace> {
-        let start = self.here();
-        self.pos += 1;
-        let name = if self.at(Punct::LBrace) {
-            None
-        } else {
-            Some(self.ident()?)
-        };
-        self.expect(Punct::LBrace)?;
-        if let Some(name) = &name {
-            self.path.push(name.name.clone());
-        }
-        let mut items = Vec::new();
-        let parsed = self.nested(|p| p.body_list(|p| p.item(&mut items)));
-        if name.is_some() {
-            self.path.pop();
-        }
-        parsed?;
-        Ok(Namespace {
-            name,
-            items,
-            span: self.since(start),
-        })
     }
 
     /// Runs `item` for each entry of a `{}` body after the `{`, through the `}`.
@@ -858,183 +815,6 @@ impl Parser<'_> {
         Ok(list)
     }
 
-    /// The declarations of a buffer body, through the `}`.
-    fn members(&mut self) -> PResult<Vec<VarDecl>> {
-        self.body_list(Self::var_decl)
-    }
-
-    fn typedef(&mut self) -> PResult<Typedef> {
-        let start = self.here();
-        self.pos += 1;
-        let modifiers = self.modifiers();
-        let ty = self.type_ref()?;
-        let mut names = Vec::new();
-        loop {
-            let name = self.ident()?;
-            self.declare_type(&name.name);
-            let array = self.array_dims()?;
-            names.push((name, array));
-            if !self.eat(Punct::Comma) {
-                break;
-            }
-        }
-        self.expect(Punct::Semi)?;
-        Ok(Typedef {
-            modifiers,
-            ty,
-            names,
-            span: self.since(start),
-        })
-    }
-
-    /// `enum [class] [Name] [: Type] { A [= value], ... };`. Unscoped enumerators
-    /// are names in the enclosing scope.
-    fn enum_def(&mut self) -> PResult<EnumDef> {
-        let start = self.here();
-        self.pos += 1;
-        let scoped = self.eat_word("class");
-        let name = if scoped || !(self.at(Punct::LBrace) || self.at(Punct::Colon)) {
-            let name = self.ident()?;
-            self.declare_type(&name.name);
-            Some(name)
-        } else {
-            None
-        };
-        let base = if self.eat(Punct::Colon) {
-            Some(self.type_ref()?)
-        } else {
-            None
-        };
-        self.expect(Punct::LBrace)?;
-        let mut enumerators = Vec::new();
-        while !self.eat(Punct::RBrace) {
-            let name = self.ident()?;
-            let value = if self.eat(Punct::Eq) {
-                Some(self.ternary()?)
-            } else {
-                None
-            };
-            enumerators.push(Enumerator {
-                span: self.since(name.span),
-                name,
-                value,
-            });
-            if !self.eat(Punct::Comma) {
-                self.expect(Punct::RBrace)?;
-                break;
-            }
-        }
-        self.expect(Punct::Semi)?;
-        if !scoped {
-            for e in &enumerators {
-                self.declare(&e.name.name);
-            }
-        }
-        Ok(EnumDef {
-            scoped,
-            name,
-            base,
-            enumerators,
-            span: self.since(start),
-        })
-    }
-
-    fn buffer(&mut self, start: Span, attributes: Vec<Attribute>) -> PResult<BufferBlock> {
-        let kind = if self.eat_word("cbuffer") {
-            BufferKind::Constant
-        } else {
-            self.pos += 1;
-            BufferKind::Texture
-        };
-        let name = self.ident()?;
-        let bindings = self.bindings()?;
-        self.expect(Punct::LBrace)?;
-        let members = self.members()?;
-        for member in &members {
-            self.declare_all(member);
-        }
-        self.eat(Punct::Semi);
-        Ok(BufferBlock {
-            attributes,
-            kind,
-            name,
-            bindings,
-            members,
-            span: self.since(start),
-        })
-    }
-
-    fn function(
-        &mut self,
-        start: Span,
-        attributes: Vec<Attribute>,
-        modifiers: Vec<Modifier>,
-        return_type: TypeRef,
-        name: Ident,
-    ) -> PResult<Function> {
-        self.expect(Punct::LParen)?;
-        let mut params = Vec::new();
-        if self.at_word("void") && self.peek_at(1).is_some_and(|t| t.is(Punct::RParen)) {
-            self.pos += 1;
-        }
-        if !self.eat(Punct::RParen) {
-            loop {
-                params.push(self.param()?);
-                if self.eat(Punct::RParen) {
-                    break;
-                }
-                self.expect(Punct::Comma)?;
-            }
-        }
-        let return_bindings = self.bindings()?;
-        let body = if self.eat(Punct::Semi) {
-            None
-        } else {
-            Some(self.block()?)
-        };
-        Ok(Function {
-            attributes,
-            modifiers,
-            return_type,
-            name,
-            params,
-            return_bindings,
-            body,
-            span: self.since(start),
-        })
-    }
-
-    fn param(&mut self) -> PResult<Param> {
-        let start = self.here();
-        let attributes = self.attributes()?;
-        let modifiers = self.modifiers();
-        let ty = self.type_ref()?;
-        let name = match self.peek() {
-            Some(t) if t.kind == TokenKind::Ident && !is_keyword(&t.text) => Some(self.ident()?),
-            _ => None,
-        };
-        if let Some(name) = &name {
-            self.declare(&name.name);
-        }
-        let array = self.array_dims()?;
-        let bindings = self.bindings()?;
-        let default = if self.eat(Punct::Eq) {
-            Some(self.assign()?)
-        } else {
-            None
-        };
-        Ok(Param {
-            attributes,
-            modifiers,
-            ty,
-            name,
-            array,
-            bindings,
-            default,
-            span: self.since(start),
-        })
-    }
-
     /// Attributes in `[]`, and lists of them in `[[]]`.
     fn attributes(&mut self) -> PResult<Vec<Attribute>> {
         let mut attributes = Vec::new();
@@ -1043,7 +823,7 @@ impl Parser<'_> {
             self.pos += 1;
             let double = self.eat(Punct::LBracket);
             let first = attributes.len();
-            loop {
+            while !self.at(Punct::RBracket) {
                 let mut name = self.word()?;
                 while self.eat(Punct::ColonColon) {
                     let part = self.word()?;
@@ -1075,80 +855,20 @@ impl Parser<'_> {
         Ok(attributes)
     }
 
-    // Declarations.
-
-    fn var_decl(&mut self) -> PResult<VarDecl> {
-        let start = self.here();
-        let attributes = self.attributes()?;
-        let modifiers = self.modifiers();
-        let ty = self.type_ref()?;
-        let first = self.ident()?;
-        let declarators = self.declarators(first, &ty)?;
-        self.expect(Punct::Semi)?;
-        Ok(VarDecl {
-            attributes,
-            modifiers,
-            ty,
-            declarators,
-            span: self.since(start),
-        })
-    }
-
-    fn declarators(&mut self, first: Ident, ty: &TypeRef) -> PResult<Vec<Declarator>> {
-        let mut declarators = vec![self.declarator(first, ty)?];
-        while self.eat(Punct::Comma) {
-            let name = self.ident()?;
-            declarators.push(self.declarator(name, ty)?);
-        }
-        Ok(declarators)
-    }
-
-    fn declarator(&mut self, name: Ident, ty: &TypeRef) -> PResult<Declarator> {
-        let array = self.array_dims()?;
-        let bindings = self.bindings()?;
-        let annotations = if self.at(Punct::Lt) {
-            Some(self.annotations()?)
-        } else {
-            None
-        };
-        let init = if self.eat(Punct::Eq) {
-            Some(self.initializer()?)
-        } else if self.at(Punct::LBrace) && is_sampler_type(&ty.name.name) {
-            // The D3D10 form: `SamplerState s { Filter = ...; };`
-            let start = self.here();
-            self.pos += 1;
-            let states = self.body_list(Self::state_assignment)?;
-            Some(Initializer::SamplerState(states, self.since(start)))
-        } else {
-            None
-        };
-        Ok(Declarator {
-            span: self.since(name.span),
-            name,
-            array,
-            bindings,
-            annotations,
-            init,
-        })
-    }
-
-    fn array_dims(&mut self) -> PResult<Vec<Option<Expr>>> {
-        let mut dims = Vec::new();
-        while self.eat(Punct::LBracket) {
-            if self.eat(Punct::RBracket) {
-                dims.push(None);
-            } else {
-                dims.push(Some(self.expr()?));
-                self.expect(Punct::RBracket)?;
-            }
-        }
-        Ok(dims)
-    }
-
     fn bindings(&mut self) -> PResult<Bindings> {
         let mut bindings = Bindings::default();
         while self.eat(Punct::Colon) {
             let start = self.here();
+            if (self.at_word("read") || self.at_word("write"))
+                && self.is_at(self.pos + 1, Punct::LParen)
+            {
+                bindings.access.push(Attribute {
+                    name: self.word()?,
+                    args: self.call_args()?,
+                    span: self.since(start),
+                });
+                continue;
+            }
             if self.eat_word("register") {
                 self.expect(Punct::LParen)?;
                 let mut words = Vec::new();
@@ -1215,9 +935,8 @@ impl Parser<'_> {
                 }
             } else {
                 let semantic = self.word()?;
-                if bindings.semantic.is_some() {
-                    self.error(semantic.span, "a declaration can have only one semantic");
-                } else {
+                // Of several semantics, FXC takes the last one and DXC the first one.
+                if bindings.semantic.is_none() || self.fxc {
                     bindings.semantic = Some(semantic);
                 }
             }
@@ -1225,32 +944,12 @@ impl Parser<'_> {
         Ok(bindings)
     }
 
-    /// Skips an annotation block `<...>` and returns its span. Each entry ends in
-    /// `;`, so only a `>` where an entry would start closes the block.
-    fn annotations(&mut self) -> PResult<Span> {
-        let start = self.here();
-        self.pos += 1;
-        let mut depth = 0usize;
-        let mut entry_start = true;
-        while let Some(t) = self.peek() {
-            let kind = t.kind;
-            self.pos += 1;
-            match kind {
-                TokenKind::Punct(Punct::Gt) if entry_start => return Ok(self.since(start)),
-                TokenKind::Punct(Punct::LParen | Punct::LBracket | Punct::LBrace) => depth += 1,
-                TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => {
-                    depth = depth.saturating_sub(1);
-                }
-                _ => {}
-            }
-            entry_start = depth == 0 && kind == TokenKind::Punct(Punct::Semi);
-        }
-        Err(self.expected("`>` to close the annotations"))
-    }
-
     fn initializer(&mut self) -> PResult<Initializer> {
         self.nested(|p| {
             let start = p.here();
+            if p.at_states() {
+                return p.states();
+            }
             if p.eat(Punct::LBrace) {
                 let mut list = Vec::new();
                 while !p.eat(Punct::RBrace) {
@@ -1262,38 +961,13 @@ impl Parser<'_> {
                 }
                 return Ok(Initializer::List(list, p.since(start)));
             }
-            if p.eat_word("sampler_state") {
-                p.expect(Punct::LBrace)?;
-                let states = p.body_list(Self::state_assignment)?;
-                return Ok(Initializer::SamplerState(states, p.since(start)));
+            if (p.at_word("sampler_state") || p.at_word("stateblock_state"))
+                && p.is_at(p.pos + 1, Punct::LBrace)
+            {
+                p.pos += 1;
+                return p.states();
             }
             Ok(Initializer::Expr(p.assign()?))
-        })
-    }
-
-    /// `Name = value;` in a sampler state block.
-    fn state_assignment(&mut self) -> PResult<StateAssignment> {
-        let name = self.word()?;
-        self.expect(Punct::Eq)?;
-        let value = if self.at(Punct::Lt) {
-            let open = self.here();
-            self.pos += 1;
-            let texture = self.ident()?;
-            if self.eat_gt().is_none() {
-                return Err(self.expected("`>`"));
-            }
-            Expr {
-                kind: ExprKind::Ident(texture.name),
-                span: self.since(open),
-            }
-        } else {
-            self.assign()?
-        };
-        self.expect(Punct::Semi)?;
-        Ok(StateAssignment {
-            span: self.since(name.span),
-            name,
-            value,
         })
     }
 
@@ -1302,91 +976,264 @@ impl Parser<'_> {
     fn block(&mut self) -> PResult<Block> {
         let start = self.here();
         self.expect(Punct::LBrace)?;
-        let mark = self.vars.len();
         let mut stmts = Vec::new();
         while !self.at(Punct::RBrace) {
             if self.peek().is_none() {
                 return Err(self.expected("`}`"));
             }
             let before = self.pos;
-            match self.stmt() {
-                Ok(stmt) => stmts.push(stmt),
-                Err(Stop) => self.recover(true),
+            if self.stmt_into(&mut stmts).is_err() {
+                self.recover(true);
             }
             if self.pos == before {
                 self.pos += 1;
             }
         }
         self.pos += 1;
-        self.end_scope(mark);
         Ok(Block {
             stmts,
             span: self.since(start),
         })
     }
 
+    /// The statement after an `if`, a loop or another statement.
     fn stmt(&mut self) -> PResult<Stmt> {
-        self.nested(Self::stmt_inner)
-    }
-
-    fn stmt_inner(&mut self) -> PResult<Stmt> {
         let start = self.here();
-        let attributes = self.attributes()?;
-        let kind = self.stmt_kind()?;
+        let mut stmts = Vec::new();
+        self.open_scope();
+        let parsed = self.stmt_into(&mut stmts);
+        self.close_scope();
+        parsed?;
+        let kind = match stmts.len() {
+            0 => StmtKind::Empty,
+            1 => return Ok(stmts.remove(0)),
+            _ => StmtKind::Block(Block {
+                stmts,
+                span: self.since(start),
+            }),
+        };
         Ok(Stmt {
-            attributes,
+            attributes: Vec::new(),
             kind,
             span: self.since(start),
         })
     }
 
-    fn stmt_kind(&mut self) -> PResult<StmtKind> {
-        if self.at(Punct::LBrace) {
-            return Ok(StmtKind::Block(self.block()?));
+    /// Adds one statement to `stmts`, or the few that a declaration makes.
+    fn stmt_into(&mut self, stmts: &mut Vec<Stmt>) -> PResult<()> {
+        self.nested(|p| {
+            let start = p.here();
+            let attributes = p.attributes()?;
+            if p.at_declaration() {
+                return p.local_declaration(start, attributes, stmts);
+            }
+            let kind = p.stmt_kind()?;
+            stmts.push(Stmt {
+                attributes,
+                kind,
+                span: p.since(start),
+            });
+            Ok(())
+        })
+    }
+
+    /// A declaration in a function. The type that it defines gets a statement of its
+    /// own, except for a struct, which has a place for the variables after it.
+    fn local_declaration(
+        &mut self,
+        start: Span,
+        mut attributes: Vec<Attribute>,
+        stmts: &mut Vec<Stmt>,
+    ) -> PResult<()> {
+        // `retrun float4(c, 1);` looks like a function that returns a `retrun`.
+        if let (Some(ty), Some(name), Some(open)) = (self.peek(), self.peek_at(1), self.peek_at(2))
+            && is_name(ty)
+            && is_name(name)
+            && open.is(Punct::LParen)
+            && !self.is_type_name(&ty.text)
+        {
+            let message = format!("unknown type `{}`", ty.text);
+            let span = self.here();
+            return Err(self.error(span, message));
         }
+        let mut items = Vec::new();
+        if self.at_word("typedef") || self.at_word("using") || self.at_word("_Static_assert") {
+            self.item(&mut items)?;
+        } else {
+            self.declaration(start, Vec::new(), None, &mut items)?;
+        }
+        let span = self.since(start);
+        let mut items = items.into_iter().peekable();
+        while let Some(item) = items.next() {
+            let kind = match item {
+                Item::Variable(v) => StmtKind::Var(v),
+                Item::Enum(e) => StmtKind::Enum(e),
+                Item::Typedef(t) => StmtKind::Typedef(t),
+                Item::Using(u) => StmtKind::Using(u),
+                Item::StaticAssert(a) => StmtKind::StaticAssert(a),
+                Item::Struct(def) => StmtKind::Struct {
+                    def: Box::new(def),
+                    vars: match items.next_if(|i| matches!(i, Item::Variable(_))) {
+                        Some(Item::Variable(v)) => Some(v),
+                        _ => None,
+                    },
+                },
+                // The declaration of a global function adds nothing here.
+                Item::Function(f) if f.body.is_none() => continue,
+                _ => return Err(self.error(span, "this is not allowed in a function")),
+            };
+            stmts.push(Stmt {
+                attributes: std::mem::take(&mut attributes),
+                kind,
+                span,
+            });
+        }
+        Ok(())
+    }
+
+    fn stmt_kind(&mut self) -> PResult<StmtKind> {
         if self.eat(Punct::Semi) {
             return Ok(StmtKind::Empty);
+        }
+        self.open_scope();
+        let kind = self.stmt_in_scope();
+        self.close_scope();
+        kind
+    }
+
+    fn stmt_in_scope(&mut self) -> PResult<StmtKind> {
+        if self.at(Punct::LBrace) {
+            return Ok(StmtKind::Block(self.block()?));
         }
         let word = self
             .peek()
             .filter(|t| t.kind == TokenKind::Ident)
-            .map(|t| t.text.clone())
-            .unwrap_or_default();
-        match word.as_str() {
+            .map_or("", |t| &t.text);
+        match word {
             "if" => self.if_stmt(),
             "for" => self.for_stmt(),
             "while" => self.while_stmt(),
             "do" => self.do_stmt(),
             "switch" => self.switch_stmt(),
             "break" | "continue" | "discard" | "return" => self.jump_stmt(),
-            "enum" => Ok(StmtKind::Enum(self.enum_def()?)),
-            "typedef" => Ok(StmtKind::Typedef(self.typedef()?)),
-            "struct" => self.local_struct(),
-            _ => self.simple_stmt(),
+            _ => {
+                let expr = self.expr()?;
+                self.expect(Punct::Semi)?;
+                Ok(StmtKind::Expr(expr))
+            }
         }
     }
 
+    /// `if (a) x else if (b) y ... else z`: a loop collects the tests.
     fn if_stmt(&mut self) -> PResult<StmtKind> {
+        let start = self.here();
         self.pos += 1;
-        let cond = self.paren_expr()?;
-        let then = Box::new(self.stmt()?);
-        let otherwise = if self.eat_word("else") {
-            Some(Box::new(self.stmt()?))
+        let (declaration, cond) = self.condition()?;
+        let mut arms = vec![(start, cond, self.stmt()?)];
+        let outer = self.depth;
+        let parsed = self.else_arms(&mut arms);
+        self.depth = outer;
+        let otherwise = parsed?;
+        let kind = if arms.len() > MAX_ROW {
+            StmtKind::IfChain {
+                arms: arms
+                    .into_iter()
+                    .map(|(_, cond, then)| (cond, then))
+                    .collect(),
+                otherwise,
+            }
         } else {
-            None
+            nested_if(arms, otherwise)
         };
-        Ok(StmtKind::If {
-            cond,
-            then,
-            otherwise,
-        })
+        Ok(after(declaration, kind))
+    }
+
+    /// The tests after the first one. Returns the statement after the last `else`.
+    fn else_arms(&mut self, arms: &mut Vec<Arm>) -> PResult<Option<Box<Stmt>>> {
+        while self.eat_word("else") {
+            if !self.at_plain_if() {
+                return Ok(Some(Box::new(self.stmt()?)));
+            }
+            let start = self.here();
+            self.pos += 1;
+            // Up to `MAX_ROW` tests, each one is inside the `else` of the one before.
+            self.depth += usize::from(arms.len() < MAX_ROW);
+            let (_, cond) = self.condition()?;
+            arms.push((start, cond, self.stmt()?));
+        }
+        Ok(None)
+    }
+
+    /// `if (` comes next, without a declaration in the condition.
+    fn at_plain_if(&mut self) -> bool {
+        let start = self.pos;
+        let is_if = self.eat_word("if") && self.eat(Punct::LParen);
+        let declares = is_if && self.at_declaration();
+        self.pos = start;
+        is_if && !declares
     }
 
     fn while_stmt(&mut self) -> PResult<StmtKind> {
         self.pos += 1;
-        let cond = self.paren_expr()?;
+        let (declaration, cond) = self.condition()?;
         let body = Box::new(self.stmt()?);
-        Ok(StmtKind::While { cond, body })
+        Ok(match declaration {
+            None => StmtKind::While { cond, body },
+            Some(d) => StmtKind::For {
+                init: None,
+                cond: None,
+                step: None,
+                body: checked_body(d, cond, body),
+            },
+        })
+    }
+
+    /// The condition in parentheses. In `(float x = f())` the declaration comes before
+    /// the statement, and the variable is the condition.
+    fn condition(&mut self) -> PResult<(Option<Stmt>, Expr)> {
+        self.expect(Punct::LParen)?;
+        let condition = if self.at_declaration() {
+            let (declaration, cond) = self.declared_condition()?;
+            (Some(declaration), cond)
+        } else {
+            (None, self.expr()?)
+        };
+        self.expect(Punct::RParen)?;
+        Ok(condition)
+    }
+
+    /// `float x = f()`, and `x`.
+    fn declared_condition(&mut self) -> PResult<(Stmt, Expr)> {
+        let start = self.here();
+        let modifiers = self.modifiers();
+        let ty = self.type_ref()?;
+        let name = self.ident()?;
+        self.expect(Punct::Eq)?;
+        let init = self.initializer()?;
+        self.declare_value(&name.name);
+        let span = self.since(start);
+        let value = self.node(ExprKind::Ident(name.name.clone()), name.span, 0)?;
+        let declarator = Declarator {
+            name,
+            array: Vec::new(),
+            bits: None,
+            bindings: Bindings::default(),
+            annotations: None,
+            init: Some(init),
+            span,
+        };
+        let declaration = Stmt {
+            attributes: Vec::new(),
+            kind: StmtKind::Var(VarDecl {
+                attributes: Vec::new(),
+                modifiers,
+                ty,
+                declarators: vec![declarator],
+                span,
+            }),
+            span,
+        };
+        Ok((declaration, value))
     }
 
     fn do_stmt(&mut self) -> PResult<StmtKind> {
@@ -1419,25 +1266,6 @@ impl Parser<'_> {
         Ok(kind)
     }
 
-    fn local_struct(&mut self) -> PResult<StmtKind> {
-        let start = self.here();
-        let def = Box::new(self.struct_def()?);
-        let vars = self.struct_vars(start, &def)?;
-        Ok(StmtKind::Struct { def, vars })
-    }
-
-    /// A declaration or an expression statement.
-    fn simple_stmt(&mut self) -> PResult<StmtKind> {
-        if self.at_declaration() {
-            let decl = self.var_decl()?;
-            self.declare_all(&decl);
-            return Ok(StmtKind::Var(decl));
-        }
-        let expr = self.expr()?;
-        self.expect(Punct::Semi)?;
-        Ok(StmtKind::Expr(expr))
-    }
-
     fn paren_expr(&mut self) -> PResult<Expr> {
         self.expect(Punct::LParen)?;
         let expr = self.expr()?;
@@ -1449,29 +1277,33 @@ impl Parser<'_> {
         self.pos += 1;
         self.expect(Punct::LParen)?;
         let start = self.here();
-        let mark = self.vars.len();
         let init = if self.eat(Punct::Semi) {
             None
         } else {
-            let kind = if self.at_declaration() {
-                let decl = self.var_decl()?;
-                self.declare_all(&decl);
-                StmtKind::Var(decl)
+            let mut stmts = Vec::new();
+            if self.at_declaration() {
+                self.local_declaration(start, Vec::new(), &mut stmts)?;
             } else {
                 let expr = self.expr()?;
                 self.expect(Punct::Semi)?;
-                StmtKind::Expr(expr)
-            };
-            Some(Box::new(Stmt {
-                attributes: Vec::new(),
-                kind,
-                span: self.since(start),
-            }))
+                stmts.push(Stmt {
+                    attributes: Vec::new(),
+                    kind: StmtKind::Expr(expr),
+                    span: self.since(start),
+                });
+            }
+            if stmts.len() > 1 {
+                return Err(self.error(start, "a `for` loop can declare only variables"));
+            }
+            stmts.pop().map(Box::new)
         };
-        let cond = if self.at(Punct::Semi) {
-            None
+        let (declaration, cond) = if self.at(Punct::Semi) {
+            (None, None)
+        } else if self.at_declaration() {
+            let (declaration, cond) = self.declared_condition()?;
+            (Some(declaration), Some(cond))
         } else {
-            Some(self.expr()?)
+            (None, Some(self.expr()?))
         };
         self.expect(Punct::Semi)?;
         let step = if self.at(Punct::RParen) {
@@ -1480,8 +1312,14 @@ impl Parser<'_> {
             Some(self.expr()?)
         };
         self.expect(Punct::RParen)?;
-        let body = Box::new(self.stmt()?);
-        self.end_scope(mark);
+        let mut body = Box::new(self.stmt()?);
+        let cond = match (declaration, cond) {
+            (Some(d), Some(cond)) => {
+                body = checked_body(d, cond, body);
+                None
+            }
+            (_, cond) => cond,
+        };
         Ok(StmtKind::For {
             init,
             cond,
@@ -1492,7 +1330,7 @@ impl Parser<'_> {
 
     fn switch_stmt(&mut self) -> PResult<StmtKind> {
         self.pos += 1;
-        let value = self.paren_expr()?;
+        let (declaration, value) = self.condition()?;
         self.expect(Punct::LBrace)?;
         let mut cases: Vec<SwitchCase> = Vec::new();
         while !self.eat(Punct::RBrace) {
@@ -1515,15 +1353,14 @@ impl Parser<'_> {
                 }
                 continue;
             }
-            let stmt = match cases.last() {
-                Some(_) => self.stmt(),
+            let parsed = match cases.last_mut() {
+                Some(case) => self.stmt_into(&mut case.stmts),
                 None => Err(self.expected("`case` or `default`")),
             };
-            match stmt {
-                Ok(stmt) => {
+            match parsed {
+                Ok(()) => {
                     let case = cases.last_mut().expect("checked above");
-                    case.span = case.span.to(stmt.span);
-                    case.stmts.push(stmt);
+                    case.span = self.since(case.span);
                 }
                 Err(Stop) => {
                     self.recover_in_switch();
@@ -1534,7 +1371,11 @@ impl Parser<'_> {
                 }
             }
         }
-        Ok(StmtKind::Switch { value, cases })
+        let last = cases.last().filter(|c| c.stmts.is_empty());
+        if let Some(span) = last.map(|c| c.span) {
+            self.error(span, "the last `case` needs a statement");
+        }
+        Ok(after(declaration, StmtKind::Switch { value, cases }))
     }
 
     /// One or more `case value:` and `default:` labels.
@@ -1556,11 +1397,8 @@ impl Parser<'_> {
 
     /// Builds a node one level above its deepest child, of depth `child_depth`.
     fn node(&mut self, kind: ExprKind, span: Span, child_depth: usize) -> PResult<Expr> {
-        if child_depth >= MAX_TREE_DEPTH {
-            return Err(self.error(
-                span,
-                format!("the expression is nested more than {MAX_TREE_DEPTH} levels deep"),
-            ));
+        if self.depth + child_depth >= MAX_DEPTH {
+            return Err(self.too_deep(span));
         }
         self.tree_depth = child_depth + 1;
         Ok(Expr { kind, span })
@@ -1585,12 +1423,33 @@ impl Parser<'_> {
     /// Assignment is right-associative. A loop collects the chain, so that
     /// `a = b = c = ...` uses no stack per link.
     fn assign(&mut self) -> PResult<Expr> {
+        let value = self.ternary()?;
+        if self.peek().and_then(|t| assign_op(t.kind)).is_none() {
+            return Ok(value);
+        }
+        self.assign_to(value)
+    }
+
+    fn assign_to(&mut self, mut value: Expr) -> PResult<Expr> {
         let mut targets = Vec::new();
-        let mut value = self.ternary()?;
         while let Some(op) = self.peek().and_then(|t| assign_op(t.kind)) {
             self.pos += 1;
             targets.push((value, op, self.tree_depth));
             value = self.ternary()?;
+        }
+        if targets.len() > MAX_ROW {
+            let span = targets[0].0.span.to(value.span);
+            if targets.len() > MAX_ASSIGNMENTS {
+                let message = format!("more than {MAX_ASSIGNMENTS} assignments in one expression");
+                return Err(self.error(span, message));
+            }
+            let deepest = targets
+                .iter()
+                .map(|t| t.2)
+                .fold(self.tree_depth, usize::max);
+            let targets = targets.into_iter().map(|(t, op, _)| (t, op)).collect();
+            let kind = ExprKind::AssignChain(targets, Box::new(value));
+            return self.node(kind, span, deepest);
         }
         while let Some((target, op, target_depth)) = targets.pop() {
             let span = target.span.to(value.span);
@@ -1602,46 +1461,121 @@ impl Parser<'_> {
     }
 
     fn ternary(&mut self) -> PResult<Expr> {
-        let cond = self.binary(0)?;
-        if !self.eat(Punct::Question) {
-            return Ok(cond);
+        let value = self.binary()?;
+        if self.at(Punct::Question) {
+            self.conditional(value)
+        } else {
+            Ok(value)
         }
-        let cond_depth = self.tree_depth;
-        self.nested(|p| {
-            let then = p.expr()?;
-            let then_depth = p.tree_depth;
-            p.expect(Punct::Colon)?;
-            let otherwise = p.assign()?;
-            let deepest = cond_depth.max(then_depth).max(p.tree_depth);
-            let span = cond.span.to(otherwise.span);
-            let kind = ExprKind::Ternary(Box::new(cond), Box::new(then), Box::new(otherwise));
-            p.node(kind, span, deepest)
-        })
     }
 
-    fn binary(&mut self, min: u8) -> PResult<Expr> {
-        let mut lhs = self.unary()?;
-        loop {
-            let lhs_depth = self.tree_depth;
-            let Some(TokenKind::Punct(punct)) = self.peek().map(|t| t.kind) else {
-                return Ok(lhs);
-            };
-            let Some((level, op)) = binary_op(punct) else {
-                return Ok(lhs);
-            };
-            if level < min {
-                return Ok(lhs);
+    /// `cond ? a : b ? c : d`: a loop collects the conditions.
+    fn conditional(&mut self, mut value: Expr) -> PResult<Expr> {
+        let mut links = Vec::new();
+        while self.eat(Punct::Question) {
+            let cond_depth = self.tree_depth;
+            let then = self.nested(Self::expr)?;
+            links.push((value, then, cond_depth.max(self.tree_depth)));
+            self.expect(Punct::Colon)?;
+            value = self.binary()?;
+        }
+        if self.peek().and_then(|t| assign_op(t.kind)).is_some() {
+            value = self.assign_to(value)?;
+        }
+        if links.len() > MAX_ROW {
+            let span = links[0].0.span.to(value.span);
+            let deepest = links.iter().map(|l| l.2).fold(self.tree_depth, usize::max);
+            let levels = row_levels(links.len());
+            let links = links
+                .into_iter()
+                .map(|(cond, then, _)| (cond, then))
+                .collect();
+            let kind = ExprKind::TernaryChain(links, Box::new(value));
+            return self.node(kind, span, deepest + levels);
+        }
+        while let Some((cond, then, depth)) = links.pop() {
+            let span = cond.span.to(value.span);
+            let deepest = depth.max(self.tree_depth);
+            let kind = ExprKind::Ternary(Box::new(cond), Box::new(then), Box::new(value));
+            value = self.node(kind, span, deepest)?;
+        }
+        Ok(value)
+    }
+
+    fn binary(&mut self) -> PResult<Expr> {
+        let first = self.unary()?;
+        if self.binary_operator().is_none() {
+            return Ok(first);
+        }
+        self.operators(first)
+    }
+
+    /// The binary operator that comes next, with its level.
+    fn binary_operator(&self) -> Option<(u8, BinaryOp)> {
+        let TokenKind::Punct(punct) = self.peek()?.kind else {
+            return None;
+        };
+        let closes = match punct {
+            Punct::Gt => self.angles > 0,
+            // In one open list, `>>` is a shift.
+            Punct::Shr => self.angles > 1,
+            _ => false,
+        };
+        binary_op(punct).filter(|_| !closes)
+    }
+
+    /// The operators after `first`. The rows that wait for their right operand are on a
+    /// stack of their own, so that the levels of the operators use no recursion.
+    fn operators(&mut self, first: Expr) -> PResult<Expr> {
+        let mut waiting: Vec<(Row, u8, BinaryOp)> = Vec::new();
+        let mut row = Row::new(first, self.tree_depth);
+        while let Some((level, op)) = self.binary_operator() {
+            while let Some((mut left, _, op)) = waiting.pop_if(|(_, l, _)| *l >= level) {
+                left.push(op, self.row(row)?, self.tree_depth);
+                row = left;
             }
             self.pos += 1;
-            let rhs = self.binary(level + 1)?;
-            let deepest = lhs_depth.max(self.tree_depth);
-            let span = lhs.span.to(rhs.span);
-            lhs = self.node(
-                ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)),
+            waiting.push((row, level, op));
+            row = Row::new(self.unary()?, self.tree_depth);
+        }
+        while let Some((mut left, _, op)) = waiting.pop() {
+            left.push(op, self.row(row)?, self.tree_depth);
+            row = left;
+        }
+        self.row(row)
+    }
+
+    /// The expression of a row of operators.
+    fn row(&mut self, row: Row) -> PResult<Expr> {
+        let Row {
+            first,
+            rest,
+            mut depth,
+        } = row;
+        if rest.len() > MAX_ROW {
+            let deepest = rest.iter().map(|r| r.2).fold(depth, usize::max);
+            let levels = row_levels(rest.len());
+            let last = rest.last().map_or(first.span, |r| r.1.span);
+            let span = first.span.to(last);
+            let rest = rest.into_iter().map(|(op, e, _)| (op, e)).collect();
+            return self.node(
+                ExprKind::Chain(Box::new(first), rest),
                 span,
-                deepest,
+                deepest + levels,
+            );
+        }
+        let mut left = first;
+        self.tree_depth = depth;
+        for (op, right, right_depth) in rest {
+            depth = self.tree_depth.max(right_depth);
+            let span = left.span.to(right.span);
+            left = self.node(
+                ExprKind::Binary(op, Box::new(left), Box::new(right)),
+                span,
+                depth,
             )?;
         }
+        Ok(left)
     }
 
     // The functions on the recursive path stay small and send the bulky work to
@@ -1657,6 +1591,9 @@ impl Parser<'_> {
         }
         if self.at_cast() {
             return self.cast();
+        }
+        if self.at_word("sizeof") {
+            return self.size_of();
         }
         let primary = if self.at(Punct::LParen) {
             self.paren()?
@@ -1677,20 +1614,57 @@ impl Parser<'_> {
 
     fn cast(&mut self) -> PResult<Expr> {
         let start = self.here();
-        self.pos += 1;
-        let ty = self.type_ref()?;
+        let (ty, dims) = self.type_in_parens()?;
         let ty_depth = self.tree_depth;
-        self.expect(Punct::RParen)?;
         let operand = self.unary()?;
         let span = start.to(operand.span);
-        let depth = ty_depth.max(self.tree_depth);
-        self.node(ExprKind::Cast(Box::new(ty), Box::new(operand)), span, depth)
+        let deepest = ty_depth.max(self.tree_depth);
+        self.node(
+            ExprKind::Cast(Box::new(ty), dims, Box::new(operand)),
+            span,
+            deepest,
+        )
+    }
+
+    /// `sizeof(type)` or `sizeof value`
+    fn size_of(&mut self) -> PResult<Expr> {
+        let start = self.here();
+        self.pos += 1;
+        let kind = if self.at_cast() {
+            let (ty, dims) = self.type_in_parens()?;
+            ExprKind::SizeOfType(Box::new(ty), dims)
+        } else {
+            ExprKind::SizeOf(Box::new(self.unary()?))
+        };
+        let depth = self.tree_depth;
+        self.node(kind, self.since(start), depth)
+    }
+
+    /// `(const float[2])`: a type with its array sizes. A value has no modifiers, so
+    /// they are left out. Leaves the depth of the deepest size in `tree_depth`.
+    fn type_in_parens(&mut self) -> PResult<(TypeRef, Vec<Expr>)> {
+        self.expect(Punct::LParen)?;
+        self.modifiers();
+        let ty = self.type_ref()?;
+        let mut deepest = self.tree_depth;
+        self.eat_word("const");
+        let mut dims = Vec::new();
+        while self.eat(Punct::LBracket) {
+            dims.push(self.ternary()?);
+            deepest = deepest.max(self.tree_depth);
+            self.expect(Punct::RBracket)?;
+        }
+        self.expect(Punct::RParen)?;
+        self.tree_depth = deepest;
+        Ok((ty, dims))
     }
 
     fn paren(&mut self) -> PResult<Expr> {
         let start = self.here();
         self.pos += 1;
+        let angles = std::mem::take(&mut self.angles);
         let mut inner = self.expr()?;
+        self.angles = angles;
         self.expect(Punct::RParen)?;
         inner.span = self.since(start);
         Ok(inner)
@@ -1702,39 +1676,40 @@ impl Parser<'_> {
         if !self.at(Punct::LParen) {
             return false;
         }
-        let Some(end) = self.type_at(self.pos + 1) else {
+        let mut p = self.pos + 1;
+        while self.modifier_at(p).is_some() {
+            p += 1;
+        }
+        let word = |p: usize, w: &str| self.tokens.get(p).is_some_and(|t| t.is_word(w));
+        let end = if ["struct", "class", "enum"].iter().any(|w| word(p, w)) {
+            self.qualified_at(p + 1).map(|(_, end)| end)
+        } else {
+            self.type_at(p)
+        };
+        let Some(mut end) = end else {
             return false;
         };
-        if end == self.pos + 2
-            && self
-                .peek_at(1)
-                .is_some_and(|t| self.var_count.contains_key(&t.text))
-        {
-            return false;
-        }
-        match self.tokens.get(end) {
-            Some(t) if t.is(Punct::RParen) => true,
-            // `(vector<float, 2>)x` casts, `(vector<float, 2>(1, 2))` constructs.
-            Some(t) if t.is(Punct::Lt) => {
-                self.peek_at(1).is_some_and(|t| is_template_type(&t.text))
-                    && self
-                        .after_template_args(self.pos + 2)
-                        .and_then(|p| self.tokens.get(p))
-                        .is_some_and(|t| t.is(Punct::RParen))
+        end += usize::from(word(end, "const"));
+        // The sizes in `(float[2])x`.
+        while self.is_at(end, Punct::LBracket) {
+            let close = |t: &Token| t.is(Punct::RBracket) || t.is(Punct::Semi);
+            match self.tokens[end..].iter().take(1000).position(close) {
+                Some(n) => end += n + 1,
+                None => return false,
             }
-            _ => false,
         }
+        self.is_at(end, Punct::RParen)
     }
 
     fn postfix(&mut self, mut expr: Expr) -> PResult<Expr> {
         loop {
             let depth = self.tree_depth;
             if self.eat(Punct::Dot) {
-                let name = self.word()?;
-                let span = expr.span.to(name.span);
-                expr = self.node(ExprKind::Member(Box::new(expr), name), span, depth)?;
+                expr = self.member_access(expr)?;
             } else if self.eat(Punct::LBracket) {
+                let angles = std::mem::take(&mut self.angles);
                 let index = self.expr()?;
+                self.angles = angles;
                 let deepest = depth.max(self.tree_depth);
                 self.expect(Punct::RBracket)?;
                 let span = self.since(expr.span);
@@ -1745,7 +1720,9 @@ impl Parser<'_> {
                 )?;
             } else if self.at(Punct::LParen) {
                 let args = self.call_args()?;
-                let deepest = depth.max(self.tree_depth);
+                // The name of a method and its call are one level.
+                let method = matches!(expr.kind, ExprKind::Member(..));
+                let deepest = (depth - usize::from(method)).max(self.tree_depth);
                 let span = self.since(expr.span);
                 expr = self.node(ExprKind::Call(Box::new(expr), args), span, deepest)?;
             } else if let Some(op) = self.peek().and_then(|t| postfix_op(t.kind)) {
@@ -1758,9 +1735,58 @@ impl Parser<'_> {
         }
     }
 
+    /// The member after `value.`, with its template arguments before a call.
+    fn member_access(&mut self, value: Expr) -> PResult<Expr> {
+        let depth = self.tree_depth;
+        self.eat_word("template");
+        let mut name = if self.at_word("operator") {
+            self.operator()?
+        } else {
+            self.word()?
+        };
+        // `x.B::f()` calls the method of the base `B`.
+        while self.eat(Punct::ColonColon) {
+            name = join(name, self.word()?);
+        }
+        let start = value.span;
+        let has_args = self.at(Punct::Lt)
+            && (self.method_templates.contains(&name.name)
+                || self.in_angles(|p| p.type_arg_at(p.pos + 1)))
+            && self
+                .after_template_args(self.pos)
+                .is_some_and(|p| self.is_at(p, Punct::LParen));
+        let member = self.node(
+            ExprKind::Member(Box::new(value), name),
+            self.since(start),
+            depth,
+        )?;
+        if has_args {
+            self.specialize(member)
+        } else {
+            Ok(member)
+        }
+    }
+
+    /// The template arguments after a function name, before the `(` of the call.
+    fn specialize(&mut self, function: Expr) -> PResult<Expr> {
+        let depth = self.tree_depth;
+        let start = function.span;
+        let (args, _) = self.template_args()?;
+        if !self.at(Punct::LParen) {
+            return Err(self.expected("`(`"));
+        }
+        let deepest = depth.max(self.tree_depth);
+        self.node(
+            ExprKind::Specialize(Box::new(function), args),
+            self.since(start),
+            deepest,
+        )
+    }
+
     /// Parses `(a, b, ...)`. Leaves the depth of the deepest argument in `tree_depth`.
     fn call_args(&mut self) -> PResult<Vec<Expr>> {
         self.expect(Punct::LParen)?;
+        let angles = std::mem::take(&mut self.angles);
         let mut args = Vec::new();
         let mut deepest = 0;
         if !self.eat(Punct::RParen) {
@@ -1773,19 +1799,22 @@ impl Parser<'_> {
                 self.expect(Punct::Comma)?;
             }
         }
+        self.angles = angles;
         self.tree_depth = deepest;
         Ok(args)
     }
 
     /// A literal, a name or a constructor.
     fn atom(&mut self) -> PResult<Expr> {
-        let Some(t) = self.peek().cloned() else {
+        let Some(t) = self.tokens.get(self.pos) else {
             return Err(self.expected("an expression"));
         };
         let span = t.site();
         let literal = match t.kind {
-            TokenKind::Int => Some(Literal::Int(t.text.clone())),
-            TokenKind::Float => Some(Literal::Float(t.text.clone())),
+            TokenKind::Int => Some(Literal::Int(decimal(&t.text))),
+            TokenKind::Float => Some(Literal::Float(decimal(&t.text))),
+            // The type of a character literal is `int`.
+            TokenKind::Char => char_value(&t.text).map(|c| Literal::Int(format!("{c}u"))),
             TokenKind::Str => Some(Literal::Str(t.text.clone())),
             TokenKind::Ident if t.text == "true" || t.text == "false" => {
                 Some(Literal::Bool(t.text == "true"))
@@ -1794,7 +1823,8 @@ impl Parser<'_> {
         };
         if let Some(literal) = literal {
             if matches!(t.kind, TokenKind::Int | TokenKind::Float) && !is_valid_number(&t.text) {
-                self.error(span, format!("`{}` is not a valid number", t.text));
+                let message = format!("`{}` is not a valid number", t.text);
+                self.error(span, message);
             }
             self.pos += 1;
             if let Literal::Str(mut text) = literal {
@@ -1809,15 +1839,28 @@ impl Parser<'_> {
             }
             return self.node(ExprKind::Literal(literal), span, 0);
         }
+        if t.is_word("asm") && self.is_at(self.pos + 1, Punct::LBrace) {
+            return self.asm_block();
+        }
+        let is_word = |n| self.peek_at(n).is_some_and(|t| t.kind == TokenKind::Ident);
+        if (t.is_word("compile") || t.is_word("compile_fragment")) && is_word(1) && is_word(2) {
+            return self.compiled_shader();
+        }
         let Some((name, end)) = self.qualified_at(self.pos) else {
             return Err(self.expected("an expression"));
         };
-        let next = self.tokens.get(end);
-        let constructor = next.is_some_and(|n| n.is(Punct::LParen))
-            || (next.is_some_and(|n| n.is(Punct::Lt)) && is_template_type(&name));
-        if constructor && self.is_type_name(&name) {
+        let has_args = self.is_at(end, Punct::Lt) && self.is_template(&name);
+        let name = name.into_owned();
+        if self.is_type_name(&name) && (has_args || self.is_at(end, Punct::LParen)) {
             let ty = self.type_ref()?;
             let ty_depth = self.tree_depth;
+            if self.eat(Punct::ColonColon) {
+                let name = self.node(ExprKind::Ident(ty.name.name), ty.name.span, ty_depth)?;
+                let object = ExprKind::Specialize(Box::new(name), ty.args);
+                let object = self.node(object, ty.span, ty_depth + 1)?;
+                let member = ExprKind::Member(Box::new(object), self.ident()?);
+                return self.node(member, self.since(span), ty_depth + 2);
+            }
             if !self.at(Punct::LParen) {
                 return Err(self.expected("`(`"));
             }
@@ -1828,7 +1871,127 @@ impl Parser<'_> {
         }
         self.pos = end;
         let span = self.since(span);
-        self.node(ExprKind::Ident(name), span, 0)
+        let name = self.node(ExprKind::Ident(name), span, 0)?;
+        if has_args {
+            self.specialize(name)
+        } else {
+            Ok(name)
+        }
+    }
+}
+
+/// The levels that a long row counts for. The code for it keeps up to 64 operators in one
+/// expression, which is cheaper than as many levels of the tree.
+fn row_levels(len: usize) -> usize {
+    len.min(64) / 8
+}
+
+/// Each test in the `else` of the one before.
+fn nested_if(arms: Vec<Arm>, mut otherwise: Option<Box<Stmt>>) -> StmtKind {
+    let mut arms = arms.into_iter().rev().peekable();
+    loop {
+        let (start, cond, then) = arms.next().expect("one test at least");
+        let span = start.to(otherwise.as_ref().map_or(then.span, |o| o.span));
+        let kind = StmtKind::If {
+            cond,
+            then: Box::new(then),
+            otherwise,
+        };
+        if arms.peek().is_none() {
+            return kind;
+        }
+        otherwise = Some(Box::new(Stmt {
+            attributes: Vec::new(),
+            kind,
+            span,
+        }));
+    }
+}
+
+/// `kind`, in a block after the declaration in its condition.
+fn after(declaration: Option<Stmt>, kind: StmtKind) -> StmtKind {
+    let Some(declaration) = declaration else {
+        return kind;
+    };
+    let span = declaration.span;
+    let statement = Stmt {
+        attributes: Vec::new(),
+        kind,
+        span,
+    };
+    StmtKind::Block(Block {
+        stmts: vec![declaration, statement],
+        span,
+    })
+}
+
+/// The body of a loop with a declaration in its condition: each pass starts with the
+/// declaration, and the loop ends when the value is false.
+fn checked_body(declaration: Stmt, cond: Expr, body: Box<Stmt>) -> Box<Stmt> {
+    let span = declaration.span;
+    let stmt = |kind| Stmt {
+        attributes: Vec::new(),
+        kind,
+        span,
+    };
+    let done = Expr {
+        kind: ExprKind::Unary(UnaryOp::Not, Box::new(cond)),
+        span,
+    };
+    let exit = stmt(StmtKind::If {
+        cond: done,
+        then: Box::new(stmt(StmtKind::Break)),
+        otherwise: None,
+    });
+    Box::new(stmt(StmtKind::Block(Block {
+        stmts: vec![declaration, exit, *body],
+        span,
+    })))
+}
+
+/// The text of a number, in decimal when it is a binary literal, a hexadecimal
+/// floating-point literal or a name such as `1.#INF`.
+fn decimal(text: &str) -> String {
+    let lower = text.to_ascii_lowercase();
+    if lower.starts_with("0b") {
+        let suffix = &lower[lower.trim_end_matches(['u', 'l']).len()..];
+        return match parse_int(text) {
+            Some((value, _)) => format!("{value}{suffix}"),
+            None => text.to_string(),
+        };
+    }
+    if let Some((_, name)) = text.split_once('#') {
+        return if name.starts_with("INF") {
+            "1e999"
+        } else {
+            "nan"
+        }
+        .to_string();
+    }
+    let hex = lower.strip_prefix("0x").and_then(|h| h.split_once('p'));
+    let Some((mantissa, exponent)) = hex else {
+        return text.to_string();
+    };
+    let digits = exponent.trim_end_matches(['f', 'h', 'l']);
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digit = |c: char| f64::from(c.to_digit(16).unwrap_or(0));
+    let mut value = whole.chars().fold(0.0, |v, c| v * 16.0 + digit(c));
+    let mut scale = 1.0;
+    for c in fraction.chars() {
+        scale /= 16.0;
+        value += digit(c) * scale;
+    }
+    // An exponent past the range of `i32` gives infinity or 0 for its sign.
+    let limit = if digits.starts_with('-') {
+        i32::MIN
+    } else {
+        i32::MAX
+    };
+    let value = value * 2f64.powi(digits.parse().unwrap_or(limit));
+    if value.is_finite() {
+        format!("{value:e}{}", &exponent[digits.len()..])
+    } else {
+        "1e999".to_string()
     }
 }
 
@@ -1898,31 +2061,4 @@ fn binary_op(punct: Punct) -> Option<(u8, BinaryOp)> {
         Punct::Percent => (9, BinaryOp::Rem),
         _ => return None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{Options, parse};
-
-    #[test]
-    fn template_arguments_count_toward_the_tree_depth() {
-        let mut construct = "0".to_string();
-        let mut cast = "0".to_string();
-        for _ in 0..30 {
-            construct = format!("vector<float, 0+{construct}{}>(0)", "+0".repeat(250));
-            cast = format!("(vector<float, 0+{cast}{}>)0", "+0".repeat(250));
-        }
-        for e in [construct, cast] {
-            let text = format!("static float4 v = {e};");
-            let parsed = parse("t.hlsl", &text, Options::default());
-            assert!(
-                parsed
-                    .diagnostics
-                    .iter()
-                    .any(|d| d.message.contains("the expression is nested more than")),
-                "{:?}",
-                parsed.diagnostics
-            );
-        }
-    }
 }

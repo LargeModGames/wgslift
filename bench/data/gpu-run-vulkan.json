@@ -1,0 +1,10124 @@
+{
+  "table": "run",
+  "backend": "vulkan",
+  "adapter": "NVIDIA GeForce RTX 4070 Ti SUPER",
+  "driver": "NVIDIA 610.88",
+  "date": "2026-12-23",
+  "note": "Power plan High performance, graphics card NVIDIA GeForce RTX 4070 Ti SUPER 32.0.16.1088, AMD Radeon(TM) Graphics 32.0.13018.6, normal priority",
+  "samples": [
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 121504
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 121824
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 122048
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 122688
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 124288
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 120640
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 124960
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 121696
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 122304
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 122368
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 122432
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 123968
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 121856
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 122656
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 120672
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 120544
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 122272
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 123808
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 121216
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 124928
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 121632
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 124384
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 120864
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 122816
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 121856
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 121408
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 121312
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 119200
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 123424
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 122336
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 121504
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 121888
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 121824
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 124096
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 121824
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 123200
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 121248
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 122752
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 122272
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 122208
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 122592
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 122880
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 120096
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 127616
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 120864
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 120896
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 124448
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 120768
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 121376
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 121440
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 122560
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 124032
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 121248
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 122080
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 122016
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 122368
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 122080
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 123488
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 122464
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 122560
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 121600
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 122720
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 122400
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 122880
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 124608
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 124352
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 121120
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 121280
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 121600
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 121376
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 121344
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 119360
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 121152
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 125248
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 122336
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 122016
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 121248
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 123712
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 121920
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 119776
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 118336
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 125056
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 122176
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 122048
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 121856
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 122112
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 120864
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 123968
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 123136
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 121088
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 120832
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 121248
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 121280
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 122816
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 122880
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 121856
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 122144
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 121376
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 124512
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 121344
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 122272
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 122080
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 122144
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 124160
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 121920
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 123104
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 121312
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 121024
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 122912
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 123136
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 121792
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 120800
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 123904
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 120960
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 122720
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 121632
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 121600
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 121408
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 124896
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 122048
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 124192
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 121632
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 122336
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 125888
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 122752
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 125696
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 122528
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 122016
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 123008
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 124320
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 122304
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 121088
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 122400
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 124192
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 121792
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 121504
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 121632
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 123968
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 121344
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 121408
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 124960
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 120864
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 122880
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 122112
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 121408
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 121088
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 124768
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 122272
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 121376
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 122048
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 124128
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 121792
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 122112
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 122496
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 122976
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 121184
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 122848
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 121120
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 124000
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 121696
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 121184
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 121888
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 121088
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 121632
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 124384
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 125184
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 119776
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 124576
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 121152
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 122688
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 121440
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 120928
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 120864
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 121216
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 121792
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 123616
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 121152
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 121152
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 122240
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 122176
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 124608
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 122464
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 121920
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 121696
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 122784
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 123936
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 122688
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 124512
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 121888
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 121888
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 122240
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 122272
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 121824
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 122624
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 122144
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 121248
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 120800
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 123488
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 123648
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 121440
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 119872
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 120352
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 121056
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 121824
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 121696
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 122560
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 122752
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 124160
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 122880
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 122400
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 122432
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 122048
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 124800
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 121056
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 122176
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 121632
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 122112
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 124000
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 123968
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 121152
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 121152
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 121504
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 122336
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 121600
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 121696
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 122368
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 119584
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 124064
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 120768
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 122240
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 122208
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 121216
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 122592
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 123680
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 122080
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 121696
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 121792
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 124864
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 121792
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 123840
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 121248
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 121952
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 121824
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 121376
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 124032
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 121792
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 122592
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 121920
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 122016
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 121856
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 122272
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 121824
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 120672
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 125088
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 123168
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 121568
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 122336
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 122208
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 121344
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 124672
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 122080
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 121056
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 120032
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 117280
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 125024
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 123072
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 122240
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 122368
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 122752
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 121536
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 124064
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 122080
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 121600
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 122464
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 125376
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 122304
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 122656
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 122144
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 122880
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 128320
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 121984
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 121472
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 121280
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 121600
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 121888
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 122528
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 121664
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 124224
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 122240
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 121728
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 122080
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 123488
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 121440
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 121888
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 121504
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "filter",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 121344
+    },
+    {
+      "tool": "wgslift",
+      "shader": "filter",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 124064
+    },
+    {
+      "tool": "slang",
+      "shader": "filter",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 121760
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "filter",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 122688
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "filter",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 122240
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "filter",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 123104
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 217664
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 227264
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 210400
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 210816
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 216992
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 216640
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 210944
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 211008
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 209504
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 217440
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 209344
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 211040
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 217312
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 216608
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 229280
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 210112
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 210880
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 216448
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 209824
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 216096
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 208992
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 209664
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 217024
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 287328
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 212096
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 216192
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 210304
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 217088
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 216096
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 209600
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 211136
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 216352
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 209696
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 216864
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 208768
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 216960
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 219040
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 209056
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 210496
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 230784
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 208736
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 210048
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 216992
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 209824
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 224864
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 229376
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 217632
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 210144
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 216320
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 210976
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 208992
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 209280
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 209600
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 217696
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 217152
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 217728
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 212672
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 211168
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 230848
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 216032
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 216768
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 209856
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 216800
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 226816
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 208960
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 211264
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 218400
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 217504
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 209504
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 211584
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 210176
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 218784
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 210432
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 226144
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 279264
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 211488
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 217216
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 210400
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 209408
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 254560
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 226336
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 210080
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 217792
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 216960
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 208704
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 210752
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 218304
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 216864
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 210624
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 209696
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 210624
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 210016
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 216768
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 210176
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 218208
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 216768
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 217888
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 209952
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 210624
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 225472
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 216192
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 228160
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 216800
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 209216
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 209856
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 217568
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 217024
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 210272
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 212864
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 208576
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 216640
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 208928
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 210176
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 227744
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 217856
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 209760
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 212096
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 211264
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 217120
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 217952
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 211008
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 278880
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 217440
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 208832
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 209792
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 217408
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 230880
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 209376
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 217888
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 213248
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 209152
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 210208
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 217248
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 210880
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 216992
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 210016
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 232800
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 210144
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 217760
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 216864
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 217248
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 217664
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 211584
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 210720
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 226080
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 210144
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 209696
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 217280
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 211136
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 216448
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 216800
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 209120
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 210336
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 227840
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 211488
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 209408
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 216832
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 217984
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 208864
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 217632
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 227392
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 209920
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 209984
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 209792
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 211136
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 217184
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 217664
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 218048
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 209664
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 217056
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 216832
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 217120
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 217664
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 272864
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 216800
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 211904
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 210208
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 210432
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 226976
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 209312
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 209824
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 209920
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 210016
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 230400
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 216928
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 216384
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 211616
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 234016
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 209696
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 218208
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 217472
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 209632
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 211072
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 210016
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 229760
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 217344
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 209024
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 216544
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 217024
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 209728
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 211360
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 208928
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 218080
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 209248
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 210816
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 216672
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 210784
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 217280
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 231072
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 218304
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 208992
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 210688
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 217056
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 210624
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 217664
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 209312
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 217056
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 215872
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 227712
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 209952
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 226624
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 217088
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 216672
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 211200
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 274112
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 208960
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 210016
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 216800
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 210400
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 216608
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 217568
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 229504
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 208768
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 211104
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 216416
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 211456
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 210016
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 217888
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 209472
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 216704
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 218080
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 209504
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 217120
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 210144
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 227360
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 217600
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 210464
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 217760
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 211520
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 208832
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 216480
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 209152
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 216640
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 216768
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 209280
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 208960
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 210592
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 225920
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 216480
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 211488
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 217440
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 209600
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 211744
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 217856
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 209472
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 210368
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 217632
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 210944
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 227680
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 216448
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 217120
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 211584
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 217760
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 218848
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 211232
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 218432
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 274048
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 209920
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 210496
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 227008
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 212640
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 216576
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 211008
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 217152
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 217664
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 235264
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 209920
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 209248
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 218752
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 208672
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 219360
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 217600
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 209024
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 245888
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 217792
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 211968
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 208960
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 210656
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 218144
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 216096
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 217216
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 211360
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 210080
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 210464
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 217056
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 229184
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 217280
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 210208
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 216704
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 209696
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 217600
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 209440
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 216864
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 208832
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 209824
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 209280
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 216992
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 217504
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 228736
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 211808
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 217728
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 209536
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 210816
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 211744
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 210112
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 217024
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 217664
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 210016
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 291968
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 217472
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 216480
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 210336
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 229248
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 198176
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 204672
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 199648
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 196960
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 197344
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 204128
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 203648
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 196832
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 204320
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 204096
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 198592
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 213280
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 197440
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 197824
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 204320
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 204800
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 205408
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 198208
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 199424
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 205472
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 204832
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 213664
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 204416
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 197472
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 197824
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 197504
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 203456
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 197792
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 203808
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 196928
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 204832
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 199776
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 204256
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 197696
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 197376
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 204832
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 214752
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 196928
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 203680
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 197504
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 203968
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 204160
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 217312
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 197760
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 203744
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 198688
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 196896
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 214336
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 197984
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 266688
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 204000
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 204608
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 197984
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 241728
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 199584
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 197280
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 197376
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 212512
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 197152
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 203488
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 204160
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 198912
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 198592
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 197280
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 204512
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 197280
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 204288
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 203840
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 217376
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 198912
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 199136
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 198784
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 204640
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 197024
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 196672
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 205344
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 203168
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 205312
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 198080
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 197440
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 203968
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 204576
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 197216
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 213280
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 197504
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 204000
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 199072
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 205184
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 199168
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 198432
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 203008
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 198368
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 214368
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 204704
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 198176
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 198176
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 204032
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 204992
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 212224
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 204192
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 196896
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 197728
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 260608
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 204160
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 199520
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 197152
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 204032
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 212896
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 205120
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 196512
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 198144
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 203776
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 197664
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 204096
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 198816
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 197248
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 204256
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 197888
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 196704
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 204544
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 213600
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 204320
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 198240
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 197920
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 204544
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 197664
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 206624
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 199616
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 203904
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 204768
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 198624
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 196480
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 197984
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 212224
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 196960
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 204704
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 204704
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 198144
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 197344
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 199200
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 204384
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 204960
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 204256
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 205344
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 197344
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 212640
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 198528
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 214464
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 198112
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 203040
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 197728
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 197344
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 204384
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 197536
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 199008
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 204960
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 204768
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 204672
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 260288
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 199360
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 198656
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 203712
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 214016
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 198528
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 198208
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 204928
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 204928
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 198048
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 203360
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 217472
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 200256
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 197248
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 213440
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 198432
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 204288
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 198336
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 205472
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 197696
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 215520
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 198560
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 205728
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 198144
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 197984
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 204096
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 206240
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 204832
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 199136
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 205408
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 198016
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 203936
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 198944
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 213696
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 204160
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 198048
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 199328
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 205120
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 197664
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 197856
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 198080
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 204512
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 198720
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 204736
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 199328
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 214496
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 198912
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 206976
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 205472
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 199616
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 204160
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 198880
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 204768
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 205472
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 261344
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 213536
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 198560
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 205984
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 198496
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 197632
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 204096
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 204576
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 204864
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 199072
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 204384
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 214432
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 198816
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 198016
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 200000
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 198944
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 204992
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 199648
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 216448
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 204640
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 204672
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 205696
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 198368
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 198144
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 199328
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 200128
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 197664
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 205216
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 205280
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 204096
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 207744
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 215904
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 197920
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 198112
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 199840
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 206240
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 204928
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 205504
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 197184
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 198368
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 197792
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 213472
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 204544
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 199136
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 198016
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 199200
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 198240
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 197280
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 197728
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 198208
+    },
+    {
+      "tool": "slang",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 204704
+    },
+    {
+      "tool": "crosstl",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 204128
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 269280
+    },
+    {
+      "tool": "oneshader",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 205504
+    },
+    {
+      "tool": "wgslift",
+      "shader": "multiply",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 213792
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 117472
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 110944
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 140096
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 116512
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 116448
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 114656
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 110592
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 0,
+      "module_ns": 0,
+      "ns": 114080
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 110432
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 114240
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 114272
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 109920
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 114496
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 110176
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 109664
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 1,
+      "module_ns": 0,
+      "ns": 110752
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 111520
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 109888
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 114240
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 113184
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 109056
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 108512
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 110112
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 2,
+      "module_ns": 0,
+      "ns": 113600
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 110208
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 109376
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 110048
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 115264
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 110816
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 109984
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 133472
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 3,
+      "module_ns": 0,
+      "ns": 115680
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 114688
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 114240
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 113696
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 110976
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 110368
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 111584
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 110080
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 4,
+      "module_ns": 0,
+      "ns": 110048
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 110720
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 114240
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 114272
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 109824
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 114688
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 111232
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 109824
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 5,
+      "module_ns": 0,
+      "ns": 110048
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 113856
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 109312
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 113056
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 109440
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 108608
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 139904
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 137280
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 6,
+      "module_ns": 0,
+      "ns": 122816
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 118496
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 109728
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 109824
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 141472
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 118752
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 113696
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 108768
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 7,
+      "module_ns": 0,
+      "ns": 115264
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 114784
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 110752
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 109088
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 112864
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 109760
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 112896
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 112672
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 8,
+      "module_ns": 0,
+      "ns": 109280
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 115232
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 116608
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 108992
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 110496
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 115936
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 108128
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 109952
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 9,
+      "module_ns": 0,
+      "ns": 109312
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 108672
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 114304
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 114496
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 111296
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 115072
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 132512
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 113216
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 10,
+      "module_ns": 0,
+      "ns": 110368
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 111104
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 114240
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 113440
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 109696
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 113760
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 110080
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 110912
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 11,
+      "module_ns": 0,
+      "ns": 109792
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 115168
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 109376
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 113632
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 113856
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 110304
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 110880
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 109856
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 12,
+      "module_ns": 0,
+      "ns": 108672
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 109248
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 110112
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 113280
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 114656
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 110176
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 113408
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 108608
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 13,
+      "module_ns": 0,
+      "ns": 110208
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 109088
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 115360
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 114592
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 111136
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 111136
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 110656
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 115552
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 14,
+      "module_ns": 0,
+      "ns": 111072
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 109632
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 110432
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 113888
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 115328
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 113184
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 110336
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 110144
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 15,
+      "module_ns": 0,
+      "ns": 108704
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 110528
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 110208
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 111168
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 109344
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 113696
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 113792
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 113440
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 16,
+      "module_ns": 0,
+      "ns": 109792
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 137600
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 137024
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 119360
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 109600
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 111008
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 117280
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 120096
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 17,
+      "module_ns": 0,
+      "ns": 109600
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 138912
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 118208
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 114176
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 110976
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 109664
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 110912
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 113504
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 18,
+      "module_ns": 0,
+      "ns": 110496
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 111200
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 113216
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 115392
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 110848
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 110400
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 116448
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 110560
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 19,
+      "module_ns": 0,
+      "ns": 109248
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 110208
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 109856
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 109536
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 109312
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 114208
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 113504
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 109920
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 20,
+      "module_ns": 0,
+      "ns": 114464
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 109952
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 114400
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 111072
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 115648
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 132352
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 111712
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 110240
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 21,
+      "module_ns": 0,
+      "ns": 109216
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 111296
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 114112
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 109920
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 109376
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 113632
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 111040
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 114656
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 22,
+      "module_ns": 0,
+      "ns": 111040
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 109984
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 114080
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 110368
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 111168
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 114272
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 110112
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 114112
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 23,
+      "module_ns": 0,
+      "ns": 109184
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 109184
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 109536
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 114656
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 113248
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 114592
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 108864
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 111008
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 24,
+      "module_ns": 0,
+      "ns": 111520
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 110400
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 113472
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 110112
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 110912
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 115712
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 110176
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 110016
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 25,
+      "module_ns": 0,
+      "ns": 115488
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 109632
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 111968
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 115552
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 110944
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 114080
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 110016
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 114048
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 26,
+      "module_ns": 0,
+      "ns": 109152
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 110304
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 139904
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 136480
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 119520
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 109472
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 109248
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 113632
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 27,
+      "module_ns": 0,
+      "ns": 115520
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 109248
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 109312
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 114464
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 116256
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 119040
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 109344
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 110464
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 28,
+      "module_ns": 0,
+      "ns": 115168
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 109664
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 142592
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 119488
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 110208
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 109952
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 109696
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 113120
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 29,
+      "module_ns": 0,
+      "ns": 109760
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 113504
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 111456
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 109472
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 110176
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 113184
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 113536
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 110176
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 30,
+      "module_ns": 0,
+      "ns": 109792
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 108704
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 113952
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 115040
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 109056
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 107776
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 113408
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 110720
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 31,
+      "module_ns": 0,
+      "ns": 110592
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 110304
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 134624
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 112416
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 112576
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 114336
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 110176
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 113760
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 32,
+      "module_ns": 0,
+      "ns": 113600
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 110112
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 113472
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 110336
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 115872
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 111136
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 109440
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 113344
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 33,
+      "module_ns": 0,
+      "ns": 110016
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 109920
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 114496
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 108768
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 112992
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 108928
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 109440
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 109920
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 34,
+      "module_ns": 0,
+      "ns": 113376
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 114176
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 109696
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 110048
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 108448
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 113728
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 110880
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 111264
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 35,
+      "module_ns": 0,
+      "ns": 113984
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 114912
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 109824
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 110784
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 113952
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 111424
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 114048
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 110496
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 36,
+      "module_ns": 0,
+      "ns": 110720
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 110432
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 141408
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 138432
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 118080
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 114496
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 112704
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 109632
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 37,
+      "module_ns": 0,
+      "ns": 113888
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 108928
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 110080
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 112576
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 110176
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 115168
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 113376
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 109632
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 38,
+      "module_ns": 0,
+      "ns": 110400
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 113664
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 114048
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 120544
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 108896
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 138528
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 116960
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 111072
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 39,
+      "module_ns": 0,
+      "ns": 115072
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 113664
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 109888
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 109504
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 110400
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 113280
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 109344
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 109728
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 40,
+      "module_ns": 0,
+      "ns": 115968
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 109856
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 110080
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 110112
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 112704
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 113024
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 109248
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 109824
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 41,
+      "module_ns": 0,
+      "ns": 113472
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 112960
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 111040
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 110848
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 108896
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 114400
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 111488
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 115520
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 42,
+      "module_ns": 0,
+      "ns": 111168
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 132672
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 110912
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 113824
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 110240
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 110528
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 110624
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 111104
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 43,
+      "module_ns": 0,
+      "ns": 115552
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 110624
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 110368
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 113856
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 113664
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 110336
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 110368
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 109888
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 44,
+      "module_ns": 0,
+      "ns": 114432
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 108512
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 113184
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 113248
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 109184
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 109600
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 108992
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 108032
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 45,
+      "module_ns": 0,
+      "ns": 113600
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 109152
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 113472
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 109632
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 111904
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 111072
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 110112
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 114432
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 46,
+      "module_ns": 0,
+      "ns": 115552
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 113824
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 140800
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 137440
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 118240
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 111488
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 110272
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 110240
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 47,
+      "module_ns": 0,
+      "ns": 114560
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 111104
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 115296
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 113312
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 110720
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 109312
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 110016
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 114560
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 48,
+      "module_ns": 0,
+      "ns": 110048
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 108576
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 109408
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 113920
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 114272
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 109888
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 108000
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 115744
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 49,
+      "module_ns": 0,
+      "ns": 120928
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 114016
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 110560
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 111232
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 141216
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 119296
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 114784
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 109600
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 50,
+      "module_ns": 0,
+      "ns": 109856
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 108640
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 115456
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 113728
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 110336
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 109472
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 112992
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 109952
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 51,
+      "module_ns": 0,
+      "ns": 110144
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 113632
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 114016
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 108864
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 109664
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 109472
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 114464
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 109952
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 52,
+      "module_ns": 0,
+      "ns": 108992
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 109920
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 108672
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 110912
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 114528
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 113696
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 134688
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 111488
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 53,
+      "module_ns": 0,
+      "ns": 111456
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 115104
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 111072
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 113792
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 110432
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 110720
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 111680
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 111392
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 54,
+      "module_ns": 0,
+      "ns": 114240
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 109024
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 113472
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 114208
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 109440
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 111136
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 110560
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 113120
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 55,
+      "module_ns": 0,
+      "ns": 108608
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 109216
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 114688
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 108128
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 109504
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 109632
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 114880
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 109120
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 56,
+      "module_ns": 0,
+      "ns": 114496
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 109152
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 141632
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 141984
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 119616
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 109856
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 114368
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 110272
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 57,
+      "module_ns": 0,
+      "ns": 110944
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 111040
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 114272
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 114528
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 109344
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 112384
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 111040
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 109472
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 58,
+      "module_ns": 0,
+      "ns": 111648
+    },
+    {
+      "tool": "glslang-naga",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 110144
+    },
+    {
+      "tool": "wgslift --no-bounds-checks",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 112608
+    },
+    {
+      "tool": "dxc-naga",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 108992
+    },
+    {
+      "tool": "dxc-tint",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 108736
+    },
+    {
+      "tool": "wgslift",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 113312
+    },
+    {
+      "tool": "glslang-tint",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 109152
+    },
+    {
+      "tool": "oneshader",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 114848
+    },
+    {
+      "tool": "slang-tint",
+      "shader": "histogram",
+      "round": 59,
+      "module_ns": 0,
+      "ns": 117344
+    }
+  ],
+  "failed": [
+    [
+      "dxc-naga",
+      "filter",
+      "Validation Error\n\nCaused by:\n  In Device::create_shader_module\n    \nShader validation error: Global variable [0] 'Params' is invalid\n  ┌─ :8:1\n  │\n8 │ var<uniform> Params: type_u002e_Params;\n  │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ naga::ir::GlobalVariable [0]\n  │\n  = Alignment requirements for address space Uniform are not met by [3]\n  = The array stride 4 is not a multiple of the required alignment 16\n\n\n      Alignment requirements for address space Uniform are not met by [3]\n        The array stride 4 is not a multiple of the required alignment 16\n"
+    ],
+    [
+      "glslang-naga",
+      "filter",
+      "Validation Error\n\nCaused by:\n  In Device::create_shader_module\n    \nShader validation error: Global variable [1] 'unnamed' is invalid\n   ┌─ :10:1\n   │\n10 │ var<uniform> unnamed: Params;\n   │ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ naga::ir::GlobalVariable [1]\n   │\n   = Alignment requirements for address space Uniform are not met by [3]\n   = The array stride 4 is not a multiple of the required alignment 16\n\n\n      Alignment requirements for address space Uniform are not met by [3]\n        The array stride 4 is not a multiple of the required alignment 16\n"
+    ],
+    [
+      "crosstl",
+      "filter",
+      "crosstl fails: Failed(1)"
+    ],
+    [
+      "oneshader",
+      "filter",
+      "oneshader fails: Failed(1)"
+    ],
+    [
+      "slang",
+      "histogram",
+      "slangc fails: Failed(2); then atomic operation is done on a pointer to a non-atomic"
+    ],
+    [
+      "crosstl",
+      "histogram",
+      "crosstl fails: Failed(1)"
+    ]
+  ],
+  "slow": [],
+  "load": null
+}

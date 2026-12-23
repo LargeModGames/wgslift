@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "id": "black-hole",
+  "title": "Black hole",
+  "group": "Featured",
+  "summary": "Light bends around a mass and lifts the far side of the disk over the shadow.",
+  "about": [
+    "Each pixel follows one light path backwards, with the equation that general relativity gives for a hole that does not spin. The arch is the far side of a flat disk. The thin ring is light that went around the hole.",
+    "The gas glows with the colors of Planck's law. Gravity makes them redder, and the side that turns towards you is hotter and brighter. The slider Beaming sets how much brighter: 4 is the full effect, and it burns this side to white.",
+    "Try: change 1.5 to 0.5 in pull(), and light bends less."
+  ],
+  "shows": ["compute", "struct methods", "cbuffer layout", "#include", "storage formats", "history texture"],
+  "dialect": "modern",
+  "cost": "medium",
+  "poster": "poster.webp",
+  "still": 31,
+  "files": ["trace.hlsl", "sky.hlsl", "bloom.hlsl", "tonemap.hlsl", "tables.hlsl", "common.hlsli"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "clouds": { "texture": "rgba16float", "size": [512, 512] },
+    "spectrum": { "texture": "rgba16float", "size": [256, 1] },
+    "light": { "texture": "rgba16float", "size": "screen" },
+    "escape": { "texture": "rgba32float", "size": "screen" },
+    "hdr": { "texture": "rgba16float", "size": "screen", "previous": true },
+    "bloom": { "texture": "rgba16float", "size": ["screen", 0.5], "mips": 7 }
+  },
+  "samplers": {
+    "linearClamp": { "filter": "linear", "address": "clamp-to-edge" },
+    "linearWrap": { "filter": "linear", "address": "repeat" }
+  },
+  "passes": [
+    { "file": "tables.hlsl", "compute": "Clouds", "once": true, "threads": "clouds", "bind": { "result": "clouds" } },
+    { "file": "tables.hlsl", "compute": "Spectrum", "once": true, "threads": "spectrum", "bind": { "result": "spectrum" } },
+    { "file": "trace.hlsl", "compute": "main", "threads": "light" },
+    { "file": "sky.hlsl", "compute": "main", "threads": "hdr", "bind": { "result": "hdr", "history": "hdr.previous" } },
+    { "file": "bloom.hlsl", "pixel": "Down", "to": "bloom", "bind": { "source": "hdr" } },
+    { "file": "bloom.hlsl", "pixel": "Down", "mips": "bloom", "to": "bloom.mip", "bind": { "source": "bloom.above" } },
+    { "file": "bloom.hlsl", "pixel": "Up", "mips": "bloom.reverse", "to": "bloom.mip", "blend": "alpha", "bind": { "source": "bloom.below" } },
+    { "file": "tonemap.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "Look.temperature": { "label": "Disk temperature", "min": 1500, "max": 12000, "unit": "K", "curve": "log" },
+    "Look.beaming": { "label": "Beaming", "min": 0, "max": 4 },
+    "Look.speed": { "label": "Speed", "min": 0, "max": 6 },
+    "Look.inner": { "label": "Inner edge", "min": 1.6, "max": 8 },
+    "Look.outer": { "label": "Outer edge", "min": 8, "max": 20 },
+    "Look.exposure": { "label": "Exposure", "min": 0.2, "max": 4, "curve": "log" },
+    "Look.glow": { "label": "Glow", "min": 0, "max": 0.5 }
+  },
+  "camera": {
+    "start": [9, 0, 36], "pitch": [2, 40], "distance": [18, 60], "roll": 12, "fov": 40,
+    "drift": { "pitch": 1.2, "yaw": 0, "seconds": 80 }
+  }
+}

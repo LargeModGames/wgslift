@@ -1,0 +1,49 @@
+[package]
+name = "wgslift-conformance"
+description = "Runs HLSL through Direct3D and through wgslift with wgpu, and compares the outputs"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "conformance"
+
+[[bin]]
+name = "conformance"
+path = "src/main.rs"
+
+[dependencies]
+naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
+png = "0.18"
+pollster = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "vulkan", "wgsl"] }
+wgslift = { path = "../crates/wgslift" }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D9",
+    "Win32_Graphics_Direct3D9on12",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Direct3D_Dxc",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# wgpu, naga and wgslift run many thousand cases from a dev build.
+[profile.dev.package."*"]
+opt-level = 2
+
+# Not a member of the main workspace: it needs a GPU and the Windows SDK.
+[workspace]

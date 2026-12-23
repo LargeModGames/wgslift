@@ -6,6 +6,153 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
+wgslift now compiles HLSL for Direct3D 11 and 12 as well as Direct3D 9: pixel, vertex and
+compute shaders, resource objects, constant buffers with the layout of Direct3D, HLSL 2021 and
+a reflection that is enough to make the bind group layouts. The results are compared with
+Direct3D on a GPU. [Migrating from 0.2](docs/migrating-from-0.2.md) goes through the breaking
+changes.
+
+### Breaking changes
+
+- The default dialect is `Dialect::modern()`, HLSL 2021 as dxc reads it, in the library and in
+  the command. Direct3D 9 shaders need `Dialect::d3d9_legacy()` or `--dialect d3d9`.
+- `Reflection` has one list, `bindings`, for uniform buffers, storage buffers, textures and
+  samplers. It replaces `uniform_buffer`, `textures` and `group`. A `Member` has its
+  `LayoutType` with the strides and the order of a matrix. `SamplerDim` became
+  `TextureDimension`.
+- The JSON of the reflection uses the words of WebGPU: `"type": "uniform-buffer"`, `"2d-array"`,
+  `"unfilterable-float"`, `arrayIndex`. `--reflect` adds a `version` and the `stage`.
+- `Options` has new fields, and its lifetime can no longer be shortened behind a wrapper,
+  because `bindings` can hold a function.
+- A pixel shader output always has 4 components, as WebGPU needs for an RGBA target.
+- `SV_Position.w` in a pixel shader is the w of the vertex shader. WebGPU gives 1 / w.
+- Outside of the Direct3D 9 dialect, the values between a vertex and a pixel shader take the
+  locations 0, 1, 2 and so on in the order of the source, as in dxc. A pixel shader can leave out
+  the last ones. In the Direct3D 9 dialect `TEXCOORDn` still takes n and `COLORn` n + 8.
+- `wgslift-syntax`: `Namespace::name` is an `Ident`, `BufferBlock::nested` holds the
+  declarations inside a buffer, a cast has the sizes of an array type, `StructDef::base` is
+  `bases`, the constant `MAX_TREE_DEPTH` is gone, and `Diagnostic` and `Parsed` are
+  `#[non_exhaustive]`. `pp::preprocess_files` and `parser::parse_tokens` take `fxc`, and several
+  structs of the tree have new fields.
+- More invalid HLSL is an error, as in fxc and dxc: two declarations of a name in one scope,
+  writes to `const`, vector conditions, a name before its declaration, reserved words as
+  names, a function that does not always return a value, loops that never end, a register of
+  the wrong class and `packoffset`s that overlap.
+
+### Added
+
+Shader stages and resources
+
+- Compute shaders: `[numthreads]`, `groupshared`, barriers and the `Interlocked` functions.
+- Vertex shaders with instances, vertex pulling and `SV_ClipDistance`; pixel shaders with
+  `SV_SampleIndex`, `SV_Coverage`, `SV_PrimitiveID` and `SV_DepthGreaterEqual`.
+- `precise` on the position of a vertex shader, as `@invariant`.
+- `Texture1D` to `TextureCubeArray`, `Texture2DMS`, `SamplerState` and
+  `SamplerComparisonState` with their methods. A texture that is compared is a depth texture.
+- `Buffer`, `StructuredBuffer`, `ByteAddressBuffer`, `AppendStructuredBuffer`,
+  `ConsumeStructuredBuffer` and `RWTexture1D` to `RWTexture3D`.
+- `cbuffer`, `tbuffer`, `ConstantBuffer<T>` and `$Globals` as uniform buffers of their own with the
+  byte offsets of Direct3D, `packoffset`, and any type as a member.
+- Arrays of resources with a size. Resources and samplers as parameters, in local variables, in
+  structs and as results of functions, when the shader leaves no choice which one it is. The
+  index of an element can come from another function, and an `if` or a `?:` with a constant
+  condition can choose one. `ConstantBuffer<T>` and `TextureBuffer<T>` as parameters.
+- `NonUniformResourceIndex`: a sample takes its mip level from before the choice of the texture.
+- Wave and quad functions as subgroup functions.
+
+Language
+
+- `Dialect::d3d11()` for shader models 4 and 5 as fxc reads them, and `Dialect::modern()`.
+- Templates of functions, methods, structs and aliases, overloaded operators, bit fields, `enum
+  class`, `sizeof`, inheritance, interfaces as bases of a struct, methods that are defined
+  outside of their struct, `static` methods on an object, and `object.Base::method()`.
+- Constant tables with more than 2,047 values, which WGSL does not take in one array.
+- Matrices of every type and size, comparisons and `?:` on matrices, and every conversion
+  between vectors, matrices, structs and arrays that fxc or dxc allows.
+- Constant expressions as in the compiler of the dialect: plain integers have 32 bits in fxc
+  and 64 in dxc.
+- `case`s that fall into the next one, `#pragma pack_matrix`, effect files with techniques and
+  state objects, and the stage macros of dxc.
+- 35 more intrinsics, among them the bit casts and bit counts, `f16tof32`, `msad4`, the packed
+  byte functions and the coarse and fine derivatives.
+- Offsets of texture functions that become constant when a loop is unrolled or a function is
+  copied.
+
+Options and reflection
+
+- `entry_points` lists the entry points of a source with their stages.
+- `Options::bindings`: groups and bindings in order, from `register`, `space` and
+  `[[vk::binding]]`, or from a function. `Options::locations` and `Options::texture_formats` set
+  what HLSL leaves open.
+- `Options::bounds_checks`, on by default: a read outside of a texture or a buffer gives 0, and a
+  write there does nothing, as in Direct3D.
+- `Options::input_limit`: a promise about the values of the host that makes shaders of the
+  Direct3D 9 dialect faster.
+- `Options::target`: WGSL for browsers or for naga, which rejects `enable subgroups;`.
+- `Reflection::features` and `Reflection::limits`: what the device needs. The type of a sampler
+  says when it cannot filter, as with the depth texture of a shadow map.
+
+Command line
+
+- The stage and the entry point come from the source. `--all-entries`, `--out-dir`, several
+  inputs, `-` for the standard input, `--depfile`, `--diagnostics json`, `--deny-warnings`,
+  `--uniformity-check`, `--pack-matrix`, `--bindings`, `--shift`, `--location`, `--format`, `--target`,
+  `--input-limit`, `--no-bounds-checks`, `--help` and `--version`.
+- An exit code for each kind of failure: 1 shader, 2 usage, 3 file, 4 WGSL that naga rejects.
+- Each release has the command ready to run, for Linux and macOS on x64 and Arm, and for Windows
+  on x64.
+
+Messages
+
+- HLSL that wgslift cannot translate is an error only when the entry point needs it. The
+  message names the part and says what is missing. At most 100 errors are reported.
+- A warning is about code that the entry point reaches, so a shared header does not add its own.
+- A dropped attribute that can change the result, such as `[[vk::push_constant]]`, is a warning.
+- A `Buffer<T>` or an `RWBuffer<T>` gives a warning: it has 32 bits for each component in WGSL, so
+  the host converts data of another format.
+- A storage texture whose format needs an optional feature of WebGPU gives a warning with the name of
+  the feature.
+- `Diagnostic::unsupported`, also in the JSON, tells such a gap from a mistake in the shader.
+
+### Changed
+
+- `a / b` and `a % b` of uints give 0xffffffff when b is 0, as in Direct3D.
+- `ddx`, `ddy` and `fwidth` use the `Coarse` functions of WGSL, because Direct3D takes one
+  derivative for each 2x2 quad.
+- `isnan`, `isinf` and `isfinite` test the bits, so they are right on every backend. A constant
+  infinity or NaN keeps its value outside of the Direct3D 9 dialect.
+- `!=` and conditions on floats are true for a NaN, as in Direct3D 11.
+- A matrix in a buffer is column-major outside of the Direct3D 9 dialect, as in fxc and dxc.
+- A call takes the overload that fxc or dxc takes.
+- A constant array in a function with more than four elements, or with matrices, arrays or structs
+  as elements, becomes a constant of the module. FXC, which wgpu uses on Direct3D 12 unless it
+  finds DXC, fills an array in a function again in each call.
+- `Debug` of `Failed`, which `unwrap` prints, shows the messages with their places.
+- `Options::predeclare` adds only the items whose names the source uses. An error in another one
+  is no longer reported.
+- In the Direct3D 9 dialect, a global that the shader reads and writes starts with the value of
+  the host, `round` rounds halves up, `isnan` is false, and `x % 0` is 0. A global with a value
+  that is not `static` or `uniform` keeps that value, now with a warning.
+
+### Fixed
+
+- The order of side effects: `x + (x = 5)`, `f(a, a = 5)`, `a[i] = i++`, `g * f()`, `next() < 0 ? 0 :
+  seed` and `buffer[n] = next()` give the results of fxc and dxc.
+- The value of a global can write other variables, as in `static float a = modf(x, b);`, which was
+  an error.
+- A `static const` local gets its value once, and not each time that the code comes to it.
+- Constants that WGSL rejects are folded with the rules of HLSL: `1 << 33`, `2147483647 + 1`,
+  `1.0 / N` and `smoothstep(0.5, 0.5, x)`.
+- `pow` with a small constant exponent keeps the sign of the base, `fmod` rounds as in
+  Direct3D, and `frexp` and `sign` are exact.
+- A shift of an `int64_t` or a `uint64_t` by 32 bits or more is an error. It gave the lower half.
+- Wide members of a struct in a uniform buffer have the alignment that WGSL demands.
+- WGSL that Tint rejected: code after a `return`, the largest `float`, deep expressions, and a
+  barrier in a loop with `Options::loop_limit`.
+- Stack overflows and quadratic time on long or deeply nested input.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
@@ -220,7 +367,8 @@ on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project us
 - The `milkdrop_translate` example translates every shader in a folder of MilkDrop
   presets and checks the WGSL with naga and, with `--tint`, with Tint.
 
-[Unreleased]: https://github.com/LargeModGames/wgslift/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/LargeModGames/wgslift/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/LargeModGames/wgslift/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/LargeModGames/wgslift/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/LargeModGames/wgslift/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/LargeModGames/wgslift/releases/tag/v0.1.0

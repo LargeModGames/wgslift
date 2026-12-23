@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "id": "shapes",
+  "title": "Structs with methods",
+  "group": "Getting started",
+  "summary": "A disc and a box flow together. The bands show the distance to the edge.",
+  "about": [
+    "HLSL 2021: a struct can have methods and a base. Disc and Box take their place from Placed.",
+    "Try: add a second disc."
+  ],
+  "shows": ["HLSL 2021", "struct methods", "inheritance", "SV_Position"],
+  "dialect": "modern",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 1,
+  "files": ["shapes.hlsl"],
+  "size": { "aspect": [16, 9] },
+  "passes": [
+    { "file": "shapes.hlsl", "pixel": "main", "to": "screen" }
+  ],
+  "parameters": {
+    "Frame.blend": { "label": "Blend", "value": 0.6, "min": 0, "max": 1 }
+  }
+}

@@ -2,20 +2,24 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
+use std::rc::Rc;
 
 use crate::ir::{
-    Access, Arg, BinaryOp, Block, Expr, ExprKind, Literal, ParamDir, Place, Root, Sample, Space,
-    Stmt, UnaryOp,
+    Access, Arg, BinaryOp, Block, Expr, ExprKind, Literal, ParamDir, Place, Root, Stmt, UnaryOp,
 };
-use crate::types::{SamplerDim, Scalar, Type};
+use crate::sema::read_locals;
+use crate::types::Type;
 
-use super::Printer;
 use super::names::Namer;
-use super::uniforms::Repr;
+use super::{Printer, holds_barrier};
 
-/// Expressions nested deeper than this are moved into `let` temporaries. naga's
-/// WGSL parser stops at a recursion depth of 200.
-const MAX_DEPTH: usize = 64;
+/// Expressions nested deeper than this are moved into `let` temporaries. Tint reads 126
+/// parentheses and blocks inside each other, and a level here can take two.
+const MAX_DEPTH: usize = 60;
+
+/// The highest [`nesting`]. WGSL allows 127, with the body of the function and the
+/// innermost statement.
+pub(super) const MAX_NESTING: usize = 125;
 
 /// The printer for one scope: a function, the entry wrapper or module scope.
 pub(super) struct Body<'p, 'm> {
@@ -34,6 +38,8 @@ pub(super) struct Body<'p, 'm> {
     lets: Vec<String>,
     /// The keyword of those lines: module scope holds `const` lines instead.
     hoist: &'static str,
+    /// The blocks around the statement being printed.
+    indent: usize,
     out: String,
 }
 
@@ -58,9 +64,10 @@ impl<'p, 'm> Body<'p, 'm> {
             local_types: Vec::new(),
             pointer: Vec::new(),
             written: None,
-            namer: p.names.module.clone(),
+            namer: Namer::inside(Rc::clone(&p.names.module)),
             lets: Vec::new(),
             hoist: "let",
+            indent: 0,
             out: String::new(),
         }
     }
@@ -98,6 +105,13 @@ impl<'p, 'm> Body<'p, 'm> {
                 }
             }
         }
+        for &g in &p.names.inputs[index] {
+            let ty = p.ty(&p.module.globals[g].ty);
+            params.push(format!("{}: {ty}", p.names.globals[g]));
+        }
+        if p.names.barriers[index] {
+            params.push(format!("{}: ptr<function, u32>", p.names.barrier_budget));
+        }
         let ret = match func.ret {
             Type::Void => String::new(),
             ref ty => format!(" -> {}", p.ty(ty)),
@@ -114,8 +128,13 @@ impl<'p, 'm> Body<'p, 'm> {
         let mut declared = HashSet::new();
         declared_locals(&func.body, &mut declared);
         declared.extend(func.params.iter().map(|p| p.local));
+        let mut used = HashSet::new();
+        if (0..func.locals.len()).any(|id| !declared.contains(&id)) {
+            read_locals(&func.body, &mut used);
+            used.extend(body.written.iter().flatten());
+        }
         for id in 0..func.locals.len() {
-            if !declared.contains(&id) {
+            if !declared.contains(&id) && used.contains(&id) {
                 let line = format!("var {}: {};", body.locals[id], p.ty(&func.locals[id].ty));
                 body.line(1, &line);
             }
@@ -137,7 +156,9 @@ impl<'p, 'm> Body<'p, 'm> {
 
     /// An expression at the top of a statement.
     pub(super) fn top(&mut self, e: &Expr) -> String {
-        self.inner(e, 0)
+        let mut text = String::new();
+        self.expr(&mut text, e, 0);
+        text
     }
 
     fn line(&mut self, indent: usize, text: &str) {
@@ -157,8 +178,10 @@ impl<'p, 'm> Body<'p, 'm> {
 
     fn block(&mut self, block: &Block, indent: usize) {
         for stmt in block {
+            self.indent = indent;
             self.stmt(stmt, indent);
         }
+        self.indent = indent;
     }
 
     fn stmt(&mut self, stmt: &Stmt, indent: usize) {
@@ -188,7 +211,7 @@ impl<'p, 'm> Body<'p, 'm> {
             Stmt::Eval(e) => {
                 let text = self.top(e);
                 self.flush(indent);
-                if matches!(e.kind, ExprKind::Call(..)) {
+                if matches!(e.kind, ExprKind::Call(..)) || e.ty == Type::Void {
                     self.line(indent, &format!("{text};"));
                 } else {
                     self.line(indent, &format!("_ = {text};"));
@@ -211,7 +234,12 @@ impl<'p, 'm> Body<'p, 'm> {
                 break_if,
             } => {
                 self.line(indent, "loop {");
-                if let Some((name, _)) = &self.p.names.loop_budget {
+                let names = &self.p.names;
+                if let Some((name, _)) = &names.loop_budget {
+                    let name = match holds_barrier(std::slice::from_ref(stmt), &names.barriers) {
+                        true => &format!("*{}", names.barrier_budget),
+                        false => name,
+                    };
                     self.line(indent + 1, &format!("if {name} == 0u {{ break; }}"));
                     self.line(indent + 1, &format!("{name} -= 1u;"));
                 }
@@ -243,7 +271,11 @@ impl<'p, 'm> Body<'p, 'm> {
                     let labels: Vec<String> = labels
                         .iter()
                         .map(|label| match label {
-                            Some(value) => literal_text(Literal::Int(*value as i32)).0,
+                            Some(value) => {
+                                let mut text = String::new();
+                                write_literal(&mut text, Literal::Int(*value as i32));
+                                text
+                            }
                             None => {
                                 has_default = true;
                                 "default".to_string()
@@ -307,192 +339,201 @@ impl<'p, 'm> Body<'p, 'm> {
                     }
                 }
                 Access::Index(index) => {
-                    let index = self.inner(index, 1);
-                    text = format!("{text}[{index}]");
-                    ty = element(&ty);
+                    text.push('[');
+                    self.expr(&mut text, index, 1);
+                    text.push(']');
+                    ty = ty.element().unwrap_or(ty);
                 }
                 Access::Component(c) => {
                     text = format!("{text}.{}", component(*c));
-                    ty = element(&ty);
+                    ty = ty.element().unwrap_or(ty);
                 }
             }
         }
         text
     }
 
-    /// An expression without outer parentheses.
-    fn inner(&mut self, e: &Expr, depth: usize) -> String {
-        self.expr(e, depth).0
-    }
-
-    /// An expression that can be an operand or the base of a postfix.
-    fn operand(&mut self, e: &Expr, depth: usize) -> String {
-        match self.expr(e, depth) {
-            (text, true) => text,
-            (text, false) => format!("({text})"),
+    /// Writes an expression that can be an operand or the base of a postfix.
+    fn operand(&mut self, out: &mut String, e: &Expr, depth: usize) {
+        let start = out.len();
+        if !self.expr(out, e, depth) {
+            out.insert(start, '(');
+            out.push(')');
         }
     }
 
-    fn list(&mut self, items: &[Expr], depth: usize) -> String {
-        let parts: Vec<String> = items.iter().map(|e| self.inner(e, depth)).collect();
-        parts.join(", ")
+    fn list<'e, I>(&mut self, out: &mut String, items: I, depth: usize)
+    where
+        I: Clone + DoubleEndedIterator<Item = &'e Expr> + ExactSizeIterator,
+    {
+        let last = last_closing(items.clone().map(Some));
+        for (i, e) in items.enumerate() {
+            self.argument(out, i, last, e, depth);
+        }
     }
 
-    /// The text of an expression, and whether it is a primary expression.
-    fn expr(&mut self, e: &Expr, depth: usize) -> (String, bool) {
+    /// Writes the argument `i`. WGSL reads `f(a < b, c > d)` as a template list after `a`, so
+    /// an `a < b` before `last` takes parentheses.
+    fn argument(&mut self, out: &mut String, i: usize, last: usize, e: &Expr, depth: usize) {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        let opens = i < last && matches!(e.kind, ExprKind::Binary(BinaryOp::Lt, ..));
+        if opens {
+            out.push('(');
+        }
+        self.expr(out, e, depth);
+        if opens {
+            out.push(')');
+        }
+    }
+
+    /// Writes an expression, and answers whether it is a primary expression.
+    fn expr(&mut self, out: &mut String, e: &Expr, depth: usize) -> bool {
         let leaf = matches!(e.kind, ExprKind::Literal(_) | ExprKind::Var(_));
-        if depth > MAX_DEPTH && !leaf {
+        if depth > MAX_DEPTH.saturating_sub(self.indent / 2) && !leaf {
             let text = self.top(e);
             let name = self.namer.name("t");
             self.lets.push(format!("{} {name} = {text};", self.hoist));
-            return (name, true);
-        }
-        if matches!(
-            e.kind,
-            ExprKind::Var(_) | ExprKind::Index(..) | ExprKind::Field(..)
-        ) && let Some((text, repr)) = self.uniform_path(e, depth)
-        {
-            return self.p.uniforms.read(&repr, &text, &self.p.table());
+            out.push_str(&name);
+            return true;
         }
         let d = depth + 1;
         let p = self.p;
         match &e.kind {
-            ExprKind::Literal(literal) => literal_text(*literal),
-            ExprKind::Var(Root::Local(id)) if self.pointer[*id] => {
-                (format!("(*{})", self.locals[*id]), true)
-            }
-            ExprKind::Var(Root::Local(id)) => (self.locals[*id].clone(), true),
-            ExprKind::Var(Root::Global(g)) => (p.names.globals[*g].clone(), true),
-            ExprKind::Field(base, f) => {
-                let text = self.operand(base, d);
-                let name = match base.ty {
-                    Type::Struct(s) => p.names.fields[s][*f].as_str(),
-                    _ => "x",
+            ExprKind::Literal(Literal::Float(f)) if !f.is_finite() => {
+                let special = p.names.special_floats.as_ref().expect("a name");
+                let sign = if *f < 0.0 { "-" } else { "" };
+                let _ = write!(out, "{sign}bitcast<f32>({special}.");
+                let _ = match f.to_bits() {
+                    0x7f80_0000 | 0xff80_0000 => write!(out, "x)"),
+                    0x7fc0_0000 => write!(out, "y)"),
+                    bits => write!(out, "x | {:#x}u)", bits & !0x7f80_0000),
                 };
-                (format!("{text}.{name}"), true)
+                return sign.is_empty();
+            }
+            ExprKind::Literal(literal) => return write_literal(out, *literal),
+            ExprKind::Var(Root::Local(id)) if self.pointer[*id] => {
+                let _ = write!(out, "(*{})", self.locals[*id]);
+            }
+            ExprKind::Var(Root::Local(id)) => out.push_str(&self.locals[*id]),
+            ExprKind::Var(Root::Global(g)) => out.push_str(&p.names.globals[*g]),
+            ExprKind::Field(base, f) => {
+                self.operand(out, base, d);
+                out.push('.');
+                out.push_str(match base.ty {
+                    Type::Struct(s) => &p.names.fields[s][*f],
+                    _ => "x",
+                });
             }
             ExprKind::Index(base, index) => {
-                let base = self.operand(base, d);
-                let index = self.inner(index, d);
-                (format!("{base}[{index}]"), true)
+                self.operand(out, base, d);
+                out.push('[');
+                self.expr(out, index, d);
+                out.push(']');
             }
             ExprKind::Swizzle(base, comps) => {
-                let base = self.operand(base, d);
-                let comps: String = comps.iter().map(|c| component(*c)).collect();
-                (format!("{base}.{comps}"), true)
+                self.operand(out, base, d);
+                out.push('.');
+                out.extend(comps.iter().map(|c| component(*c)));
             }
             ExprKind::Unary(op, x) => {
-                let op = match op {
-                    UnaryOp::Neg => "-",
-                    UnaryOp::Not => "!",
-                    UnaryOp::BitNot => "~",
-                };
-                (format!("{op}{}", self.operand(x, d)), false)
+                out.push(match op {
+                    UnaryOp::Neg => '-',
+                    UnaryOp::Not => '!',
+                    UnaryOp::BitNot => '~',
+                });
+                self.operand(out, x, d);
+                return false;
             }
             ExprKind::Binary(op, a, b) => {
-                let a = self.operand(a, d);
-                let b = self.operand(b, d);
-                (format!("{a} {} {b}", binary_text(*op)), false)
+                self.operand(out, a, d);
+                let _ = write!(out, " {} ", binary_text(*op));
+                self.operand(out, b, d);
+                return false;
+            }
+            ExprKind::Bitcast(x) => {
+                let _ = write!(out, "bitcast<{}>(", p.ty(&e.ty));
+                self.expr(out, x, d);
+                out.push(')');
             }
             ExprKind::Convert(x) | ExprKind::Splat(x) => {
-                (format!("{}({})", p.ty(&e.ty), self.inner(x, d)), true)
+                let _ = write!(out, "{}(", p.ty(&e.ty));
+                self.expr(out, x, d);
+                out.push(')');
             }
             ExprKind::Construct(parts) => {
-                (format!("{}({})", p.ty(&e.ty), self.list(parts, d)), true)
+                let _ = write!(out, "{}(", p.ty(&e.ty));
+                self.list(out, parts.iter(), d);
+                out.push(')');
             }
             ExprKind::Select {
                 cond,
                 accept,
                 reject,
             } => {
-                let reject = self.inner(reject, d);
-                let accept = self.inner(accept, d);
-                let cond = self.inner(cond, d);
-                (format!("select({reject}, {accept}, {cond})"), true)
+                out.push_str("select(");
+                self.list(out, [&**reject, &**accept, &**cond].into_iter(), d);
+                out.push(')');
             }
             ExprKind::Call(f, args) => {
-                let args: Vec<String> = args
-                    .iter()
-                    .map(|arg| match arg {
-                        Arg::Value(e) => self.inner(e, d),
-                        Arg::Ref(id) if self.pointer[*id] => self.locals[*id].clone(),
-                        Arg::Ref(id) => format!("&{}", self.locals[*id]),
-                    })
-                    .collect();
-                (
-                    format!("{}({})", p.names.functions[*f], args.join(", ")),
-                    true,
-                )
-            }
-            ExprKind::Builtin(name, args) => (format!("{name}({})", self.list(args, d)), true),
-            ExprKind::Sample {
-                sampler,
-                coords,
-                kind,
-            } => (self.sample(*sampler, coords, kind, d), true),
-        }
-    }
-
-    fn sample(&mut self, sampler: usize, coords: &Expr, kind: &Sample, depth: usize) -> String {
-        let texture = &self.p.names.globals[sampler];
-        let smp = &self.p.names.samplers[sampler];
-        let one_d = self.p.module.globals[sampler].ty == Type::Sampler(SamplerDim::D1);
-        let coords = self.inner(coords, depth);
-        match kind {
-            // A 1D texture has no mip levels, so a level, a bias or gradients change
-            // nothing.
-            _ if one_d => format!("textureSample({texture}, {smp}, {coords})"),
-            Sample::Level(level) => {
-                let level = self.inner(level, depth);
-                format!("textureSampleLevel({texture}, {smp}, {coords}, {level})")
-            }
-            Sample::Plain => format!("textureSample({texture}, {smp}, {coords})"),
-            Sample::Bias(bias) => {
-                let bias = self.inner(bias, depth);
-                format!("textureSampleBias({texture}, {smp}, {coords}, {bias})")
-            }
-            Sample::Grad(dx, dy) => {
-                let dx = self.inner(dx, depth);
-                let dy = self.inner(dy, depth);
-                format!("textureSampleGrad({texture}, {smp}, {coords}, {dx}, {dy})")
-            }
-        }
-    }
-
-    /// For a read of a uniform or a part of one: the stored value's text and form.
-    fn uniform_path(&mut self, e: &Expr, depth: usize) -> Option<(String, Repr)> {
-        match &e.kind {
-            ExprKind::Var(Root::Global(g)) if self.p.module.globals[*g].space == Space::Uniform => {
-                let repr = self.p.uniforms.globals.get(g)?.clone();
-                let text = format!("{}.{}", self.p.names.uniform_var, self.p.names.globals[*g]);
-                Some((text, repr))
-            }
-            ExprKind::Index(base, index) => {
-                let (text, repr) = self.uniform_path(base, depth + 1)?;
-                let index = self.inner(index, depth + 1);
-                let (suffix, elem) = match repr {
-                    Repr::Array { elem, wrap, .. } => {
-                        (if wrap.is_some() { ".v" } else { "" }, *elem)
+                let _ = write!(out, "{}(", p.names.functions[*f]);
+                let last = last_closing(args.iter().map(|arg| match arg {
+                    Arg::Value(e) => Some(e),
+                    Arg::Ref(_) => None,
+                }));
+                for (i, arg) in args.iter().enumerate() {
+                    match arg {
+                        Arg::Value(e) => self.argument(out, i, last, e, d),
+                        Arg::Ref(id) => {
+                            let comma = if i > 0 { ", " } else { "" };
+                            let and = if self.pointer[*id] { "" } else { "&" };
+                            let _ = write!(out, "{comma}{and}{}", self.locals[*id]);
+                        }
                     }
-                    Repr::Value(ty) => ("", Repr::Value(element(&ty))),
-                    Repr::Bool(_) => ("", Repr::Bool(1)),
-                    // A row of a transposed matrix is not one stored column.
-                    Repr::Transposed(_) => return None,
-                    other => ("", other),
-                };
-                Some((format!("{text}[{index}]{suffix}"), elem))
+                }
+                let inputs = p.names.inputs[*f].iter().map(|&g| &p.names.globals[g]);
+                let budget = p.names.barriers[*f].then_some(&p.names.barrier_budget);
+                for (i, name) in inputs.chain(budget).enumerate() {
+                    let comma = if i + args.len() > 0 { ", " } else { "" };
+                    let _ = write!(out, "{comma}{name}");
+                }
+                out.push(')');
             }
-            ExprKind::Field(base, f) => {
-                let (text, repr) = self.uniform_path(base, depth + 1)?;
-                let Repr::Struct(s) = repr else {
-                    return None;
-                };
-                let text = format!("{text}.{}", self.p.names.fields[s][*f]);
-                Some((text, self.p.uniforms.field(s, *f)))
+            ExprKind::Builtin(name, args) => {
+                out.push_str(name);
+                out.push('(');
+                self.list(out, args.iter(), d);
+                // This function gives a struct; the program needs only one field.
+                out.push_str(match *name {
+                    "atomicCompareExchangeWeak" => ").exchanged",
+                    _ => ")",
+                });
             }
-            _ => None,
+            ExprKind::Constant(..) => unreachable!("replaced by its value"),
+            ExprKind::Address(x) => {
+                out.push('&');
+                self.operand(out, x, d);
+            }
+            ExprKind::Sample { .. } => unreachable!("lowered to a built-in function"),
         }
+        true
     }
+}
+
+/// How deep the statements of `block` nest, as Tint counts: an `if` or `loop` with its
+/// block is two levels, a `switch` with a case three. A loop holds the `if` of its budget.
+pub(super) fn nesting(block: &Block) -> usize {
+    let levels = |stmt: &Stmt| match stmt {
+        Stmt::Block(b) => 1 + nesting(b),
+        Stmt::If(_, a, b) => 2 + nesting(a).max(nesting(b)),
+        Stmt::Loop {
+            body, continuing, ..
+        } => 2 + nesting(body).max(1 + nesting(continuing)).max(2),
+        Stmt::Switch(_, cases) => 3 + cases.iter().map(|(_, b)| nesting(b)).max().unwrap_or(0),
+        _ => 0,
+    };
+    block.iter().map(levels).max().unwrap_or(0)
 }
 
 /// The ids of the locals that a `Stmt::Local` in `block` declares.
@@ -520,16 +561,6 @@ fn declared_locals(block: &Block, out: &mut HashSet<usize>) {
             Stmt::Block(b) => declared_locals(b, out),
             _ => {}
         }
-    }
-}
-
-/// The type of one element, row or component of `ty`.
-fn element(ty: &Type) -> Type {
-    match ty {
-        Type::Array(elem, _) => (**elem).clone(),
-        Type::Matrix { cols, .. } => Type::Vector(Scalar::Float, *cols),
-        Type::Vector(s, _) => Type::Scalar(*s),
-        other => other.clone(),
     }
 }
 
@@ -563,31 +594,46 @@ fn binary_text(op: BinaryOp) -> &'static str {
     }
 }
 
-/// A literal with its type suffix, and whether it is a primary expression.
-pub(super) fn literal_text(literal: Literal) -> (String, bool) {
-    match literal {
-        Literal::Bool(b) => (b.to_string(), true),
-        Literal::Int(i32::MIN) => ("i32(-2147483648)".to_string(), true),
-        Literal::Int(i) => (format!("{i}i"), i >= 0),
-        Literal::Uint(u) => (format!("{u}u"), true),
-        Literal::Float(f) => {
-            // WGSL has no infinity or NaN literal: use the largest finite value or zero.
-            let f = if f.is_nan() {
-                0.0
-            } else if f.is_infinite() {
-                f.signum() * f32::MAX
-            } else {
-                f
-            };
-            let text = format!("{f:?}f");
-            let primary = !text.starts_with('-');
-            (text, primary)
+/// The last argument that ends a template list for WGSL, such as `c > d`.
+fn last_closing<'e>(
+    args: impl DoubleEndedIterator<Item = Option<&'e Expr>> + ExactSizeIterator,
+) -> usize {
+    let closes = |e: Option<&Expr>| {
+        e.is_some_and(|e| {
+            matches!(
+                e.kind,
+                ExprKind::Binary(BinaryOp::Gt | BinaryOp::Ge | BinaryOp::Shr, ..)
+            )
+        })
+    };
+    let mut args = args;
+    args.rposition(closes).unwrap_or(0)
+}
+
+/// Writes a literal with its type suffix, and answers whether it is a primary expression.
+pub(super) fn write_literal(out: &mut String, literal: Literal) -> bool {
+    let _ = match literal {
+        Literal::Bool(b) => write!(out, "{b}"),
+        Literal::Int(i32::MIN) => write!(out, "i32(-2147483648)"),
+        Literal::Int(i) => {
+            let _ = write!(out, "{i}i");
+            return i >= 0;
         }
-    }
+        Literal::Uint(u) => write!(out, "{u}u"),
+        Literal::Float(f) => {
+            // Rust prints 3.4028235e38, which is above the maximum as a decimal.
+            let _ = match f.abs() == f32::MAX {
+                true => write!(out, "{}3.4028234e38f", if f < 0.0 { "-" } else { "" }),
+                false => write!(out, "{f:?}f"),
+            };
+            return !f.is_sign_negative();
+        }
+    };
+    true
 }
 
 /// The locals that `block` assigns or passes by pointer.
-fn written_locals(block: &Block, out: &mut HashSet<usize>) {
+pub(crate) fn written_locals(block: &Block, out: &mut HashSet<usize>) {
     let expr = |e: &Expr, out: &mut HashSet<usize>| {
         crate::sema::visit_expr(e, &mut |e| {
             if let ExprKind::Call(_, args) = &e.kind {

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "id": "rain",
+  "title": "Rain on glass",
+  "group": "Featured",
+  "summary": "Drops run down a window at night and wipe the mist away. So does your finger.",
+  "about": [
+    "This one is Direct3D 9: pixel shaders of model 3 with sampler2D, tex2Dlod, half and constants in registers. wgslift reads them with the rules of fxc for that time, where 0 times infinity is 0.",
+    "The pass Wipe reads its own last picture. It remembers where a drop took the mist away.",
+    "Try: change DROPS in common.fxh to 40."
+  ],
+  "shows": ["Direct3D 9", "sampler2D", "tex2Dlod", "VPOS", "constant registers", "feedback"],
+  "dialect": "d3d9",
+  "cost": "low",
+  "poster": "poster.webp",
+  "still": 24,
+  "files": ["glass.fx", "water.fx", "city.fx", "common.fxh"],
+  "size": { "aspect": [16, 9] },
+  "resources": {
+    "street": { "texture": "rgba16float", "size": [1024, 576], "mips": 7 },
+    "wipe": { "texture": "rgba16float", "size": [768, 432], "previous": true },
+    "surface": { "texture": "rgba16float", "size": "screen" }
+  },
+  "samplers": {
+    "larger": { "filter": "linear", "address": "clamp-to-edge" },
+    "wiped": { "filter": "linear", "address": "clamp-to-edge" },
+    "city": { "filter": "linear", "address": "clamp-to-edge" },
+    "water": { "filter": "linear", "address": "clamp-to-edge" }
+  },
+  "passes": [
+    { "file": "city.fx", "pixel": "City", "to": "street" },
+    { "file": "city.fx", "pixel": "Shrink", "mips": "street", "to": "street.mip", "bind": { "larger": "street.above" } },
+    { "simulate": true, "file": "water.fx", "pixel": "Wipe", "to": "wipe", "bind": { "wiped": "wipe.previous" } },
+    { "file": "water.fx", "pixel": "Height", "to": "surface", "bind": { "wiped": "wipe" } },
+    { "file": "glass.fx", "pixel": "main", "to": "screen", "bind": { "city": "street", "water": "surface" } }
+  ],
+  "parameters": {
+    "drops": { "label": "Drops", "value": 1, "min": 0, "max": 2 },
+    "mist": { "label": "Mist", "value": 1, "min": 0, "max": 1 },
+    "bend": { "label": "Bending", "value": 1, "min": 0, "max": 2 },
+    "discSize": { "label": "Size of the lamps", "value": 0.05, "min": 0.01, "max": 0.1 },
+    "exposure": { "label": "Exposure", "value": 1, "min": 0.2, "max": 4, "curve": "log" }
+  }
+}

@@ -5,26 +5,50 @@
 //! for the globals that the shader writes, globals, function bodies, and last the
 //! removal of everything the entry point does not reach.
 
+mod bitfields;
+mod blocks;
+mod bounds;
 mod expr;
+mod flow;
+mod fold;
 mod intrinsics;
 mod lowerer;
+mod overwrite;
+mod resources;
 mod scope;
+mod specialize;
 mod stmt;
+mod tables;
+mod templates;
 #[cfg(test)]
 mod tests;
+mod unroll;
+mod waves;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use wgslift_syntax::ast::{self, Item, Modifier, TranslationUnit, TypeArg};
-use wgslift_syntax::{Diagnostic, Span};
+use wgslift_syntax::{Diagnostic, Severity, Span};
 
-use crate::ir::{self, Expr, ExprKind, ParamDir, Root, Space, Stmt};
-use crate::types::{Precision, SamplerDim, Scalar, Type};
+use crate::interface::without_centroid;
+use crate::ir::{self, BlockKind, BlockMember, Expr, ExprKind, ParamDir, Root, Space, Stmt};
+use crate::types::{BufferKind, Precision, Resource, SamplerDim, Scalar, Type};
 use crate::{Dialect, Stage};
+
+pub(crate) use fold::count as component_count;
 
 /// The most elements a type can hold, counted through arrays and structs.
 const MAX_ELEMENTS: u64 = 65536;
 
+/// The most dimensions of an array. WGSL compilers read about 127 nested `array<`.
+const MAX_DIMS: usize = 64;
+
+/// The most arrays and structs inside each other in a type. WGSL allows 255.
+const MAX_TYPE_DEPTH: usize = 128;
+
+/// The most errors that are reported.
+const MAX_ERRORS: usize = 100;
 /// The most structs in the chain of bases of a struct.
 const MAX_BASES: usize = 16;
 
@@ -34,171 +58,168 @@ pub(crate) struct Settings<'a> {
     pub stage: Stage,
     /// The HLSL name of the entry point.
     pub entry_point: &'a str,
+    /// The locations that the host gives to semantics.
+    pub locations: &'a [(String, u32)],
     /// The dialect switches.
     pub dialect: &'a Dialect,
+    /// The largest number that the host puts in an input.
+    pub input_limit: Option<f32>,
 }
 
 /// The names that a unit declares at the top level.
 pub(crate) fn top_level_names(unit: &TranslationUnit) -> HashSet<&str> {
     let mut names = HashSet::new();
-    // The items of an unnamed namespace are top-level names too.
-    let mut lists = vec![unit.items.as_slice()];
-    while let Some(items) = lists.pop() {
-        for item in items {
-            match item {
-                Item::Variable(v) => {
-                    names.extend(v.declarators.iter().map(|d| d.name.name.as_str()))
-                }
-                Item::Function(f) => {
-                    names.insert(f.name.name.as_str());
-                }
-                Item::Struct(s) => {
-                    names.insert(s.name.name.as_str());
-                }
-                Item::Typedef(t) => names.extend(t.names.iter().map(|(n, _)| n.name.as_str())),
-                Item::Buffer(b) => names.extend(
-                    b.members
-                        .iter()
-                        .flat_map(|m| m.declarators.iter().map(|d| d.name.name.as_str())),
-                ),
-                Item::Enum(e) => {
-                    names.extend(e.name.iter().map(|n| n.name.as_str()));
-                    if !e.scoped {
-                        names.extend(e.enumerators.iter().map(|x| x.name.name.as_str()));
-                    }
-                }
-                Item::Namespace(n) if n.name.is_none() => lists.push(&n.items),
-                _ => {}
+    let mut items: Vec<&Item> = unit.items.iter().collect();
+    while let Some(item) = items.pop() {
+        match item {
+            Item::Variable(v) => names.extend(v.declarators.iter().map(|d| d.name.name.as_str())),
+            Item::Function(f) => {
+                names.insert(f.name.name.as_str());
             }
+            Item::Struct(s) => {
+                names.insert(s.name.name.as_str());
+            }
+            Item::Typedef(t) => names.extend(t.names.iter().map(|(n, _)| n.name.as_str())),
+            Item::Buffer(b) => {
+                let members = b.members.iter().flat_map(|m| &m.declarators);
+                names.extend(members.map(|d| d.name.name.as_str()));
+                items.extend(&b.nested);
+            }
+            Item::Enum(e) => {
+                names.extend(e.name.iter().map(|n| n.name.as_str()));
+                if !e.scoped {
+                    names.extend(e.enumerators.iter().map(|x| x.name.name.as_str()));
+                }
+            }
+            _ => {}
         }
     }
     names
 }
 
+/// The parameter types of geometry and tessellation shaders.
+const PRIMITIVES: [&str; 5] = [
+    "InputPatch",
+    "OutputPatch",
+    "PointStream",
+    "LineStream",
+    "TriangleStream",
+];
+
 /// Checks `units` (the source first, then predeclared units) and lowers them to
 /// the IR. Returns `None` after errors.
 pub(crate) fn analyze(
-    units: &[TranslationUnit],
+    mut units: Vec<TranslationUnit>,
     settings: &Settings<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Option<ir::Module> {
     let mut a = Analyzer {
         dialect: settings.dialect,
         stage: settings.stage,
+        entry: None,
+        stage_problems: Vec::new(),
+        doubts: Vec::new(),
+        first_message: diagnostics.len(),
+        uses: HashSet::new(),
+        notes: HashMap::new(),
+        function_notes: Vec::new(),
+        problem: None,
+        globals_problem: None,
+        unsupported_names: HashMap::new(),
         diagnostics,
         module: ir::Module::default(),
         types: HashMap::new(),
         globals: HashMap::new(),
         constants: HashMap::new(),
         enumerators: HashMap::new(),
+        enums: 0,
+        folding: false,
+        copied_stmts: 0,
+        default_values: 0,
         open_enum: Vec::new(),
         functions: HashMap::new(),
+        function_of: HashMap::new(),
         signatures: Vec::new(),
+        effects: Vec::new(),
         func: None,
+        needs_function: false,
         errors: false,
         scope: String::new(),
+        place: 0,
+        declared_at: HashMap::new(),
         global_names: HashSet::new(),
         base_of: HashMap::new(),
+        bit_fields: HashMap::new(),
+        struct_sizes: Vec::new(),
         bases: HashMap::new(),
         copied_fields: 0,
         this_struct: None,
         methods: HashMap::new(),
         inout_methods: HashSet::new(),
+        failed: HashSet::new(),
+        error_count: 0,
+        interfaces: HashSet::new(),
+        resource_structs: HashMap::new(),
+        undefined_fields: HashSet::new(),
+        written: HashSet::new(),
+        current: usize::MAX,
+        templates: Default::default(),
     };
     // Predeclared units come first: the source can use them anywhere, also in the
     // values of its globals.
-    let flats = scope::flatten(
-        units[1..]
-            .iter()
-            .chain(&units[..1])
-            .flat_map(|u| u.items.iter().cloned())
-            .collect(),
-    );
+    units.rotate_left(1);
+    let flats = scope::flatten(units.into_iter().flat_map(|u| u.items).collect());
+    let flats = a.place_definitions(flats);
     for flat in &flats {
-        let decls = match &flat.item {
-            Item::Variable(v) => std::slice::from_ref(v),
-            Item::Buffer(b) => b.members.as_slice(),
-            _ => &[],
-        };
-        for v in decls {
-            let names = v.declarators.iter().map(|d| d.name.name.clone());
-            a.global_names.extend(names);
-        }
-        if let Item::Variable(v) = &flat.item
-            && v.modifiers.contains(&Modifier::Const)
-            && !v.modifiers.contains(&Modifier::Uniform)
-        {
-            for d in &v.declarators {
-                if let (true, Some(ast::Initializer::Expr(init))) = (d.array.is_empty(), &d.init) {
-                    let value = (init.clone(), flat.scope.clone());
-                    a.constants.insert(d.name.name.clone(), value);
-                }
-            }
+        for name in flat.names() {
+            a.declared_at.entry(name).or_insert(flat.at);
         }
     }
-    for flat in &flats {
-        a.enter(flat);
-        match &flat.item {
-            Item::Struct(s) => a.declare_struct(s),
-            Item::Typedef(t) => a.declare_typedef(t),
-            Item::Enum(e) => a.declare_enum(e, &flat.scope),
-            _ => {}
-        }
-    }
+    let flats = a.take_templates(flats);
+    a.declare_types(&flats);
     let mut declared: Vec<(Option<usize>, &scope::Flat)> = Vec::new();
+    let mut places: HashMap<usize, usize> = HashMap::new();
     for flat in &flats {
         if let Item::Function(f) = &flat.item {
-            a.enter(flat);
-            let index = a.declare_function(f);
-            if let (Some(i), Some(_)) = (index, &flat.method_of) {
-                a.signatures[i].method = true;
-                let overloads = a
-                    .methods
-                    .entry(scope::unqualified(&f.name.name).to_string());
-                let overloads = overloads.or_default();
-                if !overloads.contains(&i) {
-                    overloads.push(i);
+            let index = a.declare_signature(f, flat);
+            match index.and_then(|i| places.get(&i)) {
+                Some(place) if f.body.is_some() => declared[*place].1 = flat,
+                Some(_) => {}
+                None => {
+                    places.extend(index.map(|i| (i, declared.len())));
+                    declared.push((index, flat));
                 }
             }
-            match declared
-                .iter_mut()
-                .find(|(i, _)| index.is_some() && *i == index)
-            {
-                Some(entry) if f.body.is_some() => entry.1 = flat,
-                Some(_) => {}
-                None => declared.push((index, flat)),
-            }
         }
     }
-    a.method_directions(&declared);
-    let written = a.written_names(&flats);
-    for flat in &flats {
-        a.enter(flat);
-        match &flat.item {
-            Item::Variable(v) => a.declare_globals(v, &written, false),
-            Item::Buffer(b) => b
-                .members
-                .iter()
-                .for_each(|m| a.declare_globals(m, &written, true)),
-            _ => {}
-        }
-    }
+    a.all_directions(&declared);
+    a.find_written_names(&flats);
+    a.declare_all_globals(&flats);
+    a.entry = a.find_entry(settings.entry_point);
     for (index, flat) in &declared {
-        if let (Some(index), Item::Function(f)) = (index, &flat.item) {
-            a.enter(flat);
-            a.define_function(*index, f);
+        if let Some(index) = *index {
+            if let Item::Function(f) = &flat.item
+                && a.entry == Some(index)
+            {
+                a.enter(flat);
+                a.check_attributes(f);
+                if a.stage == Stage::Compute {
+                    a.workgroup_size(f);
+                }
+            }
+            a.define(index, flat);
         }
     }
+    a.define_instances();
     a.scope.clear();
     a.this_struct = None;
-    let entry = a.find_entry(settings.entry_point);
-    for global in &mut a.module.globals {
-        if global.ty == Type::Sampler(SamplerDim::Any) {
-            global.ty = Type::Sampler(SamplerDim::D2);
-        }
+    let entry = a.entry?;
+    a.module.entry = entry;
+    a.drop_unused_values();
+    a.report_stage_problems();
+    for doubt in std::mem::take(&mut a.doubts) {
+        a.error(doubt.span, doubt.message);
     }
-    let entry = entry?;
-    a.check_entry_io(entry);
     if let Some(f) = find_recursion(&a.module, entry) {
         let f = &a.module.functions[f];
         let message = format!(
@@ -210,12 +231,76 @@ pub(crate) fn analyze(
     if a.errors {
         return None;
     }
-    a.module.entry = entry;
-    fold_non_finite(&mut a.module);
+    find_constants(&mut a.module);
+    if let Err(problem) = flow::follow(&mut a.module, &a.effects) {
+        a.report(problem);
+        return None;
+    }
+    erase_types(&mut a.module);
+    if let Err(problems) = unroll::unroll(&mut a.module) {
+        for (span, message) in problems {
+            a.error(span, message);
+        }
+        return None;
+    }
+    a.drop_overwritten_values();
+    if let Err(problem) = specialize::specialize(&mut a.module) {
+        a.report(problem);
+        return None;
+    }
+    fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
     drop_write_only(&mut a.module);
     let mut module = prune(a.module);
+    let undefined = |g: &&ir::Global| a.undefined_fields.contains(&g.name);
+    if let Some(g) = module.globals.iter().find(undefined) {
+        let message = format!(
+            "`{0}` has no definition: write `{0} = ...;` after it",
+            g.name
+        );
+        a.diagnostics.push(Diagnostic::error(g.span, message));
+        return None;
+    }
+    if let Some(limit) = settings.input_limit {
+        bounds::drop_zero_rule(&mut module, limit);
+    }
+    tables::move_tables(&mut module);
+    if let Err(problem) = tables::split_tables(&mut module) {
+        a.diagnostics.push(problem);
+        return None;
+    }
+    resolve_interface(&mut module, settings, a.diagnostics)?;
+    check_stage(&module, settings.stage, a.diagnostics)?;
+    find_sampler_dims(&mut module, a.diagnostics)?;
     scope::mangle(&mut module);
     Some(module)
+}
+
+/// A type by its name, with what the declaration of the name says about memory.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Named {
+    pub ty: Type,
+    /// A typedef makes its matrices `column_major`, or `row_major`.
+    pub column_major: Option<bool>,
+    /// How exact its components are in WGSL.
+    pub precision: Precision,
+}
+
+impl From<Type> for Named {
+    fn from(ty: Type) -> Named {
+        Named {
+            ty,
+            column_major: None,
+            precision: Precision::Exact,
+        }
+    }
+}
+
+/// What the warnings of a declaration need: they count when the entry point reaches it.
+#[derive(Default)]
+struct Notes {
+    warnings: Vec<Diagnostic>,
+    /// The global names in the declaration that have notes too.
+    uses: HashSet<String>,
 }
 
 /// Marks that an error was reported; the caller recovers.
@@ -232,10 +317,20 @@ pub(crate) struct Signature {
     pub params: Vec<SigParam>,
     pub ret: Type,
     pub has_body: bool,
-    /// The scope of the declaration, for the default values.
-    pub scope: String,
+    /// The scope of the declaration and the place that it sees, for the default values.
+    pub scope: (String, usize),
+    /// The place of the first declaration.
+    pub at: usize,
     /// A method: the first parameter is the object.
     pub method: bool,
+}
+
+impl Signature {
+    /// The parameters without a default value fit `count` arguments.
+    pub fn takes(&self, count: usize) -> bool {
+        let required = self.params.iter().filter(|p| p.default.is_none()).count();
+        (required..=self.params.len()).contains(&count)
+    }
 }
 
 /// One parameter of a signature.
@@ -246,6 +341,14 @@ pub(crate) struct SigParam {
     pub dir: ParamDir,
     pub semantic: Option<String>,
     pub default: Option<ast::Expr>,
+}
+
+/// A `const` global in a constant expression.
+pub(crate) enum Constant {
+    /// Its type, its declarator, and the scope and the place of its declaration.
+    Source(Box<(ast::TypeRef, ast::Declarator, (String, usize))>),
+    /// Its folded value. `None` when it has none, and while it is computed.
+    Value(Option<Expr>),
 }
 
 /// The state of the function that is being analyzed.
@@ -263,7 +366,39 @@ pub(crate) struct FnState {
     pub switches: usize,
     /// The types and enumerators declared in the open scopes.
     pub local_names: Vec<scope::LocalName>,
+    /// The `const` locals, with their values when these are constant.
+    pub consts: HashMap<usize, Option<fold::Value>>,
+    /// The locals that name another resource later.
+    pub renamed: HashSet<usize>,
+    /// It has a `NonUniformResourceIndex`.
+    pub non_uniform: bool,
+    /// It has a part that wgslift cannot translate, so later errors can follow from it.
+    pub unsupported: bool,
+    /// The locals whose declaration has an error.
+    pub failed: HashSet<String>,
 }
+
+impl FnState {
+    fn new(ret: Type) -> FnState {
+        FnState {
+            locals: Vec::new(),
+            scopes: vec![HashMap::new()],
+            pre: Vec::new(),
+            ret,
+            loops: 0,
+            switches: 0,
+            local_names: Vec::new(),
+            consts: HashMap::new(),
+            renamed: HashSet::new(),
+            non_uniform: false,
+            unsupported: false,
+            failed: HashSet::new(),
+        }
+    }
+}
+
+/// Something that wgslift cannot translate.
+type Problem = (Span, String);
 
 /// What a scan of a function body finds before the analysis.
 #[derive(Default)]
@@ -275,55 +410,219 @@ struct Scan {
     this_calls: Vec<String>,
     /// The locals in scope, which hide globals and fields.
     locals: Vec<String>,
+    /// How many locals in scope have each name.
+    counts: HashMap<String, usize>,
+}
+
+impl Scan {
+    fn declare(&mut self, name: &str) {
+        self.locals.push(name.to_string());
+        *self.counts.entry(name.to_string()).or_default() += 1;
+    }
+
+    /// Drops the locals after the first `len`.
+    fn leave(&mut self, len: usize) {
+        for name in self.locals.drain(len..) {
+            if let Some(count) = self.counts.get_mut(&name) {
+                *count -= 1;
+            }
+        }
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.counts.get(name).is_some_and(|count| *count > 0)
+    }
 }
 
 pub(crate) struct Analyzer<'a> {
     pub dialect: &'a Dialect,
     pub stage: Stage,
+    /// The index of the entry point.
+    entry: Option<usize>,
+    /// What the stage does not have, with the function that uses it.
+    stage_problems: Vec<(usize, Diagnostic)>,
+    /// The problems with constants, such as a division by zero, in code that may never run.
+    doubts: Vec<Diagnostic>,
+    /// The number of diagnostics before the declaration that is being analyzed.
+    first_message: usize,
+    /// The [`Notes::uses`] of the declaration that is being analyzed.
+    uses: HashSet<String>,
+    /// The notes of the global names that have some.
+    notes: HashMap<String, Vec<Rc<Notes>>>,
+    /// The notes of the functions, by index.
+    function_notes: Vec<(usize, Rc<Notes>)>,
+    /// The first unsupported part of the declaration that is being analyzed.
+    problem: Option<Problem>,
+    /// The first unsupported variable of `$Globals`: the offsets after it are not known.
+    globals_problem: Option<Problem>,
+    /// The global names whose declaration has an unsupported part.
+    pub unsupported_names: HashMap<String, Problem>,
     pub diagnostics: &'a mut Vec<Diagnostic>,
     pub module: ir::Module,
     /// Struct and typedef names.
-    pub types: HashMap<String, Type>,
+    pub types: HashMap<String, Named>,
     /// Global names, by index into `module.globals`.
     pub globals: HashMap<String, usize>,
-    /// The source values of `const` globals, for `const_int` before globals exist,
-    /// with the scopes they are declared in.
-    pub constants: HashMap<String, (ast::Expr, String)>,
+    /// The `const` globals, for constant expressions before globals exist.
+    pub constants: HashMap<String, Constant>,
+    /// A constant expression is being analyzed: names can refer to `constants`.
+    pub folding: bool,
+    /// The statements that `case`s copied from the ones they fall into, for the limit.
+    pub copied_stmts: usize,
+    /// The default values that calls used, for the limit.
+    pub default_values: usize,
     /// The global enumerators, with their values and types.
     pub enumerators: HashMap<String, (i64, Scalar)>,
+    /// The number of enums.
+    pub enums: u32,
     /// The enumerators of the enum that is being declared, by their plain names.
     pub open_enum: Vec<(String, i64)>,
     /// Function names, with the indexes of their overloads.
     pub functions: HashMap<String, Vec<usize>>,
+    /// The index of the function with each name and parameters.
+    function_of: HashMap<(String, Vec<(Type, ParamDir)>), usize>,
     /// The signatures, by function index.
     pub signatures: Vec<Signature>,
+    /// The effects of the functions in `module.functions`.
+    pub effects: Vec<expr::Effects>,
     pub func: Option<FnState>,
+    /// Only a function can compute the value of the current global.
+    pub needs_function: bool,
     pub errors: bool,
     /// The namespaces and struct around the code that is being analyzed, for
     /// example `N::M`.
     pub scope: String,
+    /// The place of the last declaration that this code sees.
+    pub place: usize,
+    /// The place of the first declaration of each qualified name.
+    pub declared_at: HashMap<String, usize>,
     /// The qualified names of all global variables.
     pub global_names: HashSet<String>,
     /// The base of each derived struct, by struct indexes.
     pub base_of: HashMap<usize, usize>,
+    /// The bit fields of each struct that has some.
+    pub bit_fields: HashMap<usize, Vec<Rc<bitfields::BitField>>>,
+    /// The [`Analyzer::size`] of each struct.
+    struct_sizes: Vec<(u64, usize)>,
     /// The base of each global derived struct, by its qualified name, for name
     /// lookup in its scope while its fields are declared.
     pub bases: HashMap<String, usize>,
     /// The fields that derived structs copied from their bases, for the limit.
     pub copied_fields: u64,
+    /// The qualified names of the interfaces. A struct gets nothing from them.
+    interfaces: HashSet<String>,
+    /// The structs with a resource in them, and whether one is writable.
+    resource_structs: HashMap<usize, bool>,
+    /// The static fields without a value or a definition outside of the struct.
+    pub undefined_fields: HashSet<String>,
     /// The struct of the method that is being analyzed.
     pub this_struct: Option<usize>,
     /// Methods by their unqualified names, with the indexes of their overloads.
     pub methods: HashMap<String, Vec<usize>>,
     /// The unqualified names of the methods that write their object.
     pub inout_methods: HashSet<String>,
+    /// The qualified names of declarations that can have an error.
+    pub failed: HashSet<String>,
+    error_count: usize,
+    /// The qualified names of the variables that some function writes.
+    written: HashSet<String>,
+    /// The index of the function that is being analyzed; `usize::MAX` outside of all.
+    current: usize,
+    pub templates: templates::Templates,
 }
 
 impl Analyzer<'_> {
     pub fn error(&mut self, span: Span, message: impl Into<String>) -> Reported {
-        self.errors = true;
-        self.diagnostics.push(Diagnostic::error(span, message));
+        self.report(Diagnostic::error(span, message))
+    }
+
+    fn report(&mut self, mut problem: Diagnostic) -> Reported {
+        let follows = match &self.func {
+            Some(f) => f.unsupported,
+            None => self.problem.is_some(),
+        };
+        if !follows {
+            self.errors = true;
+            self.error_count += 1;
+            if self.error_count > MAX_ERRORS {
+                return Reported;
+            }
+            if self.in_instance() {
+                problem.message += &format!(", in `{}`", self.scope);
+            }
+            self.diagnostics.push(problem);
+        }
         Reported
+    }
+
+    /// Notes that the function or the global declaration around `span` cannot be
+    /// translated. It is an error only when the entry point needs it.
+    pub fn unsupported(&mut self, span: Span, message: impl Into<String>) -> Reported {
+        let problem = (span, message.into());
+        match &mut self.func {
+            Some(f) if f.unsupported => {}
+            Some(f) => {
+                f.unsupported = true;
+                let problem = Diagnostic::unsupported(problem.0, problem.1);
+                self.stage_problems.push((self.current, problem));
+            }
+            None => {
+                self.problem.get_or_insert(problem);
+            }
+        }
+        Reported
+    }
+
+    /// Fails when the declaration of the global name `key` has an unsupported part.
+    pub fn supported(&mut self, key: &str) -> R<()> {
+        if self.notes.contains_key(key) {
+            self.uses.insert(key.to_string());
+        }
+        match self.unsupported_names.get(key).cloned() {
+            Some((span, message)) => Err(self.unsupported(span, message)),
+            None => Ok(()),
+        }
+    }
+
+    /// Ends the declaration `flat`: its names are unsupported when a part of it is. A
+    /// name that is still unknown after an error does not get a second one.
+    fn finish(&mut self, flat: &scope::Flat) {
+        if self.errors {
+            self.failed.extend(flat.names());
+        }
+        if let Some(notes) = self.take_notes() {
+            let names = flat.names();
+            if names.is_empty() {
+                self.diagnostics.extend(notes.warnings.iter().cloned());
+            }
+            for name in names {
+                self.notes.entry(name).or_default().push(notes.clone());
+            }
+        }
+        let Some(problem) = self.problem.take() else {
+            return;
+        };
+        let names = flat.names();
+        if names.is_empty() {
+            self.report(Diagnostic::unsupported(problem.0, problem.1));
+            return;
+        }
+        for name in names {
+            let problem = problem.clone();
+            self.unsupported_names.entry(name).or_insert(problem);
+        }
+    }
+
+    /// The notes of the current declaration, without its warnings in the diagnostics.
+    fn take_notes(&mut self) -> Option<Rc<Notes>> {
+        let own = self.diagnostics.split_off(self.first_message);
+        let (warnings, errors) = own
+            .into_iter()
+            .partition(|d| d.severity == Severity::Warning);
+        self.diagnostics.extend::<Vec<_>>(errors);
+        let uses = std::mem::take(&mut self.uses);
+        let notes = Notes { warnings, uses };
+        (!notes.warnings.is_empty() || !notes.uses.is_empty()).then(|| Rc::new(notes))
     }
 
     pub fn warning(&mut self, span: Span, message: impl Into<String>) {
@@ -332,64 +631,125 @@ impl Analyzer<'_> {
 
     // Types.
 
+    /// Reports `message` if the entry point can reach the current function or global: code
+    /// for another stage can stand in the same source.
+    pub fn stage_error(&mut self, span: Span, message: impl Into<String>) {
+        if self.func.is_none() {
+            self.problem.get_or_insert((span, message.into()));
+            return;
+        }
+        let problem = Diagnostic::error(span, message);
+        self.stage_problems.push((self.current, problem));
+    }
+
     pub fn resolve_type(&mut self, t: &ast::TypeRef) -> R<Type> {
+        Ok(self.resolve(t)?.ty)
+    }
+
+    /// The type that `t` names, with what its declaration says about memory.
+    pub fn resolve(&mut self, t: &ast::TypeRef) -> R<Named> {
         let name = t.name.name.as_str();
-        if let Some(ty) = self.local_type(name) {
-            return Ok(ty);
+        if let Some(named) = self.local_type(name) {
+            return Ok(named);
         }
-        if let Some(key) = self.resolve_name(name, |n| self.types.contains_key(n)) {
-            return Ok(self.types[&key].clone());
+        let plain = t.args.is_empty();
+        let known = |n: &str| {
+            (plain && self.types.contains_key(n))
+                || self.unsupported_names.contains_key(n)
+                || self.templates.contains(n)
+        };
+        if let Some(key) = self.resolve_name(name, known) {
+            self.supported(&key)?;
+            return match self.types.get(&key) {
+                Some(named) if plain => Ok(named.clone()),
+                _ => self.type_instance(&key, &t.args, t.span),
+            };
         }
-        match name {
-            "vector" | "matrix" => return self.template_type(t),
-            _ => {}
+        // FXC reads the names of the effect files in any case.
+        let mut effect_names = ["float", "vector", "matrix", "dword", "string"].into_iter();
+        let effect_name = effect_names.find(|n| self.dialect.fxc && n.eq_ignore_ascii_case(name));
+        let name = effect_name.unwrap_or(name);
+        if matches!(name, "vector" | "matrix") {
+            return self.template_type(name, t);
+        }
+        // A local variable or a parameter has a copy of the constants.
+        if let ("ConstantBuffer" | "TextureBuffer", [TypeArg::Type(inner)]) = (name, &t.args[..]) {
+            return self.resolve(inner);
         }
         match Type::from_hlsl_name(name) {
             Some((ty, precision)) => {
-                if precision == Precision::Lowered {
+                if matches!(precision, Precision::Widened | Precision::Lowered) {
                     self.warning(t.span, format!("`{name}` is 32-bit in WGSL"));
                 }
-                Ok(ty)
+                Ok(Named {
+                    precision,
+                    ..Named::from(ty)
+                })
             }
-            None => Err(self.error(t.span, format!("unknown type `{name}`"))),
+            None => match self.resource_type(t)? {
+                Some(ty) => Ok(ty.into()),
+                None => Err(self.unknown(t.span, name, format!("unknown type `{name}`"))),
+            },
         }
     }
 
     /// `vector<T, N>` and `matrix<T, R, C>`.
-    fn template_type(&mut self, t: &ast::TypeRef) -> R<Type> {
-        let mut scalar = Scalar::Float;
+    fn template_type(&mut self, name: &str, t: &ast::TypeRef) -> R<Named> {
+        let mut element = Named::from(Type::FLOAT);
         let mut sizes = Vec::new();
         for (i, arg) in t.args.iter().enumerate() {
             match arg {
-                TypeArg::Type(inner) if i == 0 => match self.resolve_type(inner)? {
-                    Type::Scalar(s) => scalar = s,
-                    _ => return Err(self.error(inner.span, "expected a scalar type")),
-                },
+                TypeArg::Type(inner) if i == 0 => {
+                    element = self.resolve(inner)?;
+                    if !matches!(element.ty, Type::Scalar(_)) {
+                        return Err(self.error(inner.span, "expected a scalar type"));
+                    }
+                }
                 TypeArg::Expr(e) => sizes.push(self.const_int(e)?),
                 TypeArg::Type(inner) => return Err(self.error(inner.span, "expected a size")),
-                _ => return Err(self.error(t.span, "this template argument is not supported")),
+                _ => {
+                    return Err(self.unsupported(t.span, "this template argument is not supported"));
+                }
             }
         }
+        let scalar = element.ty.scalar().expect("a scalar type");
         let dim = |n: i64| (1..=4).contains(&n).then_some(n as u8);
-        let ty = match (t.name.name.as_str(), sizes.as_slice()) {
+        let ty = match (name, sizes.as_slice()) {
             ("vector", []) => Some(Type::Vector(scalar, 4)),
             ("vector", [n]) => dim(*n).map(|n| Type::vector(scalar, n)),
-            ("matrix", []) if scalar == Scalar::Float => Some(Type::Matrix { rows: 4, cols: 4 }),
-            ("matrix", [r, c]) if scalar == Scalar::Float => match (dim(*r), dim(*c)) {
-                (Some(1), Some(n)) | (Some(n), Some(1)) => Some(Type::vector(scalar, n)),
-                (Some(rows), Some(cols)) => Some(Type::Matrix { rows, cols }),
-                _ => None,
-            },
+            ("matrix", []) => Some(Type::matrix(4, 4).with_scalar(scalar)),
+            ("matrix", [r, c]) => {
+                dim(*r)
+                    .zip(dim(*c))
+                    .map(|(rows, cols)| Type::Matrix { scalar, rows, cols })
+            }
             _ => None,
         };
-        ty.ok_or_else(|| self.error(t.span, "this vector or matrix type is not supported"))
+        match ty {
+            Some(ty) => Ok(Named { ty, ..element }),
+            None => Err(self.unsupported(t.span, "this vector or matrix type is not supported")),
+        }
     }
 
     /// Wraps `ty` in the array sizes of a declarator, innermost last.
     pub fn array_type(&mut self, mut ty: Type, dims: &[Option<ast::Expr>], span: Span) -> R<Type> {
+        let (mut count, mut inner) = (dims.len(), &ty);
+        while let Type::Array(e, _) = inner {
+            (count, inner) = (count + 1, e);
+        }
+        if count > MAX_DIMS {
+            let message = format!("an array has more than {MAX_DIMS} dimensions");
+            return Err(self.error(span, message));
+        }
+        if self.size(&ty).1 + dims.len() > MAX_TYPE_DEPTH {
+            return Err(self.too_deep(span));
+        }
         for dim in dims.iter().rev() {
             let Some(dim) = dim else {
-                return Err(self.error(span, "an array needs a size"));
+                return Err(match is_resource(element(&ty)) {
+                    true => self.unsupported(span, "WebGPU has no resource arrays without a size"),
+                    false => self.error(span, "an array needs a size"),
+                });
             };
             let n = self.const_int(dim)?;
             if !(1..=65536).contains(&n) {
@@ -397,130 +757,281 @@ impl Analyzer<'_> {
             }
             ty = Type::Array(Box::new(ty), n as u32);
         }
-        if self.elements(&ty) > MAX_ELEMENTS {
+        if !dims.is_empty() {
+            self.plain_data(&ty, span)?;
+        }
+        if self.size(&ty).0 > MAX_ELEMENTS {
             return Err(self.error(span, "this array is too large"));
         }
         Ok(ty)
     }
 
-    /// The number of elements in a value of `ty`, through arrays and structs.
-    fn elements(&self, ty: &Type) -> u64 {
-        match ty {
-            Type::Array(e, n) => u64::from(*n).saturating_mul(self.elements(e)),
-            Type::Struct(s) => self.module.structs[*s]
-                .fields
-                .iter()
-                .map(|f| self.elements(&f.ty))
-                .fold(0, u64::saturating_add)
-                .max(1),
-            _ => 1,
+    fn too_deep(&mut self, span: Span) -> Reported {
+        let message = format!("more than {MAX_TYPE_DEPTH} arrays and structs inside each other");
+        self.error(span, message)
+    }
+
+    /// `ty` is a resource, or has one in it. Returns whether one of them is writable.
+    pub fn holds_resource(&self, ty: &Type) -> Option<bool> {
+        match element(ty) {
+            Type::Struct(s) => self.resource_structs.get(s).copied(),
+            ty if is_resource(ty) => Some(ty.resource().is_some_and(Resource::writable)),
+            _ => None,
         }
     }
 
-    /// Evaluates a constant integer: literals, integer constants and arithmetic.
+    /// Fails for a type with a resource in a struct, which only a local can have.
+    pub fn plain_data(&mut self, ty: &Type, span: Span) -> R<()> {
+        if !is_resource(element(ty)) && self.holds_resource(ty).is_some() {
+            let message = "a struct with a resource is supported only as a local variable, a \
+                           parameter or a result";
+            return Err(self.unsupported(span, message));
+        }
+        Ok(())
+    }
+
+    /// The number of elements in a value of `ty`, through arrays and structs, and how
+    /// many arrays and structs are inside each other.
+    fn size(&self, ty: &Type) -> (u64, usize) {
+        match ty {
+            Type::Array(e, n) => {
+                let (elements, depth) = self.size(e);
+                (elements.saturating_mul(u64::from(*n)), depth + 1)
+            }
+            Type::Struct(s) => self.struct_sizes[*s],
+            _ => (1, 0),
+        }
+    }
+
+    /// The value of a constant integer expression.
     pub fn const_int(&mut self, e: &ast::Expr) -> R<i64> {
-        let value = match &e.kind {
-            ast::ExprKind::Literal(ast::Literal::Int(text)) => {
-                let digits = text.trim_end_matches(['u', 'U', 'l', 'L']);
-                let parsed = if let Some(hex) = digits
-                    .strip_prefix("0x")
-                    .or_else(|| digits.strip_prefix("0X"))
-                {
-                    i64::from_str_radix(hex, 16).ok()
-                } else if digits.len() > 1 && digits.starts_with('0') {
-                    i64::from_str_radix(&digits[1..], 8).ok()
-                } else {
-                    digits.parse().ok()
-                };
-                parsed.ok_or_else(|| self.error(e.span, "a bad integer"))?
+        if let Some(expr::Number::Int(n)) = self.literal_number(e) {
+            return Ok(n);
+        }
+        let value = match self.constant_value(|a| a.expr(e)) {
+            Ok((value, _)) => value.first().copied(),
+            Err(None) => None,
+            Err(Some(message)) => {
+                self.errors = true;
+                self.diagnostics.push(message);
+                return Err(Reported);
             }
-            ast::ExprKind::Unary(ast::UnaryOp::Neg, x) => match self.const_int(x)?.checked_neg() {
-                Some(n) => n,
-                None => return Err(self.error(e.span, "expected a constant integer")),
-            },
-            ast::ExprKind::Unary(ast::UnaryOp::Plus, x) => self.const_int(x)?,
-            ast::ExprKind::Unary(ast::UnaryOp::BitNot, x) => !self.const_int(x)?,
-            ast::ExprKind::Unary(ast::UnaryOp::Not, x) => i64::from(self.const_int(x)? == 0),
-            ast::ExprKind::Literal(ast::Literal::Bool(b)) => i64::from(*b),
-            ast::ExprKind::Ternary(c, a, b) => {
-                let c = self.const_int(c)?;
-                self.const_int(if c != 0 { a } else { b })?
-            }
-            ast::ExprKind::Cast(ty, x) => {
-                let to = self.resolve_type(ty)?;
-                let x = self.const_int(x)?;
-                match to {
-                    Type::Scalar(Scalar::Bool) => i64::from(x != 0),
-                    Type::Scalar(Scalar::Int | Scalar::Uint) => x,
-                    _ => return Err(self.error(e.span, "expected a constant integer")),
-                }
-            }
-            ast::ExprKind::Binary(op, a, b) => {
-                let (a, b) = (self.const_int(a)?, self.const_int(b)?);
-                let value = match op {
-                    ast::BinaryOp::Add => Some(a.wrapping_add(b)),
-                    ast::BinaryOp::Sub => Some(a.wrapping_sub(b)),
-                    ast::BinaryOp::Mul => Some(a.wrapping_mul(b)),
-                    ast::BinaryOp::Div => a.checked_div(b),
-                    ast::BinaryOp::Rem => a.checked_rem(b),
-                    ast::BinaryOp::Shl => Some(a.wrapping_shl(b as u32)),
-                    ast::BinaryOp::Shr => Some(a.wrapping_shr(b as u32)),
-                    ast::BinaryOp::BitAnd => Some(a & b),
-                    ast::BinaryOp::BitOr => Some(a | b),
-                    ast::BinaryOp::BitXor => Some(a ^ b),
-                    ast::BinaryOp::Lt => Some(i64::from(a < b)),
-                    ast::BinaryOp::Gt => Some(i64::from(a > b)),
-                    ast::BinaryOp::Le => Some(i64::from(a <= b)),
-                    ast::BinaryOp::Ge => Some(i64::from(a >= b)),
-                    ast::BinaryOp::Eq => Some(i64::from(a == b)),
-                    ast::BinaryOp::Ne => Some(i64::from(a != b)),
-                    ast::BinaryOp::And => Some(i64::from(a != 0 && b != 0)),
-                    ast::BinaryOp::Or => Some(i64::from(a != 0 || b != 0)),
-                    _ => None,
-                };
-                value.ok_or_else(|| self.error(e.span, "expected a constant integer"))?
-            }
-            ast::ExprKind::Ident(name) => {
-                if let Some(&(_, v)) = self.open_enum.iter().rev().find(|(n, _)| n == name) {
-                    return Ok(v);
-                }
-                if let Some((v, _)) = self.local_enumerator(name) {
-                    return Ok(v);
-                }
-                let key = self.resolve_name(name, |n| {
-                    self.enumerators.contains_key(n) || self.constants.contains_key(n)
-                });
-                let Some(key) = key else {
-                    return Err(self.error(e.span, "expected a constant integer"));
-                };
-                if let Some(&(v, _)) = self.enumerators.get(&key) {
-                    return Ok(v);
-                }
-                // Taken out during its own evaluation, so a cycle is an error. The
-                // value sees the names of its own scope, not the ones here.
-                let (init, scope) = self.constants.remove(&key).expect("resolved above");
-                let outer = std::mem::replace(&mut self.scope, scope);
-                let func = self.func.take();
-                let open = std::mem::take(&mut self.open_enum);
-                let value = self.const_int(&init);
-                self.open_enum = open;
-                self.func = func;
-                let scope = std::mem::replace(&mut self.scope, outer);
-                self.constants.insert(key, (init, scope));
-                value?
-            }
-            _ => return Err(self.error(e.span, "expected a constant integer")),
         };
-        Ok(value)
+        match value {
+            Some(ir::Literal::Int(n)) => Ok(i64::from(n)),
+            Some(ir::Literal::Uint(n)) => Ok(i64::from(n)),
+            Some(ir::Literal::Bool(b)) => Ok(i64::from(b)),
+            Some(ir::Literal::Float(f)) if f.fract() == 0.0 => Ok(f as i64),
+            _ => Err(self.error(e.span, "expected a constant integer")),
+        }
+    }
+
+    /// The constant that `lower` gives, with its type, or its first error.
+    fn constant_value(
+        &mut self,
+        lower: impl FnOnce(&mut Self) -> R<Expr>,
+    ) -> Result<(fold::Value, Type), Option<Diagnostic>> {
+        let folding = std::mem::replace(&mut self.folding, true);
+        let state = self.func.as_ref().map(|s| (s.pre.len(), s.locals.len()));
+        let (messages, errors) = (self.diagnostics.len(), self.errors);
+        let doubts = self.doubts.len();
+        let result = lower(self);
+        self.doubts.truncate(doubts);
+        self.folding = folding;
+        self.errors = errors;
+        let messages = self.diagnostics.split_off(messages);
+        let error = messages.into_iter().find(|d| d.severity == Severity::Error);
+        let mut effects = false;
+        if let Some((pre, locals)) = state {
+            let state = self.state();
+            effects = state.pre.len() > pre;
+            state.pre.truncate(pre);
+            state.locals.truncate(locals);
+        }
+        match result {
+            Ok(v) if error.is_none() && !effects => match self.value_of(&v) {
+                Some(value) => Ok((value, v.ty)),
+                None => Err(None),
+            },
+            _ => Err(error),
+        }
+    }
+
+    /// The value of `e`, when it is a constant.
+    pub fn value_of(&self, e: &Expr) -> Option<fold::Value> {
+        let locals = self.func.as_ref().map(|s| &s.consts);
+        fold::value(e, &self.module, locals)
+    }
+
+    /// The value of the `const` global `key`, before its declaration is analyzed.
+    fn global_constant(&mut self, key: &str) -> Option<Expr> {
+        let entry = self.constants.get_mut(key)?;
+        // Taken out while it is computed, so a cycle has no value.
+        let (ty, declarator, scope) = match std::mem::replace(entry, Constant::Value(None)) {
+            Constant::Source(source) => *source,
+            Constant::Value(value) => {
+                *entry = Constant::Value(value.clone());
+                return value;
+            }
+        };
+        // The value sees the names of its own scope, not the ones here.
+        let (value, problem) = self.outside(scope, |a| {
+            a.constant_value(|a| {
+                let base = a.resolve_type(&ty)?;
+                let (ty, value) = a.declared(&base, &declarator)?;
+                Ok(value.unwrap_or_else(|| zero(&ty)))
+            })
+        });
+        if let Some((span, message)) = problem {
+            let problem = (span, message.clone());
+            self.unsupported_names.insert(key.to_string(), problem);
+            self.unsupported(span, message);
+        }
+        let value = value.map(|(v, ty)| fold::literal(&v, &ty, &self.module.structs));
+        let value = value.ok();
+        let entry = Constant::Value(value.clone());
+        self.constants.insert(key.to_string(), entry);
+        value
+    }
+
+    /// Runs `f` as if it stood outside of the current declaration, in `scope`. Returns
+    /// the first unsupported part too.
+    fn outside<T>(
+        &mut self,
+        scope: (String, usize),
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> (T, Option<Problem>) {
+        let scope = self.set_scope(scope);
+        let (func, this) = (self.func.take(), self.this_struct.take());
+        let (open, problem) = (std::mem::take(&mut self.open_enum), self.problem.take());
+        let (first, uses) = (self.first_message, std::mem::take(&mut self.uses));
+        let value = f(self);
+        self.open_enum = open;
+        self.first_message = first;
+        self.uses.extend(uses);
+        (self.func, self.this_struct) = (func, this);
+        self.set_scope(scope);
+        (value, std::mem::replace(&mut self.problem, problem))
+    }
+
+    /// The type of a declarator, and its value when it has one. An array without a
+    /// size takes it from the value.
+    pub fn declared(&mut self, base: &Type, d: &ast::Declarator) -> R<(Type, Option<Expr>)> {
+        let (Some(None), Some(init)) = (d.array.first(), &d.init) else {
+            let ty = self.array_type(base.clone(), &d.array, d.span)?;
+            let value = d.init.as_ref().map(|i| self.initializer(i, &ty, d.span));
+            return Ok((ty, value.transpose()?));
+        };
+        let element = self.array_type(base.clone(), &d.array[1..], d.span)?;
+        let ast::Initializer::List(items, span) = init else {
+            return Err(self.error(d.span, "an array needs a size"));
+        };
+        let scalars = self.list_scalars(items, d.span)?;
+        let per = fold::count(&element, &self.module.structs).max(1);
+        if scalars.is_empty() || !scalars.len().is_multiple_of(per) {
+            let message = format!(
+                "{} values do not fill an array of {}",
+                scalars.len(),
+                expr::type_name(&element)
+            );
+            return Err(self.error(*span, message));
+        }
+        let ty = Type::Array(Box::new(element), (scalars.len() / per) as u32);
+        if self.size(&ty).0 > MAX_ELEMENTS {
+            return Err(self.error(*span, "this array is too large"));
+        }
+        let value = self.build(&ty, &mut scalars.into_iter(), *span)?;
+        Ok((ty, Some(value)))
+    }
+
+    /// The type and the value of the global `d`. When the value needs statements, for
+    /// example to skip a call, or uses a resource, it comes from a new function.
+    fn global_value(
+        &mut self,
+        d: &ast::Declarator,
+        lower: impl Fn(&mut Self) -> R<(Type, Option<Expr>)>,
+    ) -> R<(Type, Option<Expr>)> {
+        let globals = self.module.globals.len();
+        let (messages, doubts) = (self.diagnostics.len(), self.doubts.len());
+        let errors = (self.errors, self.error_count, self.problem.clone());
+        let outer = std::mem::replace(&mut self.needs_function, false);
+        let value = lower(self);
+        if let Ok((ty, Some(value))) = &value
+            && self.holds_resource(ty).is_none()
+        {
+            visit_expr(value, &mut |e| {
+                self.needs_function |= match &e.kind {
+                    // A constant condition drops the other side, but not what a call in it does.
+                    ExprKind::Select { accept, reject, .. } => has_call(accept) || has_call(reject),
+                    ExprKind::Builtin(name, _) => !const_expr_builtin(name),
+                    _ => is_resource(element(&e.ty)),
+                };
+            });
+        }
+        if !std::mem::replace(&mut self.needs_function, outer) {
+            return value;
+        }
+        self.module.globals.truncate(globals);
+        self.diagnostics.truncate(messages);
+        self.doubts.truncate(doubts);
+        (self.errors, self.error_count, self.problem) = errors;
+
+        let problems = self.stage_problems.len();
+        self.func = Some(FnState::new(Type::Void));
+        let value = lower(self);
+        let state = self.func.take().expect("set above");
+        self.needs_function = outer;
+        for (_, problem) in self.stage_problems.drain(problems..) {
+            self.problem.get_or_insert((problem.span, problem.message));
+        }
+        let (ty, value) = value?;
+        let mut body = state.pre;
+        body.push(Stmt::Return(value));
+        let signature = Signature {
+            name: format!("{}_value", d.name.name),
+            params: Vec::new(),
+            ret: ty.clone(),
+            has_body: true,
+            scope: (self.scope.clone(), 0),
+            at: 0,
+            method: false,
+        };
+        let index = self.signatures.len();
+        self.effects
+            .push(expr::Effects::of_body(&body, &self.module, &self.effects));
+        self.module.functions.push(ir::Function {
+            locals: state.locals,
+            body,
+            ..placeholder(&signature, d.span)
+        });
+        self.signatures.push(signature);
+        let call = Expr {
+            kind: ExprKind::Call(index, Vec::new()),
+            ty: ty.clone(),
+        };
+        Ok((ty, Some(call)))
     }
 
     // Declarations.
 
     fn declare_struct(&mut self, s: &ast::StructDef) {
         let mut fields = Vec::new();
+        let mut precision = Precision::Exact;
         let mut base_index = None;
-        if let Some(base) = &s.base {
-            match self.resolve_type(base) {
+        let mut packing = bitfields::Packing::default();
+        let interface = |t: &&ast::TypeRef| {
+            let name = self.resolve_name(&t.name.name, |n| self.declared_at.contains_key(n));
+            name.is_some_and(|n| self.interfaces.contains(&n))
+        };
+        let mut bases = s.bases.iter().filter(|t| !interface(t));
+        let (base, extra) = (bases.next(), bases.next());
+        if let Some(extra) = extra {
+            self.error(extra.span, "a struct can derive only from one struct");
+        }
+        if let Some(base) = base {
+            let named = self.resolve(base);
+            precision = named.as_ref().map_or(precision, |n| n.precision);
+            match named.map(|n| n.ty) {
                 Ok(Type::Struct(b))
                     if std::iter::successors(Some(b), |s| self.base_of.get(s).copied()).count()
                         > MAX_BASES =>
@@ -543,6 +1054,7 @@ impl Analyzer<'_> {
                     } else {
                         fields.clone_from(&self.module.structs[b].fields);
                         base_index = Some(b);
+                        packing.fields = self.bit_fields.get(&b).cloned().unwrap_or_default();
                         if !self.in_function() {
                             self.bases.insert(s.name.name.clone(), b);
                         }
@@ -554,60 +1066,121 @@ impl Analyzer<'_> {
                 Err(_) => {}
             }
         }
-        let inherited: HashSet<String> = fields.iter().map(|f| f.name.clone()).collect();
+        let inherited = fields.iter().map(|f: &ir::Field| f.name.clone());
+        let mut names: HashMap<String, &str> = inherited
+            .map(|n| (n, "is also in the base struct"))
+            .collect();
         for decl in &s.fields {
-            let Ok(base) = self.resolve_type(&decl.ty) else {
+            self.ignored_attributes(&decl.attributes, false);
+            let Ok(base) = self.resolve(&decl.ty) else {
                 continue;
             };
+            precision = precision.max(base.precision);
             for d in &decl.declarators {
-                let Ok(ty) = self.array_type(base.clone(), &d.array, d.span) else {
+                let Ok(ty) = self.array_type(base.ty.clone(), &d.array, d.span) else {
                     continue;
                 };
-                if matches!(element(&ty), Type::Sampler(_)) {
-                    self.error(d.span, "samplers in structs are not supported");
+                if *element(&ty) == Type::Void {
+                    let message =
+                        format!("the field `{}` cannot have the type `void`", d.name.name);
+                    self.error(d.span, message);
                     continue;
                 }
-                if inherited.contains(&d.name.name) {
-                    let message = format!("the field `{}` is also in the base struct", d.name.name);
+                if let Some(writable) = self.holds_resource(&ty) {
+                    let index = self.module.structs.len();
+                    *self.resource_structs.entry(index).or_default() |= writable;
+                }
+                if let Some(problem) = names.insert(d.name.name.clone(), "is declared twice") {
+                    let message = format!("the field `{}` {problem}", d.name.name);
                     self.error(d.name.span, message);
                     continue;
                 }
+                if d.bits.is_some() {
+                    let _ = self.pack(d, &base, &mut fields, &mut packing);
+                    continue;
+                }
+                packing.free = 0;
+                let semantic = d.bindings.semantic.as_ref().map(|s| s.name.as_str());
                 fields.push(ir::Field {
-                    name: d.name.name.clone(),
-                    ty,
-                    semantic: d.bindings.semantic.as_ref().map(|s| s.name.clone()),
+                    semantic: semantic.map(str::to_string),
+                    interpolation: interpolation(&decl.modifiers, semantic),
+                    precise: decl.modifiers.contains(&Modifier::Precise),
+                    column_major: self.column_major(&decl.modifiers, base.column_major, &ty),
+                    minimum: self.dialect.fxc && self.ends_minimum(&ty),
+                    ..ir::Field::new(d.name.name.clone(), ty)
                 });
             }
         }
         let index = self.module.structs.len();
+        let (mut elements, mut depth) = (0, 0);
+        for (count, inner) in fields.iter().map(|f| self.size(&f.ty)) {
+            elements = count.saturating_add(elements);
+            depth = inner.max(depth);
+        }
+        let mut size = (elements.max(1), depth + 1);
+        if elements > MAX_ELEMENTS || depth >= MAX_TYPE_DEPTH {
+            if elements > MAX_ELEMENTS {
+                let message = format!("the struct `{}` is too large", s.name.name);
+                self.error(s.name.span, message);
+            } else {
+                self.too_deep(s.name.span);
+            }
+            fields.clear();
+            size = (1, 1);
+        } else if let Some(b) = base_index {
+            self.base_of.insert(index, b);
+        }
+        if !packing.fields.is_empty() && !fields.is_empty() {
+            self.bit_fields.insert(index, packing.fields);
+        }
+        self.struct_sizes.push(size);
         self.module.structs.push(ir::StructDef {
             name: s.name.name.clone(),
             fields,
         });
-        if self.elements(&Type::Struct(index)) > MAX_ELEMENTS {
-            self.error(
-                s.name.span,
-                format!("the struct `{}` is too large", s.name.name),
-            );
-            self.module.structs[index].fields.clear();
-        } else if let Some(b) = base_index {
-            self.base_of.insert(index, b);
+        let named = Named {
+            precision,
+            ..Named::from(Type::Struct(index))
+        };
+        self.declare_type_name(s.name.name.clone(), named, s.name.span);
+    }
+
+    fn using(&mut self, u: &ast::Using) {
+        let message = if u.namespace {
+            "`using namespace` is not supported yet; write the namespace before the names"
+        } else {
+            "`using` of a name is not supported yet; write the namespace before the name"
+        };
+        self.error(u.span, message);
+    }
+
+    fn static_assert(&mut self, a: &ast::StaticAssert) {
+        if let Ok(0) = self.const_int(&a.cond) {
+            let message = match a.message.as_ref().map(|m| &m.kind) {
+                Some(ast::ExprKind::Literal(ast::Literal::Str(text))) => format!(": {text}"),
+                _ => String::new(),
+            };
+            self.error(a.span, format!("the static assertion failed{message}"));
         }
-        self.declare_type_name(s.name.name.clone(), Type::Struct(index));
     }
 
     fn declare_typedef(&mut self, t: &ast::Typedef) {
-        let Ok(base) = self.resolve_type(&t.ty) else {
+        let Ok(base) = self.resolve(&t.ty) else {
             return;
         };
         for (name, dims) in &t.names {
-            if let Ok(ty) = self.array_type(base.clone(), dims, name.span) {
-                self.declare_type_name(name.name.clone(), ty);
+            if let Ok(ty) = self.array_type(base.ty.clone(), dims, name.span) {
+                let named = Named {
+                    ty,
+                    column_major: blocks::majority(&t.modifiers).or(base.column_major),
+                    ..base
+                };
+                self.declare_type_name(name.name.clone(), named, name.span);
             }
         }
     }
 
-    fn declare_function(&mut self, f: &ast::Function) -> Option<usize> {
+    fn declare_function(&mut self, f: &ast::Function, flat: &scope::Flat) -> Option<usize> {
         let ret = self.resolve_type(&f.return_type).ok()?;
         let mut params = Vec::new();
         for p in &f.params {
@@ -622,16 +1195,17 @@ impl Analyzer<'_> {
             } else {
                 ParamDir::In
             };
-            if p.modifiers.contains(&Modifier::Uniform) {
-                self.error(
-                    p.span,
-                    "`uniform` parameters are not supported; declare a global",
-                );
+            let twice = |q: &SigParam| p.name.as_ref().map(|n| &n.name) == q.name.as_ref();
+            if let Some(n) = &p.name
+                && params.iter().any(twice)
+            {
+                let message = format!("the parameter `{}` is declared twice", n.name);
+                self.error(p.span, message);
                 return None;
             }
-            if matches!(element(&ty), Type::Sampler(_)) {
-                self.error(p.span, "sampler parameters are not supported yet");
-                return None;
+            if p.default.is_none() && params.last().is_some_and(|q| q.default.is_some()) {
+                let message = "a parameter after one with a default value needs one too";
+                self.error(p.span, message);
             }
             params.push(SigParam {
                 name: p.name.as_ref().map(|n| n.name.clone()),
@@ -642,64 +1216,220 @@ impl Analyzer<'_> {
             });
         }
         let name = f.name.name.clone();
-        // A prototype and the definition with the same parameters are one function.
-        let same = self.functions.get(&name).and_then(|overloads| {
-            overloads.iter().copied().find(|&i| {
-                let s = &self.signatures[i];
-                (!s.has_body || f.body.is_none())
-                    && s.ret == ret
-                    && s.params.len() == params.len()
-                    && s.params
-                        .iter()
-                        .zip(&params)
-                        .all(|(a, b)| a.ty == b.ty && a.dir == b.dir)
-            })
-        });
-        if let Some(index) = same {
+        let key = params.iter().map(|p| (p.ty.clone(), p.dir)).collect();
+        let key = (name.clone(), key);
+        if let Some(&index) = self.function_of.get(&key) {
             let sig = &mut self.signatures[index];
+            // A prototype and the definition with the same parameters are one function.
+            if sig.ret != ret || sig.has_body && f.body.is_some() {
+                let message = format!("`{name}` is declared twice with the same parameters");
+                self.error(f.name.span, message);
+                return None;
+            }
             if f.body.is_some() {
                 for (new, old) in params.iter_mut().zip(&sig.params) {
                     new.default = new.default.take().or_else(|| old.default.clone());
                 }
                 sig.params = params;
                 sig.has_body = true;
+                sig.scope.1 = flat.sees;
             }
             return Some(index);
         }
+        if flat.outside {
+            let message = format!(
+                "`{}` does not declare `{}` with this return type and these parameters",
+                self.scope,
+                scope::unqualified(&name)
+            );
+            self.error(f.name.span, message);
+            return None;
+        }
         let index = self.signatures.len();
-        self.signatures.push(Signature {
+        let signature = Signature {
             name: name.clone(),
             params,
             ret,
             has_body: f.body.is_some(),
-            scope: self.scope.clone(),
+            scope: (self.scope.clone(), flat.sees),
+            at: flat.at,
             method: false,
-        });
+        };
+        self.module.functions.push(placeholder(&signature, f.span));
+        self.effects.push(expr::Effects::unknown());
+        self.signatures.push(signature);
+        self.function_of.insert(key, index);
         self.functions.entry(name).or_default().push(index);
         Some(index)
+    }
+
+    /// Looks names up in another scope, from another place. Returns the current ones.
+    pub fn set_scope(&mut self, (scope, place): (String, usize)) -> (String, usize) {
+        let outer = std::mem::replace(&mut self.scope, scope);
+        (outer, std::mem::replace(&mut self.place, place))
     }
 
     /// Sets the scope of `flat`, and the struct of its object for a method.
     fn enter(&mut self, flat: &scope::Flat) {
         self.scope.clone_from(&flat.scope);
-        self.this_struct = match flat.method_of.as_ref().and_then(|s| self.types.get(s)) {
+        self.place = flat.sees;
+        let object = flat.method_of.as_ref().and_then(|s| self.types.get(s));
+        self.this_struct = match object.map(|named| &named.ty) {
             Some(Type::Struct(s)) => Some(*s),
             _ => None,
         };
+        self.problem = self.unsupported_names.get(&flat.scope).cloned();
+        self.first_message = self.diagnostics.len();
+        self.uses.clear();
+    }
+
+    /// Declares the types of `flats`, and notes their variables.
+    fn declare_types(&mut self, flats: &[scope::Flat]) {
+        for flat in flats {
+            let decls = match &flat.item {
+                Item::Variable(v) => std::slice::from_ref(v),
+                Item::Buffer(b) => b.members.as_slice(),
+                _ => &[],
+            };
+            for v in decls {
+                let names = v.declarators.iter().map(|d| d.name.name.clone());
+                self.global_names.extend(names);
+            }
+            if let Item::Variable(v) = &flat.item
+                && v.modifiers.contains(&Modifier::Const)
+                && !v.modifiers.contains(&Modifier::Uniform)
+            {
+                for d in v.declarators.iter().filter(|d| d.init.is_some()) {
+                    let scope = (flat.scope.clone(), flat.sees);
+                    let source = Box::new((v.ty.clone(), d.clone(), scope));
+                    self.constants
+                        .insert(d.name.name.clone(), Constant::Source(source));
+                }
+            }
+        }
+        // Before their nested types.
+        for flat in flats {
+            if let Item::Interface(i) = &flat.item {
+                self.interfaces.insert(i.name.name.clone());
+                self.unsupported(i.span, "a value of an interface type is not supported yet");
+                self.finish(flat);
+            }
+        }
+        for flat in flats {
+            self.enter(flat);
+            match &flat.item {
+                Item::Function(_) | Item::Variable(_) | Item::Buffer(_) => continue,
+                _ if self.problem.is_some() => {}
+                Item::Struct(s) => self.declare_struct(s),
+                Item::Using(u) => self.using(u),
+                Item::StaticAssert(s) => self.static_assert(s),
+                Item::Typedef(t) => self.declare_typedef(t),
+                Item::Enum(e) => self.declare_enum(e, &flat.scope),
+                _ => {}
+            }
+            self.finish(flat);
+        }
+    }
+
+    fn declare_signature(&mut self, f: &ast::Function, flat: &scope::Flat) -> Option<usize> {
+        self.enter(flat);
+        let mut types = f.params.iter().map(|p| p.ty.name.name.as_str());
+        if types.any(|ty| PRIMITIVES.contains(&ty)) {
+            let message = "WebGPU has no geometry and tessellation shaders";
+            self.unsupported(f.name.span, message);
+        }
+        let index = match self.problem {
+            Some(_) => None,
+            None => self.declare_function(f, flat),
+        };
+        if let Some(notes) = self.take_notes() {
+            self.function_notes.extend(index.map(|i| (i, notes)));
+        }
+        self.finish(flat);
+        if let (Some(i), Some(_)) = (index, &flat.method_of) {
+            self.signatures[i].method = true;
+            let name = scope::unqualified(&f.name.name).to_string();
+            let overloads = self.methods.entry(name).or_default();
+            if !overloads.contains(&i) {
+                overloads.push(i);
+            }
+        }
+        index
+    }
+
+    /// Declares the variables and the constant buffers of `flats`.
+    fn declare_all_globals(&mut self, flats: &[scope::Flat]) {
+        let early = self.templates.take_statics();
+        let mut all: Vec<&scope::Flat> = flats.iter().chain(&early).collect();
+        all.sort_by_key(|flat| flat.at);
+        for flat in all {
+            self.declare_global(flat);
+        }
+        self.problem = None;
+    }
+
+    fn declare_global(&mut self, flat: &scope::Flat) {
+        self.enter(flat);
+        let first = self.module.globals.len();
+        match &flat.item {
+            _ if self.problem.is_some() => {}
+            Item::Variable(v) if flat.outside => self.define_field(v),
+            Item::Variable(v) => self.declare_variables(v),
+            Item::Buffer(b) => {
+                let block = self.declare_buffer(b);
+                for m in &b.members {
+                    self.declare_globals(m, Some(block));
+                }
+            }
+            _ => return,
+        }
+        self.place_globals(first, flat.at);
+        self.finish(flat);
+    }
+
+    /// The globals from `first` on belong to the declaration at `place`.
+    fn place_globals(&mut self, first: usize, place: usize) {
+        for global in &mut self.module.globals[first..] {
+            global.at = place;
+        }
+    }
+
+    /// Analyzes the body of the function `index`.
+    fn define(&mut self, index: usize, flat: &scope::Flat) {
+        let Item::Function(f) = &flat.item else {
+            return;
+        };
+        self.enter(flat);
+        let outer = std::mem::replace(&mut self.current, index);
+        let doubts = self.doubts.len();
+        let first = self.module.globals.len();
+        self.define_function(index, f);
+        self.place_globals(first, self.signatures[index].at);
+        self.current = outer;
+        let own = self.doubts.split_off(doubts);
+        let (warnings, errors) = own
+            .into_iter()
+            .partition(|d| d.severity == Severity::Warning);
+        self.doubts.extend::<Vec<_>>(errors);
+        self.diagnostics.extend::<Vec<_>>(warnings);
+        let notes = self.take_notes();
+        self.function_notes
+            .extend(notes.map(|notes| (index, notes)));
+        if let Some((span, message)) = self.problem.take() {
+            let problem = Diagnostic::unsupported(span, message);
+            self.stage_problems.push((index, problem));
+        }
     }
 
     /// The scan of one function body, with its parameters as locals. The object
     /// of a method is not a local: its writes count as writes of `this`.
     fn scan_body(&self, f: &ast::Function) -> Scan {
-        let mut scan = Scan {
-            locals: f
-                .params
-                .iter()
-                .filter_map(|p| p.name.as_ref().map(|n| n.name.clone()))
-                .filter(|n| n != "this")
-                .collect(),
-            ..Scan::default()
-        };
+        let mut scan = Scan::default();
+        for name in f.params.iter().filter_map(|p| p.name.as_ref()) {
+            if name.name != "this" {
+                scan.declare(&name.name);
+            }
+        }
         for s in f.body.iter().flat_map(|b| &b.stmts) {
             self.scan_stmt(s, &mut scan);
         }
@@ -708,12 +1438,11 @@ impl Analyzer<'_> {
 
     /// Gives each method its object as `inout` when it writes a field or calls a
     /// method that does, and by value otherwise, so that a method that only reads
-    /// works on a uniform or a temporary.
+    /// works on a uniform or a temporary. A template has no index.
     fn method_directions(&mut self, declared: &[(Option<usize>, &scope::Flat)]) {
         let mut scans = Vec::new();
         for (index, flat) in declared {
-            if let (Some(index), Some(_), Item::Function(f)) = (index, &flat.method_of, &flat.item)
-            {
+            if let (Some(_), Item::Function(f)) = (&flat.method_of, &flat.item) {
                 self.enter(flat);
                 let scan = self.scan_body(f);
                 let name = scope::unqualified(&f.name.name).to_string();
@@ -728,7 +1457,11 @@ impl Analyzer<'_> {
                 callers.entry(name).or_default().push(i);
             }
         }
-        let mut inout: Vec<bool> = scans.iter().map(|s| s.2.written.contains("this")).collect();
+        let writes = |(_, _, scan): &(_, _, Scan)| {
+            let known = |name: &String| self.inout_methods.contains(name);
+            scan.written.contains("this") || scan.this_calls.iter().any(known)
+        };
+        let mut inout: Vec<bool> = scans.iter().map(writes).collect();
         let mut work: Vec<usize> = (0..scans.len()).filter(|&i| inout[i]).collect();
         while let Some(i) = work.pop() {
             for &caller in callers.get(scans[i].1.as_str()).into_iter().flatten() {
@@ -738,23 +1471,24 @@ impl Analyzer<'_> {
             }
         }
         for ((index, name, _), _) in scans.iter().zip(&inout).filter(|(_, w)| **w) {
-            self.signatures[*index].params[0].dir = ParamDir::InOut;
+            if let Some(index) = index {
+                self.signatures[*index].params[0].dir = ParamDir::InOut;
+            }
             self.inout_methods.insert(name.clone());
         }
     }
 
-    /// The qualified names of variables that some function writes: assignment
-    /// targets, incremented names and `out` arguments.
-    fn written_names(&mut self, flats: &[scope::Flat]) -> HashSet<String> {
-        let mut written = HashSet::new();
+    /// Finds the variables that some function writes: assignment targets, incremented
+    /// names and `out` arguments.
+    fn find_written_names(&mut self, flats: &[scope::Flat]) {
         for flat in flats {
             if let Item::Function(f) = &flat.item {
                 self.enter(flat);
-                written.extend(self.scan_body(f).written);
+                let written = self.scan_body(f).written;
+                self.written.extend(written);
             }
         }
         self.this_struct = None;
-        written
     }
 
     fn scan_stmt(&self, s: &ast::Stmt, out: &mut Scan) {
@@ -766,7 +1500,7 @@ impl Analyzer<'_> {
                     if let Some(ast::Initializer::Expr(e)) = &d.init {
                         self.scan_expr(e, out);
                     }
-                    out.locals.push(d.name.name.clone());
+                    out.declare(&d.name.name);
                 }
                 return;
             }
@@ -779,6 +1513,15 @@ impl Analyzer<'_> {
             } => {
                 self.scan_expr(cond, out);
                 self.scan_stmt(then, out);
+                if let Some(o) = otherwise {
+                    self.scan_stmt(o, out);
+                }
+            }
+            K::IfChain { arms, otherwise } => {
+                for (cond, then) in arms {
+                    self.scan_expr(cond, out);
+                    self.scan_stmt(then, out);
+                }
                 if let Some(o) = otherwise {
                     self.scan_stmt(o, out);
                 }
@@ -808,7 +1551,7 @@ impl Analyzer<'_> {
             _ => {}
         }
         // Names declared inside a statement end with it.
-        out.locals.truncate(outer);
+        out.leave(outer);
     }
 
     fn scan_expr(&self, e: &ast::Expr, out: &mut Scan) {
@@ -830,7 +1573,11 @@ impl Analyzer<'_> {
                 self.scan_expr(x, out);
             }
             K::Call(callee, args) => {
-                match &callee.kind {
+                let function = match &callee.kind {
+                    K::Specialize(function, _) => function,
+                    _ => callee,
+                };
+                match &function.kind {
                     K::Ident(name) => {
                         for (i, arg) in args.iter().enumerate() {
                             if self.may_write_arg(name, args.len(), i) {
@@ -845,15 +1592,18 @@ impl Analyzer<'_> {
                     K::Member(object, method) => {
                         let overloads = self.methods.get(&method.name).into_iter().flatten();
                         for (i, arg) in args.iter().enumerate() {
-                            if overloads.clone().any(|&f| self.writes_param(f, i + 1)) {
+                            if overloads.clone().any(|&f| self.writes_param(f, i + 1))
+                                || self.templates.method_writes(&method.name, i + 1)
+                            {
                                 self.mark_written(arg, out);
                             }
                         }
                         if self.inout_methods.contains(&method.name) {
                             self.mark_written(object, out);
                         }
-                        let key = root_name(object).and_then(|n| self.written_key(n, &out.locals));
-                        if key.as_deref() == Some("this") {
+                        // `Base<T>::f()` calls a method of the object.
+                        let base = matches!(object.kind, K::Specialize(..));
+                        if base || self.written_root(object, out).as_deref() == Some("this") {
                             out.this_calls.push(method.name.clone());
                         }
                     }
@@ -862,15 +1612,31 @@ impl Analyzer<'_> {
                 self.scan_expr(callee, out);
                 args.iter().for_each(|a| self.scan_expr(a, out));
             }
-            K::Unary(_, x) | K::Cast(_, x) | K::Member(x, _) => self.scan_expr(x, out),
+            K::Unary(_, x) | K::Cast(_, _, x) | K::Member(x, _) => self.scan_expr(x, out),
             K::Binary(_, a, b) | K::Index(a, b) => {
                 self.scan_expr(a, out);
                 self.scan_expr(b, out);
+            }
+            K::Chain(first, rest) => {
+                self.scan_expr(first, out);
+                rest.iter().for_each(|(_, x)| self.scan_expr(x, out));
             }
             K::Ternary(c, a, b) => {
                 for x in [c, a, b] {
                     self.scan_expr(x, out);
                 }
+            }
+            K::TernaryChain(arms, last) => {
+                for x in arms.iter().flat_map(|(c, a)| [c, a]).chain([&**last]) {
+                    self.scan_expr(x, out);
+                }
+            }
+            K::AssignChain(targets, value) => {
+                for (target, _) in targets {
+                    self.mark_written(target, out);
+                    self.scan_expr(target, out);
+                }
+                self.scan_expr(value, out);
             }
             K::Comma(list) | K::Construct(_, list) => {
                 list.iter().for_each(|x| self.scan_expr(x, out))
@@ -882,22 +1648,25 @@ impl Analyzer<'_> {
 
     /// Records a write of the variable at the root of `e`.
     fn mark_written(&self, e: &ast::Expr, out: &mut Scan) {
-        if let Some(key) = root_name(e).and_then(|n| self.written_key(n, &out.locals)) {
-            out.written.insert(key);
+        out.written.extend(self.written_root(e, out));
+    }
+
+    /// What a write of the path `e` writes, as [`Analyzer::written_key`] names it.
+    fn written_root(&self, e: &ast::Expr, scan: &Scan) -> Option<String> {
+        match root_name(e) {
+            Some(name) => self.written_key(name, scan),
+            None => self.starts_at_base(e).then(|| "this".to_string()),
         }
     }
 
     /// What a write of the name `name` writes: nothing that counts for a local,
     /// `this` for the object of a method or one of its fields, and else the
     /// global with the qualified name.
-    fn written_key(&self, name: &str, locals: &[String]) -> Option<String> {
-        if locals.iter().any(|l| l == name) {
+    fn written_key(&self, name: &str, scan: &Scan) -> Option<String> {
+        if scan.is_local(name) {
             return None;
         }
-        let field = self
-            .this_struct
-            .is_some_and(|s| self.module.structs[s].fields.iter().any(|f| f.name == name));
-        if name == "this" || field {
+        if name == "this" || self.own_field(name).is_some() {
             return Some("this".to_string());
         }
         let key = self.resolve_name(name, |n| self.global_names.contains(n));
@@ -909,14 +1678,16 @@ impl Analyzer<'_> {
         if let Some(outs) = intrinsic_out_args(name, count) {
             return outs.contains(&index);
         }
-        let key = self.resolve_name(name, |n| self.functions.contains_key(n));
-        key.and_then(|k| self.functions.get(&k))
-            .is_some_and(|overloads| {
-                overloads.iter().any(|&f| {
-                    let shift = usize::from(self.signatures[f].method);
-                    self.writes_param(f, index + shift)
-                })
-            })
+        let known = |n: &str| self.functions.contains_key(n) || self.templates.contains(n);
+        let Some(key) = self.resolve_name(name, known) else {
+            return false;
+        };
+        let overloads = self.functions.get(&key).into_iter().flatten();
+        let writes = |&f: &usize| {
+            let shift = usize::from(self.signatures[f].method);
+            self.writes_param(f, index + shift)
+        };
+        overloads.copied().any(|f| writes(&f)) || self.templates.writes(&key, index)
     }
 
     /// Parameter `index` of function `f` is `out` or `inout`.
@@ -927,67 +1698,171 @@ impl Analyzer<'_> {
             .is_some_and(|p| p.dir != ParamDir::In)
     }
 
-    fn declare_globals(&mut self, v: &ast::VarDecl, written: &HashSet<String>, in_buffer: bool) {
-        let Ok(base) = self.resolve_type(&v.ty) else {
-            return;
-        };
-        let is_static = v.modifiers.contains(&Modifier::Static);
-        let is_const = v.modifiers.contains(&Modifier::Const);
-        if v.modifiers.contains(&Modifier::Groupshared) {
-            self.error(
-                v.span,
-                "`groupshared` needs a compute shader, which is not supported yet",
-            );
+    /// Declares global variables outside a `cbuffer`.
+    fn declare_variables(&mut self, v: &ast::VarDecl) {
+        let elsewhere = |m: &Modifier| matches!(m, Modifier::Static | Modifier::Groupshared);
+        let in_globals = self.dialect.constant_buffers
+            && !v.modifiers.iter().any(elsewhere)
+            && !self.names_resource(&v.ty);
+        if in_globals && self.globals_problem.is_some() {
+            self.problem.clone_from(&self.globals_problem);
             return;
         }
-        let is_uniform = in_buffer || v.modifiers.contains(&Modifier::Uniform);
+        self.declare_globals(v, None);
+        if in_globals {
+            self.globals_problem.clone_from(&self.problem);
+        }
+    }
+
+    /// `t` is a type of Direct3D objects, also one that WGSL does not have.
+    fn names_resource(&self, t: &ast::TypeRef) -> bool {
+        let name = t.name.name.as_str();
+        match self.resolve_name(name, |n| self.types.contains_key(n)) {
+            Some(key) => is_resource(element(&self.types[&key].ty)),
+            None => {
+                let known = |n: &str| self.unsupported_names.contains_key(n);
+                !matches!(name, "vector" | "matrix")
+                    && Type::from_hlsl_name(name).is_none()
+                    && self.resolve_name(name, known).is_none()
+                    && self
+                        .resolve_name(name, |n| self.templates.contains(n))
+                        .is_none()
+            }
+        }
+    }
+
+    /// Declares global variables, or the members of the constant buffer `block`.
+    fn declare_globals(&mut self, v: &ast::VarDecl, block: Option<usize>) {
+        if matches!(v.ty.name.name.as_str(), "ConstantBuffer" | "TextureBuffer") {
+            return self.declare_object_buffers(v);
+        }
+        let Ok(Named {
+            ty: base,
+            column_major,
+            precision,
+        }) = self.resolve(&v.ty)
+        else {
+            return;
+        };
+        if base == Type::Void {
+            self.error(v.ty.span, "a variable cannot have the type `void`");
+            return;
+        }
+        self.ignored_attributes(&v.attributes, false);
+        let is_static = v.modifiers.contains(&Modifier::Static);
+        let is_const = v.modifiers.contains(&Modifier::Const);
+        let is_shared = v.modifiers.contains(&Modifier::Groupshared);
+        // From Direct3D 10 on, every global that is not `static` is in a constant buffer.
+        let exact = self.dialect.constant_buffers;
+        let is_uniform =
+            ((block.is_some() || exact) && !is_static) || v.modifiers.contains(&Modifier::Uniform);
         for d in &v.declarators {
-            let Ok(ty) = self.array_type(base.clone(), &d.array, d.span) else {
+            let unsized_array = matches!(d.array.first(), Some(None)) && d.init.is_some();
+            let declared = if unsized_array {
+                self.global_value(d, |a| a.declared(&base, d))
+            } else {
+                let ty = self.array_type(base.clone(), &d.array, d.span);
+                ty.map(|ty| (ty, None))
+            };
+            let Ok((ty, sized_value)) = declared else {
                 continue;
             };
-            let name = d.name.name.clone();
-            let is_written = written.contains(&name);
-            if matches!(ty, Type::Array(..)) && matches!(element(&ty), Type::Sampler(_)) {
-                self.error(d.span, "arrays of samplers are not supported yet");
+            if self.plain_data(&ty, d.span).is_err() {
                 continue;
             }
-            let space = if matches!(ty, Type::Sampler(_)) {
+            let name = d.name.name.clone();
+            let is_written = self.written.contains(&name);
+            if matches!(&ty, Type::Array(e, _) if matches!(**e, Type::Array(..)))
+                && is_resource(element(&ty))
+            {
+                self.unsupported(d.span, "nested arrays of resources are not supported");
+                continue;
+            }
+            let space = if is_resource(element(&ty)) {
                 Space::Resource
+            } else if is_shared {
+                Space::Workgroup
             } else if is_uniform {
                 Space::Uniform
             } else if is_const {
                 Space::Const
-            } else if is_static || d.init.is_some() || (self.dialect.writable_globals && is_written)
-            {
+            } else if is_static || d.init.is_some() {
+                if !is_static {
+                    let message = "the host cannot set this value; `uniform` makes it a parameter";
+                    self.warning(d.span, message);
+                }
                 Space::Private
             } else {
                 Space::Uniform
             };
+            let register = self.register(&d.bindings, register_classes(&ty));
             let mut global = ir::Global {
-                name: name.clone(),
-                ty: ty.clone(),
-                space,
-                init: None,
-                entry_init: None,
-                span: d.span,
+                automatic: ir::Automatic {
+                    texture_buffer: false,
+                    space: self.register_space(&d.bindings),
+                },
                 column_major: space == Space::Uniform
-                    && v.modifiers.contains(&Modifier::ColumnMajor)
-                    && matches!(element(&ty), Type::Matrix { .. }),
-                register: pixel_register(&d.bindings),
+                    && self.column_major(&v.modifiers, column_major, &ty),
+                register,
+                vulkan: self.vulkan_binding(&v.attributes),
+                format: self.texture_format(v),
+                ..ir::Global::new(name.clone(), ty.clone(), space, d.span)
             };
+            // A `static` resource can be another name of a global one.
+            if is_static
+                && space == Space::Resource
+                && let Some(ast::Initializer::Expr(e)) = &d.init
+                && let Ok(Expr {
+                    kind: ExprKind::Var(Root::Global(g)),
+                    ty: other,
+                }) = self.expr(e)
+                && other == ty
+            {
+                self.globals.insert(name, g);
+                continue;
+            }
+            if let Some(Resource::Buffer { kind, .. }) = element(&ty).resource()
+                && *kind == BufferKind::Typed
+            {
+                let message = format!(
+                    "`{}` has 32 bits for each component in WGSL; convert the data if the view \
+                     has another format",
+                    expr::type_name(element(&ty))
+                );
+                self.warning(d.span, message);
+            }
+            let mut default = None;
             match (&d.init, space) {
                 (Some(ast::Initializer::SamplerState(..)), Space::Resource) | (None, _) => {}
-                (Some(_), Space::Resource) => {
-                    self.error(d.span, "a sampler cannot have a value");
+                (Some(_), Space::Resource) if is_static => {
+                    let message = "a `static` resource that names another one is not supported yet";
+                    self.unsupported(d.span, message);
                 }
-                (Some(_), Space::Uniform) => {
+                (Some(_), Space::Resource) => {
+                    self.error(d.span, "a resource cannot have a value");
+                }
+                (Some(_), Space::Workgroup) => {
+                    self.warning(d.span, "the value of a `groupshared` variable is ignored");
+                }
+                (Some(init), Space::Uniform) => {
                     self.warning(
                         d.span,
                         "the value of a uniform is ignored; the host sets it",
                     );
+                    let value = match sized_value {
+                        Some(value) => Ok(value),
+                        None => self.initializer(init, &ty, d.span),
+                    };
+                    default = value.ok().and_then(|v| Some(self.value_of(&v)?.to_vec()));
                 }
                 (Some(init), _) => {
-                    let Ok(value) = self.initializer(init, &ty, d.span) else {
+                    let value = match sized_value {
+                        Some(value) => Ok((ty.clone(), Some(value))),
+                        None => self.global_value(d, |a| {
+                            Ok((ty.clone(), Some(a.initializer(init, &ty, d.span)?)))
+                        }),
+                    };
+                    let Ok((_, Some(value))) = value else {
                         continue;
                     };
                     if is_const_expr(&value, &self.module.globals) {
@@ -1003,37 +1878,130 @@ impl Analyzer<'_> {
             if global.space == Space::Const && global.init.is_none() {
                 global.space = Space::Private;
             }
-            if is_written && global.space == Space::Uniform && self.dialect.writable_globals {
-                // Direct3D 9 lets a shader write a uniform: it writes its own copy.
-                let uniform = self.module.globals.len();
-                let ty = global.ty.clone();
-                self.module.globals.push(global);
-                let index = self.module.globals.len();
-                self.module.globals.push(ir::Global {
-                    name: name.clone(),
-                    ty: ty.clone(),
-                    space: Space::Private,
-                    init: None,
-                    entry_init: Some(Expr {
-                        kind: ExprKind::Var(Root::Global(uniform)),
-                        ty,
-                    }),
-                    span: d.span,
-                    column_major: false,
-                    register: None,
-                });
-                self.globals.insert(name, index);
+            let is_uniform = global.space == Space::Uniform;
+            let Some(index) = self.add_global(global) else {
+                continue;
+            };
+            if !is_uniform {
                 continue;
             }
-            if is_written && matches!(global.space, Space::Uniform | Space::Const) {
-                self.error(
-                    d.span,
-                    format!("`{name}` is written, but it is a uniform or a constant"),
-                );
+            if exact {
+                self.check_buffer_type(precision, v.ty.span);
             }
-            let index = self.module.globals.len();
-            self.module.globals.push(global);
-            self.globals.insert(name, index);
+            let block = block.unwrap_or_else(|| self.globals_block());
+            let offset = self.member_offset(block, &d.bindings, register, &ty);
+            let minimum = match &ty {
+                Type::Array(..) if !self.dialect.fxc => None,
+                // DXC places a matrix of `bool` as one of minimum precision.
+                Type::Matrix { scalar, .. } if !self.dialect.fxc && *scalar == Scalar::Bool => {
+                    Some(true)
+                }
+                ty => Some(self.ends_minimum(ty)),
+            };
+            self.module.blocks[block].members.push(BlockMember {
+                global: index,
+                offset,
+                default,
+                minimum,
+            });
+            if is_written && self.dialect.writable_globals {
+                // Direct3D 9 lets a shader write a uniform: it writes its own copy.
+                self.module.globals.push(ir::Global {
+                    entry_init: Some(Expr::var(Root::Global(index), ty.clone())),
+                    ..ir::Global::new(name.clone(), ty, Space::Private, d.span)
+                });
+                self.globals.insert(name, index + 1);
+            }
+        }
+    }
+
+    /// `float S::k = 3;`: the value of a static field that the struct `S` declares.
+    fn define_field(&mut self, v: &ast::VarDecl) {
+        let d = &v.declarators[0];
+        let base = self.resolve_type(&v.ty);
+        let Ok(ty) = base.and_then(|ty| self.array_type(ty, &d.array, d.span)) else {
+            return;
+        };
+        let name = &d.name.name;
+        let Some(&index) = self.globals.get(name) else {
+            return;
+        };
+        if self.module.globals[index].ty != ty {
+            let message = format!("`{name}` has another type in its struct");
+            self.error(d.span, message);
+            return;
+        }
+        let Some(init) = &d.init else {
+            return;
+        };
+        let value = self.global_value(d, |a| {
+            Ok((ty.clone(), Some(a.initializer(init, &ty, d.span)?)))
+        });
+        let Ok((_, Some(value))) = value else {
+            return;
+        };
+        let is_const = is_const_expr(&value, &self.module.globals);
+        // The shader computes values in the order of the declarations, and this one takes
+        // the place of the field.
+        let mut early = true;
+        visit_expr(&value, &mut |e| match e.kind {
+            ExprKind::Call(..) => early = false,
+            ExprKind::Var(Root::Global(g)) => early &= self.module.globals[g].entry_init.is_none(),
+            _ => {}
+        });
+        if !early {
+            let message = format!("the value of `{name}` must be known before the shader runs");
+            self.error(d.span, message);
+            return;
+        }
+        let global = &mut self.module.globals[index];
+        if !is_const {
+            global.entry_init = Some(value);
+            return;
+        }
+        global.init = Some(value);
+        if v.modifiers.contains(&Modifier::Const) {
+            global.space = Space::Const;
+        }
+    }
+
+    /// Adds a global with a new name.
+    fn add_global(&mut self, global: ir::Global) -> Option<usize> {
+        if self.globals.contains_key(&global.name) {
+            let message = format!("`{}` is declared twice", global.name);
+            self.error(global.span, message);
+            return None;
+        }
+        let index = self.module.globals.len();
+        self.globals.insert(global.name.clone(), index);
+        self.module.globals.push(global);
+        Some(index)
+    }
+
+    /// A private variable that the entry point overwrites before it reads it does not
+    /// need the value of its uniform.
+    fn drop_overwritten_values(&mut self) {
+        let module = &self.module;
+        let needs_value = |g: usize| {
+            let at_start = module
+                .globals
+                .iter()
+                .flat_map(|other| &other.entry_init)
+                .any(|e| expr::Effects::of_value(e, module, &self.effects).reads_global(g));
+            let entry = &module.functions[module.entry].body;
+            at_start || overwrite::reads_first(entry, g, module, &self.effects)
+        };
+        let unneeded: Vec<usize> = (0..module.globals.len())
+            .filter(|&g| {
+                let copies_uniform = module.globals[g].entry_init.as_ref().is_some_and(|e| {
+                    matches!(e.kind, ExprKind::Var(Root::Global(u))
+                        if module.globals[u].space == Space::Uniform)
+                });
+                copies_uniform && !needs_value(g)
+            })
+            .collect();
+        for g in unneeded {
+            self.module.globals[g].entry_init = None;
         }
     }
 
@@ -1044,21 +2012,23 @@ impl Analyzer<'_> {
             return;
         };
         let Some(body) = &f.body else {
-            self.module.functions.push(placeholder(&sig, f.span));
             return;
         };
-        let mut state = FnState {
-            locals: Vec::new(),
-            scopes: vec![HashMap::new()],
-            pre: Vec::new(),
-            ret: sig.ret.clone(),
-            loops: 0,
-            switches: 0,
-            local_names: Vec::new(),
-        };
+        let mut state = FnState::new(sig.ret.clone());
         let mut params = Vec::new();
         for (i, p) in sig.params.iter().enumerate() {
             let name = p.name.clone().unwrap_or_else(|| format!("_param{i}"));
+            let is_uniform =
+                f.params[i].modifiers.contains(&Modifier::Uniform) || is_resource(element(&p.ty));
+            if self.entry == Some(index) && is_uniform {
+                if let Some(global) = self.uniform_param(&f.params[i], &name, &p.ty) {
+                    state.scopes[0].insert(name, Root::Global(global));
+                } else {
+                    state.unsupported = true;
+                    state.failed.insert(name);
+                }
+                continue;
+            }
             let local = state.locals.len();
             state.locals.push(ir::Local {
                 name: name.clone(),
@@ -1066,76 +2036,216 @@ impl Analyzer<'_> {
                 written: false,
             });
             state.scopes[0].insert(name, Root::Local(local));
+            // DXC lets code write the elements of a `const` buffer.
+            let elements = !self.dialect.fxc && is_resource(&p.ty);
+            if f.params[i].modifiers.contains(&Modifier::Const) && !elements {
+                state.consts.insert(local, None);
+            }
+            let majority = blocks::majority(&f.params[i].modifiers);
             params.push(ir::Param {
-                local,
                 dir: p.dir,
                 semantic: p.semantic.clone(),
+                interpolation: interpolation(&f.params[i].modifiers, p.semantic.as_deref()),
+                precise: f.params[i].modifiers.contains(&Modifier::Precise),
+                column_major: majority.unwrap_or(self.dialect.column_major),
+                ..ir::Param::new(local)
             });
         }
         self.func = Some(state);
         let mut stmts = self.block_stmts(&body.stmts);
-        let state = self.func.take().expect("set above");
         if sig.ret != Type::Void && !matches!(stmts.last(), Some(Stmt::Return(_))) {
+            if !self.errors && !self.state().unsupported && stmts.iter().all(stmt::completes) {
+                let message = format!("not every path through `{}` returns a value", sig.name);
+                self.stage_error(f.name.span, message);
+            }
             stmts.push(Stmt::Return(Some(zero(&sig.ret))));
         }
-        self.module.functions.push(ir::Function {
+        let state = self.func.take().expect("set above");
+        let mut effects = expr::Effects::of_body(&stmts, &self.module, &self.effects);
+        // The caller adds the resources that it gives to a parameter.
+        let given = |id: usize| {
+            let mut plain = params.iter().filter(|p| p.dir == ParamDir::In);
+            is_resource(element(&state.locals[id].ty))
+                && !state.renamed.contains(&id)
+                && plain.any(|p| p.local == id)
+        };
+        effects.widen(&self.module, |id| {
+            self.holds_resource(&state.locals[id].ty) == Some(true) && !given(id)
+        });
+        effects.keep_globals(&params);
+        self.effects[index] = effects;
+        self.module.functions[index] = ir::Function {
             name: sig.name.clone(),
             params,
             ret: sig.ret.clone(),
             ret_semantic: f.return_bindings.semantic.as_ref().map(|s| s.name.clone()),
+            ret_column_major: blocks::majority(&f.modifiers).unwrap_or(self.dialect.column_major),
+            ret_precise: f.modifiers.contains(&Modifier::Precise),
             locals: state.locals,
             body: stmts,
             span: f.span,
-        });
-    }
-
-    /// Each input and output of the entry point needs a semantic that WGSL can
-    /// carry, as fxc requires.
-    fn check_entry_io(&mut self, entry: usize) {
-        let f = &self.module.functions[entry];
-        let mut check = IoCheck {
-            module: &self.module,
-            stage: self.stage,
-            problems: Vec::new(),
-            warnings: Vec::new(),
-            position_output: false,
         };
-        for p in &f.params {
-            let local = &f.locals[p.local];
-            let output = p.dir != ParamDir::In;
-            check.value(&local.name, &local.ty, p.semantic.as_deref(), output);
+    }
+
+    /// Declares the `uniform` parameter `p` of the entry point as a global.
+    fn uniform_param(&mut self, p: &ast::Param, name: &str, ty: &Type) -> Option<usize> {
+        self.plain_data(ty, p.span).ok()?;
+        let register = self.register(&p.bindings, register_classes(ty));
+        let vulkan = self.vulkan_binding(&p.attributes);
+        let uniform = !is_resource(element(ty));
+        let index = self.module.globals.len();
+        self.module.globals.push(ir::Global {
+            column_major: uniform && self.column_major(&p.modifiers, None, ty),
+            register,
+            vulkan,
+            ..ir::Global::new(
+                name,
+                ty.clone(),
+                if uniform {
+                    Space::Uniform
+                } else {
+                    Space::Resource
+                },
+                p.span,
+            )
+        });
+        if uniform {
+            let block = self.globals_block();
+            let offset = self.member_offset(block, &p.bindings, register, ty);
+            self.module.blocks[block].members.push(BlockMember {
+                global: index,
+                offset,
+                default: None,
+                minimum: None,
+            });
         }
-        if f.ret != Type::Void {
-            check.value("return value", &f.ret, f.ret_semantic.as_deref(), true);
+        Some(index)
+    }
+
+    /// Reports what the stage does not have in the functions that the entry point
+    /// reaches.
+    fn report_stage_problems(&mut self) {
+        let (reached, _) = reach(&self.module, |g| g.init.is_some() || g.entry_init.is_some());
+        for (function, problem) in std::mem::take(&mut self.stage_problems) {
+            if reached.get(function).copied().unwrap_or(true) {
+                self.report(problem);
+            }
         }
-        if check.stage == Stage::Vertex && !check.position_output {
-            check
-                .problems
-                .push("a vertex shader must write a float4 with the semantic POSITION".to_string());
+        let mut notes = std::mem::take(&mut self.function_notes);
+        notes.retain(|(function, _)| reached[*function]);
+        let mut notes: Vec<Rc<Notes>> = notes.into_iter().map(|(_, notes)| notes).collect();
+        let (mut done, mut warnings) = (HashSet::new(), Vec::new());
+        while let Some(next) = notes.pop() {
+            if done.insert(Rc::as_ptr(&next)) {
+                warnings.extend(next.warnings.iter().cloned());
+                let uses = next.uses.iter().filter_map(|name| self.notes.get(name));
+                notes.extend(uses.flatten().cloned());
+            }
         }
-        let (span, problems, warnings) = (f.span, check.problems, check.warnings);
-        for problem in problems {
-            self.error(span, problem);
-        }
-        for warning in warnings {
-            self.warning(span, warning);
+        warnings.sort_by_key(|d| (d.span.file, d.span.start));
+        self.diagnostics.append(&mut warnings);
+        // A function with an unsupported part is not complete.
+        let functions = self.module.functions.iter_mut().zip(reached);
+        for (f, _) in functions.filter(|(_, reached)| !reached) {
+            f.body.clear();
         }
     }
 
-    fn find_entry(&mut self, name: &str) -> Option<usize> {
-        match self.functions.get(name).map(Vec::as_slice) {
-            Some([index]) if self.signatures[*index].has_body => Some(*index),
-            Some(_) => {
-                let span = Span::new(wgslift_syntax::FileId(0), 0, 0);
-                self.error(span, format!("the entry point `{name}` is overloaded"));
-                None
-            }
-            None => {
-                let span = Span::new(wgslift_syntax::FileId(0), 0, 0);
-                self.error(span, format!("there is no entry point `{name}`"));
-                None
+    /// Drops the values without effects of the globals that nothing reads.
+    fn drop_unused_values(&mut self) {
+        let (_, used) = reach(&self.module, |g| {
+            let value = g.entry_init.as_ref();
+            value.is_some_and(|e| expr::Effects::of_value(e, &self.module, &self.effects).changes())
+        });
+        for (global, used) in self.module.globals.iter_mut().zip(used) {
+            if !used {
+                global.entry_init = None;
             }
         }
+    }
+
+    /// Reports the attributes of the entry point that have no effect or name another stage.
+    fn check_attributes(&mut self, f: &ast::Function) {
+        let stage = self.stage;
+        self.ignored_attributes(&f.attributes, false);
+        for a in &f.attributes {
+            match a.name.name.to_ascii_lowercase().as_str() {
+                "shader" => {
+                    let named = a.args.first().and_then(crate::entry::named_stage);
+                    if named != Some(stage) {
+                        let stage = stage.hlsl_name();
+                        let message = format!("this function is not a {stage} shader");
+                        self.error(a.span, message);
+                    }
+                }
+                "numthreads" if stage != Stage::Compute => {
+                    let stage = stage.hlsl_name();
+                    let message = format!(
+                        "`numthreads` has no effect: this is translated as a {stage} shader"
+                    );
+                    self.warning(a.span, message);
+                }
+                "wavesize" => {
+                    let message = "`WaveSize` has no effect: WebGPU chooses the number of lanes";
+                    self.warning(a.span, message);
+                }
+                "waveopsincludehelperlanes" => {
+                    let message = "`WaveOpsIncludeHelperLanes` has no effect: in WebGPU the \
+                                   device decides if helper lanes count";
+                    self.warning(a.span, message);
+                }
+                "earlydepthstencil" => {
+                    let message = "`earlydepthstencil` has no effect: in WebGPU the depth test \
+                                   works as if it runs after the shader";
+                    self.warning(a.span, message);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The `[numthreads(x, y, z)]` of the compute shader `f`.
+    fn workgroup_size(&mut self, f: &ast::Function) {
+        let numthreads = |a: &&ast::Attribute| a.name.name.eq_ignore_ascii_case("numthreads");
+        let Some(attribute) = f.attributes.iter().find(numthreads) else {
+            self.error(
+                f.name.span,
+                "a compute shader needs `[numthreads(x, y, z)]`",
+            );
+            return;
+        };
+        let sizes: Vec<i64> = attribute
+            .args
+            .iter()
+            .filter_map(|e| self.const_int(e).ok())
+            .collect();
+        match sizes.as_slice() {
+            // The limits of Direct3D 11.
+            &[x, y, z] if [x, y, z].iter().all(|n| (1..=1024).contains(n)) && x * y * z <= 1024 => {
+                self.module.workgroup_size = Some([x as u32, y as u32, z as u32]);
+            }
+            _ if attribute.args.len() != sizes.len() => {}
+            _ => {
+                let message = "`numthreads` needs 3 sizes from 1 with a product up to 1024";
+                self.error(attribute.span, message);
+            }
+        }
+    }
+
+    /// The last function `name` with a body, as in fxc.
+    fn find_entry(&mut self, name: &str) -> Option<usize> {
+        if let Some((span, message)) = self.unsupported_names.get(name).cloned() {
+            self.error(span, message);
+            return None;
+        }
+        let mut overloads = self.functions.get(name).into_iter().flatten().rev();
+        let entry = overloads.find(|f| self.signatures[**f].has_body).copied();
+        // A function with an error in its signature is not in the list.
+        if entry.is_none() && !self.failed.contains(name) {
+            let span = Span::new(wgslift_syntax::FileId(0), 0, 0);
+            self.error(span, format!("there is no entry point `{name}`"));
+        }
+        entry
     }
 
     // Locals.
@@ -1146,6 +2256,21 @@ impl Analyzer<'_> {
 
     pub fn in_function(&self) -> bool {
         self.func.is_some()
+    }
+
+    /// Reports a second declaration of the variable `name` in one scope. The
+    /// parameters and the body of a function share a scope. `this` cannot be hidden.
+    pub fn check_new_name(&mut self, name: &str, span: Span) -> R<()> {
+        let scopes = &self.state().scopes;
+        let scope = if scopes.len() == 2 || name == "this" {
+            0
+        } else {
+            scopes.len() - 1
+        };
+        if scopes[scope..].iter().any(|s| s.contains_key(name)) {
+            return Err(self.error(span, format!("`{name}` is declared twice")));
+        }
+        Ok(())
     }
 
     /// Declares a local in the innermost scope and returns its index.
@@ -1172,6 +2297,124 @@ impl Analyzer<'_> {
     pub fn lookup_scoped(&self, name: &str) -> Option<Root> {
         let state = self.func.as_ref()?;
         state.scopes.iter().rev().find_map(|s| s.get(name).copied())
+    }
+}
+
+/// Gives each plain `sampler` the type of its uses: the dimension of the functions, or
+/// `SamplerState`.
+fn find_sampler_dims(module: &mut ir::Module, diagnostics: &mut Vec<Diagnostic>) -> Option<()> {
+    let (mut uses, mut states) = (Vec::new(), Vec::new());
+    visit_module(module, &mut |e| {
+        if let ExprKind::Sample { sampler, .. } = &e.kind
+            && let (ExprKind::Var(Root::Global(g)), Type::Sampler(dim)) =
+                (&sampler.kind, &sampler.ty)
+        {
+            uses.push((*g, *dim));
+        }
+        if let (ExprKind::Var(Root::Global(g)), Some(Resource::Sampler { .. })) =
+            (&e.kind, e.ty.resource())
+        {
+            states.push((*g, e.ty.clone()));
+        }
+    });
+    // A function can use its `sampler` parameter as a `SamplerState`.
+    for (g, ty) in states {
+        let global = &mut module.globals[g];
+        if global.ty == Type::Sampler(SamplerDim::Any) {
+            global.ty = ty;
+        }
+    }
+    let before = diagnostics.len();
+    for (g, dim) in uses {
+        let global = &mut module.globals[g];
+        match global.ty {
+            Type::Sampler(SamplerDim::Any) => global.ty = Type::Sampler(dim),
+            Type::Sampler(found) if found != dim => {
+                let (name, dim, found) = (&global.name, dim.name(), found.name());
+                let message = format!("`{name}` is used as a {found} and as a {dim}");
+                diagnostics.push(Diagnostic::error(global.span, message));
+                break;
+            }
+            _ => {}
+        }
+    }
+    (diagnostics.len() == before).then_some(())
+}
+
+/// Finds what carries each input and output of the entry point. Each one that code uses
+/// needs a semantic that WGSL has a form for.
+fn resolve_interface(
+    module: &mut ir::Module,
+    settings: &Settings<'_>,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Option<()> {
+    let legacy = !settings.dialect.constant_buffers;
+    let (interface, problems, warnings) =
+        crate::interface::resolve(module, settings.stage, legacy, settings.locations);
+    module.interface = interface;
+    let span = module.functions[module.entry].span;
+    let failed = !problems.is_empty();
+    diagnostics.extend(problems);
+    diagnostics.extend(warnings.into_iter().map(|w| Diagnostic::warning(span, w)));
+    (!failed).then_some(())
+}
+
+/// Reports the globals that WebGPU does not let this stage use.
+fn check_stage(module: &ir::Module, stage: Stage, diagnostics: &mut Vec<Diagnostic>) -> Option<()> {
+    let before = diagnostics.len();
+    for g in &module.globals {
+        let writable = match g.ty.resource() {
+            Some(Resource::Buffer { writable, .. }) => *writable,
+            Some(Resource::Texture(t)) => t.writable(),
+            _ => false,
+        };
+        diagnostics.push(if g.space == Space::Workgroup && stage != Stage::Compute {
+            let problem = "is `groupshared`, which works only in a compute shader";
+            Diagnostic::error(g.span, format!("`{}` {problem}", g.name))
+        } else if writable && stage == Stage::Vertex {
+            let problem = "is writable, which WebGPU does not allow in a vertex shader";
+            Diagnostic::unsupported(g.span, format!("`{}` {problem}", g.name))
+        } else {
+            continue;
+        });
+    }
+    (diagnostics.len() == before).then_some(())
+}
+
+/// The arguments of WGSL `@interpolate` for these modifiers and this semantic. The `linear` of
+/// WGSL is the `noperspective` of HLSL.
+fn interpolation(modifiers: &[Modifier], semantic: Option<&str>) -> Option<&'static str> {
+    let has = |m: Modifier| modifiers.contains(&m);
+    if has(Modifier::Nointerpolation) {
+        return Some("flat");
+    }
+    match (
+        has(Modifier::Noperspective),
+        has(Modifier::Sample),
+        has(Modifier::Centroid) || semantic.and_then(without_centroid).is_some(),
+    ) {
+        (false, false, false) => None,
+        (false, true, _) => Some("perspective, sample"),
+        (false, false, true) => Some("perspective, centroid"),
+        (true, true, _) => Some("linear, sample"),
+        (true, false, true) => Some("linear, centroid"),
+        (true, false, false) => Some("linear"),
+    }
+}
+
+/// A texture, a sampler or a buffer object.
+fn is_resource(ty: &Type) -> bool {
+    matches!(ty, Type::Sampler(_) | Type::Resource(_))
+}
+
+/// The register types that a variable of the type `ty` can have; empty for all.
+fn register_classes(ty: &Type) -> &'static str {
+    match element(ty).resource() {
+        Some(Resource::Texture(t)) if !t.writable() => "ts",
+        Some(Resource::Sampler { .. }) => "st",
+        Some(Resource::Texture(_) | Resource::Buffer { writable: true, .. }) => "u",
+        Some(Resource::Buffer { .. }) => "t",
+        _ => "",
     }
 }
 
@@ -1218,10 +2461,25 @@ fn placeholder(sig: &Signature, span: Span) -> ir::Function {
         params: Vec::new(),
         ret: sig.ret.clone(),
         ret_semantic: None,
+        ret_column_major: false,
+        ret_precise: false,
         locals: Vec::new(),
         body: Vec::new(),
         span,
     }
+}
+
+/// Adds the locals that `block` reads to `out`.
+pub(crate) fn read_locals(block: &[Stmt], out: &mut HashSet<usize>) {
+    let mut find = |e: &Expr| match &e.kind {
+        ExprKind::Var(Root::Local(id)) => drop(out.insert(*id)),
+        ExprKind::Call(_, args) => out.extend(args.iter().filter_map(|a| match a {
+            ir::Arg::Ref(id) => Some(*id),
+            ir::Arg::Value(_) => None,
+        })),
+        _ => {}
+    };
+    visit_block(block, &mut find, &mut |_| {});
 }
 
 /// The expression is a WGSL const-expression: it uses only literals, constants
@@ -1236,7 +2494,10 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
         | ExprKind::Swizzle(x, _)
         | ExprKind::Unary(_, x)
         | ExprKind::Convert(x)
-        | ExprKind::Splat(x) => is_const_expr(x, globals),
+        | ExprKind::Bitcast(x)
+        | ExprKind::Splat(x)
+        | ExprKind::Constant(x, _) => is_const_expr(x, globals),
+        ExprKind::Address(_) => false,
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
             is_const_expr(a, globals) && is_const_expr(b, globals)
         }
@@ -1250,297 +2511,93 @@ pub(crate) fn is_const_expr(e: &Expr, globals: &[ir::Global]) -> bool {
                 && is_const_expr(accept, globals)
                 && is_const_expr(reject, globals)
         }
-        // Derivatives need a running fragment; other math is const in WGSL.
-        ExprKind::Builtin(name, args) => {
-            !name.starts_with("dpd") && !name.starts_with("fwidth") && all(args)
-        }
+        ExprKind::Builtin(name, args) => const_expr_builtin(name) && all(args),
     }
 }
 
-/// Replaces each float const-expression with an infinite or NaN component by
-/// literals, which the printer keeps finite: WGSL evaluates const-expressions when
-/// it creates the shader and rejects such a value, where fxc folds it.
-fn fold_non_finite(module: &mut ir::Module) {
-    let mut values = Vec::with_capacity(module.globals.len());
-    for global in &mut module.globals {
-        for value in global.init.iter_mut().chain(global.entry_init.iter_mut()) {
-            visit_expr_mut(value, &|e| fold_here(e, &values));
+/// Derivatives and subgroup functions need a running shader; other math is const in WGSL.
+fn const_expr_builtin(name: &str) -> bool {
+    let running = ["dpd", "fwidth", "subgroup", "quad"];
+    !running.iter().any(|start| name.starts_with(start))
+}
+
+/// The functions and the globals that the entry point or a global that `keeps` uses.
+fn reach(module: &ir::Module, keeps: impl Fn(&ir::Global) -> bool) -> (Vec<bool>, Vec<bool>) {
+    let mut used_functions = vec![false; module.functions.len()];
+    let mut used_globals: Vec<bool> = module.globals.iter().map(keeps).collect();
+    // The functions and the globals to look into.
+    let mut functions = vec![module.entry];
+    let mut globals: Vec<usize> = (0..module.globals.len())
+        .filter(|g| used_globals[*g])
+        .collect();
+    loop {
+        let (mut reads, mut calls) = (Vec::new(), Vec::new());
+        if let Some(f) = functions.pop() {
+            if !std::mem::replace(&mut used_functions[f], true) {
+                let mut written = Vec::new();
+                visit_block(
+                    &module.functions[f].body,
+                    &mut |e| uses(e, &mut reads, &mut calls),
+                    &mut |root| written.push(root),
+                );
+                reads.extend(written.into_iter().filter_map(|root| match root {
+                    Root::Global(g) => Some(g),
+                    Root::Local(_) => None,
+                }));
+            }
+        } else if let Some(g) = globals.pop() {
+            let global = &module.globals[g];
+            for value in global.init.iter().chain(&global.entry_init) {
+                visit_expr(value, &mut |e| uses(e, &mut reads, &mut calls));
+            }
+        } else {
+            break;
         }
-        let value = match (&global.init, global.space) {
-            (Some(init), Space::Const) => const_floats(init, &values),
-            _ => None,
-        };
-        values.push(value);
+        functions.extend(calls);
+        for g in reads {
+            if !std::mem::replace(&mut used_globals[g], true) {
+                globals.push(g);
+            }
+        }
     }
-    for f in &mut module.functions {
-        visit_block_mut(&mut f.body, &|e| fold_here(e, &values), &|_| {});
-    }
-}
-
-fn fold_here(e: &mut Expr, values: &[Option<Vec<f32>>]) {
-    if matches!(e.kind, ExprKind::Literal(_)) {
-        return;
-    }
-    let Some(v) = const_floats(e, values).filter(|v| v.iter().any(|c| !c.is_finite())) else {
-        return;
-    };
-    let literal = |f: f32| Expr {
-        kind: ExprKind::Literal(ir::Literal::Float(f)),
-        ty: Type::FLOAT,
-    };
-    e.kind = match e.ty {
-        Type::Scalar(_) => literal(v[0]).kind,
-        _ if v.iter().all(|c| c.to_bits() == v[0].to_bits()) => {
-            ExprKind::Splat(Box::new(literal(v[0])))
-        }
-        _ => ExprKind::Construct(v.into_iter().map(literal).collect()),
-    };
-}
-
-/// Component `i` of `v`; a single value stands for all components.
-fn at<T: Copy>(v: &[T], i: usize) -> Option<T> {
-    v.get(if v.len() == 1 { 0 } else { i }).copied()
-}
-
-/// The components of a float scalar or vector const-expression, as the shader
-/// computes them from the printed literals.
-fn const_floats(e: &Expr, values: &[Option<Vec<f32>>]) -> Option<Vec<f32>> {
-    let n = match e.ty {
-        Type::Scalar(Scalar::Float) => 1,
-        Type::Vector(Scalar::Float, n) => usize::from(n),
-        _ => return None,
-    };
-    let arg = |x: &Expr| const_floats(x, values);
-    let v = match &e.kind {
-        ExprKind::Literal(ir::Literal::Float(f)) if f.is_nan() => vec![0.0],
-        ExprKind::Literal(ir::Literal::Float(f)) => vec![f.clamp(f32::MIN, f32::MAX)],
-        ExprKind::Splat(x) => vec![*arg(x)?.first()?; n],
-        ExprKind::Construct(parts) => parts.iter().map(arg).collect::<Option<Vec<_>>>()?.concat(),
-        ExprKind::Swizzle(x, picks) => {
-            let x = arg(x)?;
-            picks
-                .iter()
-                .map(|&i| x.get(usize::from(i)).copied())
-                .collect::<Option<_>>()?
-        }
-        ExprKind::Var(Root::Global(g)) => values.get(*g).cloned().flatten()?,
-        ExprKind::Unary(ir::UnaryOp::Neg, x) => arg(x)?.iter().map(|c| -c).collect(),
-        ExprKind::Binary(op, a, b) => {
-            let (a, b) = (arg(a)?, arg(b)?);
-            (0..n)
-                .map(|i| {
-                    let (a, b) = (at(&a, i)?, at(&b, i)?);
-                    Some(match op {
-                        ir::BinaryOp::Add => a + b,
-                        ir::BinaryOp::Sub => a - b,
-                        ir::BinaryOp::Mul => a * b,
-                        ir::BinaryOp::Div => a / b,
-                        ir::BinaryOp::Rem => a % b,
-                        _ => return None,
-                    })
-                })
-                .collect::<Option<_>>()?
-        }
-        ExprKind::Builtin(name, args) => {
-            let args = args.iter().map(arg).collect::<Option<Vec<_>>>()?;
-            math(name, &args, n)?
-        }
-        ExprKind::Select {
-            cond,
-            accept,
-            reject,
-        } => {
-            let (cond, accept, reject) = (const_bools(cond, values)?, arg(accept)?, arg(reject)?);
-            (0..n)
-                .map(|i| {
-                    if at(&cond, i)? {
-                        at(&accept, i)
-                    } else {
-                        at(&reject, i)
-                    }
-                })
-                .collect::<Option<_>>()?
-        }
-        _ => return None,
-    };
-    (v.len() == n).then_some(v)
-}
-
-/// The components of a constant condition such as the ones of the legacy
-/// products: float comparisons, joined by `|` and `&`.
-fn const_bools(e: &Expr, values: &[Option<Vec<f32>>]) -> Option<Vec<bool>> {
-    let ExprKind::Binary(op, a, b) = &e.kind else {
-        return None;
-    };
-    if let ir::BinaryOp::Or | ir::BinaryOp::And = op {
-        let (a, b) = (const_bools(a, values)?, const_bools(b, values)?);
-        return (0..a.len().max(b.len()))
-            .map(|i| {
-                let (a, b) = (at(&a, i)?, at(&b, i)?);
-                Some(if *op == ir::BinaryOp::Or {
-                    a | b
-                } else {
-                    a & b
-                })
-            })
-            .collect();
-    }
-    let (a, b) = (const_floats(a, values)?, const_floats(b, values)?);
-    (0..a.len().max(b.len()))
-        .map(|i| {
-            let (a, b) = (at(&a, i)?, at(&b, i)?);
-            Some(match op {
-                ir::BinaryOp::Eq => a == b,
-                ir::BinaryOp::Ne => a != b,
-                ir::BinaryOp::Lt => a < b,
-                ir::BinaryOp::Le => a <= b,
-                ir::BinaryOp::Gt => a > b,
-                ir::BinaryOp::Ge => a >= b,
-                _ => return None,
-            })
-        })
-        .collect()
-}
-
-/// A WGSL float built-in on `n` result components; NaN stands for an argument
-/// out of its domain.
-fn math(name: &str, args: &[Vec<f32>], n: usize) -> Option<Vec<f32>> {
-    let length = |v: &[f32]| v.iter().map(|c| c * c).sum::<f32>().sqrt();
-    match (name, args) {
-        ("length", [x]) => return Some(vec![length(x)]),
-        ("distance", [a, b]) if a.len() == b.len() => {
-            let d: Vec<f32> = a.iter().zip(b).map(|(a, b)| a - b).collect();
-            return Some(vec![length(&d)]);
-        }
-        ("dot", [a, b]) if a.len() == b.len() => {
-            return Some(vec![a.iter().zip(b).map(|(a, b)| a * b).sum()]);
-        }
-        ("normalize", [x]) => {
-            let l = length(x);
-            return Some(x.iter().map(|c| c / l).collect());
-        }
-        _ => {}
-    }
-    (0..n)
-        .map(|i| {
-            let c = args
-                .iter()
-                .map(|a| at(a, i))
-                .collect::<Option<Vec<f32>>>()?;
-            scalar_math(name, &c)
-        })
-        .collect()
-}
-
-/// A component-wise WGSL float built-in on one component.
-fn scalar_math(name: &str, args: &[f32]) -> Option<f32> {
-    Some(match (name, args) {
-        ("abs", [x]) => x.abs(),
-        ("exp", [x]) => x.exp(),
-        ("exp2", [x]) => x.exp2(),
-        ("log", [x]) => x.ln(),
-        ("log2", [x]) => x.log2(),
-        ("sqrt", [x]) => x.sqrt(),
-        ("inverseSqrt", [x]) => x.sqrt().recip(),
-        ("pow", [x, y]) if *x < 0.0 || (*x == 0.0 && *y == 0.0) => f32::NAN,
-        ("pow", [x, y]) => x.powf(*y),
-        ("sin", [x]) => x.sin(),
-        ("cos", [x]) => x.cos(),
-        ("tan", [x]) => x.tan(),
-        ("asin", [x]) => x.asin(),
-        ("acos", [x]) => x.acos(),
-        ("atan", [x]) => x.atan(),
-        ("atan2", [y, x]) => y.atan2(*x),
-        ("sinh", [x]) => x.sinh(),
-        ("cosh", [x]) => x.cosh(),
-        ("tanh", [x]) => x.tanh(),
-        ("floor", [x]) => x.floor(),
-        ("ceil", [x]) => x.ceil(),
-        ("trunc", [x]) => x.trunc(),
-        ("fract", [x]) => x - x.floor(),
-        ("min", [a, b]) => a.min(*b),
-        ("max", [a, b]) => a.max(*b),
-        ("saturate", [x]) => x.clamp(0.0, 1.0),
-        ("degrees", [x]) => x.to_degrees(),
-        ("radians", [x]) => x.to_radians(),
-        ("mix", [a, b, t]) => a + (b - a) * t,
-        ("step", [edge, x]) => f32::from(u8::from(x >= edge)),
-        ("smoothstep", [low, high, x]) => {
-            let t = ((x - low) / (high - low)).clamp(0.0, 1.0);
-            t * t * (3.0 - 2.0 * t)
-        }
-        _ => return None,
-    })
+    (used_functions, used_globals)
 }
 
 /// Removes the globals and functions that the entry point does not reach, and
 /// renumbers the rest.
 fn prune(module: ir::Module) -> ir::Module {
-    let mut used_functions = vec![false; module.functions.len()];
-    let mut used_globals = vec![false; module.globals.len()];
     // A value that calls a function can have effects, so its global stays.
-    for (g, global) in module.globals.iter().enumerate() {
-        if global.entry_init.as_ref().is_some_and(has_call) {
-            used_globals[g] = true;
+    let calls = |g: &ir::Global| g.entry_init.as_ref().is_some_and(has_call);
+    let (used_functions, mut used_globals) = reach(&module, calls);
+    // The members of a buffer that Direct3D lays out keep their places.
+    for block in module.blocks.iter().filter(|b| b.kind != BlockKind::Merged) {
+        if block.members.iter().any(|m| used_globals[m.global]) {
+            block
+                .members
+                .iter()
+                .for_each(|m| used_globals[m.global] = true);
         }
     }
-    let mut stack = vec![module.entry];
-    // Globals that are reached through other globals' values are found as well.
-    while let Some(f) = stack.pop() {
-        if std::mem::replace(&mut used_functions[f], true) {
-            continue;
-        }
-        let function = &module.functions[f];
-        record_uses(&function.body, &mut stack, &mut used_globals);
+    // The elements of an array of resources take the place of the array.
+    let mut order: Vec<usize> = (0..used_globals.len())
+        .filter(|&g| used_globals[g])
+        .collect();
+    order.sort_by_key(|&g| module.globals[g].element.as_ref().map_or(g, |e| e.array));
+    let mut global_map = vec![None; used_globals.len()];
+    for (new, &old) in order.iter().enumerate() {
+        global_map[old] = Some(new);
     }
-    // Values of used globals can use other globals; repeat until nothing changes.
-    loop {
-        let mut changed = false;
-        for g in 0..module.globals.len() {
-            if !used_globals[g] {
-                continue;
-            }
-            let global = &module.globals[g];
-            for value in global.init.iter().chain(&global.entry_init) {
-                visit_expr(value, &mut |e| match e.kind {
-                    ExprKind::Var(Root::Global(other))
-                    | ExprKind::Sample { sampler: other, .. }
-                        if !used_globals[other] =>
-                    {
-                        used_globals[other] = true;
-                        changed = true;
-                    }
-                    ExprKind::Call(callee, _) => stack.push(callee),
-                    _ => {}
-                });
-            }
-        }
-        while let Some(f) = stack.pop() {
-            if std::mem::replace(&mut used_functions[f], true) {
-                continue;
-            }
-            changed = true;
-            record_uses(&module.functions[f].body, &mut stack, &mut used_globals);
-        }
-        if !changed {
-            break;
-        }
-    }
-    let renumber = |used: &[bool]| {
-        let mut next = 0;
-        used.iter()
-            .map(|&u| {
-                let index = next;
-                next += usize::from(u);
-                u.then_some(index)
-            })
-            .collect::<Vec<_>>()
-    };
-    let global_map = renumber(&used_globals);
-    let function_map = renumber(&used_functions);
+    let mut next = 0;
+    let function_map: Vec<Option<usize>> = used_functions
+        .iter()
+        .map(|&used| {
+            let index = next;
+            next += usize::from(used);
+            used.then_some(index)
+        })
+        .collect();
     let remap = |e: &mut Expr| match &mut e.kind {
         ExprKind::Var(Root::Global(g)) => *g = global_map[*g].expect("used"),
-        ExprKind::Sample { sampler, .. } => *sampler = global_map[*sampler].expect("used"),
         ExprKind::Call(callee, _) => *callee = function_map[*callee].expect("used"),
         _ => {}
     };
@@ -1549,13 +2606,20 @@ fn prune(module: ir::Module) -> ir::Module {
         globals,
         functions,
         entry,
+        mut blocks,
+        workgroup_size,
+        interface,
     } = module;
-    let mut new_globals: Vec<ir::Global> = globals
-        .into_iter()
-        .zip(&used_globals)
-        .filter(|(_, u)| **u)
-        .map(|(g, _)| g)
-        .collect();
+    for block in &mut blocks {
+        block.members.retain_mut(|m| {
+            let new = global_map[m.global];
+            m.global = new.unwrap_or(0);
+            new.is_some()
+        });
+    }
+    let mut globals: Vec<_> = globals.into_iter().map(Some).collect();
+    let mut new_globals: Vec<ir::Global> =
+        order.iter().filter_map(|&g| globals[g].take()).collect();
     for g in &mut new_globals {
         for value in g.init.iter_mut().chain(g.entry_init.iter_mut()) {
             visit_expr_mut(value, &remap);
@@ -1579,69 +2643,116 @@ fn prune(module: ir::Module) -> ir::Module {
         globals: new_globals,
         functions: new_functions,
         entry: function_map[entry].expect("the entry is used"),
+        blocks,
+        workgroup_size,
+        interface,
     }
 }
 
-/// Records the functions a body calls and the globals it uses.
-fn record_uses(body: &[Stmt], calls: &mut Vec<usize>, used_globals: &mut [bool]) {
-    let mut roots = Vec::new();
-    visit_block(
-        body,
-        &mut |e| match &e.kind {
-            ExprKind::Call(callee, _) => calls.push(*callee),
-            ExprKind::Var(Root::Global(g)) => used_globals[*g] = true,
-            ExprKind::Sample { sampler, .. } => used_globals[*sampler] = true,
-            _ => {}
-        },
-        &mut |root| roots.push(root),
-    );
-    for root in roots {
-        if let Root::Global(g) = root {
-            used_globals[g] = true;
-        }
-    }
-}
-/// Calls `f` on every expression in `e`, outermost first.
-pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
-    f(e);
+/// Calls `f` on every operand of `e`, not on their operands.
+pub(crate) fn children(e: &Expr, f: &mut dyn FnMut(&Expr)) {
     match &e.kind {
         ExprKind::Literal(_) | ExprKind::Var(_) => {}
         ExprKind::Field(x, _)
         | ExprKind::Swizzle(x, _)
         | ExprKind::Unary(_, x)
         | ExprKind::Convert(x)
-        | ExprKind::Splat(x) => visit_expr(x, f),
+        | ExprKind::Bitcast(x)
+        | ExprKind::Splat(x)
+        | ExprKind::Constant(x, _)
+        | ExprKind::Address(x) => f(x),
         ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
-            visit_expr(a, f);
-            visit_expr(b, f);
+            f(a);
+            f(b);
         }
-        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => {
-            list.iter().for_each(|x| visit_expr(x, f))
-        }
+        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => list.iter().for_each(f),
         ExprKind::Select {
             cond,
             accept,
             reject,
         } => {
-            visit_expr(cond, f);
-            visit_expr(accept, f);
-            visit_expr(reject, f);
+            f(cond);
+            f(accept);
+            f(reject);
         }
         ExprKind::Call(_, args) => {
             for a in args {
                 if let ir::Arg::Value(x) = a {
-                    visit_expr(x, f);
+                    f(x);
                 }
             }
         }
-        ExprKind::Sample { coords, kind, .. } => {
-            visit_expr(coords, f);
+        ExprKind::Sample {
+            sampler,
+            coords,
+            kind,
+        } => {
+            f(sampler);
+            f(coords);
             match kind {
                 ir::Sample::Plain => {}
-                ir::Sample::Level(x) | ir::Sample::Bias(x) => visit_expr(x, f),
+                ir::Sample::Level(x) | ir::Sample::Bias(x) => f(x),
                 ir::Sample::Grad(a, b) => {
-                    visit_expr(a, f);
-                    visit_expr(b, f);
+                    f(a);
+                    f(b);
+                }
+            }
+        }
+    }
+}
+
+/// Calls `f` on every expression in `e`, outermost first.
+pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
+    f(e);
+    children(e, &mut |x| visit_expr(x, f));
+}
+
+/// Calls `f` on every operand of `e`, not on their operands.
+pub(crate) fn children_mut(e: &mut Expr, f: &mut dyn FnMut(&mut Expr)) {
+    match &mut e.kind {
+        ExprKind::Literal(_) | ExprKind::Var(_) => {}
+        ExprKind::Field(x, _)
+        | ExprKind::Swizzle(x, _)
+        | ExprKind::Unary(_, x)
+        | ExprKind::Convert(x)
+        | ExprKind::Bitcast(x)
+        | ExprKind::Splat(x)
+        | ExprKind::Constant(x, _)
+        | ExprKind::Address(x) => f(x),
+        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
+            f(a);
+            f(b);
+        }
+        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => list.iter_mut().for_each(f),
+        ExprKind::Select {
+            cond,
+            accept,
+            reject,
+        } => {
+            f(cond);
+            f(accept);
+            f(reject);
+        }
+        ExprKind::Call(_, args) => {
+            for a in args {
+                if let ir::Arg::Value(x) = a {
+                    f(x);
+                }
+            }
+        }
+        ExprKind::Sample {
+            sampler,
+            coords,
+            kind,
+        } => {
+            f(sampler);
+            f(coords);
+            match kind {
+                ir::Sample::Plain => {}
+                ir::Sample::Level(x) | ir::Sample::Bias(x) => f(x),
+                ir::Sample::Grad(a, b) => {
+                    f(a);
+                    f(b);
                 }
             }
         }
@@ -1650,52 +2761,11 @@ pub(crate) fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr)) {
 
 fn visit_expr_mut(e: &mut Expr, f: &dyn Fn(&mut Expr)) {
     f(e);
-    match &mut e.kind {
-        ExprKind::Literal(_) | ExprKind::Var(_) => {}
-        ExprKind::Field(x, _)
-        | ExprKind::Swizzle(x, _)
-        | ExprKind::Unary(_, x)
-        | ExprKind::Convert(x)
-        | ExprKind::Splat(x) => visit_expr_mut(x, f),
-        ExprKind::Index(a, b) | ExprKind::Binary(_, a, b) => {
-            visit_expr_mut(a, f);
-            visit_expr_mut(b, f);
-        }
-        ExprKind::Construct(list) | ExprKind::Builtin(_, list) => {
-            list.iter_mut().for_each(|x| visit_expr_mut(x, f))
-        }
-        ExprKind::Select {
-            cond,
-            accept,
-            reject,
-        } => {
-            visit_expr_mut(cond, f);
-            visit_expr_mut(accept, f);
-            visit_expr_mut(reject, f);
-        }
-        ExprKind::Call(_, args) => {
-            for a in args {
-                if let ir::Arg::Value(x) = a {
-                    visit_expr_mut(x, f);
-                }
-            }
-        }
-        ExprKind::Sample { coords, kind, .. } => {
-            visit_expr_mut(coords, f);
-            match kind {
-                ir::Sample::Plain => {}
-                ir::Sample::Level(x) | ir::Sample::Bias(x) => visit_expr_mut(x, f),
-                ir::Sample::Grad(a, b) => {
-                    visit_expr_mut(a, f);
-                    visit_expr_mut(b, f);
-                }
-            }
-        }
-    }
+    children_mut(e, &mut |x| visit_expr_mut(x, f));
 }
 
 /// Calls `f` on every expression and `root` on every assigned root in a block.
-fn visit_block(block: &[Stmt], f: &mut dyn FnMut(&Expr), root: &mut dyn FnMut(Root)) {
+pub(crate) fn visit_block(block: &[Stmt], f: &mut dyn FnMut(&Expr), root: &mut dyn FnMut(Root)) {
     for s in block {
         match s {
             Stmt::Local { init, .. } => init.iter().for_each(|e| visit_expr(e, f)),
@@ -1735,111 +2805,89 @@ fn visit_block(block: &[Stmt], f: &mut dyn FnMut(&Expr), root: &mut dyn FnMut(Ro
 }
 
 fn visit_block_mut(block: &mut [Stmt], f: &dyn Fn(&mut Expr), root: &dyn Fn(&mut Root)) {
+    walk_block_mut(block, &mut |e| visit_expr_mut(e, f), root);
+}
+
+/// Calls `f` on every expression in a block that is not part of another one.
+fn walk_block_mut(block: &mut [Stmt], f: &mut dyn FnMut(&mut Expr), root: &dyn Fn(&mut Root)) {
     for s in block {
         match s {
-            Stmt::Local { init, .. } => init.iter_mut().for_each(|e| visit_expr_mut(e, f)),
+            Stmt::Local { init, .. } => init.iter_mut().for_each(&mut *f),
             Stmt::Assign(place, value) => {
                 root(&mut place.root);
                 for a in &mut place.path {
                     if let ir::Access::Index(i) = a {
-                        visit_expr_mut(i, f);
+                        f(i);
                     }
                 }
-                visit_expr_mut(value, f);
+                f(value);
             }
-            Stmt::Eval(e) => visit_expr_mut(e, f),
+            Stmt::Eval(e) => f(e),
             Stmt::If(c, a, b) => {
-                visit_expr_mut(c, f);
-                visit_block_mut(a, f, root);
-                visit_block_mut(b, f, root);
+                f(c);
+                walk_block_mut(a, f, root);
+                walk_block_mut(b, f, root);
             }
             Stmt::Loop {
                 body,
                 continuing,
                 break_if,
             } => {
-                visit_block_mut(body, f, root);
-                visit_block_mut(continuing, f, root);
-                break_if.iter_mut().for_each(|e| visit_expr_mut(e, f));
+                walk_block_mut(body, f, root);
+                walk_block_mut(continuing, f, root);
+                break_if.iter_mut().for_each(&mut *f);
             }
             Stmt::Switch(v, cases) => {
-                visit_expr_mut(v, f);
-                cases
-                    .iter_mut()
-                    .for_each(|(_, b)| visit_block_mut(b, f, root));
+                f(v);
+                for (_, b) in cases {
+                    walk_block_mut(b, f, root);
+                }
             }
-            Stmt::Return(v) => v.iter_mut().for_each(|e| visit_expr_mut(e, f)),
-            Stmt::Block(b) => visit_block_mut(b, f, root),
+            Stmt::Return(v) => v.iter_mut().for_each(&mut *f),
+            Stmt::Block(b) => walk_block_mut(b, f, root),
             Stmt::Break | Stmt::Continue | Stmt::Discard => {}
         }
     }
 }
 
-/// The check of the entry point's inputs and outputs.
-struct IoCheck<'m> {
-    module: &'m ir::Module,
-    stage: Stage,
-    problems: Vec<String>,
-    warnings: Vec<String>,
-    /// A vertex shader writes its clip-space position.
-    position_output: bool,
-}
-
-impl IoCheck<'_> {
-    /// Checks one value, its struct fields included.
-    fn value(&mut self, name: &str, ty: &Type, semantic: Option<&str>, output: bool) {
-        let Some(s) = semantic else {
-            if let Type::Struct(index) = ty {
-                for f in &self.module.structs[*index].fields {
-                    self.value(&f.name, &f.ty, f.semantic.as_deref(), output);
-                }
-            } else {
-                self.problems
-                    .push(format!("`{name}` of the entry point has no semantic"));
-            }
-            return;
-        };
-        let upper = s.to_ascii_uppercase();
-        let base = upper.trim_end_matches(|c: char| c.is_ascii_digit());
-        let vertex = self.stage == Stage::Vertex;
-        if vertex && output && matches!(base, "POSITION" | "SV_POSITION") {
-            if ty.size() == Some(4) {
-                self.position_output = true;
-            } else {
-                self.problems
-                    .push(format!("`{name}` with the semantic {s} must be a float4"));
-            }
-            return;
+/// Calls `f` on every expression in the module.
+pub(crate) fn visit_module(module: &ir::Module, f: &mut dyn FnMut(&Expr)) {
+    for g in &module.globals {
+        for value in g.init.iter().chain(&g.entry_init) {
+            visit_expr(value, f);
         }
-        if vertex && output && base == "PSIZE" {
-            self.warnings.push(format!(
-                "`{name}` is dropped: WebGPU draws every point 1 pixel wide"
-            ));
-            return;
-        }
-        let supported = if vertex {
-            ["SV_POSITION", "SV_VERTEXID", "SV_INSTANCEID", ""]
-        } else {
-            ["SV_POSITION", "SV_ISFRONTFACE", "SV_DEPTH", "SV_TARGET"]
-        };
-        if base.starts_with("SV_") && !supported.contains(&base) {
-            self.problems
-                .push(format!("the semantic {s} of `{name}` is not supported yet"));
-        } else if !vertex
-            && !output
-            && matches!(base, "VFACE" | "SV_ISFRONTFACE")
-            && matches!(ty, Type::Vector(..))
-        {
-            self.problems
-                .push(format!("`{name}` with the semantic {s} must be a scalar"));
-        } else if output && !matches!(ty, Type::Scalar(_) | Type::Vector(..)) {
-            self.problems.push(format!(
-                "`{name}` of the entry point must be a scalar or a vector"
-            ));
-        }
+    }
+    for function in &module.functions {
+        visit_block(&function.body, f, &mut |_| {});
     }
 }
 
+/// Replaces the scalar types that WGSL does not have.
+fn erase_types(module: &mut ir::Module) {
+    for s in &mut module.structs {
+        s.fields.iter_mut().for_each(|f| f.ty.erase());
+    }
+    module.globals.iter_mut().for_each(|g| g.ty.erase());
+    for f in &mut module.functions {
+        f.ret.erase();
+        f.locals.iter_mut().for_each(|l| l.ty.erase());
+    }
+    visit_module_mut(module, &|e| e.ty.erase());
+}
+
+/// Calls `f` on every expression in the module.
+fn visit_module_mut(module: &mut ir::Module, f: &dyn Fn(&mut Expr)) {
+    for g in &mut module.globals {
+        for value in g.init.iter_mut().chain(&mut g.entry_init) {
+            visit_expr_mut(value, f);
+        }
+    }
+    for function in &mut module.functions {
+        visit_block_mut(&mut function.body, f, &|_| {});
+    }
+}
+
+/// The check of the entry point's inputs and outputs.
 /// A function that the entry point or a global's value reaches and that calls
 /// itself, directly or through other functions.
 fn find_recursion(module: &ir::Module, entry: usize) -> Option<usize> {
@@ -1894,8 +2942,8 @@ fn push_call(e: &Expr, out: &mut Vec<usize>) {
     }
 }
 
-/// The globals with a value set at entry, ordered so that each one comes after
-/// the ones its value reads, also through calls. A cycle keeps the index order.
+/// The globals with a value set at entry, in the order of the source, but each one after
+/// the ones that its value reads, also through calls.
 pub(crate) fn entry_init_order(module: &ir::Module) -> Vec<usize> {
     let late = |g: usize| module.globals[g].entry_init.is_some();
     let direct: Vec<(Vec<usize>, Vec<usize>)> = module
@@ -1949,7 +2997,9 @@ pub(crate) fn entry_init_order(module: &ir::Module) -> Vec<usize> {
     // 0: not placed yet, 1: on the current path, 2: placed.
     let mut state = vec![0u8; module.globals.len()];
     let mut order = Vec::new();
-    for root in (0..module.globals.len()).filter(|&g| late(g)) {
+    let mut roots: Vec<usize> = (0..module.globals.len()).filter(|&g| late(g)).collect();
+    roots.sort_by_key(|&g| module.globals[g].at);
+    for root in roots {
         if state[root] != 0 {
             continue;
         }
@@ -2000,7 +3050,7 @@ pub(crate) fn used_structs(module: &ir::Module) -> Vec<bool> {
     let mut used = vec![false; module.structs.len()];
     while let Some(ty) = types.pop() {
         match ty {
-            Type::Array(elem, _) => types.push(*elem),
+            Type::Array(..) | Type::Resource(_) => types.extend(ty.element()),
             Type::Struct(s) if !used[s] => {
                 used[s] = true;
                 types.extend(module.structs[s].fields.iter().map(|f| f.ty.clone()));
@@ -2011,14 +3061,41 @@ pub(crate) fn used_structs(module: &ir::Module) -> Vec<bool> {
     used
 }
 
-/// The slot of the first `register(...)` without a profile or with a pixel-shader
-/// profile.
-fn pixel_register(bindings: &ast::Bindings) -> Option<String> {
-    bindings
-        .registers
-        .iter()
-        .find(|r| r.profile.as_ref().is_none_or(|p| p.name.starts_with("ps")))
-        .map(|r| r.slot.name.clone())
+/// Makes a constant of each private global that nothing writes and that has a constant
+/// value.
+fn find_constants(module: &mut ir::Module) {
+    let mut written = vec![false; module.globals.len()];
+    for f in &module.functions {
+        let mut roots = Vec::new();
+        let mut address = |e: &Expr| {
+            if let ExprKind::Address(x) = &e.kind {
+                visit_expr(x, &mut |x| {
+                    if let ExprKind::Var(root) = x.kind {
+                        roots.push(root);
+                    }
+                });
+            }
+        };
+        visit_block(&f.body, &mut address, &mut |_| {});
+        visit_block(&f.body, &mut |_| {}, &mut |root| roots.push(root));
+        for root in roots {
+            if let Root::Global(g) = root {
+                written[g] = true;
+            }
+        }
+    }
+    for g in 0..module.globals.len() {
+        let global = &module.globals[g];
+        if global.space != Space::Private || global.builtin.is_some() || written[g] {
+            continue;
+        }
+        let value = global.init.as_ref().or(global.entry_init.as_ref());
+        if value.is_some_and(|v| is_const_expr(v, &module.globals)) {
+            let global = &mut module.globals[g];
+            global.space = Space::Const;
+            global.init = global.init.take().or(global.entry_init.take());
+        }
+    }
 }
 
 /// Removes the stores to private globals that nothing reads, so `prune` drops
@@ -2048,43 +3125,44 @@ fn drop_write_only(module: &mut ir::Module) {
         .collect();
     if dead.contains(&true) {
         for f in &mut module.functions {
-            drop_stores(&mut f.body, &dead);
+            retain_stmts(&mut f.body, &mut |s| match s {
+                Stmt::Assign(place, value) => {
+                    !matches!(place.root, Root::Global(g) if dead[g])
+                        || has_call(value)
+                        || place
+                            .path
+                            .iter()
+                            .any(|a| matches!(a, ir::Access::Index(i) if has_call(i)))
+                }
+                _ => true,
+            });
         }
     }
 }
 
-fn drop_stores(block: &mut ir::Block, dead: &[bool]) {
-    block.retain(|s| match s {
-        Stmt::Assign(place, value) => {
-            !matches!(place.root, Root::Global(g) if dead[g])
-                || has_call(value)
-                || place
-                    .path
-                    .iter()
-                    .any(|a| matches!(a, ir::Access::Index(i) if has_call(i)))
-        }
-        _ => true,
-    });
-    for s in block.iter_mut() {
+/// Removes the statements that `keep` does not want from `block` and the blocks in it.
+fn retain_stmts(block: &mut ir::Block, keep: &mut dyn FnMut(&Stmt) -> bool) {
+    block.retain(|s| keep(s));
+    for s in block {
         match s {
             Stmt::If(_, a, b) => {
-                drop_stores(a, dead);
-                drop_stores(b, dead);
+                retain_stmts(a, keep);
+                retain_stmts(b, keep);
             }
             Stmt::Loop {
                 body, continuing, ..
             } => {
-                drop_stores(body, dead);
-                drop_stores(continuing, dead);
+                retain_stmts(body, keep);
+                retain_stmts(continuing, keep);
             }
-            Stmt::Switch(_, cases) => cases.iter_mut().for_each(|(_, b)| drop_stores(b, dead)),
-            Stmt::Block(b) => drop_stores(b, dead),
+            Stmt::Switch(_, cases) => cases.iter_mut().for_each(|(_, b)| retain_stmts(b, keep)),
+            Stmt::Block(b) => retain_stmts(b, keep),
             _ => {}
         }
     }
 }
 
-fn has_call(e: &Expr) -> bool {
+pub(crate) fn has_call(e: &Expr) -> bool {
     let mut found = false;
     visit_expr(e, &mut |e| found |= matches!(e.kind, ExprKind::Call(..)));
     found

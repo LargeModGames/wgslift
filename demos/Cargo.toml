@@ -1,0 +1,36 @@
+[package]
+name = "wgslift-demos"
+description = "A renderer and compute shaders in HLSL that run through wgslift and wgpu"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+name = "demos"
+
+[[bin]]
+name = "demos"
+path = "src/main.rs"
+
+[dependencies]
+bytemuck = "1"
+glam = { version = "0.34", features = ["bytemuck"] }
+png = "0.18"
+pollster = "1"
+wgpu = { version = "30.0.2", default-features = false, features = ["dx12", "metal", "parking_lot", "std", "vulkan", "wgsl"] }
+wgslift = { path = "../crates/wgslift" }
+winit = "0.30.13"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# The CPU references and the image checks loop over millions of elements.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Not a member of the main workspace: it needs a GPU.
+[workspace]

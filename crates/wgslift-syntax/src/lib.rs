@@ -23,7 +23,7 @@ pub use pp::{IncludeResolver, NoIncludes};
 pub use span::{FileId, SourceFile, SourceFiles, Span};
 
 /// Settings for one parse.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Options<'a> {
     /// Macros defined before the source, as name and value.
     pub defines: Vec<(String, String)>,
@@ -32,10 +32,17 @@ pub struct Options<'a> {
     pub prelude: Option<String>,
     /// Finds `#include` files. Without one, every `#include` is an error.
     pub includes: Option<&'a mut dyn IncludeResolver>,
+    /// Preprocess as FXC does where FXC and DXC differ: a macro that contains
+    /// itself stays as written, arguments expand before `#` and `##`, `##` keeps two
+    /// tokens that do not make one, and `#if` has 32 unsigned bits and no `true`.
+    /// Without it, the rules are those of C++, and `__HLSL_VERSION` (2021) and
+    /// `__hlsl_dx_compiler` are defined.
+    pub fxc: bool,
 }
 
 /// The result of a parse.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct Parsed {
     /// The syntax tree. After errors it holds every item that parsed.
     pub unit: TranslationUnit,
@@ -91,12 +98,24 @@ pub fn parse_into(
         files,
         &sources,
         &options.defines,
+        options.fxc,
         includes,
         &mut diagnostics,
     );
+    limit(&mut diagnostics);
     let eof = Span::new(main, text.len(), text.len());
-    let unit = parser::parse_tokens(tokens, eof, &mut diagnostics);
+    let unit = parser::parse_tokens(tokens, options.fxc, eof, &mut diagnostics);
     (unit, diagnostics)
+}
+
+/// Keeps the first 100 errors and the first 100 warnings.
+fn limit(diagnostics: &mut Vec<Diagnostic>) {
+    let mut counts = [0; 2];
+    diagnostics.retain(|d| {
+        let count = &mut counts[usize::from(d.severity == Severity::Error)];
+        *count += 1;
+        *count <= 100
+    });
 }
 
 #[cfg(test)]

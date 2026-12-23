@@ -20,7 +20,7 @@ use std::time::Instant;
 use milkdrop::{ENTRY_POINT, PRELUDE, predeclared, shaders_of, until_last_brace, wrap};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use wgslift::syntax::Severity;
-use wgslift::{Options, translate};
+use wgslift::{Dialect, Options, translate};
 
 const USAGE: &str = "usage: milkdrop_translate <preset folder> [--tint <path>] [--show N] [--dump <dir>] [--repeat N]";
 
@@ -119,6 +119,7 @@ fn run(args: &Args) {
         (Groups::default(), Groups::default(), Groups::default());
     let options = || Options {
         entry_point: ENTRY_POINT.to_string(),
+        dialect: Dialect::d3d9_legacy(),
         prelude: Some(PRELUDE.to_string()),
         predeclare: predeclare.clone(),
         ..Default::default()
@@ -236,9 +237,12 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Parses and validates the module the way wgpu would with default features.
 fn validate_with_naga(wgsl: &str) -> Result<(), String> {
     let module = naga::front::wgsl::parse_str(wgsl).map_err(|e| e.emit_to_string(wgsl))?;
-    Validator::new(ValidationFlags::all(), Capabilities::default())
-        .validate(&module)
-        .map_err(|e| e.emit_to_string(wgsl))?;
+    Validator::new(
+        ValidationFlags::all(),
+        Capabilities::default() | Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+    )
+    .validate(&module)
+    .map_err(|e| e.emit_to_string(wgsl))?;
     Ok(())
 }
 

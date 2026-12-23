@@ -160,6 +160,8 @@ pub struct Token {
     pub line_start: bool,
     /// For a token from a macro body: the macro call in the source it came from.
     pub expanded_from: Option<Span>,
+    /// The matrix layout of `#pragma pack_matrix` at the token, if one was set.
+    pub row_major: Option<bool>,
 }
 
 impl Token {
@@ -183,7 +185,18 @@ impl Token {
 /// Splits `text` into tokens. Comments become space, and a backslash-newline is
 /// removed everywhere, also inside a token. Spans point at the text as written.
 pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<Token> {
-    let spliced = Spliced::new(text);
+    lex_lines(file, text, true, diagnostics)
+}
+
+/// Like [`lex`]. With `spaces`, a backslash also joins lines when space comes after
+/// it, as in C++. FXC does not do that.
+pub(crate) fn lex_lines(
+    file: FileId,
+    text: &str,
+    spaces: bool,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> Vec<Token> {
+    let spliced = Spliced::new(text, spaces);
     let span = |start: usize, end: usize| spliced.span(file, start, end);
     let text: &str = &spliced.text;
     let bytes = text.as_bytes();
@@ -245,20 +258,20 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
                 TokenKind::Int
             }
         } else if b == b'"' {
-            i = scan_string(bytes, i);
-            if i <= start + 1 || bytes[i - 1] != b'"' {
-                diagnostics.push(Diagnostic::error(
-                    span(start, i),
-                    "this string has no closing quote",
-                ));
+            let closed;
+            (i, closed) = scan_string(bytes, i);
+            if closed {
+                TokenKind::Str
+            } else {
+                // Not an error in a skipped block or in `#error`.
+                TokenKind::Other
             }
-            TokenKind::Str
         } else if let Some(end) = (b == b'\'').then(|| scan_char(bytes, i)).flatten() {
             i = end;
             TokenKind::Char
         } else if let Some((s, punct)) = PUNCTS
             .iter()
-            .find(|(s, _)| bytes[i..].starts_with(s.as_bytes()))
+            .find(|(s, _)| s.as_bytes()[0] == b && bytes[i..].starts_with(s.as_bytes()))
         {
             i += s.len();
             TokenKind::Punct(*punct)
@@ -273,6 +286,7 @@ pub fn lex(file: FileId, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Vec<T
             space_before: space,
             line_start,
             expanded_from: None,
+            row_major: None,
         });
         space = false;
         line_start = false;
@@ -289,17 +303,17 @@ struct Spliced<'a> {
 }
 
 impl Spliced<'_> {
-    fn new(text: &str) -> Spliced<'_> {
+    fn new(text: &str, spaces: bool) -> Spliced<'_> {
         let bytes = text.as_bytes();
         let mut out = String::new();
         let mut marks = Vec::new();
         let mut copied = 0;
         let mut i = 0;
         while i < bytes.len() {
-            let len = match (bytes[i], bytes.get(i + 1), bytes.get(i + 2)) {
-                (b'\\', Some(b'\n'), _) => 2,
-                (b'\\', Some(b'\r'), Some(b'\n')) => 3,
-                _ => 0,
+            let len = if bytes[i] == b'\\' {
+                splice_len(&bytes[i..], spaces)
+            } else {
+                0
             };
             if len == 0 {
                 i += 1;
@@ -339,6 +353,23 @@ impl Spliced<'_> {
     }
 }
 
+/// The length of a backslash and the line break after it, or 0.
+fn splice_len(b: &[u8], spaces: bool) -> usize {
+    let blank = |c: &&u8| matches!(**c, b' ' | b'\t' | 0x0b | 0x0c);
+    let mut len = 1;
+    if spaces {
+        len += b[1..].iter().take_while(blank).count();
+    }
+    if b.get(len) == Some(&b'\r') {
+        len += 1;
+    }
+    if b.get(len) == Some(&b'\n') {
+        len + 1
+    } else {
+        0
+    }
+}
+
 fn is_ident_start(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_'
 }
@@ -348,119 +379,118 @@ fn is_ident_continue(b: u8) -> bool {
 }
 
 /// Scans a number from `i`. Returns its end and if it is a floating-point literal.
+/// As in C, letters and digits that follow are part of the token, so `16_t` is one
+/// token for `##`; the parser checks the number with [`is_valid_number`].
 fn scan_number(b: &[u8], mut i: usize) -> (usize, bool) {
     let at = |i: usize| b.get(i).copied().unwrap_or(0);
-    if at(i) == b'0' && matches!(at(i + 1), b'b' | b'B') && at(i + 2).is_ascii_digit() {
-        i += 2;
-        while is_ident_continue(at(i)) {
+    let hex = at(i) == b'0' && matches!(at(i + 1), b'x' | b'X');
+    let digits = |mut i: usize| {
+        while at(i).is_ascii_digit() || hex && at(i).is_ascii_hexdigit() {
             i += 1;
         }
-        return (i, false);
-    }
-    if at(i) == b'0' && matches!(at(i + 1), b'x' | b'X') && at(i + 2).is_ascii_hexdigit() {
-        i += 2;
-        while at(i).is_ascii_hexdigit() {
-            i += 1;
-        }
-        // A hex float needs its `p` exponent; without one, `0x1.b` is a swizzle.
-        let mut exponent = i;
-        if at(exponent) == b'.' {
-            exponent += 1;
-            while at(exponent).is_ascii_hexdigit() {
-                exponent += 1;
-            }
-        }
-        if matches!(at(exponent), b'p' | b'P') {
-            i = exponent + 1;
-            if matches!(at(i), b'+' | b'-') {
-                i += 1;
-            }
-            while is_ident_continue(at(i)) {
-                i += 1;
-            }
-            return (i, true);
-        }
-        while matches!(at(i), b'u' | b'U' | b'l' | b'L') {
-            i += 1;
-        }
-        return (i, false);
-    }
+        i
+    };
+    i = digits(if hex { i + 2 } else { i });
     let mut float = false;
-    while at(i).is_ascii_digit() {
-        i += 1;
-    }
-    if at(i) == b'.' {
+    let mut exponent = *b"eE";
+    if hex {
+        // A hex float needs its `p` exponent; without one, `0x1.b` is a swizzle.
+        exponent = *b"pP";
+        let fraction = if at(i) == b'.' { digits(i + 1) } else { i };
+        if exponent.contains(&at(fraction)) {
+            i = fraction;
+        }
+    } else if at(i) == b'.' && !is_swizzle_start(at(i + 1)) {
         float = true;
-        i += 1;
-        while at(i).is_ascii_digit() {
+        i = digits(i + 1);
+        let name = |n: &[u8]| b[i..].starts_with(n);
+        if name(b"#INF") || name(b"#IND") || name(b"#QNAN") || name(b"#SNAN") {
             i += 1;
         }
     }
-    if matches!(at(i), b'e' | b'E') {
-        let digits = if matches!(at(i + 1), b'+' | b'-') {
-            i + 2
-        } else {
-            i + 1
-        };
+    if exponent.contains(&at(i)) {
         float = true;
-        i = digits;
-        if at(i).is_ascii_digit() {
-            while at(i).is_ascii_digit() {
-                i += 1;
-            }
-        } else {
-            // A bad exponent stays in the number, for the parser to report.
-            while is_ident_continue(at(i)) {
-                i += 1;
-            }
-            return (i, float);
+        i += 1;
+        if matches!(at(i), b'+' | b'-') {
+            i += 1;
         }
     }
-    while matches!(at(i), b'f' | b'F' | b'h' | b'H' | b'l' | b'L' | b'u' | b'U') {
-        float |= matches!(at(i), b'f' | b'F' | b'h' | b'H');
+    while is_ident_continue(at(i)) {
         i += 1;
     }
     (i, float)
 }
 
+/// `b` after an integer and a `.` starts a member, as in `0.xxxx`, and not the rest
+/// of a floating-point literal, as in `1.f` and `1.e5`.
+fn is_swizzle_start(b: u8) -> bool {
+    is_ident_start(b) && !matches!(b.to_ascii_lowercase(), b'e' | b'f' | b'h' | b'l')
+}
+
 /// A number token has digits after its exponent and a suffix that HLSL accepts
-/// for its kind. HLSL has no binary or hexadecimal floating-point literals.
+/// for its kind.
 pub(crate) fn is_valid_number(text: &str) -> bool {
-    let int_suffix = |s: &str| matches!(s, "" | "u" | "l" | "ul" | "lu" | "ll" | "ull" | "llu");
     let lower = text.to_ascii_lowercase();
-    if lower.starts_with("0b") {
-        return false;
+    let is_int = |digits: &str, suffix: &str, radix: u32| {
+        !digits.is_empty()
+            && digits.chars().all(|c| c.is_digit(radix))
+            && matches!(suffix, "" | "u" | "l" | "ul" | "lu" | "ll" | "ull" | "llu")
+            && !text.contains("lL")
+            && !text.contains("Ll")
+    };
+    let split = |s: &'_ str, suffix: &[char]| s.trim_end_matches(suffix).len();
+    let is_float = |mantissa: &str, exponent: Option<&str>, radix: u32| {
+        let exponent = exponent.map(|e| e.strip_prefix(['+', '-']).unwrap_or(e));
+        let digits = mantissa.replacen('.', "", 1);
+        !digits.is_empty()
+            && digits.chars().all(|c| c.is_digit(radix))
+            && exponent.is_none_or(|e| !e.is_empty() && e.bytes().all(|b| b.is_ascii_digit()))
+    };
+    if let Some(binary) = lower.strip_prefix("0b") {
+        let n = split(binary, &['u', 'l']);
+        return is_int(&binary[..n], &binary[n..], 2);
     }
     if let Some(hex) = lower.strip_prefix("0x") {
-        let digits = hex.trim_end_matches(['u', 'l']);
-        return digits.bytes().all(|b| b.is_ascii_hexdigit()) && int_suffix(&hex[digits.len()..]);
-    }
-    let body = lower.trim_end_matches(['f', 'h', 'l', 'u']);
-    let suffix = &lower[body.len()..];
-    if let Some((_, exponent)) = body.split_once('e') {
-        let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
-        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-            return false;
+        if let Some((mantissa, exponent)) = hex.split_once('p') {
+            let n = split(exponent, &['f', 'h', 'l']);
+            return exponent.len() - n <= 1 && is_float(mantissa, Some(&exponent[..n]), 16);
         }
+        let n = split(hex, &['u', 'l']);
+        return is_int(&hex[..n], &hex[n..], 16);
     }
-    if body.contains(['.', 'e']) || suffix.contains(['f', 'h']) {
-        matches!(suffix, "" | "f" | "h" | "l")
-    } else {
-        int_suffix(suffix)
+    if !lower.contains(['.', 'e']) {
+        let n = split(&lower, &['u', 'l']);
+        let radix = if n > 1 && lower.starts_with('0') {
+            8
+        } else {
+            10
+        };
+        return is_int(&lower[..n], &lower[n..], radix);
+    }
+    if let Some((number, name)) = text.split_once('#') {
+        let is_name = |n: &str| matches!(n, "INF" | "IND" | "QNAN" | "SNAN");
+        let short = name.strip_suffix(['f', 'F', 'h', 'H', 'l', 'L']);
+        return is_float(number, None, 10) && (is_name(name) || short.is_some_and(is_name));
+    }
+    let body = lower.strip_suffix(['f', 'h', 'l']).unwrap_or(&lower);
+    match body.split_once('e') {
+        Some((mantissa, exponent)) => is_float(mantissa, Some(exponent), 10),
+        None => is_float(body, None, 10),
     }
 }
 
 /// Scans a string from the quote at `i` to its closing quote or the end of the line.
-fn scan_string(b: &[u8], mut i: usize) -> usize {
+/// Returns its end and if it has a closing quote.
+fn scan_string(b: &[u8], mut i: usize) -> (usize, bool) {
     i += 1;
     while i < b.len() && b[i] != b'\n' {
         match b[i] {
-            b'"' => return i + 1,
+            b'"' => return (i + 1, true),
             b'\\' if i + 1 < b.len() && b[i + 1] != b'\n' => i += 2,
             _ => i += 1,
         }
     }
-    i
+    (i, false)
 }
 
 /// Scans a character literal from the quote at `i`. Returns its end, or `None`
@@ -501,7 +531,7 @@ mod tests {
             (TokenKind::Int, "0x1Fu"),
             (TokenKind::Int, "10u"),
             (TokenKind::Float, "1.0h"),
-            (TokenKind::Float, "3f"),
+            (TokenKind::Int, "3f"),
             (TokenKind::Float, "1.5L"),
         ];
         let expected: Vec<_> = expected.iter().map(|(k, s)| (*k, s.to_string())).collect();
@@ -523,28 +553,55 @@ mod tests {
     }
 
     #[test]
-    fn hex_floats_and_binary_literals_are_one_token_but_not_valid_numbers() {
-        let k = kinds("0x1.8p3 0x1p-4 0X1P+4f 0x1p 0b1010 0B11u 0x1.b");
+    fn hex_floats_binary_literals_and_infinities_are_one_token() {
+        let k = kinds("0x1.8p3 0X1P-4f 0b1010 0B11u 0x1.b 1.#INF 1.0#INFf 16_t 0x");
         let expected = [
             (TokenKind::Float, "0x1.8p3"),
-            (TokenKind::Float, "0x1p-4"),
-            (TokenKind::Float, "0X1P+4f"),
-            (TokenKind::Float, "0x1p"),
+            (TokenKind::Float, "0X1P-4f"),
             (TokenKind::Int, "0b1010"),
             (TokenKind::Int, "0B11u"),
             (TokenKind::Int, "0x1"),
             (TokenKind::Punct(Punct::Dot), "."),
             (TokenKind::Ident, "b"),
+            (TokenKind::Float, "1.#INF"),
+            (TokenKind::Float, "1.0#INFf"),
+            (TokenKind::Int, "16_t"),
+            (TokenKind::Int, "0x"),
         ];
         let expected: Vec<_> = expected.iter().map(|(k, s)| (*k, s.to_string())).collect();
         assert_eq!(k, expected);
-        for (_, text) in &k[..6] {
-            assert!(!is_valid_number(text), "{text}");
-        }
+    }
+
+    #[test]
+    fn a_member_of_an_integer_literal_is_not_part_of_the_number() {
+        let texts = |text| {
+            let texts: Vec<String> = kinds(text).into_iter().map(|(_, s)| s).collect();
+            texts.join(" ")
+        };
+        assert_eq!(
+            texts("0.xxxx 1.r 2._m00 0xF.x"),
+            "0 . xxxx 1 . r 2 . _m00 0xF . x"
+        );
+        assert_eq!(
+            texts("1.f 1.e5 1.l 1..x 1.0.x"),
+            "1.f 1.e5 1.l 1. . x 1.0 . x"
+        );
+    }
+
+    /// What FXC or DXC accepts, and what both reject.
+    #[test]
+    fn valid_numbers() {
         for text in [
-            "0x1F", "0x1Ful", "10lu", "5ll", "5ull", "1.5L", "2h", "1e-3f",
+            "0x1F", "0x1Ful", "10lu", "5ll", "5ull", "1.5L", "1e-3f", "1.f", ".5h", "0b101",
+            "0B11u", "0x1.8p3", "0x1p-4f", "010", "09.5", "00", "1.#INF", "1.#QNAN", "1.0#INFf",
         ] {
             assert!(is_valid_number(text), "{text}");
+        }
+        for text in [
+            "1f", "2h", "08", "1lL", "1Ll", "1uu", "1.0u", "1.0fl", "1e", "1e+", "1.e", "0x",
+            "0xfh", "0b", "0b2", "0x1p", "0x1.8pf", "1.#inf", "1.#", "16_t", "1_0", "1.0d",
+        ] {
+            assert!(!is_valid_number(text), "{text}");
         }
     }
 
@@ -585,6 +642,15 @@ mod tests {
             .map(|t| t.text.as_str())
             .collect();
         assert_eq!(starts, ["#", "B"]);
+    }
+
+    #[test]
+    fn space_after_a_backslash_ends_the_line_only_in_fxc() {
+        let count = |spaces| {
+            let t = lex_lines(FileId(0), "a \\ \t\r\nb", spaces, &mut Vec::new());
+            t.iter().filter(|t| t.line_start).count()
+        };
+        assert_eq!((count(true), count(false)), (1, 2));
     }
 
     #[test]
@@ -660,10 +726,12 @@ mod tests {
     }
 
     #[test]
-    fn unterminated_comment_and_string_are_errors() {
+    fn an_unterminated_comment_is_an_error_and_an_unterminated_string_is_no_string() {
         let mut d = Vec::new();
-        lex(FileId(0), "\"abc\n/* x", &mut d);
-        assert_eq!(d.len(), 2);
+        let t = lex(FileId(0), "\"abc\\\"\n/* x", &mut d);
+        assert_eq!(d.len(), 1);
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].kind, TokenKind::Other);
     }
 
     #[test]

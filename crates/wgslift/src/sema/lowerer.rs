@@ -2,15 +2,14 @@
 
 use wgslift_syntax::Span;
 
-use crate::ir::{Expr, Place, Stmt};
-use crate::types::{SamplerDim, Type};
+use crate::ir::{Expr, Literal, Place, Stmt};
+use crate::types::Type;
 use crate::{Dialect, Stage};
 
 /// One argument of an intrinsic call, already lowered to the IR.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct IntrinsicArg {
-    /// The value. A sampler argument is `ExprKind::Var(Root::Global(index))` with
-    /// a `Type::Sampler` type.
+    /// The value.
     pub value: Expr,
     /// The place, when the argument can be assigned: the `out` arguments of
     /// `modf` and `sincos` need it.
@@ -43,11 +42,18 @@ pub(crate) trait Lowerer {
     /// Reports an error and returns a value of type `to` when no conversion exists.
     fn coerce(&mut self, value: Expr, to: &Type, span: Span) -> Expr;
 
+    /// The components of a constant value.
+    fn constant(&self, value: &Expr) -> Option<Vec<Literal>>;
+
     /// Reports an error.
     fn error(&mut self, span: Span, message: String);
 
-    /// Reports a warning.
-    fn warn(&mut self, span: Span, message: String);
+    /// Reports a part without an equivalent in WGSL, if the entry point can reach the
+    /// current function. Later errors of the function are not reported.
+    fn unsupported(&mut self, span: Span, message: String);
+
+    /// Reports an error if the entry point can reach the current function.
+    fn stage_error(&mut self, span: Span, message: String);
 
     /// Stores `value` in a new local before the current statement and returns a
     /// read of that local. Use it for a value that is used more than once.
@@ -56,9 +62,4 @@ pub(crate) trait Lowerer {
     /// Adds a statement before the current statement, for example a `discard`.
     /// Outside a function it reports an error at `span`.
     fn emit(&mut self, stmt: Stmt, span: Span);
-
-    /// Records that sampler global `global` is used with dimension `dim`. A plain
-    /// `sampler` takes the dimension of its first use. Returns false after an
-    /// error when the dimension conflicts.
-    fn use_sampler(&mut self, global: usize, dim: SamplerDim, span: Span) -> bool;
 }

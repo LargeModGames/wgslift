@@ -79,22 +79,23 @@ impl SourceFile {
     /// The 1-based line and column of a byte offset, with the line numbers that
     /// `#line` gives.
     pub fn line_column(&self, offset: u32) -> (usize, usize) {
-        let (physical, column) = self.physical_line_column(offset);
-        let line = match self.mark(offset) {
-            Some(mark) => mark.line + physical - mark.physical,
-            None => physical,
-        };
-        (line, column)
+        let start = self.line_starts[self.physical_line(offset) - 1] as usize;
+        let before = self.text.get(start..offset as usize).unwrap_or("");
+        (self.line(offset), before.chars().count() + 1)
     }
 
-    fn physical_line_column(&self, offset: u32) -> (usize, usize) {
-        let line = self
-            .line_starts
-            .partition_point(|start| *start <= offset)
-            .max(1);
-        let start = self.line_starts[line - 1] as usize;
-        let before = self.text.get(start..offset as usize).unwrap_or("");
-        (line, before.chars().count() + 1)
+    /// The line of [`SourceFile::line_column`], without a walk over the line.
+    pub(crate) fn line(&self, offset: u32) -> usize {
+        let physical = self.physical_line(offset);
+        match self.mark(offset) {
+            Some(mark) => mark.line + physical - mark.physical,
+            None => physical,
+        }
+    }
+
+    fn physical_line(&self, offset: u32) -> usize {
+        let line = self.line_starts.partition_point(|start| *start <= offset);
+        line.max(1)
     }
 
     fn mark(&self, offset: u32) -> Option<&LineMark> {
@@ -117,7 +118,7 @@ impl SourceFile {
     }
 
     /// The file name at a byte offset: the last name `#line` gave, or `name`.
-    pub(crate) fn name_at(&self, offset: u32) -> &str {
+    pub fn name_at(&self, offset: u32) -> &str {
         self.mark(offset)
             .and_then(|m| m.name.as_deref())
             .unwrap_or(&self.name)
@@ -132,7 +133,7 @@ impl SourceFile {
         self.line_marks.truncate(keep);
         self.line_marks.push(LineMark {
             offset,
-            physical: self.physical_line_column(offset).0,
+            physical: self.physical_line(offset),
             line,
             name,
         });
@@ -155,6 +156,11 @@ impl SourceFiles {
     /// The file with this id.
     pub fn get(&self, id: FileId) -> Option<&SourceFile> {
         self.files.get(id.0 as usize)
+    }
+
+    /// All files, in the order of their ids.
+    pub fn iter(&self) -> impl Iterator<Item = &SourceFile> {
+        self.files.iter()
     }
 
     pub(crate) fn get_mut(&mut self, id: FileId) -> Option<&mut SourceFile> {
