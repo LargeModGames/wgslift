@@ -3606,8 +3606,19 @@ impl Analyzer<'_> {
         self.user_call(&method.name, &overloads, &with_object, Some(receiver), span)
     }
 
+    /// `e` is a part of a resource that a shader can only read.
+    fn is_read_only(&self, e: &ast::Expr) -> bool {
+        let (K::Member(x, _) | K::Index(x, _)) = &e.kind else {
+            return false;
+        };
+        self.path_resource(x).is_some_and(|r| !r.writable()) || self.is_read_only(x)
+    }
+
     /// The variable at the root of the place `e` names can be written.
     fn writable_root(&self, e: &ast::Expr) -> bool {
+        if self.is_read_only(e) {
+            return false;
+        }
         let Some(name) = super::root_name(e) else {
             return self.starts_at_base(e);
         };
@@ -3688,7 +3699,9 @@ impl Analyzer<'_> {
                 let global = &self.module.globals[*g];
                 global.space == Space::Private || is_shared(global)
             }
-            ExprKind::Field(x, _) | ExprKind::Index(x, _) => self.is_place(x),
+            ExprKind::Field(x, _) | ExprKind::Index(x, _) => {
+                x.ty.resource().is_none_or(Resource::writable) && self.is_place(x)
+            }
             ExprKind::Swizzle(x, picks) => distinct(picks) && self.is_place(x),
             _ => false,
         }

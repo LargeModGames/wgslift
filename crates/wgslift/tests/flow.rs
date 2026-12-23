@@ -234,6 +234,13 @@ fn a_function_can_give_a_resource() {
             &["let v_2: u32 = select(u32(), u[0", "= add(&v)"],
         ),
         (
+            "struct A { float v; float get() { return v; } };
+             struct B { float v; float get() { v += 1; return v; } };
+             StructuredBuffer<A> d; float f(StructuredBuffer<A> x) { return x[0].get(); }",
+            "B b; b.v = 1; return f(d) + b.get();",
+            &["d[0"],
+        ),
+        (
             "Tex make(Texture2D t, SamplerState s, float4 size)
                 { Tex x; x.t = t; x.s = s; x.size = size; return x; }
              float4 f(Tex x, float2 uv) { return x.t.Sample(x.s, uv) * x.size; }",
@@ -328,6 +335,17 @@ fn a_resource_that_is_not_known_is_an_error() {
             "Texture2D get(int i) { i++; return many[i]; }",
             "return get(k).Sample(s, uv);",
             "or its index is not known here",
+        ),
+        (
+            "StructuredBuffer<uint> d; void f(StructuredBuffer<uint> x) { x[0] = 1; }",
+            "f(d); return 0;",
+            "this resource cannot be written",
+        ),
+        (
+            "StructuredBuffer<uint> d; void inc(inout uint x) { x++; } void inc(inout float x) { x++; }
+             void f(StructuredBuffer<uint> x) { inc(x[0]); }",
+            "f(d); return 0;",
+            "no `inc` takes arguments of these types",
         ),
         (
             "",
