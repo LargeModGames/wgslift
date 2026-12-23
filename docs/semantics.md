@@ -244,14 +244,14 @@ Dropped with a warning:
 - `[earlydepthstencil]`: a pixel that fails the depth test still writes to an
   `RWStructuredBuffer`.
 - `[WaveSize]`: WebGPU chooses the number of lanes.
-- The value of a global variable that is a uniform, and of a `groupshared` variable.
-
-These are dropped without a message, and they can change the result:
-
-- `[WaveOpsIncludeHelperLanes]`.
+- `[WaveOpsIncludeHelperLanes]`: the device decides if helper lanes count.
 - `[[vk::offset]]`: a member stays at its Direct3D offset.
+- `[[vk::push_constant]]` and `[[vk::constant_id]]`: the variable is in a uniform buffer.
 - `[[vk::index(1)]]` for blending with two sources: every output has a `@location` and none
   has a `@blend_src`.
+- The value of a global variable that is a uniform, and of a `groupshared` variable.
+
+`[[vk::location]]` is dropped without a message. `Options::locations` sets a location.
 
 Direct3D 9 draws a pixel half a pixel away from where Direct3D 10 and WebGPU draw it.
 wgslift does not correct this. A port of a Direct3D 9 renderer drops the half-pixel offset
