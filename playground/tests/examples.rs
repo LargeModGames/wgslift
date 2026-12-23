@@ -198,7 +198,11 @@ impl Example {
 
 impl Pass {
     fn stages(&self) -> impl Iterator<Item = (&str, &String)> {
-        let all = [("vertex", &self.vertex), ("pixel", &self.pixel), ("compute", &self.compute)];
+        let all = [
+            ("vertex", &self.vertex),
+            ("pixel", &self.pixel),
+            ("compute", &self.compute),
+        ];
         all.into_iter()
             .filter_map(|(stage, entry)| Some((stage, entry.as_ref()?)))
     }
@@ -216,6 +220,8 @@ fn translate(example: &Example, pass: &Pass, target: &str) -> Vec<Value> {
         formats.extend(example.resource(bound).texture.iter().map(|f| (name, f)));
     }
     formats.retain(|_, format| !format.starts_with("depth"));
+    // For WebGPU, check the text that the page runs.
+    let loop_limit = (target == "webgpu").then(|| example.loop_limit.unwrap_or(10_000));
     let define = |(name, value): (&String, &Value)| json!([name, value.to_string()]);
     let defines: Vec<Value> = pass.defines.iter().map(define).collect();
 
@@ -225,13 +231,17 @@ fn translate(example: &Example, pass: &Pass, target: &str) -> Vec<Value> {
         let settings = json!({
             "file": file, "files": text, "defines": defines, "group": group,
             "locations": locations, "stage": stage, "dialect": example.dialect, "entry": entry,
-            "target": target, "bounds_checks": true, "loop_limit": null,
+            "target": target, "bounds_checks": true, "loop_limit": loop_limit,
             "texture_formats": formats,
         });
         let result = wgslift_playground::translate(&settings.to_string(), &text[file]).unwrap();
         let mut result: Value = serde_json::from_str(&result).unwrap();
         let place = format!("{} {file} {entry} for {target}", example.id);
-        assert!(!result["wgsl"].is_null(), "{place}: {}", result["diagnostics"]);
+        assert!(
+            !result["wgsl"].is_null(),
+            "{place}: {}",
+            result["diagnostics"]
+        );
         assert!(result["naga"].is_null(), "{place}: {}", result["naga"]);
         let outputs = result["reflection"]["outputs"].as_array().unwrap();
         locations = outputs
@@ -250,7 +260,11 @@ fn the_index_has_what_the_examples_say() {
         assert_eq!(e.version, 1, "{}", e.id);
         assert!(e.still >= 0.0 && e.size.aspect[1] > 0, "{}", e.id);
         assert!(!e.about.is_empty(), "{}", e.id);
-        assert!(["low", "medium", "high"].contains(&e.cost.as_str()), "{}", e.id);
+        assert!(
+            ["low", "medium", "high"].contains(&e.cost.as_str()),
+            "{}",
+            e.id
+        );
         let poster = Path::new(FOLDER).join(&e.id).join(&e.poster);
         assert!(poster.exists(), "{}", poster.display());
         let own = Listed {
@@ -287,11 +301,17 @@ fn a_resource_is_a_texture_or_a_buffer() {
             assert_eq!(r.texture.is_some(), r.size.is_some(), "{place}");
             assert!(r.mips >= 1 && !(r.mips > 1 && r.previous), "{place}");
             let known = ["2d", "2d-array", "3d"];
-            assert!(r.dimension.as_deref().is_none_or(|d| known.contains(&d)), "{place}");
+            assert!(
+                r.dimension.as_deref().is_none_or(|d| known.contains(&d)),
+                "{place}"
+            );
         }
         for (name, s) in &example.samplers {
             let filters = ["linear", "nearest"];
-            assert!(s.filter.as_deref().is_none_or(|f| filters.contains(&f)), "{name}");
+            assert!(
+                s.filter.as_deref().is_none_or(|f| filters.contains(&f)),
+                "{name}"
+            );
             let known = ["repeat", "clamp-to-edge", "mirror-repeat"].map(Value::from);
             let given = s.address.iter().flat_map(|a| match a {
                 Value::Array(axes) => axes.clone(),
@@ -325,7 +345,10 @@ fn every_pass_gives_valid_wgsl_with_the_names_of_the_json() {
                 example.resource(&text);
             }
             let known = ["add", "alpha"];
-            assert!(pass.blend.as_deref().is_none_or(|b| known.contains(&b)), "{place}");
+            assert!(
+                pass.blend.as_deref().is_none_or(|b| known.contains(&b)),
+                "{place}"
+            );
 
             translate(&example, pass, "naga");
             let mut bindings = BTreeSet::new();
@@ -363,5 +386,8 @@ fn the_example_with_mistakes_has_messages() {
     let source = &text[&example.files[0]];
     let result = wgslift_playground::translate(&settings.to_string(), source).unwrap();
     let result: Value = serde_json::from_str(&result).unwrap();
-    assert!(result["wgsl"].is_null() && result["errors"].as_u64() >= Some(3), "{result}");
+    assert!(
+        result["wgsl"].is_null() && result["errors"].as_u64() >= Some(3),
+        "{result}"
+    );
 }
