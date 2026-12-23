@@ -11,7 +11,7 @@ each one can fail for another reason.
 | [Conformance](../conformance/README.md) | the values that a shader computes, against Direct3D | Windows, a GPU | no |
 | [Corpus](../corpus/README.md) | how many shaders of open-source projects translate | a download | no |
 | [Demos](../demos/README.md) | a renderer, against the same formulas on the CPU | a GPU | it builds |
-| [Fuzzing](../fuzz) | no panic, and each translation is valid WGSL | nightly Rust | each week |
+| [Fuzzing](../fuzz) | changed copies of the conformance shaders, for five minutes: no panic, and each translation is valid WGSL | nightly Rust | each week |
 
 ## Compared with Direct3D
 
