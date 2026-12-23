@@ -3,8 +3,10 @@
 //! hlsl 2021
 //! reference d3d12
 //! texture image: 2d 16x16 rgba8 = noise(1)
+//! sampler nearest: point clamp
 //! output result: uint[20] = 0
 Texture2D image : register(t0);
+SamplerState nearest : register(s0);
 RWStructuredBuffer<uint> result : register(u0);
 
 #define ROW(i) i, i * 3 + 1, i * 7 + 2, i ^ 21
@@ -37,8 +39,9 @@ void main(uint i : SV_DispatchThreadID)
         [unroll]
         for (int pass = 0; pass < 3; pass++)
         {
-            uint own[5] = { pass, 5, 6, 7, pass * 2 };
-            sum = sum * 256 + (uint)(image.Load(int3(k, 1, 0), int2(pass, 0)).x * 255) * own[(i + k) * 4 % 5];
+            int own[5] = { pass, 5, 6, 7, pass };
+            float4 texel = image.SampleLevel(nearest, float2(k + 0.5, 1.5) / 16, 0, int2(pass, 0));
+            sum = sum * 256 + (uint)(texel.x * 255 + 0.5) * own[(i + k) * 4 % 5];
         }
         result[k + 16] = sum;
     }
