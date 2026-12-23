@@ -81,6 +81,7 @@ struct Document<'a> {
 #[serde(rename_all = "camelCase")]
 struct Message<'a> {
     severity: &'static str,
+    unsupported: bool,
     message: &'a str,
     file: Option<&'a str>,
     line: Option<usize>,
@@ -112,6 +113,7 @@ impl Session {
         }
         let message = Message {
             severity: "error",
+            unsupported: false,
             message,
             file: None,
             line: None,
@@ -136,6 +138,7 @@ impl Session {
                 Severity::Error => "error",
                 _ => "warning",
             },
+            unsupported: d.unsupported,
             message: &d.message,
             file: Some(file.name_at(d.span.start)),
             line: Some(line),
@@ -496,7 +499,7 @@ mod tests {
             ..Args::default()
         };
         let run = one(json, "t.hlsl", source);
-        let expected = "{\"severity\":\"error\",\"message\":\"unknown name `nope`\",\
+        let expected = "{\"severity\":\"error\",\"unsupported\":false,\"message\":\"unknown name `nope`\",\
             \"file\":\"t.hlsl\",\"line\":2,\"column\":9,\"endLine\":2,\"endColumn\":13}";
         assert_eq!(run.messages, [expected]);
     }

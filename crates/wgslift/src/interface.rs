@@ -6,6 +6,7 @@ use crate::Stage;
 use crate::ir::{Expr, ExprKind, Global, Module, ParamDir, Space, StructDef};
 use crate::sema::{read_locals, visit_block};
 use crate::types::{BufferKind, Resource, Scalar, Type};
+use wgslift_syntax::{Diagnostic, Span};
 
 /// The problem of a semantic that HLSL allows here.
 const NO_EQUIVALENT: &str = "has no equivalent in WebGPU";
@@ -195,8 +196,10 @@ pub(crate) struct Mapper<'a> {
     reads: HashSet<(usize, usize)>,
     /// The clip distances so far.
     clip_distances: u8,
+    /// Where the entry point is, for the problems.
+    span: Span,
     /// Why a value cannot be translated.
-    pub problems: Vec<String>,
+    pub problems: Vec<Diagnostic>,
     pub warnings: Vec<String>,
 }
 
@@ -230,7 +233,7 @@ impl Mapper<'_> {
         }
         let Some(semantic) = semantic else {
             let message = format!("`{}` of the entry point has no semantic", v.name);
-            self.problems.push(message);
+            self.problems.push(Diagnostic::error(self.span, message));
             return Tree::Parts(Vec::new());
         };
         let mut lines = |count: u32, ty: &Type| -> Vec<Tree> {
@@ -270,7 +273,10 @@ impl Mapper<'_> {
             Err(problem) if problem == NO_EQUIVALENT && !output && !v.is_read => Slot::Unused,
             Err(problem) => {
                 let message = format!("`{}` with the semantic {text} {problem}", v.name);
-                self.problems.push(message);
+                self.problems.push(match problem == NO_EQUIVALENT {
+                    true => Diagnostic::unsupported(self.span, message),
+                    false => Diagnostic::error(self.span, message),
+                });
                 Slot::Dropped
             }
         };
@@ -412,7 +418,7 @@ pub(crate) fn resolve(
     stage: Stage,
     legacy: bool,
     locations: &[(String, u32)],
-) -> (Interface, Vec<String>, Vec<String>) {
+) -> (Interface, Vec<Diagnostic>, Vec<String>) {
     let f = &module.functions[module.entry];
     let mut mapper = Mapper {
         structs: &module.structs,
@@ -421,6 +427,7 @@ pub(crate) fn resolve(
         locations,
         reads: read_fields(module),
         clip_distances: 0,
+        span: f.span,
         problems: Vec::new(),
         warnings: Vec::new(),
     };
@@ -462,7 +469,8 @@ pub(crate) fn resolve(
         let before = mapper.problems.len();
         interface.ret = Some(mapper.tree(&ret, true));
         for problem in &mut mapper.problems[before..] {
-            *problem = problem.replacen("`result`", "the return value", 1);
+            let message = problem.message.replacen("`result`", "the return value", 1);
+            problem.message = message;
         }
     }
     let (mut inputs, mut outputs) = (Vec::new(), Vec::new());
@@ -484,11 +492,13 @@ pub(crate) fn resolve(
     }
     if stage == Stage::Vertex && !position {
         mapper.problems.push(if legacy {
-            "a vertex shader must write a float4 with the semantic POSITION".into()
+            let message = "a vertex shader must write a float4 with the semantic POSITION";
+            Diagnostic::error(f.span, message)
         } else {
-            "a vertex shader must write a float4 with the semantic SV_Position; one without \
-             it feeds a hull or geometry shader, which WebGPU does not have"
-                .into()
+            let message = "a vertex shader must write a float4 with the semantic SV_Position; \
+                           one without it feeds a hull or geometry shader, which WebGPU does \
+                           not have";
+            Diagnostic::unsupported(f.span, message)
         });
     }
     (interface, mapper.problems, mapper.warnings)

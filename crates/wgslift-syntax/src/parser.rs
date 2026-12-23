@@ -388,8 +388,17 @@ impl Parser<'_> {
 
     /// Reports an error. After too many, the parser jumps to the end of the input.
     fn error(&mut self, span: Span, message: impl Into<String>) -> Stop {
+        self.report(Diagnostic::error(span, message))
+    }
+
+    fn unsupported(&mut self, span: Span, message: impl Into<String>) -> Stop {
+        self.report(Diagnostic::unsupported(span, message))
+    }
+
+    fn report(&mut self, problem: Diagnostic) -> Stop {
         if self.errors < MAX_ERRORS {
-            self.diagnostics.push(Diagnostic::error(span, message));
+            let span = problem.span;
+            self.diagnostics.push(problem);
             self.errors += 1;
             if self.errors == MAX_ERRORS {
                 self.give_up(span, "there are too many errors");

@@ -1,9 +1,9 @@
 //! A part that wgslift cannot translate is an error only when the entry point needs it.
 
-use wgslift::syntax::Severity;
+use wgslift::syntax::{Diagnostic, Severity};
 use wgslift::{Dialect, Options, translate};
 
-fn errors(source: &str) -> Vec<String> {
+fn problems(source: &str) -> Vec<Diagnostic> {
     let options = Options {
         dialect: Dialect::modern(),
         ..Options::default()
@@ -15,7 +15,11 @@ fn errors(source: &str) -> Vec<String> {
     let errors = diagnostics
         .into_iter()
         .filter(|d| d.severity == Severity::Error);
-    errors.map(|d| d.message).collect()
+    errors.collect()
+}
+
+fn errors(source: &str) -> Vec<String> {
+    problems(source).into_iter().map(|d| d.message).collect()
 }
 
 /// Declarations that the shader needs with the first body, and not with the second.
@@ -125,6 +129,33 @@ fn an_unsupported_part_is_an_error_when_the_entry_point_needs_it() {
         let helper = format!("{declaration} void unused() {{ float x = 0; {body} }}");
         let source = format!("{helper}\nfloat4 main() : SV_Target {{ return 1; }}");
         assert_eq!(errors(&source), [""; 0], "{source}");
+    }
+}
+
+#[test]
+fn a_diagnostic_tells_a_missing_translation_from_wrong_code() {
+    let kinds = |source: &str| -> Vec<bool> {
+        let problems = problems(source);
+        problems.iter().map(|d| d.unsupported).collect()
+    };
+    let main = "float4 main() : SV_Target {";
+    for (declaration, body, _) in PARTS {
+        let source = format!("{declaration} {main} float x = 0; {body} return x; }}");
+        assert_eq!(kinds(&source), [true], "{source}");
+    }
+    for source in [
+        "float4 main(float4 v : SV_ViewID) : SV_Target { return v; }".to_string(),
+        format!("struct S {{ float a; ~S() {{}} }}; {main} return 1; }}"),
+    ] {
+        assert_eq!(kinds(&source), [true], "{source}");
+    }
+    for source in [
+        format!("{main} return nope; }}"),
+        format!("groupshared float g; {main} return g; }}"),
+        format!("float f(int n) {{ return n ? f(n - 1) : 1; }} {main} return f(3); }}"),
+        "float4 main(float4 v) : SV_Target { return v; }".to_string(),
+    ] {
+        assert_eq!(kinds(&source), [false], "{source}");
     }
 }
 

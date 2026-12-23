@@ -314,7 +314,8 @@ impl Lower {
                     g.name,
                     format.name()
                 );
-                self.diagnostics.push(Diagnostic::error(g.span, message));
+                self.diagnostics
+                    .push(Diagnostic::unsupported(g.span, message));
             } else if access == StorageAccess::ReadWrite && !in_core {
                 let message = format!(
                     "`{}` is read and written with the format {}, which needs the WebGPU \
@@ -417,7 +418,7 @@ impl Lower {
                         None => {
                             let message = "WGSL needs a whole number as the mip level of a \
                                            texture that is compared";
-                            self.error(message);
+                            self.unsupported(message);
                         }
                     }
                 }
@@ -427,20 +428,20 @@ impl Lower {
             "textureGather" => {
                 let component = args.remove(0);
                 if component.kind != ExprKind::Literal(Literal::Int(0)) {
-                    self.error("a texture that is compared has only a red component");
+                    self.unsupported("a texture that is compared has only a red component");
                 }
             }
             "textureSampleBias" | "textureSampleGrad" => {
                 let message = format!("WGSL has no `{name}` for a texture that is compared");
-                self.error(&message);
+                self.unsupported(&message);
             }
             _ => {}
         }
     }
 
-    fn error(&mut self, message: &str) {
+    fn unsupported(&mut self, message: &str) {
         self.diagnostics
-            .push(Diagnostic::error(self.span, message.to_string()));
+            .push(Diagnostic::unsupported(self.span, message));
     }
 
     /// The texel at `position` of a texture, or zero outside of it.
@@ -481,7 +482,8 @@ impl Lower {
             unreachable!("a texture");
         };
         let [Access::Index(position)] = place.path.as_slice() else {
-            self.error("a store to a texture must write a whole texel");
+            let message = "a store to a texture must write a whole texel";
+            self.diagnostics.push(Diagnostic::error(self.span, message));
             return;
         };
         let mut args = vec![texture];

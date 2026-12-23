@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use wgslift_syntax::Span;
+use wgslift_syntax::{Diagnostic, Span};
 
 use super::{children_mut, element, fold, is_resource, push_call, visit_block, visit_expr};
 use crate::ir::{
@@ -19,8 +19,6 @@ use crate::types::Type;
 
 /// The most functions that a module can get.
 const MAX_FUNCTIONS: usize = 4096;
-
-type Problem = (Span, String);
 
 struct Specializer<'m> {
     module: &'m mut Module,
@@ -38,7 +36,7 @@ struct Specializer<'m> {
 
 /// Removes the resource parameters and the arrays of resources from the functions that
 /// the entry point reaches.
-pub(super) fn specialize(module: &mut Module) -> Result<(), Problem> {
+pub(super) fn specialize(module: &mut Module) -> Result<(), Diagnostic> {
     let arrays: Vec<usize> = (0..module.globals.len())
         .filter(|&g| is_array(&module.globals[g].ty))
         .collect();
@@ -117,7 +115,7 @@ fn resource_params(f: &Function) -> Vec<usize> {
 }
 
 impl Specializer<'_> {
-    fn function(&mut self, f: usize) -> Result<(), Problem> {
+    fn function(&mut self, f: usize) -> Result<(), Diagnostic> {
         self.span = self.module.functions[f].span;
         let mut body = std::mem::take(&mut self.module.functions[f].body);
         let mut locals = std::mem::take(&mut self.module.functions[f].locals);
@@ -128,7 +126,7 @@ impl Specializer<'_> {
         Ok(())
     }
 
-    fn block(&mut self, block: &mut Block, locals: &mut Vec<Local>) -> Result<(), Problem> {
+    fn block(&mut self, block: &mut Block, locals: &mut Vec<Local>) -> Result<(), Diagnostic> {
         for stmt in block {
             match stmt {
                 Stmt::Local { init, .. } => {
@@ -174,7 +172,7 @@ impl Specializer<'_> {
     }
 
     /// Names the element that `place` is in. Returns the array when its index is computed.
-    fn place(&mut self, place: &mut Place, locals: &[Local]) -> Result<Option<usize>, Problem> {
+    fn place(&mut self, place: &mut Place, locals: &[Local]) -> Result<Option<usize>, Diagnostic> {
         for access in &mut place.path {
             if let Access::Index(i) = access {
                 self.expr(i, locals)?;
@@ -243,7 +241,7 @@ impl Specializer<'_> {
     }
 
     /// Names the element in `e`, a part of a resource that an atomic operation changes.
-    fn address(&mut self, e: &mut Expr, locals: &[Local]) -> Result<(), Problem> {
+    fn address(&mut self, e: &mut Expr, locals: &[Local]) -> Result<(), Diagnostic> {
         match &mut e.kind {
             ExprKind::Index(x, i) => {
                 self.expr(i, locals)?;
@@ -264,7 +262,7 @@ impl Specializer<'_> {
         }
     }
 
-    fn expr(&mut self, e: &mut Expr, locals: &[Local]) -> Result<(), Problem> {
+    fn expr(&mut self, e: &mut Expr, locals: &[Local]) -> Result<(), Diagnostic> {
         if let ExprKind::Address(part) = &mut e.kind {
             return self.address(part, locals);
         }
@@ -330,7 +328,7 @@ impl Specializer<'_> {
                     }) => resources.push(*g),
                     _ => {
                         let message = "a resource argument must be a resource variable";
-                        return Err((self.span, message.to_string()));
+                        return Err(Diagnostic::error(self.span, message));
                     }
                 }
             }
@@ -350,7 +348,7 @@ impl Specializer<'_> {
         f: usize,
         params: &[usize],
         resources: Vec<usize>,
-    ) -> Result<usize, Problem> {
+    ) -> Result<usize, Diagnostic> {
         let key = (f, resources);
         if let Some(&copy) = self.copies.get(&key) {
             return Ok(copy);
@@ -382,10 +380,10 @@ impl Specializer<'_> {
         Ok(copy)
     }
 
-    fn add(&mut self, function: Function) -> Result<usize, Problem> {
+    fn add(&mut self, function: Function) -> Result<usize, Diagnostic> {
         if self.module.functions.len() >= MAX_FUNCTIONS {
             let message = "the functions get too many different resources";
-            return Err((self.span, message.to_string()));
+            return Err(Diagnostic::unsupported(self.span, message));
         }
         self.module.functions.push(function);
         Ok(self.module.functions.len() - 1)
@@ -393,7 +391,7 @@ impl Specializer<'_> {
 
     /// Replaces the call `e`, which gets a computed element of `array`, by a call of a
     /// function with a `switch` over the elements.
-    fn switch(&mut self, e: &mut Expr, array: usize, locals: &[Local]) -> Result<(), Problem> {
+    fn switch(&mut self, e: &mut Expr, array: usize, locals: &[Local]) -> Result<(), Diagnostic> {
         let mut params: Vec<Param> = Vec::new();
         let mut names: Vec<Local> = Vec::new();
         let mut outer = Vec::new();
@@ -510,17 +508,18 @@ impl Specializer<'_> {
     }
 
     /// The global that is element `index` of `array`.
-    fn element(&self, array: usize, index: u32) -> Result<usize, Problem> {
+    fn element(&self, array: usize, index: u32) -> Result<usize, Diagnostic> {
         if index < self.len(array) {
             return Ok(self.elements[&array] + index as usize);
         }
         let name = &self.module.globals[array].name;
-        Err((self.span, format!("this index is outside of `{name}`")))
+        let message = format!("this index is outside of `{name}`");
+        Err(Diagnostic::error(self.span, message))
     }
 
-    fn unsupported(&self, array: usize) -> Problem {
+    fn unsupported(&self, array: usize) -> Diagnostic {
         let name = &self.module.globals[array].name;
         let message = format!("`{name}` needs a constant index here");
-        (self.span, message)
+        Diagnostic::unsupported(self.span, message)
     }
 }

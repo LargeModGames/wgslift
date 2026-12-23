@@ -181,6 +181,7 @@ fn diagnostics(list: &[Diagnostic], files: &SourceFiles) -> Vec<Value> {
                 Severity::Warning => "warning",
                 _ => "error",
             },
+            "unsupported": d.unsupported,
             "file": file.map(|f| &f.name),
             "line": line,
             "column": column,

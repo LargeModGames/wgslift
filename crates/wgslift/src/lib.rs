@@ -371,10 +371,11 @@ pub fn translate(name: &str, text: &str, options: Options<'_>) -> Result<Output,
             },
         );
         for d in extra {
-            diagnostics.push(Diagnostic::error(
-                d.span,
-                format!("in the predeclared `{decl_name}`: {}", d.message),
-            ));
+            let message = format!("in the predeclared `{decl_name}`: {}", d.message);
+            diagnostics.push(match d.unsupported {
+                true => Diagnostic::unsupported(d.span, message),
+                false => Diagnostic::error(d.span, message),
+            });
         }
         units.push(unit);
     }

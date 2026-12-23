@@ -58,7 +58,7 @@ pub(crate) fn check_nesting(module: &ir::Module, diagnostics: &mut Vec<Diagnosti
     for f in &module.functions {
         if body::nesting(&f.body) > body::MAX_NESTING {
             let message = format!("the statements of `{}` nest too deep for WGSL", f.name);
-            diagnostics.push(Diagnostic::error(f.span, message));
+            diagnostics.push(Diagnostic::unsupported(f.span, message));
         }
     }
 }

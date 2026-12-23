@@ -236,8 +236,8 @@ pub(crate) fn analyze(
         return None;
     }
     a.drop_overwritten_values();
-    if let Err((span, message)) = specialize::specialize(&mut a.module) {
-        a.error(span, message);
+    if let Err(problem) = specialize::specialize(&mut a.module) {
+        a.report(problem);
         return None;
     }
     fold::fold_module(&mut a.module, settings.dialect.legacy_multiply);
@@ -398,7 +398,7 @@ pub(crate) struct Analyzer<'a> {
     /// The index of the entry point.
     entry: Option<usize>,
     /// What the stage does not have, with the function that uses it.
-    stage_problems: Vec<(usize, Span, String)>,
+    stage_problems: Vec<(usize, Diagnostic)>,
     /// The problems with constants, such as a division by zero, in code that may never run.
     doubts: Vec<Diagnostic>,
     /// The first unsupported part of the declaration that is being analyzed.
@@ -481,6 +481,10 @@ pub(crate) struct Analyzer<'a> {
 
 impl Analyzer<'_> {
     pub fn error(&mut self, span: Span, message: impl Into<String>) -> Reported {
+        self.report(Diagnostic::error(span, message))
+    }
+
+    fn report(&mut self, mut problem: Diagnostic) -> Reported {
         let follows = match &self.func {
             Some(f) => f.unsupported,
             None => self.problem.is_some(),
@@ -491,11 +495,10 @@ impl Analyzer<'_> {
             if self.error_count > MAX_ERRORS {
                 return Reported;
             }
-            let mut message = message.into();
             if self.in_instance() {
-                message += &format!(", in `{}`", self.scope);
+                problem.message += &format!(", in `{}`", self.scope);
             }
-            self.diagnostics.push(Diagnostic::error(span, message));
+            self.diagnostics.push(problem);
         }
         Reported
     }
@@ -508,7 +511,8 @@ impl Analyzer<'_> {
             Some(f) if f.unsupported => {}
             Some(f) => {
                 f.unsupported = true;
-                self.stage_error(problem.0, problem.1);
+                let problem = Diagnostic::unsupported(problem.0, problem.1);
+                self.stage_problems.push((self.current, problem));
             }
             None => {
                 self.problem.get_or_insert(problem);
@@ -536,7 +540,7 @@ impl Analyzer<'_> {
         };
         let names = flat.names();
         if names.is_empty() {
-            self.error(problem.0, problem.1);
+            self.report(Diagnostic::unsupported(problem.0, problem.1));
             return;
         }
         for name in names {
@@ -554,8 +558,8 @@ impl Analyzer<'_> {
     /// Reports `message` if the entry point can reach the current function: a function
     /// for another stage can stand in the same source.
     pub fn stage_error(&mut self, span: Span, message: impl Into<String>) {
-        let problem = (self.current, span, message.into());
-        self.stage_problems.push(problem);
+        let problem = Diagnostic::error(span, message);
+        self.stage_problems.push((self.current, problem));
     }
 
     pub fn resolve_type(&mut self, t: &ast::TypeRef) -> R<Type> {
@@ -1221,7 +1225,8 @@ impl Analyzer<'_> {
         self.define_function(index, f);
         self.current = outer;
         if let Some((span, message)) = self.problem.take() {
-            self.stage_problems.push((index, span, message));
+            let problem = Diagnostic::unsupported(span, message);
+            self.stage_problems.push((index, problem));
         }
     }
 
@@ -1887,9 +1892,9 @@ impl Analyzer<'_> {
     /// reaches.
     fn report_stage_problems(&mut self) {
         let (reached, _) = reach(&self.module, |g| g.init.is_some() || g.entry_init.is_some());
-        for (function, span, message) in std::mem::take(&mut self.stage_problems) {
+        for (function, problem) in std::mem::take(&mut self.stage_problems) {
             if reached.get(function).copied().unwrap_or(true) {
-                self.error(span, message);
+                self.report(problem);
             }
         }
         // A function with an unsupported part is not complete.
@@ -2081,7 +2086,7 @@ fn resolve_interface(
     module.interface = interface;
     let span = module.functions[module.entry].span;
     let failed = !problems.is_empty();
-    diagnostics.extend(problems.into_iter().map(|p| Diagnostic::error(span, p)));
+    diagnostics.extend(problems);
     diagnostics.extend(warnings.into_iter().map(|w| Diagnostic::warning(span, w)));
     (!failed).then_some(())
 }
@@ -2095,14 +2100,15 @@ fn check_stage(module: &ir::Module, stage: Stage, diagnostics: &mut Vec<Diagnost
             Some(Resource::Texture(t)) => t.writable(),
             _ => false,
         };
-        let problem = if g.space == Space::Workgroup && stage != Stage::Compute {
-            "is `groupshared`, which works only in a compute shader"
+        diagnostics.push(if g.space == Space::Workgroup && stage != Stage::Compute {
+            let problem = "is `groupshared`, which works only in a compute shader";
+            Diagnostic::error(g.span, format!("`{}` {problem}", g.name))
         } else if writable && stage == Stage::Vertex {
-            "is writable, which WebGPU does not allow in a vertex shader"
+            let problem = "is writable, which WebGPU does not allow in a vertex shader";
+            Diagnostic::unsupported(g.span, format!("`{}` {problem}", g.name))
         } else {
             continue;
-        };
-        diagnostics.push(Diagnostic::error(g.span, format!("`{}` {problem}", g.name)));
+        });
     }
     (diagnostics.len() == before).then_some(())
 }

@@ -76,7 +76,7 @@ impl Parser<'_> {
             return self.static_assert(items);
         }
         if self.in_struct && self.at(Punct::Tilde) {
-            return Err(self.error(start, "destructors are not supported"));
+            return Err(self.unsupported(start, "destructors are not supported"));
         }
         self.declaration(start, attributes, None, items)
     }
@@ -227,7 +227,7 @@ impl Parser<'_> {
                     break;
                 }
             } else if template.is_some() {
-                return Err(self.error(name.span, "variable templates are not supported"));
+                return Err(self.unsupported(name.span, "variable templates are not supported"));
             } else {
                 let variable = self.declarator(name, &mut decl.attributes)?;
                 self.declare_value(&variable.name.name);
@@ -738,7 +738,7 @@ impl Parser<'_> {
         let start = self.here();
         self.pos += 1;
         if !self.at(Punct::Lt) {
-            return Err(self.error(start, "explicit instantiations are not supported"));
+            return Err(self.unsupported(start, "explicit instantiations are not supported"));
         }
         self.pos += 1;
         self.open_scope();
@@ -790,7 +790,7 @@ impl Parser<'_> {
     fn template_param(&mut self) -> PResult<TemplateParam> {
         let start = self.here();
         if self.at_word("template") {
-            return Err(self.error(start, "template template parameters are not supported"));
+            return Err(self.unsupported(start, "template template parameters are not supported"));
         }
         let ty = if self.eat_word("typename") || self.eat_word("class") {
             None

@@ -16,6 +16,7 @@ pub enum Severity {
 
 /// A message about the input, with the place it refers to.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Diagnostic {
     /// Error or warning.
     pub severity: Severity,
@@ -23,6 +24,9 @@ pub struct Diagnostic {
     pub message: String,
     /// Where it is wrong.
     pub span: Span,
+    /// An error in HLSL that may be right: WGSL has no form for it, or wgslift has no
+    /// translation yet.
+    pub unsupported: bool,
 }
 
 impl Diagnostic {
@@ -32,6 +36,15 @@ impl Diagnostic {
             severity: Severity::Error,
             message: shorten(message.into()),
             span,
+            unsupported: false,
+        }
+    }
+
+    /// An error at `span` in HLSL that may be right, but has no translation.
+    pub fn unsupported(span: Span, message: impl Into<String>) -> Diagnostic {
+        Diagnostic {
+            unsupported: true,
+            ..Diagnostic::error(span, message)
         }
     }
 
@@ -41,6 +54,7 @@ impl Diagnostic {
             severity: Severity::Warning,
             message: message.into(),
             span,
+            unsupported: false,
         }
     }
 
