@@ -375,6 +375,13 @@ async function test({ send, run }) {
   await open("#s=q64FAA");
   same("a wrong link", await run(`$("#translated").textContent`), "There is no shader in this link, so this is an example.");
 
+  // HLSL that WGSL cannot express is no mistake of the user.
+  await open("#own", { storage: { own: free(`Texture2D t; SamplerState s;
+float4 main(float2 uv : TEXCOORD0) : SV_Target { uint status; return t.Sample(s, uv, int2(0, 0), 0.5, status); }`, {}) } });
+  await until("not supported", `$("#translated").className === "doubt" && shown("#strip")`);
+  same("the label", await run(`[$("#translated").textContent, $("#problem b").textContent.split(", ")[1], !!$("#files .wrong")]`),
+    ["1 not supported", "not supported", false]);
+
   // Without WebGPU.
   for (const [mode, text] of [["no-webgpu", "This browser has no WebGPU"], ["no-adapter", "no graphics card"]]) {
     await open("", { mode });
@@ -418,35 +425,26 @@ async function test({ send, run }) {
   await shot("numbers");
 
   // A change that is too slow does not take the place of the program before it.
-  if (gpu) {
-    await open("#own", { storage: { own: free(`float4 main(float2 uv : TEXCOORD0) : SV_Target
+  await open("#own", { storage: { own: free(`float4 main(float2 uv : TEXCOORD0) : SV_Target
 {
 #ifdef CHANGED
     return float4(uv, 0, 1);
 #endif
     return 0.5;
 }`, {}) } });
-    await until("the first text", runs);
-    await run(`$("#play").click()`);
-    await sleep(500);
-    await run("slow = true");
-    await write("#define CHANGED\n");
-    const refused = `$("#notice").innerText.includes("so the change does not run")`;
-    await until("a slow change", refused);
-    if (await run(`(${difference})("${await picture()}")`) >= 32) problem("a slow change takes the place of the program before it");
-    await run("slow = false");
-    await run(`$("#notice button").click()`);
-    await until("the change", `!shown("#notice") && ${good}`);
-    await sleep(500);
-    if (await run(`(${difference})("${await picture()}")`) < 32) problem("Run again does not run the change");
-  }
-
-  // HLSL that WGSL cannot express is no mistake of the user.
-  await open("#own", { storage: { own: free(`Texture2D t; SamplerState s;
-float4 main(float2 uv : TEXCOORD0) : SV_Target { uint status; return t.Sample(s, uv, int2(0, 0), 0.5, status); }`, {}) } });
-  await until("not supported", `$("#translated").className === "doubt" && shown("#strip")`);
-  same("the label", await run(`[$("#translated").textContent, $("#problem b").textContent.split(", ")[1], !!$("#files .wrong")]`),
-    ["1 not supported", "not supported", false]);
+  await until("the first text", runs);
+  await run(`$("#play").click()`);
+  await sleep(500);
+  await run("slow = true");
+  await write("#define CHANGED\n");
+  const refused = `$("#notice").innerText.includes("so the change does not run")`;
+  await until("a slow change", refused);
+  if (await run(`(${difference})("${await picture()}")`) >= 32) problem("a slow change takes the place of the program before it");
+  await run("slow = false");
+  await run(`$("#notice button").click()`);
+  await until("the change", `!shown("#notice") && ${good}`);
+  await sleep(500);
+  if (await run(`(${difference})("${await picture()}")`) < 32) problem("Run again does not run the change");
 
   // The user chooses the format of a texture that the shader writes.
   await open("#own", { storage: { own: free(compute("RWTexture2D<float4> image", "image[id.xy] = float4(id.xy / 64.0, 0, 1);"), {}) } });
@@ -456,6 +454,15 @@ float4 main(float2 uv : TEXCOORD0) : SV_Target { uint status; return t.Sample(s,
   await until("a format", `$("#output").shadowRoot.textContent.includes("rgba16float") && ${good}`);
   await sleep(500);
   same("the format", await run(`[$("#panel-bindings select")?.value, shown("#notice")]`), ["rgba16float", false]);
+
+  // The options of the user are in the WGSL also after WebGPU has built it.
+  await open("#own", { storage: { own: free(`float4 main(float2 uv : TEXCOORD0) : SV_Target
+{
+    for (int i = 0; i < 3; i++) uv = frac(uv * 2);
+    return float4(uv, 0, 1);
+}`, { loop_limit: 4321 }) } });
+  await until("a shader with a limit", runs);
+  same("the loop limit", await run(`$("#output").shadowRoot.textContent.includes("4321u")`), true);
 
   // The numbers of a compute shader, exact.
   await open("#own", { storage: { own: free(compute("uint big = 4294967295; RWStructuredBuffer<float> o",
