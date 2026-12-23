@@ -1,8 +1,10 @@
-// Runs the module and the layout in Node.js, without a GPU: node test.mjs
+// Runs the module and the layouts in Node.js, without a GPU: node test.mjs
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import init, { translate } from "./pkg/wgslift_browser.js";
 import { layoutEntries } from "./layout.js";
+import { trianglePipeline } from "./triangle.js";
+import { types } from "./types.mjs";
 
 const wasm = new URL("./pkg/wgslift_browser_bg.wasm", import.meta.url);
 await init({ module_or_path: await readFile(wasm) });
@@ -34,4 +36,44 @@ assert.deepEqual(find("texture"), [
 assert.deepEqual(find("sampler"), [{ type: "filtering" }]);
 assert.equal(find("storageTexture")[0].access, "write-only");
 assert.throws(() => translate("float4 main() : SV_Target { return x; }", "fragment", "main"));
+
+// The pipeline of two stages, with a device that gives each descriptor back.
+globalThis.GPUShaderStage = { VERTEX: 1, FRAGMENT: 2 };
+const device = new Proxy({}, { get: () => (descriptor) => descriptor });
+const pipeline = await trianglePipeline(device, "bgra8unorm");
+assert.deepEqual(pipeline.layout.bindGroupLayouts[0].entries, [
+  { binding: 0, visibility: 3, buffer: { type: "uniform", minBindingSize: 64 } },
+  { binding: 1, visibility: 3, buffer: { type: "uniform", minBindingSize: 16 } },
+  { binding: 100, visibility: 3, texture: { sampleType: "float", viewDimension: "2d", multisampled: false } },
+  { binding: 300, visibility: 3, sampler: { type: "filtering" } },
+]);
+const { vertex, fragment } = pipeline;
+assert.match(vertex.module.code, /@group\(0\) @binding\(0\) var<uniform> Object[^]*@vertex\s+fn vs\(/);
+assert.match(fragment.module.code, /@group\(0\) @binding\(1\) var<uniform> Material[^]*@fragment\s+fn ps\(/);
+assert.deepEqual([vertex.entryPoint, fragment.entryPoint], ["vs", "ps"]);
+
+// reflection.d.ts has the fields and the kinds that the module gives.
+const everything = `
+struct Light { float3 color; bool on; };
+cbuffer Frame { row_major float2x3 turn; Light lights[2]; float gain = 2; };
+Texture2D<uint> ids[2] : register(t0);
+Texture2D<float> shadow : register(t2);
+SamplerComparisonState compare : register(s0);
+StructuredBuffer<Light> all : register(t3);
+AppendStructuredBuffer<float> found : register(u0);
+RWTexture2D<float> sum : register(u1);
+
+[numthreads(512, 1, 1)]
+void main(uint3 id : SV_DispatchThreadID) {
+    float x = lights[id.x % 2].on * gain * turn[0].x + all[id.x].color.x + ids[1][id.xy];
+    sum[id.xy] += WaveActiveSum(x) * shadow.SampleCmpLevelZero(compare, 0, 0.5);
+    found.Append(x);
+}`;
+const inputs = "float4 main(uint i : SV_VertexID, float4 p : POSITION) : SV_Position { return p * i; }";
+const all = [JSON.parse(translate(everything, "compute", "main")).reflection, reflection];
+all.push(JSON.parse(translate(inputs, "vertex", "main")).reflection);
+for (const one of all) assert.ok(types.Reflection(one), JSON.stringify(one));
+assert.equal(new Set(all.flatMap((one) => one.bindings.map((b) => b.kind.type))).size, 6);
+assert.ok(!types.Reflection({ ...reflection, features: null }));
+assert.ok(!types.Binding({ ...reflection.bindings[0], more: 1 }));
 console.log("ok");

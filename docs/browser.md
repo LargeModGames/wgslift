@@ -4,8 +4,10 @@ wgslift has no npm package. You build a small module with
 [wasm-bindgen](https://wasm-bindgen.github.io/wasm-bindgen/), which exports what your page needs.
 [`examples/browser`](../examples/browser) is a complete page.
 
-When the shaders are known before, translate them in [the build](build-scripts.md). The page then
-needs no module.
+When the shaders are known before, translate them in the build, as in
+[Node and Vite](build-scripts.md#node-and-vite). The page then needs no module.
+
+The WGSL was tried in Chrome 159 on Windows with an NVIDIA GPU. Firefox and Safari were not tried.
 
 ## The module
 
@@ -23,6 +25,8 @@ pub fn translate(source: &str, stage: &str, entry: &str) -> Result<String, Strin
             other => return Err(format!("unknown stage `{other}`")),
         },
         entry_point: entry.to_string(),
+        // Two stages of one pipeline find a resource at the place of its `register(...)`.
+        bindings: Bindings::Registers(Default::default()),
         ..Default::default()
     };
     let output = wgslift::translate("shader.hlsl", source, options).map_err(|e| e.to_string())?;
@@ -97,9 +101,37 @@ function resource(kind) {
     }
 ```
 
+[`reflection.d.ts`](../examples/browser/reflection.d.ts) has the types of the reflection for
+TypeScript.
+
+## A vertex and a pixel shader
+
+The two stages share one layout. This is from
+[`triangle.js`](../examples/browser/triangle.js):
+
+<!-- from: examples/browser/triangle.js -->
+```js
+const bindings = new Map();
+for (const binding of [...vertex.reflection.bindings, ...pixel.reflection.bindings]) {
+  const { name } = bindings.get(binding.binding) ?? binding;
+  if (name !== binding.name) throw new Error(`${name} and ${binding.name} have one place`);
+  bindings.set(binding.binding, binding);
+}
+const layout = device.createBindGroupLayout({
+  entries: layoutEntries([...bindings.values()], GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT),
+});
+```
+
+This works when the HLSL gives each resource its own register. Without registers, two resources can
+get one place. Then translate the pixel shader with `group: 1` in the `Options`. When the stages use
+one texture in two ways, see
+[how to merge the entries](engine-integration.md#bind-groups-that-several-shaders-share).
+
 ## Notes
 
 - Translate in a [worker](https://developer.mozilla.org/docs/Web/API/Web_Workers_API) when the
-  shaders are large or come from users. A worker that takes too long can be stopped.
+  shaders are large or come from users. A worker that takes too long can be stopped. For shaders
+  of users also set `Options::loop_limit`, see
+  [Shaders of users](engine-integration.md#shaders-of-users).
 - For wave functions, ask the adapter for the feature `subgroups`. `reflection.features` lists it.
 - `node test.mjs` in the folder of the example runs the module without a browser.

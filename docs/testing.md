@@ -52,6 +52,8 @@ What this does not show:
 
 - The cases are small, and somebody chose them. The random programs use only a part of HLSL.
 - So far they ran on one computer with Windows and an NVIDIA GPU.
+- They run in wgpu, not in a browser. The playground was tried in Chrome 159 on that computer.
+  Firefox and Safari were not tried.
 - Most cases use the dialects `d3d9` and `modern`. Few use `d3d11`.
 
 ## Shaders of other projects

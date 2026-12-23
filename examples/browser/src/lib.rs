@@ -1,7 +1,7 @@
 //! wgslift for a web page.
 
 use wasm_bindgen::prelude::wasm_bindgen;
-use wgslift::{Options, Stage};
+use wgslift::{Bindings, Options, Stage};
 
 /// Translates `source` and returns JSON with `wgsl` and `reflection`. An error in the
 /// shader is an exception with the messages as its text.
@@ -15,6 +15,8 @@ pub fn translate(source: &str, stage: &str, entry: &str) -> Result<String, Strin
             other => return Err(format!("unknown stage `{other}`")),
         },
         entry_point: entry.to_string(),
+        // Two stages of one pipeline find a resource at the place of its `register(...)`.
+        bindings: Bindings::Registers(Default::default()),
         ..Default::default()
     };
     let output = wgslift::translate("shader.hlsl", source, options).map_err(|e| e.to_string())?;
