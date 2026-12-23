@@ -26,6 +26,7 @@ Most shaders give the same result in both. These are the main differences that c
 | `a[i++] = i` | the index runs first | the value runs first |
 | The variable of a `for` | visible after the loop | not visible after the loop |
 | The preprocessor | as in FXC | as in C |
+| [A few matrices and minimum types](layouts.md#where-fxc-and-dxc-differ) in a `cbuffer` | the offsets of FXC | the offsets of DXC |
 
 <!-- file: effects.hlsl -->
 ```hlsl

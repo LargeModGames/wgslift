@@ -71,7 +71,7 @@ count.hlsl:4:20: error: WGSL has no atomic operations on textures; use a buffer
 | Black or white pixels that flicker | A NaN or infinity. For Direct3D 9 shaders use the dialect `d3d9`, and check a promise of `--input-limit` |
 | Everything is blurred a little | The half-pixel offset of Direct3D 9: see [Half a pixel](direct3d9.md#half-a-pixel) |
 | The colors are too dark or too light | The texture or the render target needs a format with `-srgb`, as in Direct3D |
-| Values in a buffer are wrong | The buffer is too small, or the host packs it by the rules of WGSL. Compare with the offsets in the [reflection](reflection.md) |
+| Values in a buffer are wrong | The buffer is too small, the host packs it by the rules of WGSL, or [the dialect](layouts.md#where-fxc-and-dxc-differ) is not the one of your compiler. Compare with the offsets in the [reflection](reflection.md) |
 
 [Semantics](semantics.md) lists every known difference from Direct3D.
 
