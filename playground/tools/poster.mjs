@@ -8,6 +8,7 @@
 //   --set <path>=<n>   A parameter; `,` between the parts of a vector
 //   --camera <pitch>,<yaw>,<distance>
 //   --mouse <x>,<y>[,1]
+//   --smooth <n>       Draw it n times as large and shrink it (default: 2)
 //   --settle <n>       The frames in the mean of a still picture (default: 64)
 //   --clip <frames>,<per second>
 //   --limit <seconds>  For one example (default: 120)
@@ -30,6 +31,7 @@ const { values: options, positionals: examples } = parseArgs({
   options: {
     size: { ...text, default: "640x360" }, out: text, time: text, camera: text, mouse: text,
     set: { ...text, multiple: true, default: [] }, settle: { ...text, default: "64" },
+    smooth: { ...text, default: "2" },
     clip: { ...text, default: "1,30" }, limit: { ...text, default: "120" }, pkg: text,
     "no-loop-limit": { type: "boolean" },
   },
@@ -40,7 +42,7 @@ const out = options.out ?? join(root, "web/examples/%/poster.webp");
 const [frames, fps] = list(options.clip);
 const request = {
   size: list(options.size, "x"), time: options.time && +options.time, camera: list(options.camera),
-  mouse: list(options.mouse), settle: +options.settle, clip: { frames, fps },
+  mouse: list(options.mouse), settle: +options.settle, smooth: +options.smooth, clip: { frames, fps },
   values: Object.fromEntries(options.set.map((s) => s.split("=")).map(([k, v]) => [k, list(v)])),
   loops: !options["no-loop-limit"], type: `image/${extname(out).slice(1)}`, quality: 0.86,
 };

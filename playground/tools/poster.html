@@ -9,9 +9,11 @@ import { createProgram, openDevice } from "./web/js/gpu/index.js";
 const format = "rgba8unorm";
 let gpu;
 
-async function encode(size, pixels, type, quality) {
-  const canvas = new OffscreenCanvas(...size);
-  canvas.getContext("2d").putImageData(new ImageData(pixels, ...size), 0, 0);
+async function encode(size, pixels, small, type, quality) {
+  const canvas = new OffscreenCanvas(...small);
+  const context = canvas.getContext("2d");
+  context.imageSmoothingQuality = "high";
+  context.drawImage(await createImageBitmap(new ImageData(pixels, ...size)), 0, 0, ...small);
   const bytes = new Uint8Array(await (await canvas.convertToBlob({ type, quality })).arrayBuffer());
   let text = "";
   for (let i = 0; i < bytes.length; i += 4096) text += String.fromCharCode(...bytes.subarray(i, i + 4096));
@@ -19,7 +21,7 @@ async function encode(size, pixels, type, quality) {
 }
 
 // Draws an example into a texture and gives { images: [base64], log }.
-globalThis.poster = async (id, { size, time, values, camera, mouse, type, quality, settle, clip, loops }) => {
+globalThis.poster = async (id, { size: small, smooth, time, values, camera, mouse, type, quality, settle, clip, loops }) => {
   if (!gpu) {
     await init();
     gpu = await openDevice();
@@ -27,6 +29,7 @@ globalThis.poster = async (id, { size, time, values, camera, mouse, type, qualit
     gpu.lost.then(({ message }) => console.log(`lost: ${message}`));
   }
   const { device } = gpu;
+  const size = small.map((n) => n * smooth);
   const base = `web/examples/${id}/`;
   const example = await (await fetch(`${base}example.json`)).json();
   example.text = Object.fromEntries(await Promise.all(example.files.map(async (file) =>
@@ -75,7 +78,7 @@ globalThis.poster = async (id, { size, time, values, camera, mouse, type, qualit
       pixels.set(bytes.subarray(y * bytesPerRow, y * bytesPerRow + size[0] * 4), y * size[0] * 4);
     }
     copy.destroy();
-    return [await encode(size, pixels, type, quality), times];
+    return [await encode(size, pixels, small, type, quality), times];
   };
 
   let now = 0;
