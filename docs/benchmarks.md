@@ -218,9 +218,11 @@ Not run yet.
 ### Making a pipeline object
 
 The time that wgpu needs for the WGSL: to read and validate it (`create_shader_module`), and to
-make a compute pipeline with an automatic layout. wgpu turns the WGSL into HLSL and calls DXC for
-Direct3D 12, or into SPIR-V for Vulkan, and the driver compiles that. Each round has a new device
-and new names for the entry points, so that the driver does not find an old result in its cache.
+make a compute pipeline with an automatic layout. For Vulkan, wgpu turns the WGSL into SPIR-V. For
+Direct3D 12 it turns the WGSL into HLSL, and FXC or DXC compiles that. The driver compiles the
+result. Each round has a new device, and each object has its own name for the entry point. So neither
+wgpu nor the driver finds an old result in a cache. A shader is left out for every pipeline when one
+object needs more than a second.
 Only compute shaders that every pipeline translates are here, and only the ones that wgpu accepts
 from all of them count for the time.
 
@@ -236,6 +238,10 @@ of 64 MiB. The result has to be right before the time counts. The times are the 
 card around one compute pass, and the pipelines take turns in a random order. Each pipeline has the
 first set of its adapted flags that gives a right result. "No result" means that wgpu rejects the
 WGSL or that values are wrong. That can also be a defect of wgpu.
+
+The times belong to the WGSL together with wgpu and its compiler, not to the WGSL alone. wgpu takes
+FXC for Direct3D 12 when it finds no DXC, and the two can give other times for the same WGSL. So each
+of them has its own table. None of the three shaders has a table of constants.
 
 wgslift clamps the index of a read or a write in the WGSL itself, unless `--no-bounds-checks` is
 given. wgpu adds its own checks to the code of every pipeline. A difference of a few percent says

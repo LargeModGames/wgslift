@@ -95,14 +95,15 @@ you tell anybody: read the WGSL, try another WebGPU, and try the newest release 
 ## Graphics card
 
 ```
-cargo run --release -- gpu --results results/dev --table create --shaders work/dev/shaders.jsonl --backend dx12
-cargo run --release -- gpu --results results/dev --table run --backend dx12
+cargo run --release -- gpu --results results/dev --table create --shaders work/dev/shaders.jsonl --backend dx12-dxc
+cargo run --release -- gpu --results results/dev --table run --backend dx12-dxc
 ```
 
 `create` makes pipeline objects from the WGSL of each pipeline and does not run them. `run` has
 three shaders of ours, for a few milliseconds each, and checks their result first. Do the same with
-`--backend vulkan`. Each command stops after 4.5 minutes, and at once when the device is lost.
-Nothing else may use the card. `--warp` is a trial without it.
+`--backend dx12-fxc` and `--backend vulkan`: wgpu gives its HLSL to DXC or FXC, and the times
+depend on that. `dx12-dxc` uses the pinned DXC. Each command stops after 4.5 minutes, and at once
+when the device is lost. Nothing else may use the card. `--warp` is a trial without it.
 
 ## Report
 
