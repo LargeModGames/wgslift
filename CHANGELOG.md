@@ -24,8 +24,6 @@ changes.
   `"unfilterable-float"`, `arrayIndex`. `--reflect` adds a `version` and the `stage`.
 - `Options` has new fields, and its lifetime can no longer be shortened behind a wrapper,
   because `bindings` can hold a function.
-- `COLORn` takes location n + 8 in every stage, and other semantics take the first free
-  locations, so a vertex and a pixel shader that are translated on their own fit together.
 - A pixel shader output always has 4 components, as WebGPU needs for an RGBA target.
 - `SV_Position.w` in a pixel shader is the w of the vertex shader. WebGPU gives 1 / w.
 - `wgslift-syntax`: `Namespace::name` is an `Ident`, `BufferBlock::nested` holds the
