@@ -529,7 +529,12 @@ impl Lower {
                 _ => None,
             },
             ExprKind::Index(x, i) => {
-                let cell = self.cell(x)?;
+                let mut lowered = x.clone();
+                let cell = self.cell(&mut lowered)?;
+                if cell.shares_registers() && !matches!(i.kind, ExprKind::Literal(_)) {
+                    return None;
+                }
+                *x = lowered;
                 self.expr(i);
                 let index = (**i).clone();
                 Some(match cell.repr {

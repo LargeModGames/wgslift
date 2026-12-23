@@ -326,6 +326,28 @@ fn a_function_can_take_a_constant_buffer() {
 }
 
 #[test]
+fn a_computed_index_finds_a_row_in_half_a_register() {
+    let read = |declaration: &str, value: &str| {
+        let source = format!(
+            "{declaration} m[3];
+             float4 main(float4 p : TEXCOORD0) : COLOR0 {{ int i = p.x; return {value}; }}"
+        );
+        let options = Options {
+            dialect: Dialect::d3d9_legacy(),
+            ..Options::default()
+        };
+        translate("test.hlsl", &source, options).expect(value).wgsl
+    };
+    let rows = "mat3x2<f32>(uniforms.m[2i].xy, uniforms.m[2i].zw, uniforms.m[3i].xy)";
+    let wgsl = read("float3x2", "m[1][i].x");
+    assert!(wgsl.contains(&format!("{rows}[i].x")), "{wgsl}");
+    let wgsl = read("column_major float2x3", "m[1][0][i]");
+    assert!(wgsl.contains(&format!("transpose({rows})[0i]")), "{wgsl}");
+    let wgsl = read("column_major float2x3", "m[1][i].y");
+    assert!(wgsl.contains("uniforms.m[2i][i + 2i]"), "{wgsl}");
+}
+
+#[test]
 fn the_initial_value_of_a_global_is_reflected() {
     let out = d3d11(
         "float2x2 m = { 1, 2, 3, 4 }; const int k[2] = { 5, 6 };

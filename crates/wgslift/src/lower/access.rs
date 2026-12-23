@@ -306,6 +306,15 @@ impl Cell {
         }
     }
 
+    /// An index of this chooses one of two rows, or columns, in a register. Only the value of
+    /// the whole matrix can take a computed one.
+    pub fn shares_registers(&self) -> bool {
+        matches!(&self.repr, Repr::Registers(layout, _) if matches!(
+            layout.shape,
+            Shape::Matrix { column_major, stride: 8, .. } if column_major == self.row.is_some()
+        ))
+    }
+
     /// Memory holds this matrix column by column.
     fn is_column_major(&self) -> bool {
         match &self.repr {
@@ -339,6 +348,7 @@ impl Position {
             position.offset += i * stride;
             return position;
         }
+        debug_assert_eq!(stride % 16, 0, "whole registers");
         let ty = index.ty.clone();
         let index = match stride / 16 {
             1 => index,
