@@ -2486,8 +2486,10 @@ impl Analyzer<'_> {
         let cond = self.convert(cond, &cond_ty, span, false);
         // WGSL `select` takes only scalars and vectors.
         if matches!(ty, Type::Matrix { .. }) {
-            if !self.in_function() {
-                return Err(self.error(span, "this is not allowed in the value of a global"));
+            if let (false, Some(all)) = (self.in_function(), shape(&ty)) {
+                // The value of a global has no branches, so each row is selected.
+                let cond = self.convert(cond, &with_shape(Scalar::Bool, all), span, false);
+                return self.select([cond, a, b], span);
             }
             // Both values are computed, also when a call in one has effects.
             let mut side = |value: Expr| {

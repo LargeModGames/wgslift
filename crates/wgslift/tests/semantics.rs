@@ -177,6 +177,17 @@ fn matrix_elements_can_be_written_together() {
 }
 
 #[test]
+fn a_global_can_choose_between_two_matrices() {
+    check_with(
+        "static const int N = 3;
+        static float s = 1;
+        static const float2x2 A = N > 2 ? float2x2(1, 2, 3, 4) : float2x2(5, 6, 7, 8);
+        static float2x2 B = s > 1 ? A : A * 2;",
+        &[("return float4(A[0], B[1]);", [1., 2., 6., 8.])],
+    );
+}
+
+#[test]
 fn a_matrix_converts_to_smaller_and_equal_sizes() {
     check(&[
         (
