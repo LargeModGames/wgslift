@@ -39,20 +39,25 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Wgslift => "wgslift",
-            Kind::Slang => "slang",
-            Kind::DxcO3 => "dxc -O3 (SPIR-V only)",
-            Kind::DxcOd => "dxc -Od (SPIR-V only)",
-            Kind::DxcNaga => "dxc-naga",
+            Kind::Slang => "Slang",
+            Kind::DxcO3 => "DXC -O3 (SPIR-V only)",
+            Kind::DxcOd => "DXC -Od (SPIR-V only)",
+            Kind::DxcNaga => "DXC + naga",
         }
     }
 
     /// The pipeline of `tools.toml` whose first command has the flags.
-    fn pipeline(self) -> &'static str {
+    pub fn pipeline(self) -> &'static str {
         match self {
             Kind::Wgslift => "wgslift",
             Kind::Slang => "slang",
             Kind::DxcO3 | Kind::DxcOd | Kind::DxcNaga => "dxc-naga",
         }
+    }
+
+    /// The output is WGSL.
+    pub fn is_whole(self) -> bool {
+        !matches!(self, Kind::DxcO3 | Kind::DxcOd)
     }
 }
 
@@ -208,6 +213,14 @@ pub struct Slang {
     source: unsafe extern "C" fn(*mut c_void, c_int) -> *const c_char,
     messages: unsafe extern "C" fn(*mut c_void) -> *const c_char,
     destroy: unsafe extern "C" fn(*mut c_void),
+    end: unsafe extern "C" fn(*mut c_void),
+}
+
+impl Drop for Slang {
+    fn drop(&mut self) {
+        // SAFETY: no request of the session is alive.
+        unsafe { (self.end)(self.session) }
+    }
 }
 
 impl Slang {
@@ -231,6 +244,7 @@ impl Slang {
                 source: std::mem::transmute(find(s!("spGetEntryPointSource"))?),
                 messages: std::mem::transmute(find(s!("spGetDiagnosticOutput"))?),
                 destroy: std::mem::transmute(find(s!("spDestroyCompileRequest"))?),
+                end: std::mem::transmute(find(s!("spDestroySession"))?),
             })
         }
     }

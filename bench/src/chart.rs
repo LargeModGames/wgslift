@@ -215,12 +215,9 @@ pub fn bars(title: &str, rows: &[Bar]) -> String {
 }
 
 /// The part of the shaders that a compiler finishes within a time, on a logarithmic axis.
-pub fn curves(curves: &[Curve]) -> String {
+pub fn curves(title: &str, curves: &[Curve]) -> String {
     let (left, top, bottom) = (64.0, 74.0, 354.0);
-    let mut svg = Svg::new(
-        "Shaders that are done within a time, in a warm process",
-        400.0,
-    );
+    let mut svg = Svg::new(title, 400.0);
     let series = curves
         .iter()
         .zip(COLORS)
@@ -275,7 +272,12 @@ mod tests {
 
     #[test]
     fn a_chart_of_nothing_is_still_a_chart() {
-        for svg in [ranges(&[]), stacks(&[]), bars("a & b", &[]), curves(&[])] {
+        for svg in [
+            ranges(&[]),
+            stacks(&[]),
+            bars("a & b", &[]),
+            curves("c", &[]),
+        ] {
             assert!(svg.starts_with("<svg") && svg.ends_with("</svg>\n"));
             assert!(!svg.contains("NaN") && !svg.contains("inf"));
         }

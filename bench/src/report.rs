@@ -49,11 +49,11 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         let samples: Vec<Sample> = shaders::lines(&speed)?;
         let sets: Sets = json(&results.join("speed-sets.json"))?;
         let speed = Speed::new(&samples, &sets, &listed);
-        fill(&mut text, "process", &speed.process())?;
+        fill(&mut text, "process", &speed.process(tools))?;
         fill(&mut text, "batch", &speed.batch())?;
         fill(&mut text, "start", &speed.start())?;
         fill(&mut text, "pipeline", &speed.pipeline(tools))?;
-        chart("process.svg", chart::curves(&speed.curves()))?;
+        chart("process.svg", speed.process_chart())?;
         chart("start.svg", speed.start_chart())?;
         chart("pipeline.svg", speed.pipeline_chart(tools))?;
     }
@@ -470,6 +470,14 @@ impl<'a> Speed<'a> {
         }
     }
 
+    /// The title of a chart, which people can copy without the page.
+    fn caption(&self, table: &str, text: &str) -> String {
+        match self.warning(table).is_empty() {
+            true => text.to_string(),
+            false => format!("{text} (a trial on a busy machine)"),
+        }
+    }
+
     /// The factor between the times of two tools: its geometric mean over the shaders, with
     /// the 95 % interval over the projects.
     fn factor(&self, medians: &Medians, tool: &str, ids: &[String]) -> Option<(f64, f64, f64)> {
@@ -534,7 +542,7 @@ impl<'a> Speed<'a> {
         table.0
     }
 
-    fn process(&self) -> String {
+    fn process(&self, tools: &Tools) -> String {
         let mut out = self.warning("process");
         let names: Vec<(&str, &str)> = self.tools("process").iter().map(|t| (*t, *t)).collect();
         let _ = write!(
@@ -547,8 +555,9 @@ impl<'a> Speed<'a> {
             let names: Vec<(&str, &str)> = kinds.iter().map(|k| (k.name(), k.name())).collect();
             let _ = write!(
                 out,
-                "\nThe {} shaders that wgslift and {pipeline} translate:\n\n{}",
+                "\nThe {} shaders that wgslift and {} translate:\n\n{}",
                 ids.len(),
+                title(tools, pipeline),
                 self.latency(&self.process, &names, ids)
             );
         }
@@ -561,7 +570,8 @@ impl<'a> Speed<'a> {
         }
         let _ = write!(
             out,
-            "\nTo load and make a compiler, which is not in the times above:\n\n{}",
+            "\nTo load the library and make a compiler, which is not in the times above. wgslift and \
+             naga are a part of the program that measures.\n\n{}",
             ready.0
         );
         out + "\nHow steady the samples are:\n\n" + &self.noise("process")
@@ -663,12 +673,18 @@ impl<'a> Speed<'a> {
         )
     }
 
-    fn curves(&self) -> Vec<Curve> {
+    fn process_chart(&self) -> String {
         let curves = self.tools("process").into_iter().map(|tool| Curve {
             name: tool.to_string(),
             values: self.times(&self.process, tool, &self.sets.all),
         });
-        curves.collect()
+        chart::curves(
+            &self.caption(
+                "process",
+                "Shaders that are done within a time, in a warm process",
+            ),
+            &curves.collect::<Vec<_>>(),
+        )
     }
 
     fn start_chart(&self) -> String {
@@ -678,7 +694,10 @@ impl<'a> Speed<'a> {
             own: tool == "wgslift",
         });
         chart::bars(
-            "Start of each program with the smallest shader, median",
+            &self.caption(
+                "start",
+                "Start of each program with the smallest shader, median",
+            ),
             &bars.collect::<Vec<_>>(),
         )
     }
@@ -694,7 +713,10 @@ impl<'a> Speed<'a> {
         });
         let bars: Vec<Bar> = bars.filter(|b| !b.value.is_nan()).collect();
         chart::bars(
-            "From the HLSL file to the WGSL file with new processes, median",
+            &self.caption(
+                "pipeline",
+                "From the HLSL file to the WGSL file with new processes, median",
+            ),
             &bars,
         )
     }

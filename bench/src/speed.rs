@@ -199,15 +199,22 @@ impl Bench<'_> {
         }
         let mut compilers = HashMap::new();
         for kind in Kind::ALL {
+            // wgslift and naga are a part of this program, and DXC is one library.
+            let library = match kind {
+                Kind::Slang => Some("Slang"),
+                Kind::DxcO3 => Some("DXC"),
+                _ => None,
+            };
             for round in 0..READY {
                 let start = Instant::now();
                 let compiler = Compiler::new(self.tools, kind)?;
                 let time = start.elapsed();
                 compilers.insert(kind.name(), compiler);
-                if !self.is_done("ready", kind.name(), "", round) {
+                let Some(name) = library else { break };
+                if !self.is_done("ready", name, "", round) {
                     self.add(Sample {
                         table: "ready".into(),
-                        tool: kind.name().into(),
+                        tool: name.into(),
                         shader: String::new(),
                         round,
                         ns: time.as_nanos() as u64,
@@ -236,15 +243,14 @@ impl Bench<'_> {
                 let size = size.map_err(|e| format!("{} {id}: {e}", kind.name()))?;
                 let Some(round) = recorded else {
                     // The library has to do the same work as the program.
-                    match self.sizes.get(&(kind.name().into(), id.to_string())) {
-                        Some(bytes) if *bytes != size => {
-                            let name = kind.name();
-                            return Err(format!(
-                                "{name} {id}: {size} bytes here, {bytes} from the program"
-                            ));
-                        }
-                        _ => continue,
+                    let bytes = self.sizes[&(kind.pipeline().into(), id.to_string())];
+                    if kind.is_whole() && bytes != size {
+                        let name = kind.name();
+                        return Err(format!(
+                            "{name} {id}: {size} bytes here, {bytes} from the program"
+                        ));
                     }
+                    continue;
                 };
                 self.add(Sample {
                     table: "process".into(),
@@ -302,6 +308,7 @@ impl Bench<'_> {
         }
         let next = AtomicUsize::new(0);
         let ready = Barrier::new(threads + 1);
+        let done = Barrier::new(threads + 1);
         let work = || {
             let compiler = Compiler::new(self.tools, kind);
             // The first compile of a thread fills the caches of the compiler.
@@ -309,11 +316,18 @@ impl Bench<'_> {
                 let _ = compiler.run(job);
             }
             ready.wait();
-            let compiler = compiler?;
-            while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                compiler.run(job)?;
-            }
-            Ok::<_, String>(())
+            let result = compiler
+                .as_ref()
+                .map_err(String::clone)
+                .and_then(|compiler| {
+                    while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        compiler.run(job)?;
+                    }
+                    Ok(())
+                });
+            // The end of the compiler is not in the time.
+            done.wait();
+            result
         };
         std::thread::scope(|scope| {
             let handles: Vec<_> = (0..threads)
@@ -324,10 +338,12 @@ impl Bench<'_> {
                 .collect();
             ready.wait();
             let start = Instant::now();
+            done.wait();
+            let time = start.elapsed();
             for handle in handles {
                 handle.join().expect("no panic")?;
             }
-            Ok(start.elapsed())
+            Ok(time)
         })
     }
 
