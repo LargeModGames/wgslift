@@ -260,7 +260,8 @@ pub fn attempt(
         out.message = format!("the output has no {attribute}");
         return Ok(out);
     }
-    out.wgsl_bytes = wgsl.len();
+    // slangc writes the line ends of Windows into a file.
+    out.wgsl_bytes = wgsl.bytes().filter(|b| *b != b'\r').count();
     let (raw, message) = validate(tools, shader, |_| wgsl.clone(), files)?;
     out.raw = Some(raw);
     out.message = message;

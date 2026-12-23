@@ -85,6 +85,8 @@ struct Bench<'a> {
     shaders: HashMap<String, Shader>,
     sets: Sets,
     done: HashSet<(String, String, String, usize)>,
+    /// The size of the strict output of each program, by pipeline and shader.
+    sizes: HashMap<(String, String), usize>,
     log: Lines,
 }
 
@@ -132,6 +134,10 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
         shaders,
         sets,
         done,
+        sizes: rows
+            .into_iter()
+            .map(|r| ((r.tool, r.id), r.steps[0].wgsl_bytes))
+            .collect(),
         log: Lines::open(file)?,
     };
     let wants = |t: &str| options.tables.is_empty() || options.tables.iter().any(|x| x == t);
@@ -227,8 +233,19 @@ impl Bench<'_> {
                 let start = Instant::now();
                 let size = compilers[kind.name()].run(job);
                 let time = start.elapsed();
-                size.map_err(|e| format!("{} {id}: {e}", kind.name()))?;
-                let Some(round) = recorded else { continue };
+                let size = size.map_err(|e| format!("{} {id}: {e}", kind.name()))?;
+                let Some(round) = recorded else {
+                    // The library has to do the same work as the program.
+                    match self.sizes.get(&(kind.name().into(), id.to_string())) {
+                        Some(bytes) if *bytes != size => {
+                            let name = kind.name();
+                            return Err(format!(
+                                "{name} {id}: {size} bytes here, {bytes} from the program"
+                            ));
+                        }
+                        _ => continue,
+                    }
+                };
                 self.add(Sample {
                     table: "process".into(),
                     tool: kind.name().into(),

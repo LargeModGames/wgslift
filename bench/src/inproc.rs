@@ -90,6 +90,8 @@ impl Job {
             let word = word.to_string_lossy().into_owned();
             match word.as_str() {
                 "<out>" => drop(words.pop()),
+                // Only the program knows this one, not the library.
+                "-nologo" => (),
                 "-O3" if kind == Kind::DxcOd => words.push("-Od".to_string()),
                 _ => words.push(word),
             }
@@ -338,6 +340,8 @@ fn spirv_to_wgsl(spirv: &[u8]) -> Result<usize, String> {
     use naga::valid::{Capabilities, ValidationFlags, Validator};
     let options = naga::front::spv::Options {
         adjust_coordinate_space: false,
+        // As its command line does.
+        strict_capabilities: false,
         ..Default::default()
     };
     let module =
