@@ -340,7 +340,7 @@ const GROUPS: &[(&str, &[Row])] = &[
             "RWStructuredBuffer<uint> o; [WaveSize(32)] [numthreads(64, 1, 1)] void main(uint i : SV_GroupIndex) { o[i] = WaveGetLaneCount(); }"),
         row("`[WaveSize]` with a range, without an effect", DXC, Compute, Translated, "",
             "RWStructuredBuffer<uint> o; [WaveSize(4, 64, 32)] [numthreads(64, 1, 1)] void main(uint i : SV_GroupIndex) { o[i] = WaveGetLaneCount(); }"),
-        row("`[WaveOpsIncludeHelperLanes]`, dropped without a warning", DXC, Pixel, Translated, "",
+        row("`[WaveOpsIncludeHelperLanes]`, dropped", DXC, Pixel, Translated, "",
             "[WaveOpsIncludeHelperLanes] float4 main(float4 t : T) : SV_Target { return WaveActiveSum(t); }"),
     ]),
     ("Functions", &[

@@ -179,7 +179,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `[RootSignature]` and `[shader("pixel")]`, without an effect | modern | pixel | yes | yes | yes | no |
 | `[WaveSize]`, without an effect | modern | compute | yes | yes, with a warning: `WaveSize` has no effect: WebGPU chooses the number of lanes | yes | no |
 | `[WaveSize]` with a range, without an effect | modern | compute | yes | yes, with a warning: `WaveSize` has no effect: WebGPU chooses the number of lanes | yes | no |
-| `[WaveOpsIncludeHelperLanes]`, dropped without a warning | modern | pixel | yes | yes | yes | no |
+| `[WaveOpsIncludeHelperLanes]`, dropped | modern | pixel | yes | yes, with a warning: `WaveOpsIncludeHelperLanes` has no effect: in WebGPU the device decides if helper lanes count | yes | no |
 
 ## Functions
 
@@ -253,8 +253,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Register spaces | modern | pixel | yes | yes | yes | no |
 | `[[vk::binding]]` | modern | pixel | yes | yes | yes | no |
 | `[[vk::image_format]]` | modern | compute | yes | yes | yes | no |
-| `[[vk::location]]`, `[[vk::push_constant]]`, without an effect | modern | pixel | yes | yes | yes | no |
-| `[[vk::constant_id]]`, as a uniform | modern | pixel | yes | yes, with a warning: the value of a uniform is ignored; the host sets it | yes | no |
+| `[[vk::location]]`, `[[vk::push_constant]]`, without an effect | modern | pixel | yes | yes, with a warning: `vk::push_constant` has no effect: this is a uniform buffer | yes | no |
+| `[[vk::constant_id]]`, as a uniform | modern | pixel | yes | yes, with a warning: `vk::constant_id` has no effect: this is not a specialization constant | yes | no |
 
 ## Samplers of Direct3D 9
 
