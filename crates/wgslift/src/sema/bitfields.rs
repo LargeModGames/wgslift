@@ -145,7 +145,7 @@ impl Analyzer<'_> {
         }
         match values.count() {
             0 => Ok(Expr::construct(parts, Type::Struct(s))),
-            left => Err(self.error(span, format!("{left} values too many"))),
+            _ => Err(self.error(span, "too many values")),
         }
     }
 }

@@ -179,7 +179,7 @@ fn brace_lists_flatten_and_rebuild() {
     let Some(init) = &p.init else { panic!() };
     assert!(matches!(&init.kind, ExprKind::Construct(parts) if parts.len() == 2));
     let e = errors("float main() : COLOR { float2 v = { 1, 2, 3 }; return 0; }");
-    assert!(e.iter().any(|m| m.contains("too many")), "{e:?}");
+    assert!(e.iter().any(|m| m.contains("takes 2 values")), "{e:?}");
 }
 
 #[test]

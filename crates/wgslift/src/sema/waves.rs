@@ -5,6 +5,7 @@
 
 use wgslift_syntax::{Span, ast};
 
+use super::expr::arguments;
 use super::{Analyzer, R};
 use crate::Stage;
 use crate::interface::Builtin;
@@ -41,7 +42,7 @@ impl Analyzer<'_> {
             _ => return Ok(None),
         };
         if args.len() != count {
-            let message = format!("`{name}` does not take {} arguments", args.len());
+            let message = format!("`{name}` does not take {}", arguments(args.len()));
             return Err(self.error(span, message));
         }
         if self.stage == Stage::Vertex {

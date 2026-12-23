@@ -771,7 +771,7 @@ const ERRORS: &[(&str, &str, &str)] = &[
     (
         "template<typename T> T f(T a) { return g(a); } float g(float a) { return a; }",
         "return f(1.0);",
-        "unknown function `g` with 1 arguments, which is declared after this place, in `f<float>`",
+        "unknown function `g` with 1 argument, which is declared after this place, in `f<float>`",
     ),
     (
         "template<typename T> struct S { T a; };",

@@ -9,7 +9,7 @@
 use wgslift_syntax::Span;
 use wgslift_syntax::ast::{self, Modifier, TypeArg};
 
-use super::expr::{Target, type_name, void};
+use super::expr::{Target, arguments, type_name, void};
 use super::{Analyzer, Named, R};
 use crate::Stage;
 use crate::ir::{Access, BinaryOp, Expr, ExprKind, Global, Literal, Place, Root, Space, Stmt};
@@ -419,7 +419,10 @@ impl Analyzer<'_> {
     }
 
     fn count_error(&mut self, count: usize, span: Span) -> super::Reported {
-        self.error(span, format!("this method does not take {count} arguments"))
+        self.error(
+            span,
+            format!("this method does not take {}", arguments(count)),
+        )
     }
 
     /// Stores `values` in the variables `args`.
@@ -728,7 +731,7 @@ impl Analyzer<'_> {
         if args.len() < fixed || args.len() > most {
             return Err(self.error(
                 span,
-                format!("`Load` does not take {} arguments here", args.len()),
+                format!("`Load` does not take {} here", arguments(args.len())),
             ));
         }
         let mut values = self.arguments(args, span)?.into_iter();

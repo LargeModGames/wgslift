@@ -372,6 +372,11 @@ fn has_radix(text: &str) -> bool {
     text.len() > 1 && text.starts_with('0')
 }
 
+/// `1 argument`, `2 arguments`
+pub(super) fn arguments(count: usize) -> String {
+    format!("{count} argument{}", if count == 1 { "" } else { "s" })
+}
+
 /// The value of a void call: it has no use.
 pub(crate) fn void() -> Expr {
     zero(&Type::Void)
@@ -3177,7 +3182,7 @@ impl Analyzer<'_> {
                 return Err(self.error(at, format!("`{name}` is a method; call it on an object")));
             }
             if !self.method_fits(&overloads, args.len()) {
-                let message = format!("no method `{name}` takes {} arguments", args.len());
+                let message = format!("no method `{name}` takes {}", arguments(args.len()));
                 return Err(self.error(span, message));
             }
             let args = with_this(args, at);
@@ -3298,7 +3303,7 @@ impl Analyzer<'_> {
             }
             Lowered::Failed => Err(Reported),
             Lowered::NotIntrinsic => {
-                let message = format!("unknown function `{name}` with {count} arguments");
+                let message = format!("unknown function `{name}` with {}", arguments(count));
                 Err(self.unknown(span, name, message))
             }
         }
@@ -3491,7 +3496,11 @@ impl Analyzer<'_> {
             return Err(self.error(method.span, message));
         }
         if !self.method_fits(&overloads, args.len()) {
-            let message = format!("no method `{}` takes {} arguments", method.name, args.len());
+            let message = format!(
+                "no method `{}` takes {}",
+                method.name,
+                arguments(args.len())
+            );
             return Err(self.error(span, message));
         }
         let with_object: Vec<ast::Expr> = std::iter::once(object).chain(args).cloned().collect();
@@ -3915,7 +3924,8 @@ impl Analyzer<'_> {
             .collect();
         let index = match candidates.as_slice() {
             [] if templates.is_empty() => {
-                return Err(self.error(span, format!("no `{name}` takes {} arguments", args.len())));
+                let message = format!("no `{name}` takes {}", arguments(args.len()));
+                return Err(self.error(span, message));
             }
             [one] if !intrinsic && templates.is_empty() => *one,
             _ => {

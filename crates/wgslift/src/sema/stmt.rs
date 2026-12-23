@@ -537,9 +537,8 @@ impl Analyzer<'_> {
                 let value = self.build(ty, &mut it, *list_span)?;
                 let left = it.count();
                 if left > 0 {
-                    return Err(
-                        self.error(*list_span, format!("{left} values too many, of {total}"))
-                    );
+                    let message = format!("this takes {} values, found {total}", total - left);
+                    return Err(self.error(*list_span, message));
                 }
                 Ok(value)
             }

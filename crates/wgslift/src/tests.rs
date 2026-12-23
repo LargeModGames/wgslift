@@ -1382,7 +1382,7 @@ fn a_local_struct_cannot_have_methods() {
 fn a_method_call_names_the_struct_and_counts_the_arguments_without_the_object() {
     for (call, message) in [
         ("x.get()", "the struct `B` has no method `get`"),
-        ("y.get(2)", "no method `get` takes 1 arguments"),
+        ("y.get(2)", "no method `get` takes 1 argument"),
     ] {
         let source = format!(
             "struct A {{ float a; float get() {{ return a; }} }};
