@@ -87,7 +87,8 @@ Two resources in one place are an error.
 ## What HLSL leaves open
 
 - **The format of an `RWTexture`.** The default holds each value exactly: `RWTexture2D<float4>` is
-  `rgba32float`. Name another with `--format image=rgba8unorm`, `Options::texture_formats` or
+  `rgba32float`. `RWTexture2D<float2>` is `rg32float`, or `rgba32float` when the shader reads and
+  writes it. Name another with `--format image=rgba8unorm`, `Options::texture_formats` or
   `[[vk::image_format("rgba8")]]`. `unorm` in the type also counts.
 - **The `@location` between the stages.** `TEXCOORDn` takes n, `COLORn` takes n + 8, and the
   others the first free number in the order of the source. When the vertex shader and the pixel
