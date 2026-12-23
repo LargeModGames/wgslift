@@ -27,8 +27,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 
 | State | Rows |
 | --- | --- |
-| Translates, and a case compares it with Direct3D | 154 |
-| Translates, and naga validates it | 125 |
+| Translates, and a case compares it with Direct3D | 155 |
+| Translates, and naga validates it | 124 |
 | Not yet | 18 |
 | No equivalent | 58 |
 
@@ -144,13 +144,13 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Comparisons of scalars and vectors | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/any_all](../conformance/cases/modern/any_all.hlsl) |
 | Comparisons, `!` and `?:` on matrices | d3d9, d3d11 | pixel | yes | yes | yes | no |
 | `&&` and `||` that skip the right side | modern | pixel | yes | yes | yes | [modern/short_circuit](../conformance/cases/modern/short_circuit.hlsl) |
-| `?:` that evaluates one side | modern | pixel | yes | yes | yes | no |
+| `?:` that evaluates one side | modern | pixel | yes | yes | yes | [modern/condition_effects](../conformance/cases/modern/condition_effects.hlsl) |
 | `&&` and `||` that evaluate both sides | d3d9, d3d11 | pixel | yes | yes | yes | [modern/no_short_circuit](../conformance/cases/modern/no_short_circuit.hlsl), [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl) |
 | `?:` that evaluates both sides | d3d9, d3d11 | pixel | yes | yes | yes | [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl) |
 | `?:` on vectors | d3d9, d3d11 | pixel | yes | yes | yes | [d3d9/branches](../conformance/cases/d3d9/branches.hlsl), [modern/any_all](../conformance/cases/modern/any_all.hlsl) |
 | `&&`, `||` and `!` on vectors | d3d9, d3d11 | pixel | yes | yes | yes | no |
 | Assignments, `++`, `--` and the comma as values | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl) |
-| The order of side effects | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl), [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl), [modern/index_order](../conformance/cases/modern/index_order.hlsl), [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl), [d3d11/index_order](../conformance/cases/d3d11/index_order.hlsl) |
+| The order of side effects | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl), [modern/effects_in_operands](../conformance/cases/modern/effects_in_operands.hlsl), [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl), [modern/index_order](../conformance/cases/modern/index_order.hlsl), [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl), [d3d11/effects_in_operands](../conformance/cases/d3d11/effects_in_operands.hlsl), [d3d11/index_order](../conformance/cases/d3d11/index_order.hlsl) |
 | Swizzles, also as targets | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/swizzles](../conformance/cases/d3d9/swizzles.hlsl), [modern/swizzles](../conformance/cases/modern/swizzles.hlsl) |
 | Swizzles of a scalar | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Matrix elements `_m01`, `_12`, `m[i][j]`, also as targets | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/matrix_elements](../conformance/cases/modern/matrix_elements.hlsl), [modern/matrix_swizzle_write](../conformance/cases/modern/matrix_swizzle_write.hlsl) |

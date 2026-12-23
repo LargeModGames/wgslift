@@ -131,8 +131,8 @@ Messages
 
 ### Fixed
 
-- The order of side effects: `x + (x = 5)`, `f(a, a = 5)`, `a[i] = i++`, `g * f()` and `buffer[n] =
-  next()` give the results of fxc and dxc.
+- The order of side effects: `x + (x = 5)`, `f(a, a = 5)`, `a[i] = i++`, `g * f()`, `next() < 0 ? 0 :
+  seed` and `buffer[n] = next()` give the results of fxc and dxc.
 - The value of a global can write other variables, as in `static float a = modf(x, b);`, which was
   an error.
 - A `static const` local gets its value once, and not each time that the code comes to it.

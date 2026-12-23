@@ -2586,7 +2586,12 @@ impl Analyzer<'_> {
         self.state().pre.append(&mut a.pre);
         let after_a = self.pending_len();
         self.state().pre.append(&mut b.pre);
-        let values = [(&mut cond, mark), (&mut a.value, after_a)];
+        let end = self.pending_len();
+        let values = [
+            (&mut cond, mark),
+            (&mut a.value, after_a),
+            (&mut b.value, end),
+        ];
         self.settle(values.into_iter());
         self.select([cond, a.value, b.value], span)
     }

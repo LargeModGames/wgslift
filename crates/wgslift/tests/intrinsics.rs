@@ -590,6 +590,21 @@ fn the_value_of_a_global_can_change_another_one() {
 }
 
 #[test]
+fn a_condition_runs_before_the_values_that_it_changes() {
+    let globals = "static float n = 1; float f(float a) { return n = n * 3 + a; }";
+    for value in [
+        "f(8) < 0 ? 5 : n",
+        "f(8) > 0 ? n : 5",
+        "f(8) < 0 ? 5 : f(0) < 0 ? 6 : n / 3",
+        "(f(8) < 0 ? float2(5, 6) : n).y",
+    ] {
+        let source =
+            format!("{globals} float4 main() : SV_Target {{ float r = {value}; return r; }}");
+        assert_eq!(fxc_and_dxc(&source), [[11., 11.], [11., 11.]], "{value}");
+    }
+}
+
+#[test]
 fn a_static_local_gets_its_value_once() {
     // fxc sets it when the shader starts, and dxc where the code comes to it.
     for (body, fxc, dxc) in [
