@@ -7,7 +7,7 @@ use wgslift_syntax::ast::{self, Modifier, StmtKind as K};
 
 use super::expr::from_scalars;
 use super::unroll::has_jump;
-use super::{Analyzer, R, is_const_expr};
+use super::{Analyzer, R, fold, is_const_expr};
 use crate::ir::{self, Block, Expr, ExprKind, Place, Root, Space, Stmt, UnaryOp};
 use crate::types::Type;
 
@@ -415,37 +415,34 @@ impl Analyzer<'_> {
             if !replaces || d.name.name == "this" {
                 self.check_new_name(&d.name.name, d.name.span)?;
             }
-            if is_static && !is_const {
-                if holds_resource {
-                    let message = "a `static` local with a resource is not supported yet";
-                    return Err(self.unsupported(d.span, message));
-                }
-                if self.dialect.fxc {
-                    self.static_local(&base, d)?;
-                    continue;
-                }
+            if is_static && !is_const && holds_resource {
+                let message = "a `static` local with a resource is not supported yet";
+                return Err(self.unsupported(d.span, message));
             }
             let (messages, doubts) = (self.diagnostics.len(), self.doubts.len());
             let first_new = self.state().locals.len();
             let (ty, init) = self.declared(&base, d)?;
             let pre = self.take_pre();
+            let value = init.as_ref().and_then(|v| self.value_of(v));
             if is_static && !holds_resource {
-                let once = init.as_ref().is_some_and(|v| {
-                    let constant = is_const && pre.is_empty() && self.value_of(v).is_some();
-                    !constant && self.varies(v, &pre, first_new)
-                });
-                if once && !self.dialect.fxc {
+                let varies = |v| self.varies(v, &pre, first_new);
+                if pre.is_empty() && (init.is_none() || value.is_some()) {
+                    if !is_const {
+                        let value = value.map(|v| fold::literal(&v, &ty, &self.module.structs));
+                        let g = self.private(d, ty);
+                        self.module.globals[g].init = value;
+                        continue;
+                    }
+                } else if !self.dialect.fxc && init.as_ref().is_some_and(varies) {
                     self.set_at_first(d, ty, init, pre, out);
                     continue;
-                }
-                if once || !is_const {
+                } else if self.dialect.fxc || !is_const {
                     self.diagnostics.truncate(messages);
                     self.doubts.truncate(doubts);
                     self.static_local(&base, d)?;
                     continue;
                 }
             }
-            let value = init.as_ref().and_then(|v| self.value_of(v));
             let elements = !self.dialect.fxc && super::is_resource(&ty);
             let id = self.new_local(&d.name.name, ty);
             if is_const && !elements {
@@ -465,12 +462,9 @@ impl Analyzer<'_> {
             Some(v) if !is_const_expr(&v, &self.module.globals) => (None, Some(v)),
             value => (value, None),
         };
-        let g = self.private(d.name.name.clone(), ty, d.span);
-        (
-            self.module.globals[g].init,
-            self.module.globals[g].entry_init,
-        ) = (init, entry_init);
-        self.name_global(d, g);
+        let g = self.private(d, ty);
+        self.module.globals[g].init = init;
+        self.module.globals[g].entry_init = entry_init;
         Ok(())
     }
 
@@ -484,9 +478,11 @@ impl Analyzer<'_> {
         pre: Block,
         out: &mut Block,
     ) {
-        let name = &d.name.name;
-        let is_set = self.private(format!("{name}_is_set"), Type::BOOL, d.span);
-        let g = self.private(name.clone(), ty, d.span);
+        let is_set = self.module.globals.len();
+        let name = format!("{}_is_set", d.name.name);
+        let flag = ir::Global::new(name, Type::BOOL, Space::Private, d.span);
+        self.module.globals.push(flag);
+        let g = self.private(d, ty);
         let store = |g, value| {
             let place = Place {
                 root: Root::Global(g),
@@ -500,28 +496,33 @@ impl Analyzer<'_> {
         let is_set = Expr::var(Root::Global(is_set), Type::BOOL);
         let first = self.prefix(UnaryOp::Not, is_set);
         out.push(Stmt::If(first, then, Vec::new()));
-        self.name_global(d, g);
     }
 
-    fn private(&mut self, name: String, ty: Type, span: Span) -> usize {
-        let global = ir::Global::new(name, ty, Space::Private, span);
+    /// Declares the local `d` as a private global.
+    fn private(&mut self, d: &ast::Declarator, ty: Type) -> usize {
+        let g = self.module.globals.len();
+        let name = d.name.name.clone();
+        let global = ir::Global::new(name.clone(), ty, Space::Private, d.span);
         self.module.globals.push(global);
-        self.module.globals.len() - 1
-    }
-
-    fn name_global(&mut self, d: &ast::Declarator, g: usize) {
         let scope = self.state().scopes.last_mut().expect("one scope at least");
-        scope.insert(d.name.name.clone(), Root::Global(g));
+        scope.insert(name, Root::Global(g));
+        g
     }
 
     /// The value of a `static` local. fxc sets it once, when the shader starts, so
-    /// it is the value of a global: it sees globals and other `static` locals only.
+    /// it is the value of a global: it sees globals, constants and other `static` locals only.
     fn static_value(&mut self, base: &Type, d: &ast::Declarator) -> R<(Type, Option<Expr>)> {
-        if let Some((name, at)) = d.init.as_ref().and_then(|init| self.local_in(init)) {
-            return Err(self.error(
-                at,
-                format!("the value of a `static` local cannot use the local `{name}`"),
-            ));
+        let sizes = || d.array.iter().flatten();
+        while let Some((name, at)) = sizes()
+            .find_map(|e| self.local_in_expr(e))
+            .or_else(|| d.init.as_ref().and_then(|init| self.local_in(init)))
+        {
+            if !self.make_constant(&name, at) {
+                return Err(self.error(
+                    at,
+                    format!("the value of a `static` local cannot use the local `{name}`"),
+                ));
+            }
         }
         let state = self.func.take().expect("inside a function");
         let mut shadowed = Vec::new();
@@ -541,6 +542,28 @@ impl Analyzer<'_> {
         }
         self.func = Some(state);
         value
+    }
+
+    /// Turns the local `name` into a constant of the module, if its value is known.
+    fn make_constant(&mut self, name: &str, span: Span) -> bool {
+        let g = self.module.globals.len();
+        let state = self.func.as_mut().expect("inside a function");
+        let scope = state.scopes.iter_mut().rev().find_map(|s| s.get_mut(name));
+        let Some(root @ &mut Root::Local(id)) = scope else {
+            return false;
+        };
+        let Some(Some(value)) = state.consts.get(&id) else {
+            return false;
+        };
+        *root = Root::Global(g);
+        let ty = state.locals[id].ty.clone();
+        let value = fold::literal(value, &ty, &self.module.structs);
+        let global = ir::Global::new(name, ty, Space::Const, span);
+        self.module.globals.push(ir::Global {
+            init: Some(value),
+            ..global
+        });
+        true
     }
 
     /// The first name in `init` that is a local of the current function.

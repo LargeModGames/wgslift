@@ -621,6 +621,45 @@ fn a_static_local_comes_in_the_order_of_the_source_in_fxc() {
 }
 
 #[test]
+fn a_static_local_can_use_constant_locals() {
+    for (body, value) in [
+        (
+            "static const int a = 3; static const int b = a * k; return b;",
+            6.,
+        ),
+        (
+            "static const float2 a[2] = { {1, 2}, {3, 4} }; static const float2 b = a[1] * k; return b.y;",
+            8.,
+        ),
+        (
+            "static const int a = 3; static int b = a; b += k; return b;",
+            5.,
+        ),
+        (
+            "static const float a = sqrt(16.0); static float b = a * k; return b;",
+            8.,
+        ),
+        (
+            "static const int a = k * 2; static const int b = a * k; return b;",
+            8.,
+        ),
+        (
+            "static const int N = 2; static float w[N] = { 1, 2 }; return w[1];",
+            2.,
+        ),
+        (
+            "static const int N = 2; static float w[N] = { k, k + 1 }; return w[1];",
+            3.,
+        ),
+        ("const int a = 3; static const int b = a * 2; return b;", 6.),
+        ("static float2 v; v.x += k; return v.x;", 2.),
+    ] {
+        let source = format!("static float k = 2; float4 main() : SV_Target {{ {body} }}");
+        assert_eq!(fxc_and_dxc(&source), [[value; 2]; 2], "{body}");
+    }
+}
+
+#[test]
 fn a_static_local_gets_its_value_once() {
     // fxc sets it when the shader starts, and dxc where the code comes to it.
     for (body, fxc, dxc) in [
