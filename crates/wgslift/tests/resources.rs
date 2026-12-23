@@ -1027,7 +1027,7 @@ fn a_buffer_parameter_can_have_atomic_operations() {
 
 #[test]
 fn a_constant_index_can_be_far_outside_of_a_buffer() {
-    for index in ["-1", "0xFFFFFFFF", "0x80000000u", "K"] {
+    for index in ["-1", "0xFFFFFFFF", "0x7FFFFFFE", "K"] {
         let wgsl = compute(
             "RWStructuredBuffer<float> u; static const int K = -5;",
             &format!("u[{index}] = u[{index}] + 1;"),

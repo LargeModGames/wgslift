@@ -77,6 +77,10 @@ impl std::ops::Deref for Value {
     }
 }
 
+/// Elements of 2048 bytes, the largest of Direct3D, up to this one have an offset that fits
+/// into a `u32`. The HLSL writer of naga multiplies a constant index without a check.
+const MAX_BUFFER_INDEX: usize = 1 << 21;
+
 /// The built-ins that naga cannot evaluate in the value of a global. It cannot
 /// evaluate `bitcast` there either.
 const NOT_IN_GLOBALS: [&str; 16] = [
@@ -296,7 +300,7 @@ impl Folder<'_> {
         let len = match *ty {
             Type::Array(_, n) => n as usize,
             Type::Vector(_, n) | Type::Matrix { rows: n, .. } => usize::from(n),
-            Type::Resource(ref r) if matches!(**r, Resource::Buffer { .. }) => i32::MAX as usize,
+            Type::Resource(ref r) if matches!(**r, Resource::Buffer { .. }) => MAX_BUFFER_INDEX,
             _ => return true,
         };
         let inside = len == 0 || index(at).is_some_and(|at| at < len);
