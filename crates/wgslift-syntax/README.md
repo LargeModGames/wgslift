@@ -24,7 +24,7 @@ fn main() {
 ```
 
 To translate HLSL to WGSL, use the crate [`wgslift`](https://crates.io/crates/wgslift). It
-has this crate as `wgslift::syntax`. The tree changes more often between releases than the
-API of `wgslift`.
+has this crate as `wgslift::syntax`. The tree grows with the HLSL that wgslift reads, so expect
+changes to it in each `0.x` release.
 
 Licensed under the MIT license or the Apache License, Version 2.0, at your option.

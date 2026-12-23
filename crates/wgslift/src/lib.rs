@@ -1,7 +1,42 @@
 //! wgslift translates HLSL shaders to WGSL, from Direct3D 9 to shader model 6.
 //!
-//! The front end is the `wgslift-syntax` crate. This crate checks the types, lowers
-//! the program to a typed IR and prints WGSL.
+//! ```
+//! let hlsl = "cbuffer Frame : register(b0) { float4 tint; };
+//! float4 main(float2 uv : TEXCOORD0) : SV_Target { return float4(uv, 0, 1) * tint; }";
+//!
+//! let output = wgslift::translate("tint.hlsl", hlsl, Default::default())?;
+//! println!("{}", output.wgsl);
+//! assert_eq!(output.reflection.bindings[0].name, "Frame");
+//! # Ok::<(), wgslift::Failed>(())
+//! ```
+//!
+//! [`Options`] has the stage, the entry point, the macros, the `#include` files and the places
+//! of the resources. [`Dialect`] says which HLSL compiler the shader is for:
+//!
+//! ```
+//! use wgslift::{Bindings, Dialect, Options, RegisterShifts, Stage};
+//!
+//! let hlsl = "RWStructuredBuffer<uint> values : register(u0);
+//! [numthreads(SIZE, 1, 1)] void fill(uint3 id : SV_DispatchThreadID) { values[id.x] = id.x; }";
+//! let options = Options {
+//!     stage: Stage::Compute,
+//!     entry_point: "fill".to_string(),
+//!     dialect: Dialect::d3d11(),
+//!     defines: vec![("SIZE".to_string(), "8".to_string())],
+//!     bindings: Bindings::Registers(RegisterShifts::default()),
+//!     ..Default::default()
+//! };
+//! let output = wgslift::translate("fill.hlsl", hlsl, options)?;
+//! assert_eq!(output.reflection.workgroup_size, Some([8, 1, 1]));
+//! assert_eq!(output.reflection.bindings[0].binding, 400);
+//! # Ok::<(), wgslift::Failed>(())
+//! ```
+//!
+//! [`entry_points`] finds the entry points of a file and their stages. The
+//! [guides](https://github.com/LargeModGames/wgslift/blob/main/docs/README.md) show the use with
+//! wgpu, Bevy, a browser and a build script, and list where WGSL differs from HLSL.
+//!
+//! The feature `serde` gives the types in [`reflection`] `Serialize` and `Deserialize`.
 
 mod bindings;
 mod entry;
@@ -22,6 +57,8 @@ use std::fmt;
 pub use bindings::{Bindings, RegisterShifts};
 pub use entry::{EntryPoint, entry_points};
 pub use reflection::Reflection;
+/// The preprocessor, the parser and the syntax tree. The tree grows with the HLSL that wgslift
+/// reads, so expect changes to it in each `0.x` release.
 pub use wgslift_syntax as syntax;
 use wgslift_syntax::{Diagnostic, IncludeResolver, Severity, SourceFile, SourceFiles};
 
@@ -192,7 +229,8 @@ pub struct Options<'a> {
     pub bindings: Bindings<'a>,
     /// The `@location` of semantics, for vertex outputs and pixel inputs, such as
     /// `("NORMAL", 3)`. The others take the first free ones, in the order of the
-    /// declarations. In the dialect of Direct3D 9, `TEXCOORD0` takes 0 and `COLOR0` 8.
+    /// declarations. In the dialect of Direct3D 9, `TEXCOORD0` takes 0 and `COLOR0` 8. A
+    /// semantic that the shader does not have is ignored.
     pub locations: Vec<(String, u32)>,
     /// A read outside of a texture or a storage buffer gives 0, and a write there does
     /// nothing, as in Direct3D. Without the checks, WebGPU can read or write any other
@@ -205,7 +243,8 @@ pub struct Options<'a> {
     /// minus zero then.
     pub input_limit: Option<f32>,
     /// The formats of the `RWTexture` variables, by name. HLSL does not name the format,
-    /// so the default is the one that holds a texel exactly, such as `rgba32float`.
+    /// so the default is the one that holds a texel exactly, such as `rgba32float`. A name that
+    /// the shader does not have is ignored, so several shaders can share the list.
     pub texture_formats: Vec<(String, reflection::TextureFormat)>,
 }
 
