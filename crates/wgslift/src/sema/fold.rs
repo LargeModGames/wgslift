@@ -119,6 +119,8 @@ pub(crate) struct Folder<'a> {
     locals: Option<&'a Locals>,
     /// The locals that the function being folded never writes.
     lets: Locals,
+    /// Those of them that are integer vectors with a constant 0 in a component.
+    zeros: HashSet<usize>,
     /// The types of all locals of that function.
     types: Vec<Type>,
     /// The constants that become variables of that function, with the first new local.
@@ -139,6 +141,11 @@ pub(super) fn index(value: &[Literal]) -> Option<usize> {
     }
 }
 
+/// An integer constant with a 0 in it.
+fn is_zero(value: &[Literal]) -> bool {
+    value.contains(&Literal::Int(0)) || value.contains(&Literal::Uint(0))
+}
+
 /// The value of `e`, when it is a constant.
 pub(crate) fn value(e: &Expr, module: &Module, locals: Option<&Locals>) -> Option<Value> {
     let mut folder = Folder {
@@ -147,6 +154,7 @@ pub(crate) fn value(e: &Expr, module: &Module, locals: Option<&Locals>) -> Optio
         constants: HashMap::new(),
         locals,
         lets: HashMap::new(),
+        zeros: HashSet::new(),
         types: Vec::new(),
         variables: Vec::new(),
         in_global: false,
@@ -164,6 +172,7 @@ pub(crate) fn fold_module(module: &mut Module, finite: bool) {
         constants: HashMap::new(),
         locals: None,
         lets: HashMap::new(),
+        zeros: HashSet::new(),
         types: Vec::new(),
         variables: Vec::new(),
         in_global: true,
@@ -208,6 +217,7 @@ impl Folder<'_> {
         let mut written = HashSet::new();
         written_locals(&f.body, &mut written);
         self.lets.clear();
+        self.zeros.clear();
         self.block(&mut f.body, &written);
         let mut start = Vec::new();
         for value in self.variables.drain(..) {
@@ -232,7 +242,12 @@ impl Folder<'_> {
             match s {
                 Stmt::Local { id, init } => {
                     let value = init.as_mut().and_then(|e| self.fold(e).value);
-                    if init.is_some() && !written.contains(id) {
+                    if let Some(init) = init
+                        && !written.contains(id)
+                    {
+                        if value.is_none() && self.holds_zero(init) {
+                            self.zeros.insert(*id);
+                        }
                         self.lets.insert(*id, value);
                     }
                 }
@@ -319,6 +334,20 @@ impl Folder<'_> {
             self.variables.len() - 1
         });
         Expr::var(Root::Local(self.types.len() + i), ty.clone())
+    }
+
+    /// `e`, which is no constant, is an integer vector with a constant 0 in a component.
+    fn holds_zero(&mut self, e: &mut Expr) -> bool {
+        match &mut e.kind {
+            ExprKind::Var(Root::Local(id)) => self.zeros.contains(id),
+            ExprKind::Construct(parts) if matches!(e.ty, Type::Vector(..)) => {
+                parts.iter_mut().any(|part| match self.fold(part).value {
+                    Some(value) => is_zero(&value),
+                    None => self.holds_zero(part),
+                })
+            }
+            _ => false,
+        }
     }
 
     fn fold(&mut self, e: &mut Expr) -> Folded {
@@ -464,11 +493,23 @@ impl Folder<'_> {
                         }
                     }
                 }
-                if let (BinaryOp::Div | BinaryOp::Rem, Some(by)) = (*op, &right)
-                    && by.contains(&Literal::Int(0)) | by.contains(&Literal::Uint(0))
-                {
-                    **b = self.variable(by, &b.ty);
-                    return None;
+                if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
+                    match &right {
+                        Some(by) if is_zero(by) => {
+                            **b = self.variable(by, &b.ty);
+                            return None;
+                        }
+                        None if self.holds_zero(b) => {
+                            // naga looks through a constructor and a `let`, but not through this.
+                            let ty = b.ty.clone();
+                            let divisor = std::mem::replace(&mut **b, Expr::uint(0));
+                            **b = Expr {
+                                kind: ExprKind::Bitcast(Box::new(divisor)),
+                                ty,
+                            };
+                        }
+                        _ => {}
+                    }
                 }
                 let (left, right) = (left?, right?);
                 if *op == BinaryOp::MatMul {

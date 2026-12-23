@@ -989,6 +989,22 @@ fn a_struct_converts_to_one_with_the_same_scalars() {
 }
 
 #[test]
+fn a_divisor_can_have_a_constant_zero() {
+    let globals = "StructuredBuffer<int> a; RWStructuredBuffer<int4> r;";
+    let body = "int2 d = int2(a[2], 0); uint3 u = uint3(a[1], uint2(1 - 1, 1));
+        r[0] = int4(int2(a[0], 5) / int2(a[1], 0), int2(a[0], 5) % d);
+        r[1] = (uint3(a[0], 5, 3) / u).xyzx;";
+    for dialect in [Dialect::d3d9_legacy(), Dialect::d3d11(), Dialect::modern()] {
+        let source = format!("{globals} [numthreads(1, 1, 1)] void main() {{ {body} }}");
+        let options = Options {
+            dialect,
+            ..options(Stage::Compute)
+        };
+        valid(&source, options);
+    }
+}
+
+#[test]
 fn an_unsigned_division_by_zero_gives_all_ones() {
     let buffers = "RWStructuredBuffer<uint> o;";
     for (value, wgsl) in [
