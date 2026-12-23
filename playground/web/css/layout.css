@@ -129,6 +129,7 @@ main.plain { grid-template-columns: minmax(0, var(--split)) 24px minmax(0, 1fr) 
 .line select { font: 370 12px/20px var(--mono); font-stretch: 75%; margin-left: -8px; color: var(--text); background: none; min-width: 0; }
 @container (max-width: 430px) { #length { display: none; } }
 #translated.good { color: var(--lamp); }
+#translated.doubt { color: var(--warn); }
 #status .bad { color: var(--error); }
 #warnings { color: var(--warn); }
 .strip { display: flex; flex-wrap: wrap; flex: none; align-items: start; border-top: 1px solid var(--line); background: var(--bench); }

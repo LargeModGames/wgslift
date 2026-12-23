@@ -56,7 +56,7 @@ const seam = createSeam($("seam"), source, output);
 
 function showFiles() {
   const changed = new Set(changedFiles(session));
-  const wrong = new Set(errorsOf().map((m) => m.file));
+  const wrong = new Set(errorsOf().filter((m) => !m.unsupported).map((m) => m.file));
   $("files").replaceChildren(...session.example.files.map((file) => {
     const button = element("button", { type: "button", textContent: file, onclick: () => showFile(file) });
     button.setAttribute("aria-pressed", file === source.name);
@@ -228,7 +228,7 @@ function collect(problems) {
   const list = passes.flatMap(({ result }, i) => [
     ...(result?.diagnostics ?? []).map((d) => ({
       severity: d.severity, text: d.message, file: d.file, line: d.line, column: d.column,
-      from: d.start, to: d.start + d.length,
+      from: d.start, to: d.start + d.length, unsupported: d.unsupported,
     })),
     ...(result?.naga ? [{ severity: "error", text: `naga rejects the WGSL: ${result.naga}`, pass: i, bug: true }] : []),
   // The page is the host, and it sets the uniforms.
@@ -263,8 +263,12 @@ function showStatus() {
   const errors = errorsOf().length;
   const warnings = messages.length - errors;
   const time = passes.reduce((sum, p) => sum + (p.result?.milliseconds ?? 0), 0);
-  if (errors) say("bad", count(errors, "error"));
-  else say("good", `Translated ${passes.length > 1 ? `${passes.length} entry points ` : ""}in ${duration(time)}`);
+  const missing = messages.filter((m) => m.unsupported).length;
+  if (errors) {
+    say(errors > missing ? "bad" : "doubt", [errors > missing && count(errors - missing, "error"), missing && `${missing} not supported`].filter(Boolean).join(", "));
+  } else {
+    say("good", `Translated ${passes.length > 1 ? `${passes.length} entry points ` : ""}in ${duration(time)}`);
+  }
   $("warnings").hidden = !warnings;
   $("warnings").textContent = count(warnings, "warning");
   $("naga").textContent = errors ? "" : `naga accepts ${passes.length > 1 ? "all" : "it"}`;
@@ -343,7 +347,7 @@ const places = (m) => m.from !== null && m.from !== undefined && source.textOf(m
 
 function mark() {
   source.diagnose(messages.filter((m) => m.file === source.name && places(m))
-    .map((m) => ({ from: m.from, to: m.to, severity: m.severity, message: m.text })));
+    .map((m) => ({ from: m.from, to: m.to, severity: m.unsupported ? "warning" : m.severity, message: m.text })));
   output.paint("wrong", messages.filter((m) => m.wgslLine && m.pass === pass).map((m) => {
     const from = lineStart(m.wgslLine);
     return { from, to: from };
@@ -362,10 +366,10 @@ function showMessages() {
   const strip = $("strip");
   strip.hidden = !m || (m.severity !== "error" && !warningsOpen);
   if (strip.hidden) return;
-  strip.classList.toggle("warn", m.severity !== "error");
+  strip.classList.toggle("warn", m.unsupported || m.severity !== "error");
   const file = m.file && m.file !== source.name ? `${m.file}:` : "";
   const [place, text] = $("problem").children;
-  place.textContent = m.line ? `${file}${m.line}:${m.column}` : m.wgslLine ? `WGSL ${m.wgslLine}`
+  place.textContent = m.line ? `${file}${m.line}:${m.column}${m.unsupported ? ", not supported" : ""}` : m.wgslLine ? `WGSL ${m.wgslLine}`
     : m.severity === "error" ? "Error" : "Warning";
   text.replaceChildren(...marked(m.text));
   $("problem").disabled = !places(m) && !m.wgslLine;
@@ -482,7 +486,7 @@ function showPicture() {
   } else if (trusted && blocked) {
     notice(recorded + blocked);
   } else if (trusted && errorsOf().length && programSession !== session) {
-    notice(messages[0].bug ? `${recorded}The shader does not run.` : "The shader runs when it has no errors.");
+    notice(messages[0].bug ? `${recorded}The shader does not run.` : "The shader does not run yet. The messages say why.");
   } else {
     $("notice").hidden = true;
     $("transport").hidden = false;
@@ -550,7 +554,10 @@ async function build() {
   if (!next.program) return;
   setValues(next.program, opened.values);
   // The first frames have a small size, and one that is too slow stops it: see onStop.
-  if (!await player.show(next.program)) return;
+  if (!await player.show(next.program)) {
+    if (stopped) stopped.refused = true;
+    return;
+  }
   const isNew = programSession !== opened;
   program = next.program;
   programSession = opened;
@@ -654,6 +661,8 @@ function onStop(info) {
 }
 
 function again() {
+  // The player still has the program before a change that it refused.
+  const isOther = programSession !== session || stopped?.refused;
   acted = true;
   stopped = null;
   gpuProblem = null;
@@ -661,8 +670,6 @@ function again() {
   player.restart();
   player.play();
   showPicture();
-  // The player still has the program before a change that it refused.
-  const isOther = programSession !== session || stopped?.refused;
   showPlaying();
 }
 
