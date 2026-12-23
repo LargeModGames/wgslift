@@ -6,9 +6,8 @@ checks that list.
 
 ## Next
 
-- Resources inside of structs, functions that return a resource, and arrays of constant
-  buffers.
-- HLSL interfaces and `using namespace`.
+- Resources in global structs and in arrays of structs, and arrays of constant buffers.
+- Values of an interface type, and `using namespace`.
 - 16-bit and 64-bit members in buffers.
 - `f16` in the WGSL where the device has it. Today 16-bit floats become 32-bit floats, with
   a warning.

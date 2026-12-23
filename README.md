@@ -67,8 +67,9 @@ each feature, and a test checks every row.
 
 - **Stages and resources that WebGPU does not have:** geometry, hull, domain, mesh and ray
   tracing shaders, resource arrays without a size, and atomics on textures. The error says so.
-- **Some HLSL that FXC or DXC accepts:** resources in structs, interfaces, and 16-bit or 64-bit members
-  in buffers. Outside of buffers, such numbers become 32-bit values, with a warning.
+- **Some HLSL that FXC or DXC accepts:** global structs with textures or buffers in them, values
+  of an interface type, and 16-bit or 64-bit members in buffers. Outside of buffers, such
+  numbers become 32-bit values, with a warning.
 - **The uniformity check of WebGPU.** It rejects texture samples in a branch that only some
   pixels take. HLSL accepts them, with an undefined mip level, so the WGSL switches the check
   off. `--uniformity-check` keeps it.
