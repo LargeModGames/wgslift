@@ -532,6 +532,25 @@ const RESULTS: &[(&str, &str, [f32; 4])] = &[
         "return float4(g(1), g(1.0), S<float>::k, S<uint>::k);",
         [3., 3.5, 2.5, 2.],
     ),
+    (
+        "template<typename T> struct P{T a,b;void grow(){a*=2;}};
+         template<typename T> struct M:P<T>{void go(){P<T>::grow();P<T>::b=P<T>::a+1;}};",
+        "M<float> m;m.a=3;m.b=0;m.go();return float4(m.a,m.b,0,0);",
+        [6., 7., 0., 0.],
+    ),
+    (
+        "struct I{float v;void twice(){v*=2;}}; void add(inout float x){x+=3;}
+         template<typename T> struct P{T a;T l[2];};
+         template<typename T> struct M:P<T>{void go(){float a=9;P<T>::a.twice();P<T>::l[1].twice();add(P<T>::a.v);}};",
+        "M<I> m;m.a.v=1;m.l[0].v=2;m.l[1].v=3;m.go();return float4(m.a.v,m.l[0].v,m.l[1].v,0);",
+        [5., 2., 6., 0.],
+    ),
+    (
+        "struct B{float a;float l[2];void grow(){a*=2;}}; struct C:B{};
+         struct D:C{float c;void go(float a){B::a=a;D::c=C::a+1;B::l[1]=a*10;B::grow();}};",
+        "D d;d.a=0;d.c=0;d.l[0]=1;d.l[1]=2;d.go(4);return float4(d.a,d.c,d.l[0],d.l[1]);",
+        [8., 5., 1., 40.],
+    ),
 ];
 
 #[test]

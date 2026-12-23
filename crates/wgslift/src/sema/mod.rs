@@ -1410,8 +1410,9 @@ impl Analyzer<'_> {
                         if self.inout_methods.contains(&method.name) {
                             self.mark_written(object, out);
                         }
-                        let key = root_name(object).and_then(|n| self.written_key(n, out));
-                        if key.as_deref() == Some("this") {
+                        // `Base<T>::f()` calls a method of the object.
+                        let base = matches!(object.kind, K::Specialize(..));
+                        if base || self.written_root(object, out).as_deref() == Some("this") {
                             out.this_calls.push(method.name.clone());
                         }
                     }
@@ -1456,8 +1457,14 @@ impl Analyzer<'_> {
 
     /// Records a write of the variable at the root of `e`.
     fn mark_written(&self, e: &ast::Expr, out: &mut Scan) {
-        if let Some(key) = root_name(e).and_then(|n| self.written_key(n, out)) {
-            out.written.insert(key);
+        out.written.extend(self.written_root(e, out));
+    }
+
+    /// What a write of the path `e` writes, as [`Analyzer::written_key`] names it.
+    fn written_root(&self, e: &ast::Expr, scan: &Scan) -> Option<String> {
+        match root_name(e) {
+            Some(name) => self.written_key(name, scan),
+            None => self.starts_at_base(e).then(|| "this".to_string()),
         }
     }
 
@@ -1468,10 +1475,7 @@ impl Analyzer<'_> {
         if scan.is_local(name) {
             return None;
         }
-        let field = self
-            .this_struct
-            .is_some_and(|s| self.field(s, name).is_some());
-        if name == "this" || field {
+        if name == "this" || self.own_field(name).is_some() {
             return Some("this".to_string());
         }
         let key = self.resolve_name(name, |n| self.global_names.contains(n));

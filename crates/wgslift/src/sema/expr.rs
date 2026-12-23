@@ -2685,9 +2685,33 @@ impl Analyzer<'_> {
 
     // Places.
 
+    /// The field `name` of the struct of the current method, also as `Base::x`.
+    pub fn own_field(&self, name: &str) -> Option<(usize, Type, Option<Rc<BitField>>)> {
+        let this = self.this_struct?;
+        let Some((scope, field)) = name.rsplit_once("::") else {
+            return self.field(this, name);
+        };
+        let mut chain = std::iter::successors(Some(this), |s| self.base_of.get(s).copied());
+        let names = |s: usize| self.module.structs[s].name.as_str();
+        let scope = self.resolve_name(scope, |n| chain.clone().any(|s| names(s) == n))?;
+        // The fields of a base come first in each struct that derives from it.
+        self.field(chain.find(|&s| names(s) == scope)?, field)
+    }
+
+    /// The path `e` starts at a field of the object, as in `Base<T>::x[1]`.
+    pub fn starts_at_base(&self, e: &ast::Expr) -> bool {
+        match &e.kind {
+            K::Member(x, name) if matches!(x.kind, K::Specialize(..)) => {
+                self.own_field(&name.name).is_some()
+            }
+            K::Member(x, _) | K::Index(x, _) => self.starts_at_base(x),
+            _ => false,
+        }
+    }
+
     /// The field `name` of the object of the current method.
     pub fn this_field(&self, name: &str) -> Option<Target> {
-        let (i, ty, bits) = self.field(self.this_struct?, name)?;
+        let (i, ty, bits) = self.own_field(name)?;
         let Some(Root::Local(this)) = self.lookup_scoped("this") else {
             return None;
         };
@@ -3404,7 +3428,7 @@ impl Analyzer<'_> {
     /// The variable at the root of the place `e` names can be written.
     fn writable_root(&self, e: &ast::Expr) -> bool {
         let Some(name) = super::root_name(e) else {
-            return false;
+            return self.starts_at_base(e);
         };
         let private = |g: usize| {
             let global = &self.module.globals[g];
