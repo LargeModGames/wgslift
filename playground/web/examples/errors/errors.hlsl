@@ -13,7 +13,7 @@ float4 blur(float2 uv, float2 step)
 
 float4 main(float2 uv : TEXCOORD0) : SV_Target
 {
-    float3x3 toGrey = float3x3(0.3, 0.6, 0.1, 0.3, 0.6, 0.1, 0.3, 0.6, 0.1);
+    float3 weights = float3(0.3, 0.6);
     float4 color = blur(uv);
-    return mul(toGrey, color.rg);
+    return dot(color.rgb, weights) * float4(1, 0.9, 0.8, 1);
 }
