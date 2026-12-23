@@ -1,6 +1,6 @@
 //! The functions of a source file that can be entry points.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use wgslift_syntax::ast::{
     Bindings, Expr, ExprKind, Function, Item, Literal, Modifier, StructDef, TranslationUnit,
@@ -56,53 +56,61 @@ pub fn entry_points(
     Ok(found)
 }
 
-/// The structs and the typedefs of a file.
+/// The structs and the typedefs of a file, by qualified name.
+#[derive(Default)]
 struct Types<'a> {
-    structs: HashMap<&'a str, &'a StructDef>,
-    typedefs: HashMap<&'a str, &'a str>,
+    structs: HashMap<String, &'a StructDef>,
+    typedefs: HashMap<String, &'a str>,
 }
 
 impl<'a> Types<'a> {
-    /// The semantics of the members of `name` and its bases, in upper case.
-    fn semantics(&self, mut name: &'a str) -> Vec<String> {
+    fn add(&mut self, items: &'a [Item], scope: &str) {
+        for item in items {
+            match item {
+                Item::Struct(s) => {
+                    self.structs.insert(format!("{scope}{}", s.name.name), s);
+                }
+                Item::Typedef(t) => {
+                    let names = t.names.iter().filter(|(_, array)| array.is_empty());
+                    let ty = t.ty.name.name.as_str();
+                    let names = names.map(|(name, _)| (format!("{scope}{}", name.name), ty));
+                    self.typedefs.extend(names);
+                }
+                Item::Namespace(n) => self.add(&n.items, &format!("{scope}{}::", n.name.name)),
+                _ => {}
+            }
+        }
+    }
+
+    /// The semantics in the struct `name`, its bases and the structs in it, in upper case.
+    fn semantics(&self, name: &'a str) -> Vec<String> {
         let mut all = Vec::new();
-        // The limit is for a wrong source, where a type can be its own base.
-        for _ in 0..16 {
-            if let Some(ty) = self.typedefs.get(name) {
-                name = ty;
+        let (mut names, mut seen) = (vec![name], HashSet::new());
+        while let Some(name) = names.pop() {
+            if !seen.insert(name) {
                 continue;
             }
+            names.extend(self.typedefs.get(name));
             let Some(s) = self.structs.get(name) else {
-                break;
+                continue;
             };
-            let fields = s.fields.iter().flat_map(|f| &f.declarators);
-            let names = fields.filter_map(|d| d.bindings.semantic.as_ref());
-            all.extend(names.map(|s| s.name.to_ascii_uppercase()));
-            let Some(base) = s.bases.first() else { break };
-            name = &base.name.name;
+            names.extend(s.bases.first().map(|base| base.name.name.as_str()));
+            for f in &s.fields {
+                for d in &f.declarators {
+                    match &d.bindings.semantic {
+                        Some(s) => all.push(s.name.to_ascii_uppercase()),
+                        None => names.push(&f.ty.name.name),
+                    }
+                }
+            }
         }
         all
     }
 }
 
 fn in_unit(unit: &TranslationUnit, entry_point: &str) -> Vec<EntryPoint> {
-    let mut types = Types {
-        structs: HashMap::new(),
-        typedefs: HashMap::new(),
-    };
-    for item in &unit.items {
-        match item {
-            Item::Struct(s) => {
-                types.structs.insert(&s.name.name, s);
-            }
-            Item::Typedef(t) => {
-                let names = t.names.iter().filter(|(_, array)| array.is_empty());
-                let names = names.map(|(name, _)| (name.name.as_str(), t.ty.name.name.as_str()));
-                types.typedefs.extend(names);
-            }
-            _ => {}
-        }
-    }
+    let mut types = Types::default();
+    types.add(&unit.items, "");
     let mut found: Vec<EntryPoint> = Vec::new();
     for item in &unit.items {
         let Item::Function(f) = item else { continue };
@@ -150,7 +158,7 @@ fn stage_of<'a>(f: &'a Function, types: &Types<'a>, named: bool) -> Option<Stage
         if names.is_empty() && !named && !p.modifiers.contains(&Modifier::Uniform) {
             return None;
         }
-        if p.modifiers.contains(&Modifier::Out) {
+        if p.modifiers.contains(&Modifier::Out) || p.modifiers.contains(&Modifier::Inout) {
             outputs.extend(names);
         }
     }
@@ -225,6 +233,18 @@ mod tests {
             ("V f(float3 p) { return (V)0; }", None),
             (
                 "typedef V W; struct X : V {}; X f(W v) { return (X)0; }",
+                Some(Stage::Vertex),
+            ),
+            (
+                "struct O { V v; }; O f(O i) { return i; }",
+                Some(Stage::Vertex),
+            ),
+            (
+                "namespace N { struct O { V v; }; } N::O f() { return (N::O)0; }",
+                Some(Stage::Vertex),
+            ),
+            (
+                "void f(inout float4 p : SV_Position) { p *= 2; }",
                 Some(Stage::Vertex),
             ),
             ("[domain(\"tri\")] V f() { return (V)0; }", None),
