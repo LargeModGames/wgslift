@@ -57,8 +57,8 @@ cargo run --release -- coverage --shaders work/holdout-set/shaders.jsonl --resul
 
 The computer must be quiet: close other programs, and start the run at normal priority. The run
 waits until others use less than 5 % of the processors, and measures a round again when they use
-more during it. In a round that starts programs they may use 10 %, because the work of Windows for
-each new process counts as theirs. It gives up after 10 minutes. It uses the shaders that the coverage run in the same
+more than 10 % during it: the work of Windows for the files and processes of the run counts as
+theirs. It gives up after 10 minutes. It uses the shaders that the coverage run in the same
 results folder found.
 
 ```
@@ -112,7 +112,7 @@ The time and the graphics memory for each back end. The memory is estimated from
 buffers and textures:
 
 - `create`: 1 to 2 minutes, below 300 MB. The computer must be quiet, as for the speed: each round
-  waits for that, and is made again when others used more than 5 % of the processors. `--busy` is a
+  waits for that, and is made again when others used more than 10 % of the processors. `--busy` is a
   trial without the check, and the report marks it.
 - `run`: below 2 minutes, below 500 MB. The processor need not be quiet, because the times come from
   the clock of the card.

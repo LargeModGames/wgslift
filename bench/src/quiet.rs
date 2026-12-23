@@ -6,11 +6,11 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetSystemTimes};
 
-/// The part of the processor time that others may use.
-pub const BUSY: f64 = 0.05;
-/// The same during a round that starts programs. Windows and the virus scanner work for each new
-/// process, and that counts as the work of others: 5 to 7 % on a machine that does nothing else.
-pub const BUSY_WITH_STARTS: f64 = 0.10;
+/// The part of the processor time that others may use in the second before a round.
+const IDLE: f64 = 0.05;
+/// The same during a round. Windows and the virus scanner work for each file and process that this
+/// program opens, and that counts as the work of others: up to 7 % on a machine that is idle before.
+const BUSY: f64 = 0.10;
 const PATIENCE: Duration = Duration::from_secs(600);
 const TOO_BUSY: &str = "the computer is busy: close other programs and start again";
 
@@ -32,11 +32,11 @@ pub struct Load {
 }
 
 impl Quiet {
-    /// Measures one round on a quiet machine. When other programs used more than `most` during
-    /// the round, all of it is thrown away and measured again.
+    /// Measures one round of `table` on a quiet machine. When other programs were busy during the
+    /// round, all of it is thrown away and measured again.
     pub fn round<T>(
         &self,
-        most: f64,
+        table: &str,
         mut measure: impl FnMut() -> Result<T, String>,
     ) -> Result<(T, Load), String> {
         let start = Instant::now();
@@ -49,11 +49,11 @@ impl Quiet {
             let (idle, all) = (after.0 - load.0, (after.1 - load.1).max(1));
             let own = own_time() - own + self.children.load(Ordering::Relaxed);
             let others = all.saturating_sub(idle + own) as f64 / all as f64;
-            let quiet = before && others <= most;
+            let quiet = before && others <= BUSY;
             if quiet || self.busy {
                 return Ok((result, Load { others, quiet }));
             }
-            eprintln!("others used {:.0} %: again", 100.0 * others);
+            eprintln!("{table}: others used {:.1} %: again", 100.0 * others);
             if start.elapsed() > PATIENCE {
                 return Err(TOO_BUSY.to_string());
             }
@@ -68,7 +68,7 @@ impl Quiet {
             std::thread::sleep(Duration::from_secs(1));
             let after = processor_times();
             let (idle, all) = (after.0 - before.0, after.1 - before.1);
-            if 1.0 - idle as f64 / all.max(1) as f64 <= BUSY {
+            if 1.0 - idle as f64 / all.max(1) as f64 <= IDLE {
                 return Ok(true);
             }
             if self.busy {
