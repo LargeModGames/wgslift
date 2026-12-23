@@ -102,7 +102,7 @@ pub(super) fn follow(module: &mut Module, effects: &[Effects]) -> Result<(), Dia
     }
     let passed = |f: &Function, id| {
         let mut passed = f.params.iter().filter(|p| p.dir == ParamDir::In);
-        passed.any(|p| p.local == id)
+        passed.any(|p| p.local == id) && !f.locals[id].written
     };
     let to_do = holds.iter().any(|h| *h != Holds::Data)
         || module.functions.iter().any(|f| {

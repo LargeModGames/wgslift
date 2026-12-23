@@ -222,6 +222,23 @@ fn a_function_can_give_a_resource() {
 }
 
 #[test]
+fn a_parameter_can_name_another_resource_later() {
+    check(&[
+        (
+            "float4 f(Texture2D t, SamplerState p) { t = b; p = r; return t.Sample(p, 0.5); }",
+            "return f(a, s);",
+            &["textureSample(b, r, vec2<f32>(0.5f))"],
+        ),
+        (
+            "RWStructuredBuffer<uint> w : register(u2);
+             void f(RWStructuredBuffer<uint> x) { x[0] = 1; x = w; x[0] = 2; }",
+            "f(u); return 0;",
+            &["u[0i] = 1u", "w[0i] = 2u"],
+        ),
+    ]);
+}
+
+#[test]
 fn a_resource_that_is_not_known_is_an_error() {
     for (functions, body, message) in [
         (
