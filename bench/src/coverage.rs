@@ -1,0 +1,420 @@
+//! Which shaders each pipeline translates, and which results the validators accept.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::log::{self, Lines, Run};
+use crate::shaders::{self, Listed, Shader};
+use crate::tools::{End, Files, Pipeline, Tools};
+use crate::totals::{self, Total};
+
+/// The time for one process.
+pub const LIMIT: Duration = Duration::from_secs(30);
+
+pub struct Options {
+    /// The file `shaders.jsonl` of `corpus export`.
+    pub shaders: PathBuf,
+    pub results: PathBuf,
+    pub work: PathBuf,
+    pub jobs: usize,
+    /// The pipelines to run, all when it is empty.
+    pub only: Vec<String>,
+    /// Only this many shaders, chosen by their hash.
+    pub limit: Option<usize>,
+    pub note: String,
+}
+
+/// What the two validators say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Verdict {
+    pub naga: bool,
+    pub tint: bool,
+}
+
+/// One step of a pipeline for one shader.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Attempt {
+    pub end: End,
+    /// The program that did not succeed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<Verdict>,
+    /// The WGSL with other directives (see `edit`), when a validator rejects it as it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<Verdict>,
+    #[serde(default)]
+    pub wgsl_bytes: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub message: String,
+}
+
+/// One pipeline for one shader: its steps in order, up to the first that both accept.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Row {
+    pub id: String,
+    pub tool: String,
+    pub steps: Vec<Attempt>,
+}
+
+pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
+    let mut shaders = shaders::read(&options.shaders, &tools.manifest.project)?;
+    let holdout = shaders.iter().any(|s| s.holdout);
+    if holdout && (options.limit.is_some() || !options.only.is_empty()) {
+        return Err("the held-out set runs once, with every shader and pipeline".to_string());
+    }
+    shaders.sort_by(|a, b| a.id.cmp(&b.id));
+    shaders.truncate(options.limit.unwrap_or(usize::MAX));
+    let totals_file = options.results.join("holdout-totals.json");
+    if holdout && totals_file.is_file() {
+        return Err("the held-out set has its result already".to_string());
+    }
+    // Nothing about a held-out shader leaves the work folder.
+    let folder = match holdout {
+        true => options.work.join("holdout"),
+        false => options.results.clone(),
+    };
+    let run = Run::open(&folder, tools, &options.note)?;
+    let listed = classify(tools, &mut shaders, &folder, options)?;
+
+    let known = |p: &&Pipeline| options.only.is_empty() || options.only.contains(&p.name);
+    let pipelines: Vec<&Pipeline> = tools.pipelines().filter(known).collect();
+    let file = folder.join("coverage.jsonl");
+    let done: HashSet<(String, String)> = match file.is_file() {
+        true => shaders::lines::<Row>(&file)?
+            .into_iter()
+            .map(|r| (r.id, r.tool))
+            .collect(),
+        false => HashSet::new(),
+    };
+    let all = shaders
+        .iter()
+        .flat_map(|s| pipelines.iter().map(move |p| (s, *p)));
+    let open: Vec<(&Shader, &Pipeline)> = all
+        .filter(|(s, p)| !done.contains(&(s.id.clone(), p.name.clone())))
+        .collect();
+    let log = Lines::open(file.clone())?;
+    each(&open, options, |(shader, pipeline), files| {
+        let steps = attempts(tools, shader, pipeline, files, holdout)?;
+        log.add(&Row {
+            id: shader.id.clone(),
+            tool: pipeline.name.clone(),
+            steps,
+        })
+    })?;
+    if holdout {
+        let totals = totals::totals(tools, &listed, &shaders::lines(&file)?);
+        std::fs::create_dir_all(&options.results).map_err(|e| e.to_string())?;
+        log::write(&options.results.join("holdout-run.json"), &run)?;
+        log::write(&totals_file, &totals)?;
+        drop(log);
+        std::fs::remove_dir_all(&folder).map_err(|e| e.to_string())?;
+        print(&totals);
+    }
+    Ok(())
+}
+
+/// Calls `run` for every item on `jobs` threads, each with its own files.
+fn each<T: Sync>(
+    items: &[T],
+    options: &Options,
+    run: impl Fn(&T, &Files) -> Result<(), String> + Sync,
+) -> Result<(), String> {
+    let next = AtomicUsize::new(0);
+    let work = |worker: usize| {
+        let files = Files::new(options.work.join(format!("w{worker}")))?;
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some(item) = items.get(i) else {
+                return Ok(());
+            };
+            run(item, &files)?;
+            if i % 500 == 499 {
+                eprintln!("{} of {}", i + 1, items.len());
+            }
+        }
+    };
+    let work = &work;
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..options.jobs.max(1))
+            .map(|n| scope.spawn(move || work(n)))
+            .collect();
+        let ends = threads.into_iter().map(|t| t.join().expect("no panic"));
+        ends.collect::<Result<Vec<()>, String>>().map(|_| ())
+    })
+}
+
+/// Finds the language of every shader with DXC. This keeps what is in `shaders.jsonl`.
+fn classify(
+    tools: &Tools,
+    shaders: &mut [Shader],
+    folder: &Path,
+    options: &Options,
+) -> Result<Vec<Listed>, String> {
+    let file = folder.join("shaders.jsonl");
+    let mut known: HashMap<String, String> = match file.is_file() {
+        true => shaders::lines::<Listed>(&file)?
+            .into_iter()
+            .map(|s| (s.id, s.language))
+            .collect(),
+        false => HashMap::new(),
+    };
+    let open: Vec<&Shader> = shaders
+        .iter()
+        .filter(|s| !known.contains_key(&s.id))
+        .collect();
+    let log = Lines::open(file.clone())?;
+    let compiler = &tools.manifest.classifier;
+    each(&open, options, |shader, files| {
+        let accepts = |version: &str| {
+            let done = tools.run(compiler, shader, version, files, LIMIT)?;
+            Ok::<_, String>(done.end == End::Success)
+        };
+        let hlsl_2018 = !shader.is_d3d9() && accepts("-HV 2018")?;
+        let language = if shader.is_d3d9() {
+            "d3d9"
+        } else if accepts("-HV 2021")? {
+            "hlsl-2021"
+        } else if hlsl_2018 {
+            "hlsl-2018"
+        } else {
+            "sm4-5"
+        };
+        log.add(&Listed {
+            language: language.to_string(),
+            hlsl_2018,
+            ..shader.listed()
+        })
+    })?;
+    let listed: Vec<Listed> = shaders::lines(&file)?;
+    known.extend(listed.iter().map(|s| (s.id.clone(), s.language.clone())));
+    for shader in shaders {
+        shader.language = known[&shader.id].clone();
+    }
+    Ok(listed)
+}
+
+fn attempts(
+    tools: &Tools,
+    shader: &Shader,
+    pipeline: &Pipeline,
+    files: &Files,
+    holdout: bool,
+) -> Result<Vec<Attempt>, String> {
+    let mut steps = Vec::new();
+    for step in &pipeline.step {
+        let mut attempt = attempt(tools, shader, pipeline, &step.more, files)?;
+        if holdout {
+            attempt.message.clear();
+        }
+        let good = attempt.raw.is_some_and(|v| v.naga && v.tint);
+        steps.push(attempt);
+        if good {
+            break;
+        }
+    }
+    Ok(steps)
+}
+
+fn attempt(
+    tools: &Tools,
+    shader: &Shader,
+    pipeline: &Pipeline,
+    more: &str,
+    files: &Files,
+) -> Result<Attempt, String> {
+    files.clear();
+    let mut out = Attempt {
+        end: End::Success,
+        at: String::new(),
+        raw: None,
+        edited: None,
+        wgsl_bytes: 0,
+        message: String::new(),
+    };
+    for command in &pipeline.command {
+        let done = tools.run(command, shader, more, files, LIMIT)?;
+        if done.end != End::Success {
+            out.end = done.end;
+            out.at = command.tool.clone();
+            out.message = message(shader, files);
+            return Ok(out);
+        }
+    }
+    let wgsl = std::fs::read_to_string(&files.wgsl).unwrap_or_default();
+    let attribute = match shader.stage.as_str() {
+        "vertex" => "@vertex",
+        "pixel" => "@fragment",
+        _ => "@compute",
+    };
+    if !wgsl.contains(attribute) {
+        out.end = End::Failed(0);
+        out.at = pipeline
+            .command
+            .last()
+            .map_or_else(String::new, |c| c.tool.clone());
+        out.message = format!("the output has no {attribute}");
+        return Ok(out);
+    }
+    out.wgsl_bytes = wgsl.len();
+    let (raw, message) = validate(tools, shader, |_| wgsl.clone(), files)?;
+    out.raw = Some(raw);
+    out.message = message;
+    if !(raw.naga && raw.tint) {
+        let edited = validate(tools, shader, |validator| edit(&wgsl, validator), files)?;
+        out.edited = Some(edited.0);
+    }
+    Ok(out)
+}
+
+/// Changes only directives, the same way for every pipeline: the ones of the uniformity
+/// checks, and `enable subgroups;`, which naga 31 rejects and Tint needs.
+fn edit(wgsl: &str, validator: &str) -> String {
+    let subgroups = wgsl.contains("subgroup");
+    let mut out = String::new();
+    if subgroups && validator == "tint" && !wgsl.contains("enable subgroups;") {
+        out += "enable subgroups;\n";
+    }
+    if subgroups && validator == "tint" && !wgsl.contains("subgroup_uniformity") {
+        out += "diagnostic(off, subgroup_uniformity);\n";
+    }
+    if !wgsl.contains("derivative_uniformity") {
+        out += "diagnostic(off, derivative_uniformity);\n";
+    }
+    match validator {
+        "naga" => out + &wgsl.replacen("enable subgroups;", "", 1),
+        _ => out + wgsl,
+    }
+}
+
+/// Runs both validators. The text is the message of the first one that rejects the WGSL.
+fn validate(
+    tools: &Tools,
+    shader: &Shader,
+    wgsl: impl Fn(&str) -> String,
+    files: &Files,
+) -> Result<(Verdict, String), String> {
+    let mut message_text = String::new();
+    let mut accepts = |tool: &str| {
+        let own = Files {
+            wgsl: files.dir.join(format!("check-{tool}.wgsl")),
+            ..files.clone()
+        };
+        std::fs::write(&own.wgsl, wgsl(tool)).map_err(|e| format!("cannot write the WGSL: {e}"))?;
+        let mut validators = tools.manifest.validator.iter();
+        let command = validators.find(|v| v.tool == tool).ok_or("no validator")?;
+        let done = tools.run(command, shader, "", &own, LIMIT)?;
+        if done.end != End::Success && message_text.is_empty() {
+            message_text = format!("{tool}: {}", message(shader, files));
+        }
+        Ok::<_, String>(done.end == End::Success)
+    };
+    let verdict = Verdict {
+        naga: accepts("naga")?,
+        tint: accepts("tint")?,
+    };
+    Ok((verdict, message_text))
+}
+
+/// The first error in the log and the lines after it, without the folders of this computer.
+fn message(shader: &Shader, files: &Files) -> String {
+    let bytes = std::fs::read(&files.log).unwrap_or_default();
+    let mut text = String::from_utf8_lossy(&bytes).replace('\\', "/");
+    let mut dirs: Vec<&Path> = shader.include_dirs.iter().map(PathBuf::as_path).collect();
+    dirs.extend(shader.path.parent());
+    dirs.push(&files.dir);
+    for dir in dirs {
+        let dir = dir.display().to_string().replace('\\', "/");
+        text = text.replace(&format!("{dir}/"), "");
+    }
+    let text = without_colors(&text);
+    let noise = |l: &&str| l.is_empty() || *l == "|" || l.starts_with('[') && l.contains(" WARN ");
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !noise(l)).collect();
+    let words = ["error", "panicked", "invalid", "unsupported"];
+    let first = lines.iter().position(|l| {
+        let line = l.to_lowercase();
+        words.iter().any(|w| line.contains(w)) && !line.starts_with("could not parse")
+    });
+    let lines = &lines[first.unwrap_or(0)..];
+    lines
+        .iter()
+        .take(3)
+        .map(|l| without_folders(l))
+        .collect::<Vec<_>>()
+        .join(" / ")
+        .chars()
+        .take(300)
+        .collect()
+}
+
+/// The text without the escape codes for colors.
+fn without_colors(text: &str) -> String {
+    let mut parts = text.split("\x1b[");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        out += part.split_once('m').map_or("", |(_, rest)| rest);
+    }
+    out
+}
+
+/// The line with only the file name of each absolute path.
+fn without_folders(line: &str) -> String {
+    let words = line.split(' ').map(|word| match word.find(":/") {
+        Some(at) if at > 0 && !word.contains("://") => {
+            format!(
+                "{}{}",
+                &word[..at - 1],
+                word.rsplit('/').next().unwrap_or_default()
+            )
+        }
+        _ => word.to_string(),
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+/// One line for each pipeline, with the shaders that both validators accept.
+fn print(totals: &[Total]) {
+    println!(
+        "| pipeline | group | shaders | strict | adapted | adapted, % | mean of the projects, % |"
+    );
+    println!("| --- | --- | ---: | ---: | ---: | ---: | ---: |");
+    for t in totals {
+        let (strict, adapted) = (&t.rates["strict both"], &t.rates["adapted both"]);
+        println!(
+            "| {} | {} | {} | {} | {} | {:.1} | {:.1} |",
+            t.tool,
+            t.group,
+            strict.shaders,
+            strict.accepted,
+            adapted.accepted,
+            adapted.percent,
+            adapted.projects
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_has_no_folder_and_no_color() {
+        assert_eq!(without_colors("\x1b[1m\x1b[31merror\x1b[0m: x"), "error: x");
+        let line = "panicked at C:/Users/a/naga-31.0.1/src/mod.rs:3189:21:";
+        assert_eq!(without_folders(line), "panicked at mod.rs:3189:21:");
+        let line = "see https://example.org/a/b";
+        assert_eq!(without_folders(line), line);
+    }
+
+    #[test]
+    fn an_edit_changes_only_directives() {
+        let wgsl = "enable subgroups;\nfn f() { subgroupBarrier(); }";
+        assert!(!edit(wgsl, "naga").contains("enable"));
+        assert_eq!(edit(wgsl, "tint").matches("enable subgroups;").count(), 1);
+        assert!(edit("fn f() {}", "tint").ends_with("\nfn f() {}"));
+    }
+}
