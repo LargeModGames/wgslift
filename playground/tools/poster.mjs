@@ -12,7 +12,6 @@
 //   --settle <n>       The frames in the mean of a still picture (default: 64)
 //   --clip <frames>,<per second>
 //   --limit <seconds>  For one example (default: 120)
-//   --no-loop-limit    Without the limit for loops that the page sets
 //   --pkg <folder>     The WebAssembly module (default: site/pkg)
 // CHROME is the path of the browser, when it is not in a usual place.
 import { spawn } from "node:child_process";
@@ -33,7 +32,6 @@ const { values: options, positionals: examples } = parseArgs({
     set: { ...text, multiple: true, default: [] }, settle: { ...text, default: "64" },
     smooth: { ...text, default: "2" },
     clip: { ...text, default: "1,30" }, limit: { ...text, default: "120" }, pkg: text,
-    "no-loop-limit": { type: "boolean" },
   },
 });
 const list = (value, by = ",") => value?.split(by).map(Number);
@@ -44,7 +42,7 @@ const request = {
   size: list(options.size, "x"), time: options.time && +options.time, camera: list(options.camera),
   mouse: list(options.mouse), settle: +options.settle, smooth: +options.smooth, clip: { frames, fps },
   values: Object.fromEntries(options.set.map((s) => s.split("=")).map(([k, v]) => [k, list(v)])),
-  loops: !options["no-loop-limit"], type: `image/${extname(out).slice(1)}`, quality: 0.86,
+  type: `image/${extname(out).slice(1)}`, quality: 0.86,
 };
 
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
