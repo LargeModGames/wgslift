@@ -56,8 +56,6 @@ pub struct Rate {
     pub interval: Option<(f64, f64)>,
     /// The mean of the rates of the families.
     pub projects: f64,
-    /// The mean of the rates of the entry points: permutations count once together.
-    pub entries: f64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -134,26 +132,13 @@ pub fn class(row: &Row, pipeline: &Pipeline) -> &'static str {
 }
 
 pub fn rate(rows: &[(&Row, &Listed)], ok: impl Fn(&Row) -> bool) -> Rate {
-    // Of each family, and of each entry point: the accepted shaders and all of them.
+    // Of each family: the accepted shaders and all of them.
     let mut projects: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
-    let mut entries: BTreeMap<_, (usize, usize)> = BTreeMap::new();
     for (row, shader) in rows {
-        let add = usize::from(ok(row));
-        let key = (&shader.project, &shader.file, &shader.entry, &shader.stage);
-        for count in [
-            projects.entry(shader.family.as_str()).or_default(),
-            entries.entry(key).or_default(),
-        ] {
-            count.0 += add;
-            count.1 += 1;
-        }
+        let count = projects.entry(shader.family.as_str()).or_default();
+        count.0 += usize::from(ok(row));
+        count.1 += 1;
     }
-    let mean = |counts: &mut dyn Iterator<Item = (usize, usize)>| {
-        let (sum, n) = counts.fold((0.0, 0), |(sum, n), c| {
-            (sum + c.0 as f64 / c.1 as f64, n + 1)
-        });
-        if n == 0 { 0.0 } else { 100.0 * sum / n as f64 }
-    };
     let pooled = |counts: &[&(usize, usize)]| {
         let (a, n) = counts.iter().fold((0, 0), |(a, n), c| (a + c.0, n + c.1));
         if n == 0 {
@@ -164,13 +149,13 @@ pub fn rate(rows: &[(&Row, &Listed)], ok: impl Fn(&Row) -> bool) -> Rate {
     };
     let groups: Vec<(usize, usize)> = projects.values().copied().collect();
     let all: Vec<&(usize, usize)> = groups.iter().collect();
+    let rates = groups.iter().map(|c| c.0 as f64 / c.1 as f64);
     Rate {
         shaders: rows.len(),
         accepted: groups.iter().map(|c| c.0).sum(),
         percent: pooled(&all),
         interval: (groups.len() >= FAMILIES).then(|| interval(&groups, pooled)),
-        projects: mean(&mut groups.iter().copied()),
-        entries: mean(&mut entries.values().copied()),
+        projects: 100.0 * rates.sum::<f64>() / groups.len().max(1) as f64,
     }
 }
 
@@ -305,12 +290,11 @@ mod tests {
         };
         let good = row(vec![step(Some((true, true)), None)]);
         let bad = row(vec![step(None, None)]);
-        // Three permutations of one entry point in `big`, one shader in `small`.
         let shaders = [
             shader("big", "a"),
-            shader("big", "a"),
-            shader("big", "a"),
-            shader("small", "b"),
+            shader("big", "b"),
+            shader("big", "c"),
+            shader("small", "d"),
         ];
         let rows: Vec<(&Row, &Listed)> = [&good, &good, &good, &bad]
             .into_iter()
@@ -318,6 +302,6 @@ mod tests {
             .collect();
         let rate = rate(&rows, |r| accepted(r, "strict", "both"));
         assert_eq!((rate.accepted, rate.percent), (3, 75.0));
-        assert_eq!((rate.projects, rate.entries), (50.0, 50.0));
+        assert_eq!(rate.projects, 50.0);
     }
 }

@@ -253,7 +253,6 @@ fn coverage(tools: &Tools, totals: &[Total]) -> String {
             "Tint alone",
             "adapted and edited",
             "mean of the projects",
-            "mean of the entry points",
         ]);
         for total in &own {
             let rate = |name: &str| &total.rates[name];
@@ -272,7 +271,6 @@ fn coverage(tools: &Tools, totals: &[Total]) -> String {
                 format!("{:.1}", rate("adapted tint").percent),
                 format!("{:.1}", rate("edited both").percent),
                 format!("{:.1}", rate("adapted both").projects),
-                format!("{:.1}", rate("adapted both").entries),
             ]);
         }
         out += &table.0;

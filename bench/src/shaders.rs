@@ -181,12 +181,21 @@ pub fn unshared(shaders: &[Listed], known: &[Listed]) -> Vec<Listed> {
     new.cloned().collect()
 }
 
-/// The shaders without repeats. Projects copy files from each other and change them, so the
-/// same file name, entry point and stage in more than one project count as one shader: the
-/// one with the lowest hash, which no result decides. `main` says too little about a shader.
+/// The shaders without repeats. An entry point of a file counts once, whatever its macros are.
+/// Projects copy files from each other and change them, so the same file name, entry point and
+/// stage in more than one project count as one shader too. `main` says too little for that.
+/// The one with the lowest hash counts, which no result decides.
 pub fn distinct<'a>(shaders: impl Iterator<Item = &'a Listed>) -> HashSet<&'a str> {
-    let mut groups: BTreeMap<_, Vec<&Listed>> = BTreeMap::new();
+    let mut variants: BTreeMap<_, &Listed> = BTreeMap::new();
     for shader in shaders {
+        let key = (&shader.project, &shader.file, &shader.entry, &shader.stage);
+        let lowest = variants.entry(key).or_insert(shader);
+        if shader.id < lowest.id {
+            *lowest = shader;
+        }
+    }
+    let mut groups: BTreeMap<_, Vec<&Listed>> = BTreeMap::new();
+    for shader in variants.into_values() {
         groups.entry(name(shader)).or_default().push(shader);
     }
     let mut out = HashSet::new();
@@ -210,7 +219,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_shader_of_two_projects_counts_once() {
+    fn a_repeated_shader_counts_once() {
         let shader = |id: &str, project: &str, file: &str, entry: &str| Listed {
             id: id.into(),
             project: project.into(),
@@ -226,15 +235,18 @@ mod tests {
         let all = [
             shader("3", "one", "a/Sprite.fx", "PS"),
             shader("2", "two", "b/sprite.fx", "PS"),
-            // Two permutations in one project, and an entry point that says nothing.
-            shader("4", "one", "c.hlsl", "PS"),
+            // Two builds with other macros, and two files with the same name.
             shader("5", "one", "c.hlsl", "PS"),
+            shader("4", "one", "c.hlsl", "PS"),
+            shader("b", "one", "other/c.hlsl", "PS"),
+            // An entry point that says nothing, twice in one project.
             shader("6", "one", "d.hlsl", "main"),
             shader("7", "two", "d.hlsl", "main"),
+            shader("c", "two", "d.hlsl", "main"),
         ];
         let mut ids: Vec<&str> = distinct(all.iter()).into_iter().collect();
         ids.sort();
-        assert_eq!(ids, ["2", "4", "5", "6", "7"]);
+        assert_eq!(ids, ["2", "4", "6", "7", "b"]);
 
         let known = [
             shader("8", "three", "x/SPRITE.fx", "PS"),
@@ -243,6 +255,6 @@ mod tests {
         ];
         let new = unshared(&all, &known);
         let ids: Vec<&str> = new.iter().map(|s| s.id.as_str()).collect();
-        assert_eq!(ids, ["4", "5"]);
+        assert_eq!(ids, ["5", "4", "b"]);
     }
 }
