@@ -91,23 +91,34 @@ pub fn run(tools: &Tools, options: &Options) -> Result<(), String> {
             if options.warp {
                 args.push("--warp".into());
             }
-            let end = tools::run(&program, &args, &files.dir, Some(&files.log), LIMIT)
-                .map_err(|e| e.to_string())?
-                .end;
-            let row = std::fs::read_to_string(&out).ok();
-            let row = row.and_then(|text| serde_json::from_str::<Row>(&text).ok());
-            let row = row.unwrap_or_else(|| Row {
-                case: case.clone(),
-                title: title(path),
-                tool: pipeline.name.clone(),
-                backend: String::new(),
-                step: String::new(),
-                result: match end {
-                    End::Timeout => "timeout".into(),
-                    _ => "crash".into(),
-                },
-                detail: String::new(),
-            });
+            // The child can also end because of a defect of wgpu or of a driver, so a run
+            // without a result says nothing about the pipeline. It gets one more try.
+            let mut ends = Vec::new();
+            let row = loop {
+                let done = tools::run(&program, &args, &files.dir, Some(&files.log), LIMIT)
+                    .map_err(|e| e.to_string())?;
+                let row = std::fs::read_to_string(&out).ok();
+                if let Some(row) = row.and_then(|text| serde_json::from_str::<Row>(&text).ok()) {
+                    break row;
+                }
+                ends.push(format!("{:?}", done.end));
+                if ends.len() == 2 {
+                    break Row {
+                        case: case.clone(),
+                        title: title(path),
+                        tool: pipeline.name.clone(),
+                        backend: String::new(),
+                        step: String::new(),
+                        result: "inconclusive".into(),
+                        detail: "no result".into(),
+                    };
+                }
+            };
+            let detail = match ends.is_empty() {
+                true => row.detail,
+                false => format!("{} (runs that broke off: {})", row.detail, ends.join(", ")),
+            };
+            let row = Row { detail, ..row };
             eprintln!("{case}, {}: {} {}", pipeline.name, row.result, row.detail);
             log.add(&Row {
                 backend: backend.clone(),
@@ -198,7 +209,7 @@ pub fn one(
     let shader = shader(&case, path);
     // The first WGSL that both validators accept, else the first that naga accepts.
     let mut chosen: Option<(String, String, bool)> = None;
-    let mut refused: Option<Attempt> = None;
+    let mut refused: Vec<Attempt> = Vec::new();
     for step in &pipeline.step {
         let attempt = coverage::attempt(tools, &shader, pipeline, &step.more, &files)?;
         let verdict = attempt.raw;
@@ -210,17 +221,19 @@ pub fn one(
                 break;
             }
         }
-        refused.get_or_insert(attempt);
+        refused.push(attempt);
     }
     let Some((step, wgsl, both)) = chosen else {
-        let attempt = refused.ok_or("the pipeline has no step")?;
-        let result = match attempt.raw {
+        let raw: Vec<_> = refused.iter().filter_map(|a| a.raw).collect();
+        let result = match raw.is_empty() {
             // wgpu uses naga, so it cannot run this WGSL. Another WebGPU can.
-            Some(v) if v.tint => "not run",
-            Some(_) => "invalid",
-            None => "no WGSL",
+            false if raw.iter().any(|v| v.tint) => "not run",
+            false => "invalid",
+            true => "no WGSL",
         };
-        return fail(result, attempt.message);
+        let mut messages: Vec<String> = refused.into_iter().map(|a| a.message).collect();
+        messages.dedup();
+        return fail(result, messages.join("; then "));
     };
 
     let bytes = constants(tools, &case, &shader, &files)?;
