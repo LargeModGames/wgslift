@@ -865,6 +865,15 @@ impl Analyzer<'_> {
         })
     }
 
+    /// DXC computes with 64 bits before a plain integer gets its type.
+    fn too_wide(&mut self, number: &str, span: Span) -> Reported {
+        let message = format!("`{number}` does not fit in 32 bits");
+        if self.dialect.fxc {
+            return self.error(span, message);
+        }
+        self.unsupported(span, format!("{message}, and WGSL has no wider integers"))
+    }
+
     /// The constant for a computed plain number.
     fn number(&mut self, value: Number, span: Span) -> R<Expr> {
         let literal = match value {
@@ -875,7 +884,7 @@ impl Analyzer<'_> {
             Number::Int(n) => match (i32::try_from(n), u32::try_from(n)) {
                 (Ok(n), _) => Literal::Int(n),
                 (_, Ok(n)) => Literal::Uint(n),
-                _ => return Err(self.error(span, format!("`{n}` does not fit in 32 bits"))),
+                _ => return Err(self.too_wide(&n.to_string(), span)),
             },
         };
         let scalar = match literal {
@@ -1673,8 +1682,7 @@ impl Analyzer<'_> {
                 let digits = text.trim_end_matches(['u', 'U', 'l', 'L']);
                 let value = parse_int(digits)
                     .ok_or_else(|| self.error(span, format!("a bad integer `{text}`")))?;
-                let value = u32::try_from(value)
-                    .map_err(|_| self.error(span, format!("`{text}` does not fit in 32 bits")))?;
+                let value = u32::try_from(value).map_err(|_| self.too_wide(text, span))?;
                 // `3000000000` is a negative `int` in FXC. In DXC it has 64 bits.
                 let unsigned = if self.dialect.fxc {
                     has_radix(digits)
