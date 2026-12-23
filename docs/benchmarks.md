@@ -41,8 +41,6 @@ Not run yet.
 
 ### Development part
 
-![Share of the shaders that naga and Tint accept, for each pipeline](../bench/charts/coverage.svg)
-
 <!-- bench:coverage -->
 Not run yet.
 <!-- /bench:coverage -->
@@ -70,8 +68,6 @@ Not run yet.
 ### What happens to the shaders
 
 This table and the next ones are for the shaders that DXC accepts.
-
-![Outcomes for each pipeline](../bench/charts/outcomes.svg)
 
 <!-- bench:outcomes -->
 Not run yet.
@@ -163,8 +159,6 @@ Not run yet.
 Each shader counts once, with its median time. "p90" is the time below which 90 % of the shaders
 are. It is not the time of a slow run of one shader.
 
-![Shaders done within a time](../bench/charts/process.svg)
-
 <!-- bench:process -->
 Not run yet.
 <!-- /bench:process -->
@@ -179,8 +173,6 @@ Not run yet.
 
 One new process for the smallest pixel shader. The files are in the cache of the system.
 
-![Start of each program](../bench/charts/start.svg)
-
 <!-- bench:start -->
 Not run yet.
 <!-- /bench:start -->
@@ -189,8 +181,6 @@ Not run yet.
 
 New processes for every shader: all programs of the pipeline, one after the other. For small
 shaders this shows mostly the start of the programs.
-
-![Time from file to file](../bench/charts/pipeline.svg)
 
 <!-- bench:pipeline -->
 Not run yet.

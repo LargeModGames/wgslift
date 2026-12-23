@@ -20,9 +20,10 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
     let mut text = std::fs::read_to_string(document)
         .map_err(|e| format!("cannot read {}: {e}", document.display()))?;
     std::fs::create_dir_all(charts).map_err(|e| e.to_string())?;
-    let chart = |name: &str, svg: String| {
-        let file = charts.join(name);
-        std::fs::write(&file, svg).map_err(|e| format!("cannot write {}: {e}", file.display()))
+    // The document links to a chart only when there is one.
+    let chart = |name: &str, about: &str, svg: String| {
+        write(&charts.join(name), &svg)?;
+        Ok::<_, String>(format!("![{about}](../bench/charts/{name})\n\n"))
     };
     let run: Run = json(&results.join("run.json"))?;
     fill(&mut text, "run", &setup(tools, &run))?;
@@ -36,16 +37,32 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         &table_of_shaders(tools, &rows, &listed),
     )?;
     let rows = totals::modern(&rows, &listed);
-    fill(&mut text, "coverage", &coverage(tools, &totals))?;
-    fill(&mut text, "outcomes", &outcomes(tools, &totals))?;
+    let picture = chart(
+        "coverage.svg",
+        "Share of the shaders that naga and Tint accept, for each pipeline",
+        chart::ranges(&ranges(tools, &totals)),
+    )?;
+    fill(
+        &mut text,
+        "coverage",
+        &(picture + &coverage(tools, &totals)),
+    )?;
+    let picture = chart(
+        "outcomes.svg",
+        "Outcomes for each pipeline",
+        chart::stacks(&stacks(tools, &totals)),
+    )?;
+    fill(
+        &mut text,
+        "outcomes",
+        &(picture + &outcomes(tools, &totals)),
+    )?;
     fill(&mut text, "steps", &steps(tools, &rows))?;
     fill(&mut text, "projects", &projects(tools, &rows, &listed))?;
     fill(&mut text, "without", &without(tools, &rows, &listed))?;
     fill(&mut text, "checks", &checks(tools, &rows))?;
     fill(&mut text, "common", &common_sets(tools, &rows))?;
     fill(&mut text, "sizes", &sizes(tools, &rows))?;
-    chart("coverage.svg", chart::ranges(&ranges(tools, &totals)))?;
-    chart("outcomes.svg", chart::stacks(&stacks(tools, &totals)))?;
 
     let holdout = results.join("holdout-totals.json");
     if holdout.is_file() {
@@ -98,13 +115,21 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         fill(&mut text, "times", &speed.method())?;
         fill(&mut text, "windows", &agreement(tools, &windows))?;
         fill(&mut text, "sizes-of-shaders", &speed.by_size())?;
-        fill(&mut text, "process", &speed.process(tools))?;
         fill(&mut text, "batch", &speed.batch())?;
-        fill(&mut text, "start", &speed.start())?;
-        fill(&mut text, "pipeline", &speed.pipeline(tools))?;
-        chart("process.svg", speed.process_chart())?;
-        chart("start.svg", speed.start_chart())?;
-        chart("pipeline.svg", speed.pipeline_chart(tools))?;
+        let picture = chart(
+            "process.svg",
+            "Shaders done within a time",
+            speed.process_chart(),
+        )?;
+        fill(&mut text, "process", &(picture + &speed.process(tools)))?;
+        let picture = chart("start.svg", "Start of each program", speed.start_chart())?;
+        fill(&mut text, "start", &(picture + &speed.start()))?;
+        let picture = chart(
+            "pipeline.svg",
+            "Time from file to file",
+            speed.pipeline_chart(tools),
+        )?;
+        fill(&mut text, "pipeline", &(picture + &speed.pipeline(tools)))?;
     }
     let execute = results.join("execute.jsonl");
     if execute.is_file() {
