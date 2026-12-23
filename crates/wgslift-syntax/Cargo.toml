@@ -1,12 +1,13 @@
 [package]
 name = "wgslift-syntax"
-description = "Preprocessor, lexer and parser for HLSL, the front end of the wgslift translator"
+description = "Preprocessor, lexer and parser for HLSL, the front end of the wgslift compiler"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme = "../../README.md"
 keywords = ["hlsl", "shader", "parser", "wgsl", "preprocessor"]
 categories = ["parser-implementations", "graphics", "rendering"]

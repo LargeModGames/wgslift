@@ -1,15 +1,19 @@
 [package]
 name = "wgslift"
-description = "Translates Direct3D 9 era HLSL shaders to WGSL"
+description = "An HLSL to WGSL compiler in pure Rust: Direct3D 9 to Shader Model 6, without DXC or SPIR-V"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme = "../../README.md"
-keywords = ["hlsl", "wgsl", "shader", "translator", "wgpu"]
+keywords = ["hlsl", "wgsl", "shader", "webgpu", "wgpu"]
 categories = ["graphics", "rendering", "compilers"]
+
+[package.metadata.docs.rs]
+all-features = true
 
 [dependencies]
 wgslift-syntax = { path = "../wgslift-syntax", version = "0.2.0" }

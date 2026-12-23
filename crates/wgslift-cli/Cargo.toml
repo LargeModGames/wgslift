@@ -1,14 +1,15 @@
 [package]
 name = "wgslift-cli"
-description = "The wgslift command: translates Direct3D 9 era HLSL shaders to WGSL"
+description = "The wgslift command: compiles HLSL shaders to WGSL, with their reflection as JSON"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+homepage.workspace = true
 readme = "../../README.md"
-keywords = ["hlsl", "wgsl", "shader", "translator", "cli"]
+keywords = ["hlsl", "wgsl", "shader", "webgpu", "cli"]
 categories = ["graphics", "command-line-utilities", "compilers"]
 
 [[bin]]
