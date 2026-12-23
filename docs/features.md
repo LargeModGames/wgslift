@@ -27,9 +27,9 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 
 | State | Rows |
 | --- | --- |
-| Translates, and a case compares it with Direct3D | 147 |
-| Translates, and naga validates it | 124 |
-| Not yet | 17 |
+| Translates, and a case compares it with Direct3D | 150 |
+| Translates, and naga validates it | 126 |
+| Not yet | 18 |
 | No equivalent | 58 |
 
 ## Stages
@@ -149,7 +149,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `?:` on vectors | d3d9, d3d11 | pixel | yes | yes | yes | [d3d9/branches](../conformance/cases/d3d9/branches.hlsl), [modern/any_all](../conformance/cases/modern/any_all.hlsl) |
 | `&&`, `||` and `!` on vectors | d3d9, d3d11 | pixel | yes | yes | yes | no |
 | Assignments, `++`, `--` and the comma as values | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl) |
-| The order of side effects | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl), [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl), [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl) |
+| The order of side effects | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/evaluation_order](../conformance/cases/modern/evaluation_order.hlsl), [modern/calls_in_globals](../conformance/cases/modern/calls_in_globals.hlsl), [modern/store_order](../conformance/cases/modern/store_order.hlsl), [modern/index_order](../conformance/cases/modern/index_order.hlsl), [d3d11/evaluation_order](../conformance/cases/d3d11/evaluation_order.hlsl), [d3d11/index_order](../conformance/cases/d3d11/index_order.hlsl) |
 | Swizzles, also as targets | d3d9, d3d11, modern | pixel | yes | yes | yes | [d3d9/swizzles](../conformance/cases/d3d9/swizzles.hlsl), [modern/swizzles](../conformance/cases/modern/swizzles.hlsl) |
 | Swizzles of a scalar | d3d9, d3d11, modern | pixel | yes | yes | yes | no |
 | Matrix elements `_m01`, `_12`, `m[i][j]`, also as targets | d3d9, d3d11, modern | pixel | yes | yes | yes | [modern/matrix_elements](../conformance/cases/modern/matrix_elements.hlsl), [modern/matrix_swizzle_write](../conformance/cases/modern/matrix_swizzle_write.hlsl) |
@@ -199,6 +199,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Methods and `this` | d3d11, modern | pixel | yes | yes | yes | [compute/struct_functions](../conformance/cases/compute/struct_functions.hlsl), [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
 | Methods outside of the struct | d3d11, modern | pixel | yes | yes | yes | no |
 | `static` methods and fields | d3d11, modern | pixel | yes | yes | yes | no |
+| A `static` method that is called on an object | modern | pixel | yes | yes | yes | no |
 | Operators of a struct | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
 | Function templates | modern | pixel | yes | yes | yes | [compute/templates](../conformance/cases/compute/templates.hlsl) |
 | Namespaces | d3d11, modern | pixel | yes | yes | yes | [modern/namespaces_and_methods](../conformance/cases/modern/namespaces_and_methods.hlsl) |
@@ -206,9 +207,13 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `using A::f;` | modern | pixel | yes | **not yet**: `using` of a name is not supported yet; write the namespace before the name | | |
 | Textures as parameters | d3d11, modern | pixel | yes | yes | yes | [modern/offsets_in_loops](../conformance/cases/modern/offsets_in_loops.hlsl) |
 | Samplers and buffers as parameters, resources as local variables | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl), [modern/buffers_with_two_names](../conformance/cases/modern/buffers_with_two_names.hlsl) |
-| Resources as the result of a function and in `out` parameters | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
+| Resources as the result of a function and in `out` parameters | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl), [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
+| `get()[p]` on a resource that a function returns | d3d11, modern | pixel | yes | yes | yes | [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
+| `get()[p] = 1` on a resource that a function returns | modern | compute | yes | yes | yes | [modern/buffers_from_functions](../conformance/cases/modern/buffers_from_functions.hlsl) |
 | Local resources that get their value later | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
-| Resource parameters that the function gives another value | d3d11 | pixel | yes | yes | yes | no |
+| Resource parameters that the function gives another value | d3d11 | pixel | yes | yes | yes | [d3d11/parameters_with_resources](../conformance/cases/d3d11/parameters_with_resources.hlsl) |
+| A resource that `if` or `?:` chooses with a constant condition | d3d11, modern | pixel | yes | yes | yes | no |
+| A resource that a constant argument chooses | d3d11, modern | pixel | yes | **not yet**: `a` is not the same resource on every path to this place, or its index is not known here | | |
 | Local arrays of resources | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | `static const` names for a resource | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | `static` local resources | d3d11 | pixel | yes | **not yet**: a `static` local with a resource is not supported yet | | |
@@ -245,6 +250,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `cbuffer` with the layout of Direct3D 10 | d3d11, modern | pixel | yes | yes | yes | [modern/constant_buffer_layout](../conformance/cases/modern/constant_buffer_layout.hlsl) |
 | Structs, arrays, matrices and bools in a `cbuffer` | d3d11, modern | pixel | yes | yes | yes | [modern/cbuffer_matrices](../conformance/cases/modern/cbuffer_matrices.hlsl), [modern/uniform_struct_alignment](../conformance/cases/modern/uniform_struct_alignment.hlsl), [modern/uniform_bool_matrix](../conformance/cases/modern/uniform_bool_matrix.hlsl) |
 | `ConstantBuffer<T>` | modern | pixel | yes | yes | yes | no |
+| `ConstantBuffer<T>` as a parameter or a local variable | modern | pixel | yes | yes | yes | no |
 | Arrays of `ConstantBuffer<T>` | modern | pixel | yes | **not yet**: arrays of constant buffers are not supported yet | | |
 | `tbuffer` | d3d11, modern | pixel | yes | yes | yes | no |
 | `TextureBuffer<T>` | modern | pixel | yes | yes | yes | no |
