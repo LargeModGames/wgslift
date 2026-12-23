@@ -291,8 +291,13 @@ fn common_sets(tools: &Tools, rows: &[Row]) -> String {
 type Grid<'a> = BTreeMap<(&'a str, &'a str), HashMap<&'a str, Vec<&'a execute::Row>>>;
 
 /// The best result over the backends. The program that runs the WGSL has defects too, and
-/// they do not make a wrong shader right. "Differs" needs two backends.
+/// they do not make a wrong shader right. "Differs" needs Direct3D and Vulkan, because the
+/// graphics card and WARP get the same translation.
 fn verdict(rows: &[&execute::Row]) -> &'static str {
+    let apis: BTreeSet<&str> = rows
+        .iter()
+        .filter_map(|r| r.backend.split(' ').next())
+        .collect();
     let order = [
         "match",
         "layout only",
@@ -308,7 +313,7 @@ fn verdict(rows: &[&execute::Row]) -> &'static str {
         .into_iter()
         .find(|o| rows.iter().any(|r| r.result == *o));
     match best {
-        Some("differs") if rows.len() < 2 || rows.iter().any(|r| r.result != "differs") => {
+        Some("differs") if apis.len() < 2 || rows.iter().any(|r| r.result != "differs") => {
             "inconclusive"
         }
         Some(result) => result,
@@ -705,20 +710,21 @@ mod tests {
 
     #[test]
     fn one_backend_alone_cannot_blame_a_pipeline() {
-        let row = |result: &str| execute::Row {
+        let row = |backend: &str, result: &str| execute::Row {
             case: String::new(),
             title: String::new(),
             tool: String::new(),
-            backend: String::new(),
+            backend: backend.to_string(),
             step: String::new(),
             result: result.to_string(),
             detail: String::new(),
         };
-        let (same, other) = (row("match"), row("differs"));
-        assert_eq!(verdict(&[&other]), "inconclusive");
-        assert_eq!(verdict(&[&other, &same]), "match");
-        assert_eq!(verdict(&[&other, &other]), "differs");
-        assert_eq!(verdict(&[&row("inconclusive"), &other]), "inconclusive");
+        let direct3d = row("dx12", "differs");
+        assert_eq!(verdict(&[&direct3d]), "inconclusive");
+        let warp = row("dx12 on WARP", "differs");
+        assert_eq!(verdict(&[&direct3d, &warp]), "inconclusive");
+        assert_eq!(verdict(&[&direct3d, &row("vulkan", "differs")]), "differs");
+        assert_eq!(verdict(&[&direct3d, &row("vulkan", "match")]), "match");
     }
 
     #[test]

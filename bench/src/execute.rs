@@ -146,7 +146,10 @@ pub fn one(
         .ok_or("no such pipeline")?;
     // FXC does not know HLSL 2021, so only those cases leave it out.
     let claimed = case.references != [Reference::D3d12]
-        || pipeline.scope.iter().any(|language| language == "hlsl-2021");
+        || pipeline
+            .scope
+            .iter()
+            .any(|language| language == "hlsl-2021");
     let scoped = |result: &str| match result {
         "differs" | "invalid" | "no WGSL" if !claimed => "out of scope".to_string(),
         _ => result.to_string(),
