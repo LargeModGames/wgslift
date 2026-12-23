@@ -104,6 +104,17 @@ pub fn path_resource_type(e: &Expr) -> Option<&Resource> {
     }
 }
 
+/// A number in the plain numbers `e` has a minus sign.
+fn has_minus(e: &ast::Expr) -> bool {
+    use ast::ExprKind::{Binary, Chain, Ternary, Unary};
+    match &e.kind {
+        Unary(op, x) => matches!(op, ast::UnaryOp::Neg) || has_minus(x),
+        Binary(_, a, b) | Ternary(_, a, b) => has_minus(a) || has_minus(b),
+        Chain(first, rest) => has_minus(first) || rest.iter().any(|(_, x)| has_minus(x)),
+        _ => false,
+    }
+}
+
 impl Analyzer<'_> {
     /// The resource type that `t` names.
     pub fn resource_type(&mut self, t: &ast::TypeRef) -> R<Option<Type>> {
@@ -1208,7 +1219,11 @@ impl Analyzer<'_> {
         let mark = self.pending_len();
         let mut part = part;
         let operands = self.operands(&args[..values].iter().collect::<Vec<_>>())?;
-        let signed = operands[0].ty.scalar().map(Scalar::base) == Some(Scalar::Int);
+        // A plain number without a minus sign is a uint in dxc, and an int in fxc.
+        let unsigned = !self.dialect.fxc
+            && self.literal_type(&args[0]) == Some(Scalar::Int)
+            && !has_minus(&args[0]);
+        let signed = operands[0].ty.scalar().map(Scalar::base) != Some(Scalar::Uint) && !unsigned;
         if raw && signed && matches!(name, "InterlockedMin" | "InterlockedMax") {
             let message = format!("`{name}` with an int is not supported on this buffer");
             return Err(self.unsupported(span, message));

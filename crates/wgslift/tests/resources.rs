@@ -534,6 +534,30 @@ fn an_access_outside_of_a_buffer_reads_zero_or_does_nothing() {
 }
 
 #[test]
+fn a_plain_number_is_unsigned_in_an_atomic_on_bytes() {
+    let result = |value: &str, dialect| {
+        let source = format!(
+            "RWByteAddressBuffer b; [numthreads(1, 1, 1)] void main() {{ b.InterlockedMax(4, {value}); }}"
+        );
+        let options = Options {
+            stage: Stage::Compute,
+            dialect,
+            ..Options::default()
+        };
+        translate("test.hlsl", &source, options)
+    };
+    for (value, wgsl) in [("1", "1u"), ("1 + 1", "2u"), ("~0", "4294967295u")] {
+        let output = result(value, Dialect::modern()).expect(value);
+        let call = format!("atomicMax(&b[1u], {wgsl})");
+        assert!(output.wgsl.contains(&call), "{}", output.wgsl);
+        assert!(result(value, Dialect::d3d11()).is_err(), "{value}");
+    }
+    for value in ["-1", "-1 + 5", "1.5", "int(1)"] {
+        assert!(result(value, Dialect::modern()).is_err(), "{value}");
+    }
+}
+
+#[test]
 fn a_byte_address_buffer_is_read_and_written_by_words() {
     let output = compute(
         "ByteAddressBuffer b; RWByteAddressBuffer o;",

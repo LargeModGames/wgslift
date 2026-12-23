@@ -941,7 +941,7 @@ impl Analyzer<'_> {
     /// The type of an expression of plain numbers, which takes the type of what it is
     /// combined with. In FXC a hexadecimal or octal number is a `uint`, and one above the
     /// range of `int` is an `int`.
-    fn literal_type(&self, e: &ast::Expr) -> Option<Scalar> {
+    pub fn literal_type(&self, e: &ast::Expr) -> Option<Scalar> {
         use AstBinary::{And, Eq, Ge, Gt, Le, Lt, Ne, Or};
         let keeps_type = |op: &AstBinary| !matches!(op, Lt | Gt | Le | Ge | Eq | Ne | And | Or);
         let both = |a, b| Some(self.literal_type(a)?.max(self.literal_type(b)?));
