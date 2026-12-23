@@ -26,6 +26,7 @@ impl Analyzer<'_> {
             space: self.register_space(&b.bindings),
         };
         self.module.blocks[block].vulkan = self.vulkan_binding(&b.attributes);
+        self.ignored_attributes(&b.attributes);
         block
     }
 
@@ -65,6 +66,7 @@ impl Analyzer<'_> {
         let Ok(named) = self.resolve(inner) else {
             return;
         };
+        self.ignored_attributes(&v.attributes);
         if !matches!(named.ty, Type::Struct(_)) {
             let message = format!(
                 "`{}` holds a struct, not {}",
@@ -193,6 +195,21 @@ impl Analyzer<'_> {
                 span,
                 "16-bit and 64-bit values in buffers are not supported",
             );
+        }
+    }
+
+    /// Warns about attributes for Vulkan that change the interface, which stays the one of
+    /// Direct3D.
+    pub fn ignored_attributes(&mut self, attributes: &[ast::Attribute]) {
+        for a in attributes {
+            let result = match a.name.name.as_str() {
+                "vk::push_constant" => "this is a uniform buffer",
+                "vk::offset" => "a buffer has the offsets of Direct3D",
+                "vk::constant_id" => "this is not a specialization constant",
+                "vk::index" => "this is a color target, not a second source of blending",
+                _ => continue,
+            };
+            self.warning(a.span, format!("`{}` has no effect: {result}", a.name.name));
         }
     }
 

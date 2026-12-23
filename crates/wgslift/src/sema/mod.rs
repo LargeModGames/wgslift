@@ -905,6 +905,7 @@ impl Analyzer<'_> {
             .map(|n| (n, "is also in the base struct"))
             .collect();
         for decl in &s.fields {
+            self.ignored_attributes(&decl.attributes);
             let Ok(base) = self.resolve(&decl.ty) else {
                 continue;
             };
@@ -1553,6 +1554,7 @@ impl Analyzer<'_> {
         else {
             return;
         };
+        self.ignored_attributes(&v.attributes);
         let is_static = v.modifiers.contains(&Modifier::Static);
         let is_const = v.modifiers.contains(&Modifier::Const);
         let is_shared = v.modifiers.contains(&Modifier::Groupshared);
@@ -1915,6 +1917,7 @@ impl Analyzer<'_> {
     /// Reports the attributes of the entry point that have no effect or name another stage.
     fn check_attributes(&mut self, f: &ast::Function) {
         let stage = self.stage;
+        self.ignored_attributes(&f.attributes);
         for a in &f.attributes {
             match a.name.name.to_ascii_lowercase().as_str() {
                 "shader" => {
@@ -1934,6 +1937,11 @@ impl Analyzer<'_> {
                 }
                 "wavesize" => {
                     let message = "`WaveSize` has no effect: WebGPU chooses the number of lanes";
+                    self.warning(a.span, message);
+                }
+                "waveopsincludehelperlanes" => {
+                    let message = "`WaveOpsIncludeHelperLanes` has no effect: in WebGPU the \
+                                   device decides if helper lanes count";
                     self.warning(a.span, message);
                 }
                 "earlydepthstencil" => {

@@ -3,19 +3,21 @@
 use wgslift::syntax::{Diagnostic, Severity};
 use wgslift::{Dialect, Options, translate};
 
-fn problems(source: &str) -> Vec<Diagnostic> {
+fn diagnostics(source: &str, severity: Severity) -> Vec<Diagnostic> {
     let options = Options {
         dialect: Dialect::modern(),
         ..Options::default()
     };
-    let diagnostics = match translate("test.hlsl", source, options) {
+    let mut diagnostics = match translate("test.hlsl", source, options) {
         Ok(output) => output.diagnostics,
         Err(failed) => failed.diagnostics,
     };
-    let errors = diagnostics
-        .into_iter()
-        .filter(|d| d.severity == Severity::Error);
-    errors.collect()
+    diagnostics.retain(|d| d.severity == severity);
+    diagnostics
+}
+
+fn problems(source: &str) -> Vec<Diagnostic> {
+    diagnostics(source, Severity::Error)
 }
 
 fn errors(source: &str) -> Vec<String> {
@@ -261,4 +263,55 @@ fn errors_after_an_unsupported_part_are_not_reported() {
 fn wrong_code_is_an_error_in_every_function() {
     let found = errors("void f() { undeclared(); } float4 main() : SV_Target { return 1; }");
     assert_eq!(found, ["unknown function `undeclared` with 0 arguments"]);
+}
+
+#[test]
+fn an_attribute_that_is_dropped_and_can_change_the_result_is_a_warning() {
+    let main = "float4 main() : SV_Target";
+    let struct_ = "struct S { float a; };";
+    for (name, source) in [
+        ("WaveSize", format!("[WaveSize(4)] {main} {{ return 1; }}")),
+        (
+            "earlydepthstencil",
+            format!("[earlydepthstencil] {main} {{ return 1; }}"),
+        ),
+        (
+            "WaveOpsIncludeHelperLanes",
+            format!("[WaveOpsIncludeHelperLanes] {main} {{ return 1; }}"),
+        ),
+        (
+            "vk::index",
+            format!("[[vk::index(1)]] {main} {{ return 1; }}"),
+        ),
+        (
+            "vk::push_constant",
+            format!("[[vk::push_constant]] cbuffer C {{ float a; }}; {main} {{ return a; }}"),
+        ),
+        (
+            "vk::push_constant",
+            format!(
+                "{struct_} [[vk::push_constant]] ConstantBuffer<S> c; {main} {{ return c.a; }}"
+            ),
+        ),
+        (
+            "vk::offset",
+            format!("cbuffer C {{ [[vk::offset(16)]] float a; }}; {main} {{ return a; }}"),
+        ),
+        (
+            "vk::offset",
+            format!(
+                "struct T {{ [[vk::offset(16)]] float a; }}; ConstantBuffer<T> c; {main} {{ return c.a; }}"
+            ),
+        ),
+        (
+            "vk::constant_id",
+            format!("[[vk::constant_id(0)]] static const float a = 1; {main} {{ return a; }}"),
+        ),
+    ] {
+        assert_eq!(errors(&source), [""; 0], "{source}");
+        let warnings = diagnostics(&source, Severity::Warning);
+        assert_eq!(warnings.len(), 1, "{source}: {warnings:?}");
+        let start = format!("`{name}` has no effect: ");
+        assert!(warnings[0].message.starts_with(&start), "{warnings:?}");
+    }
 }
