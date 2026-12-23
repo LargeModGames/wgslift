@@ -58,7 +58,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | `SV_StartInstanceLocation` | modern | vertex | yes | **no equivalent**: `v` with the semantic SV_StartInstanceLocation has no equivalent in WebGPU | | |
 | `SV_Position` of a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
 | `SV_ClipDistance` and `SV_ClipDistance1` of a vertex shader | d3d11, modern | vertex | yes | yes | yes | no |
-| `SV_ClipDistance` of a pixel shader | d3d11, modern | pixel | yes | **no equivalent**: `c` with the semantic SV_ClipDistance is not an input of a pixel shader | | |
+| `SV_ClipDistance` of a pixel shader | d3d11, modern | pixel | yes | **no equivalent**: `c` with the semantic SV_ClipDistance has no equivalent in WebGPU | | |
 | `SV_RenderTargetArrayIndex` | d3d11, modern | vertex | yes | **no equivalent**: `v` with the semantic SV_RenderTargetArrayIndex has no equivalent in WebGPU | | |
 | `SV_ViewportArrayIndex` | d3d11, modern | vertex | yes | **no equivalent**: `v` with the semantic SV_ViewportArrayIndex has no equivalent in WebGPU | | |
 | `SV_CullDistance` | d3d11, modern | vertex | yes | **no equivalent**: `v` with the semantic SV_CullDistance has no equivalent in WebGPU | | |
