@@ -1,6 +1,6 @@
 //! `Options::bindings`: the `@group` and the `@binding` of each resource.
 
-use wgslift::{Bindings, Dialect, Options, Output, RegisterShifts, translate};
+use wgslift::{Bindings, Dialect, Options, Output, RegisterShifts, Stage, translate};
 
 const SHIFTS: RegisterShifts = RegisterShifts {
     b: 0,
@@ -181,6 +181,18 @@ fn two_resources_in_one_place_are_an_error() {
         error.contains("`a` and `s` are both @group(0) @binding(0)"),
         "{error}"
     );
+    let shader =
+        "AppendStructuredBuffer<float> a; [numthreads(1, 1, 1)] void main() { a.Append(1); }";
+    let options = Options {
+        stage: Stage::Compute,
+        bindings: Bindings::Registers(none),
+        ..Options::default()
+    };
+    let error = translate("test.hlsl", shader, options)
+        .unwrap_err()
+        .to_string();
+    let message = "`a` and the counter of `a` are both @group(0) @binding(0)";
+    assert!(error.contains(message), "{error}");
     let globals = "Texture2D a : register(t4294967295); SamplerState s;";
     let error = run(globals, value, 0, Bindings::Registers(SHIFTS)).unwrap_err();
     assert!(

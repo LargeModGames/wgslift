@@ -104,8 +104,12 @@ pub(crate) fn assign(
             continue;
         };
         if let Some(other) = owners.insert((group, binding), i) {
-            let (a, b) = (&bindings[other].name, &bindings[i].name);
-            let message = format!("`{a}` and `{b}` are both @group({group}) @binding({binding})");
+            let what = |b: &Binding| match b.kind {
+                BindingKind::Counter => format!("the counter of `{}`", b.name),
+                _ => format!("`{}`", b.name),
+            };
+            let (a, b) = (what(&bindings[other]), what(&bindings[i]));
+            let message = format!("{a} and {b} are both @group({group}) @binding({binding})");
             diagnostics.push(Diagnostic::error(bound[i].span, message));
         }
         bound[i].binding = Some((group, binding));
