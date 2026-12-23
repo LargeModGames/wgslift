@@ -1579,6 +1579,10 @@ impl Analyzer<'_> {
             } else if is_const {
                 Space::Const
             } else if is_static || d.init.is_some() {
+                if !is_static {
+                    let message = "the host cannot set this value; `uniform` makes it a parameter";
+                    self.warning(d.span, message);
+                }
                 Space::Private
             } else {
                 Space::Uniform
