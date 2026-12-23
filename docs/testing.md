@@ -23,13 +23,13 @@ exact names its tolerance.
 The tool also makes [random programs](../conformance/README.md#find-new-differences) and compares
 them in the same way.
 
-164 cases run wgslift. In December 2026, with wgpu 30, this many gave the values of Direct3D, or
+165 cases run wgslift. In December 2026, with wgpu 30, this many gave the values of Direct3D, or
 stayed inside of their tolerance:
 
 | Direct3D | wgslift, wgpu on Vulkan | wgslift, wgpu on Direct3D 12 |
 | --- | --- | --- |
 | Direct3D 9, FXC | 37 of 37 | 37 of 37 |
-| Direct3D 11, FXC | 108 of 111 | 104 of 111 |
+| Direct3D 11, FXC | 109 of 112 | 105 of 112 |
 | Direct3D 12, DXC | 112 of 116 | 108 of 116 |
 
 FXC and DXC agree with each other in 99 of the 100 cases that both compile. Together, 8 cases
