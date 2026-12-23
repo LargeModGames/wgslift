@@ -240,7 +240,8 @@ pub struct Output {
     pub reflection: Reflection,
     /// Warnings.
     pub diagnostics: Vec<Diagnostic>,
-    /// The source files, for the spans in `diagnostics`.
+    /// The source files, for the spans in `diagnostics`. Text that is in no file has an entry
+    /// too, such as `<define FOG>` and `<prelude>`.
     pub files: SourceFiles,
 }
 
@@ -250,7 +251,8 @@ pub struct Output {
 pub struct Failed {
     /// Errors and warnings.
     pub diagnostics: Vec<Diagnostic>,
-    /// The source files, for the spans in `diagnostics`.
+    /// The source files, for the spans in `diagnostics`. Text that is in no file has an entry
+    /// too, such as `<define FOG>` and `<prelude>`.
     pub files: SourceFiles,
 }
 
