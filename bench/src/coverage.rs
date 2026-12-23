@@ -47,6 +47,9 @@ pub struct Attempt {
     /// The WGSL with other directives (see `edit`), when a validator rejects it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<Verdict>,
+    /// Tint accepts the WGSL without the directives in it that turn off a check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
     #[serde(default)]
     pub wgsl_bytes: usize,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -190,7 +193,7 @@ fn classify(
             ..shader.listed()
         })
     })?;
-    let listed: Vec<Listed> = shaders::lines(&file)?;
+    let listed = shaders::listed(&file, &tools.manifest.family)?;
     known.extend(listed.iter().map(|s| (s.id.clone(), s.language.clone())));
     for shader in shaders {
         shader.language = known[&shader.id].clone();
@@ -233,6 +236,7 @@ pub fn attempt(
         at: String::new(),
         raw: None,
         edited: None,
+        checked: None,
         wgsl_bytes: 0,
         message: String::new(),
     };
@@ -265,12 +269,20 @@ pub fn attempt(
     let (raw, message) = validate(tools, shader, |_| wgsl.clone(), files)?;
     out.raw = Some(raw);
     out.message = message;
+    if raw.tint && wgsl.contains(OFF) {
+        let lines = wgsl.lines().filter(|l| !l.starts_with(OFF));
+        let checked = lines.collect::<Vec<_>>().join("\n");
+        out.checked = Some(accepts(tools, shader, "tint", &checked, files)?);
+    }
     if !(raw.naga && raw.tint) {
         let edited = validate(tools, shader, |validator| edit(&wgsl, validator), files)?;
         out.edited = Some(edited.0);
     }
     Ok(out)
 }
+
+/// The start of a directive that turns off a check.
+const OFF: &str = "diagnostic(off,";
 
 /// Changes only directives, the same way for every pipeline: the ones of the uniformity
 /// checks, and `enable subgroups;`, which naga 31 rejects and Tint needs.
@@ -300,25 +312,38 @@ fn validate(
     files: &Files,
 ) -> Result<(Verdict, String), String> {
     let mut message_text = String::new();
-    let mut accepts = |tool: &str| {
-        let own = Files {
-            wgsl: files.dir.join(format!("check-{tool}.wgsl")),
-            ..files.clone()
-        };
-        std::fs::write(&own.wgsl, wgsl(tool)).map_err(|e| format!("cannot write the WGSL: {e}"))?;
-        let mut validators = tools.manifest.validator.iter();
-        let command = validators.find(|v| v.tool == tool).ok_or("no validator")?;
-        let done = tools.run(command, shader, "", &own, LIMIT)?;
-        if done.end != End::Success && message_text.is_empty() {
+    let mut check = |tool: &str| {
+        let good = accepts(tools, shader, tool, &wgsl(tool), files)?;
+        if !good && message_text.is_empty() {
             message_text = format!("{tool}: {}", message(shader, files));
         }
-        Ok::<_, String>(done.end == End::Success)
+        Ok::<_, String>(good)
     };
     let verdict = Verdict {
-        naga: accepts("naga")?,
-        tint: accepts("tint")?,
+        naga: check("naga")?,
+        tint: check("tint")?,
     };
     Ok((verdict, message_text))
+}
+
+fn accepts(
+    tools: &Tools,
+    shader: &Shader,
+    validator: &str,
+    wgsl: &str,
+    files: &Files,
+) -> Result<bool, String> {
+    let own = Files {
+        wgsl: files.dir.join(format!("check-{validator}.wgsl")),
+        ..files.clone()
+    };
+    std::fs::write(&own.wgsl, wgsl).map_err(|e| format!("cannot write the WGSL: {e}"))?;
+    let mut validators = tools.manifest.validator.iter();
+    let command = validators
+        .find(|v| v.tool == validator)
+        .ok_or("no validator")?;
+    let done = tools.run(command, shader, "", &own, LIMIT)?;
+    Ok(done.end == End::Success)
 }
 
 /// The first error in the log and the lines after it, without the folders of this computer.

@@ -9,10 +9,10 @@ use crate::coverage::Row;
 use crate::execute;
 use crate::log::Run;
 use crate::shaders::{self, Listed, by_id};
-use crate::speed::{PAIRS, Sample, Sets, THREADS};
-use crate::stats::{interval, median, quantile, sorted};
+use crate::speed::{PAIRS, Sample, THREADS, TIMED, Window};
+use crate::stats::{median, quantile, sorted};
 use crate::tools::Tools;
-use crate::totals::{self, CLASSES, GROUPS, Rate, Total, common};
+use crate::totals::{self, CLASSES, CONFIGS, GROUPS, Rate, Total, VALIDATORS, common};
 
 /// Writes the parts of `document` between its markers, and the charts next to the results.
 pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Result<(), String> {
@@ -26,14 +26,23 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
     let run: Run = json(&results.join("run.json"))?;
     fill(&mut text, "run", &setup(tools, &run))?;
 
-    let listed: Vec<Listed> = shaders::lines(&results.join("shaders.jsonl"))?;
+    let families = &tools.manifest.family;
+    let listed: Vec<Listed> = shaders::listed(&results.join("shaders.jsonl"), families)?;
     let rows: Vec<Row> = shaders::lines(&results.join("coverage.jsonl"))?;
     let totals = totals::totals(tools, &listed, &rows);
+    write(
+        &results.join("coverage.csv"),
+        &table_of_shaders(tools, &rows, &listed),
+    )?;
+    let rows = totals::modern(&rows, &listed);
     fill(&mut text, "coverage", &coverage(tools, &totals))?;
     fill(&mut text, "outcomes", &outcomes(tools, &totals))?;
-    fill(&mut text, "steps", &steps(tools, &rows, &listed))?;
+    fill(&mut text, "steps", &steps(tools, &rows))?;
     fill(&mut text, "projects", &projects(tools, &rows, &listed))?;
+    fill(&mut text, "without", &without(tools, &rows, &listed))?;
+    fill(&mut text, "checks", &checks(tools, &rows))?;
     fill(&mut text, "common", &common_sets(tools, &rows))?;
+    fill(&mut text, "sizes", &sizes(tools, &rows))?;
     chart("coverage.svg", chart::ranges(&ranges(tools, &totals)))?;
     chart("outcomes.svg", chart::stacks(&stacks(tools, &totals)))?;
 
@@ -44,11 +53,31 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         let head = format!("Commit `{}`, {}.\n\n", run.commit, run.date);
         fill(&mut text, "holdout", &(head + &coverage(tools, &totals)))?;
     }
-    let speed = results.join("speed.jsonl");
-    if speed.is_file() {
-        let samples: Vec<Sample> = shaders::lines(&speed)?;
-        let sets: Sets = json(&results.join("speed-sets.json"))?;
-        let speed = Speed::new(&samples, &sets, &listed);
+    let mut windows: Vec<(Window, Vec<Sample>)> = Vec::new();
+    for entry in std::fs::read_dir(results).map_err(|e| e.to_string())? {
+        let file = entry.map_err(|e| e.to_string())?.path();
+        let samples = file.with_extension("jsonl");
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if name.starts_with("speed-") && name.ends_with(".json") && samples.is_file() {
+            windows.push((json(&file)?, shaders::lines(&samples)?));
+        }
+    }
+    windows.sort_by_key(|w| w.0.seed);
+    let windows: Vec<Speed> = windows
+        .iter()
+        .map(|(window, samples)| Speed::new(samples, window, &listed))
+        .collect();
+    fill(&mut text, "footprint", &footprint(tools, windows.first()))?;
+    if let Some(speed) = windows.first() {
+        let medians: Vec<String> = windows.iter().map(Speed::lines).collect();
+        let head = "window,table,compiler,shader,samples,least_ns,quarter_ns,median_ns,three_quarters_ns,most_ns\n";
+        write(
+            &results.join("speed.csv"),
+            &(head.to_string() + &medians.concat()),
+        )?;
+        fill(&mut text, "times", &speed.method())?;
+        fill(&mut text, "windows", &agreement(tools, &windows))?;
+        fill(&mut text, "sizes-of-shaders", &speed.by_size())?;
         fill(&mut text, "process", &speed.process(tools))?;
         fill(&mut text, "batch", &speed.batch())?;
         fill(&mut text, "start", &speed.start())?;
@@ -63,6 +92,10 @@ pub fn run(tools: &Tools, results: &Path, document: &Path, charts: &Path) -> Res
         fill(&mut text, "execute", &execution(tools, &rows))?;
     }
     std::fs::write(document, text).map_err(|e| e.to_string())
+}
+
+fn write(file: &Path, text: &str) -> Result<(), String> {
+    std::fs::write(file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))
 }
 
 fn json<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T, String> {
@@ -145,12 +178,12 @@ fn setup(tools: &Tools, run: &Run) -> String {
 }
 
 fn percent(rate: &Rate) -> String {
-    let (low, high) = rate.interval;
-    // All projects have the same rate, or there is only one.
-    if low == high {
-        return format!("{:.1}", rate.percent);
+    match rate.interval {
+        Some((low, high)) if low < high => {
+            format!("{:.1} ({low:.0} to {high:.0})", rate.percent)
+        }
+        _ => format!("{:.1}", rate.percent),
     }
-    format!("{:.1} ({low:.0} to {high:.0})", rate.percent)
 }
 
 fn coverage(tools: &Tools, totals: &[Total]) -> String {
@@ -219,18 +252,14 @@ fn outcomes(tools: &Tools, totals: &[Total]) -> String {
 }
 
 /// How many shaders each step brings.
-fn steps(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
-    let shaders = by_id(listed);
+fn steps(tools: &Tools, rows: &[&Row]) -> String {
     let mut table = Table::new(&["pipeline and step", "shaders"]);
     for pipeline in tools.pipelines() {
         for (n, step) in pipeline.step.iter().enumerate() {
-            let brings = |row: &&Row| {
+            let brings = |row: &&&Row| {
                 row.tool == pipeline.name
                     && row.steps.len() == n + 1
                     && row.steps[n].raw.is_some_and(|v| v.naga && v.tint)
-                    && shaders
-                        .get(row.id.as_str())
-                        .is_some_and(|s| (GROUPS[0].has)(s))
             };
             let count = rows.iter().filter(brings).count();
             let flags = match step.more.is_empty() {
@@ -246,8 +275,8 @@ fn steps(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
     table.0
 }
 
-/// The adapted rate of every project, for the shaders of the first group.
-fn projects(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
+/// The adapted rate of every family of projects.
+fn projects(tools: &Tools, rows: &[&Row], listed: &[Listed]) -> String {
     let shaders = by_id(listed);
     let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
     let mut counts: BTreeMap<&str, HashMap<&str, (usize, usize)>> = BTreeMap::new();
@@ -255,10 +284,7 @@ fn projects(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
         let Some(shader) = shaders.get(row.id.as_str()) else {
             continue;
         };
-        if !(GROUPS[0].has)(shader) {
-            continue;
-        }
-        let project = counts.entry(&shader.project).or_default();
+        let project = counts.entry(&shader.family).or_default();
         let count = project.entry(&row.tool).or_default();
         count.0 += usize::from(totals::accepted(row, "adapted", "both"));
         count.1 += 1;
@@ -279,10 +305,189 @@ fn projects(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
     table.0
 }
 
-fn common_sets(tools: &Tools, rows: &[Row]) -> String {
+/// The adapted rates without the project and without the kind of files that decide the most.
+fn without(tools: &Tools, rows: &[&Row], listed: &[Listed]) -> String {
+    let shaders = by_id(listed);
+    let engine = |s: &Listed| s.project == "wicked-engine";
+    let effect = |s: &Listed| s.file.ends_with(".fx") || s.file.ends_with(".fxh");
+    let parts: [&dyn Fn(&Listed) -> bool; 4] =
+        [&|_| true, &|s| !engine(s), &|s| !effect(s), &|s| {
+            !engine(s) && !effect(s)
+        }];
+    let mut table = Table::new(&[
+        "pipeline",
+        "all",
+        "without `wicked-engine`",
+        "without `.fx` and `.fxh` files",
+        "without both",
+    ]);
+    let own = |pipeline: &str, part: &dyn Fn(&Listed) -> bool| {
+        let rows = rows.iter().filter(|r| r.tool == pipeline);
+        let rows = rows.filter_map(|r| Some((*r, *shaders.get(r.id.as_str())?)));
+        let rows: Vec<(&Row, &Listed)> = rows.filter(|(_, s)| part(s)).collect();
+        totals::rate(&rows, |row| totals::accepted(row, "adapted", "both"))
+    };
+    for (n, pipeline) in tools.pipelines().enumerate() {
+        let rates = parts.map(|part| own(&pipeline.name, part));
+        if n == 0 {
+            let mut cells = vec!["shaders".to_string()];
+            cells.extend(rates.iter().map(|r| r.shaders.to_string()));
+            table.row(&cells);
+        }
+        let mut cells = vec![pipeline.title.clone()];
+        cells.extend(rates.iter().map(|r| format!("{:.1}", r.percent)));
+        table.row(&cells);
+    }
+    table.0
+}
+
+/// Who turns off checks in the WGSL, and how many shaders need it.
+fn checks(tools: &Tools, rows: &[&Row]) -> String {
+    let mut table = Table::new(&[
+        "pipeline",
+        "strict, Tint accepts it",
+        "of these, a directive turns off a check",
+        "of these, Tint rejects it without the directive",
+    ]);
+    for pipeline in tools.pipelines() {
+        let own = rows.iter().filter(|r| r.tool == pipeline.name);
+        let first = own.filter_map(|r| r.steps.first());
+        let good: Vec<_> = first.filter(|s| s.raw.is_some_and(|v| v.tint)).collect();
+        let off: Vec<bool> = good.iter().filter_map(|s| s.checked).collect();
+        table.row(&[
+            pipeline.title.clone(),
+            good.len().to_string(),
+            off.len().to_string(),
+            off.iter().filter(|good| !**good).count().to_string(),
+        ]);
+    }
+    table.0
+}
+
+/// The size of the strict output for the shaders that every pipeline translates.
+fn sizes(tools: &Tools, rows: &[&Row]) -> String {
+    let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
+    let ids: BTreeSet<String> = common(rows, &names).into_iter().collect();
+    let sizes = |name: &str| -> BTreeMap<&str, f64> {
+        let own = rows
+            .iter()
+            .filter(|r| r.tool == name && ids.contains(&r.id));
+        own.map(|r| (r.id.as_str(), r.steps[0].wgsl_bytes as f64))
+            .collect()
+    };
+    let base = sizes("wgslift");
+    let mut table = Table::new(&[
+        "pipeline",
+        "median, bytes",
+        "sum, KiB",
+        "size compared with wgslift",
+    ]);
+    for name in &names {
+        let own = sizes(name);
+        let ratios = own.iter().map(|(id, size)| size / base[id]);
+        table.row(&[
+            title(tools, name).to_string(),
+            format!("{:.0}", median(own.values().copied().collect())),
+            format!("{:.0}", own.values().sum::<f64>() / 1024.0),
+            format!("{:.2}", geometric_mean(ratios)),
+        ]);
+    }
+    format!("{} shaders.\n\n{}", ids.len(), table.0)
+}
+
+fn geometric_mean(values: impl Iterator<Item = f64>) -> f64 {
+    let (sum, n) = values.fold((0.0, 0), |(sum, n), v| (sum + v.ln(), n + 1));
+    (sum / f64::from(n)).exp()
+}
+
+/// The files that a pipeline needs, and the memory of its processes.
+fn footprint(tools: &Tools, speed: Option<&Speed>) -> String {
+    let mib = |bytes: f64| format!("{:.1}", bytes / f64::from(1 << 20));
+    let mut table = Table::new(&[
+        "pipeline",
+        "programs",
+        "files",
+        "size of the files, MiB",
+        "largest working set, MiB, median over the shaders",
+        "maximum",
+    ]);
+    for pipeline in tools.pipelines() {
+        let names: BTreeSet<&str> = pipeline.command.iter().map(|c| c.tool.as_str()).collect();
+        let files: Vec<u64> = names
+            .iter()
+            .flat_map(|n| tools.files(n, &pipeline.name))
+            .collect();
+        let samples = speed.into_iter().flat_map(|s| s.table("pipeline"));
+        let mut peaks: BTreeMap<&str, f64> = BTreeMap::new();
+        for sample in samples.filter(|s| s.tool == pipeline.name) {
+            let peak = peaks.entry(&sample.shader).or_default();
+            *peak = peak.max(sample.peak as f64);
+        }
+        let peaks = sorted(peaks.into_values().collect());
+        let memory = |q: f64| match peaks.is_empty() {
+            true => "-".to_string(),
+            false => mib(quantile(&peaks, q)),
+        };
+        table.row(&[
+            pipeline.title.clone(),
+            names.len().to_string(),
+            files.len().to_string(),
+            mib(files.iter().sum::<u64>() as f64),
+            memory(0.5),
+            memory(1.0),
+        ]);
+    }
+    table.0
+}
+
+/// One line for each shader of the run, also the repeated ones. A cell has the strict, the
+/// adapted and the edited result: `n` for naga, `t` for Tint, `b` when both accept one output.
+fn table_of_shaders(tools: &Tools, rows: &[Row], listed: &[Listed]) -> String {
+    let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
+    let mut cells: HashMap<(&str, &str), String> = HashMap::new();
+    for row in rows {
+        let cell = CONFIGS.map(|config| {
+            let marks = VALIDATORS
+                .iter()
+                .filter(|v| totals::accepted(row, config, v));
+            marks.map(|v| &v[..1]).collect::<String>()
+        });
+        cells.insert((&row.id, &row.tool), cell.join("/"));
+    }
+    let counted: Vec<_> = GROUPS
+        .iter()
+        .map(|g| shaders::distinct(listed.iter().filter(|s| (g.has)(s))))
+        .collect();
+    let mut out = format!(
+        "id,project,family,stage,language,hlsl_2018,counted_in,{}\n",
+        names.join(",")
+    );
+    let mut sorted: Vec<&Listed> = listed.iter().collect();
+    sorted.sort_by_key(|s| &s.id);
+    for shader in sorted {
+        let groups = GROUPS.iter().zip(&counted);
+        let groups = groups.filter(|(_, ids)| ids.contains(shader.id.as_str()));
+        let groups: Vec<&str> = groups.map(|(g, _)| g.name).collect();
+        let own = names.iter().map(|name| cells.get(&(&shader.id, name)));
+        let own: Vec<&str> = own.map(|c| c.map_or("", String::as_str)).collect();
+        let (id, project, family) = (&shader.id, &shader.project, &shader.family);
+        let (stage, language, old) = (&shader.stage, &shader.language, shader.hlsl_2018);
+        let _ = writeln!(
+            out,
+            "{id},{project},{family},{stage},{language},{old},{},{}",
+            groups.join(" "),
+            own.join(",")
+        );
+    }
+    out
+}
+
+fn common_sets(tools: &Tools, rows: &[&Row]) -> String {
     let names: Vec<&str> = tools.pipelines().map(|p| p.name.as_str()).collect();
     let mut table = Table::new(&["pipelines", "shaders that all of them translate"]);
     table.row(&["all".to_string(), common(rows, &names).len().to_string()]);
+    let timed: Vec<&str> = TIMED.iter().map(|n| title(tools, n)).collect();
+    table.row(&[timed.join(", "), common(rows, &TIMED).len().to_string()]);
     for name in names.iter().filter(|n| **n != "wgslift") {
         let both = common(rows, &["wgslift", name]).len();
         table.row(&[
@@ -312,8 +517,6 @@ fn verdict(rows: &[&execute::Row]) -> &'static str {
         "not run",
         "invalid",
         "no WGSL",
-        "crash",
-        "timeout",
     ];
     let best = order
         .into_iter()
@@ -380,7 +583,9 @@ fn ranges(tools: &Tools, totals: &[Total]) -> Vec<Range> {
             name: title(tools, &total.tool).to_string(),
             strict: strict.percent,
             adapted: adapted.percent,
-            interval: adapted.interval,
+            interval: adapted
+                .interval
+                .unwrap_or((adapted.percent, adapted.percent)),
             own: total.tool == "wgslift",
         }
     });
@@ -410,7 +615,7 @@ type Medians<'a> = HashMap<(&'a str, &'a str), f64>;
 
 struct Speed<'a> {
     samples: &'a [Sample],
-    sets: &'a Sets,
+    window: &'a Window,
     listed: HashMap<&'a str, &'a Listed>,
     process: Medians<'a>,
     pipeline: Medians<'a>,
@@ -431,7 +636,7 @@ fn short(value: f64) -> String {
 }
 
 impl<'a> Speed<'a> {
-    fn new(samples: &'a [Sample], sets: &'a Sets, listed: &'a [Listed]) -> Speed<'a> {
+    fn new(samples: &'a [Sample], window: &'a Window, listed: &'a [Listed]) -> Speed<'a> {
         let medians = |table: &str| {
             let mut all: HashMap<(&str, &str), Vec<f64>> = HashMap::new();
             for sample in samples.iter().filter(|s| s.table == table) {
@@ -442,7 +647,7 @@ impl<'a> Speed<'a> {
         };
         Speed {
             samples,
-            sets,
+            window,
             listed: by_id(listed),
             process: medians("process"),
             pipeline: medians("pipeline"),
@@ -480,26 +685,10 @@ impl<'a> Speed<'a> {
         }
     }
 
-    /// The factor between the times of two tools: its geometric mean over the shaders, with
-    /// the 95 % interval over the projects.
-    fn factor(&self, medians: &Medians, tool: &str, ids: &[String]) -> Option<(f64, f64, f64)> {
-        let mut projects: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
-        for id in ids {
-            let other = medians.get(&(tool, id.as_str()))?;
-            let own = medians.get(&("wgslift", id.as_str()))?;
-            let project = self.listed.get(id.as_str())?.project.as_str();
-            projects
-                .entry(project)
-                .or_default()
-                .push((other / own).ln());
-        }
-        let mean = |groups: &[&Vec<f64>]| {
-            let n: usize = groups.iter().map(|g| g.len()).sum();
-            (groups.iter().flat_map(|g| g.iter()).sum::<f64>() / n as f64).exp()
-        };
-        let groups: Vec<Vec<f64>> = projects.into_values().collect();
-        let (low, high) = interval(&groups, mean);
-        (!groups.is_empty()).then(|| (mean(&groups.iter().collect::<Vec<_>>()), low, high))
+    /// The geometric mean of the time compared with wgslift.
+    fn factor(&self, medians: &Medians, tool: &str, ids: &[&str]) -> f64 {
+        let time = |tool, id| medians.get(&(tool, id)).copied().unwrap_or(f64::NAN);
+        geometric_mean(ids.iter().map(|id| time(tool, id) / time("wgslift", id)))
     }
 
     fn times(&self, medians: &Medians, tool: &str, ids: &[String]) -> Vec<f64> {
@@ -509,59 +698,178 @@ impl<'a> Speed<'a> {
         sorted(times.copied().collect())
     }
 
-    fn latency(&self, medians: &Medians, names: &[(&str, &str)], ids: &[String]) -> String {
-        let mut table = Table::new(&[
-            "compiler",
-            "median, ms",
-            "p90",
-            "p95",
-            "p99",
-            "all shaders, ms",
-            "time compared with wgslift",
-        ]);
+    /// Every shader counts once, with its median time. Only a table with `most` has the
+    /// largest time: a few shaders say little about the end of the range.
+    fn latency(
+        &self,
+        medians: &Medians,
+        names: &[(&str, &str)],
+        ids: &[String],
+        most: bool,
+    ) -> String {
+        let mut head = vec!["over the shaders", "median, ms", "p90"];
+        if most {
+            head.extend(["maximum", "sum"]);
+        }
+        let mut table = Table::new(&head);
         for (tool, title) in names {
             let times = self.times(medians, tool, ids);
             if times.is_empty() {
                 continue;
             }
-            let factor = match self.factor(medians, tool, ids) {
-                Some(_) if *tool == "wgslift" => "1".to_string(),
-                Some((mean, low, high)) => {
-                    format!("{} ({} to {})", short(mean), short(low), short(high))
-                }
-                None => "-".to_string(),
-            };
-            table.row(&[
-                title.to_string(),
-                short(quantile(&times, 0.5)),
-                short(quantile(&times, 0.9)),
-                short(quantile(&times, 0.95)),
-                short(quantile(&times, 0.99)),
-                short(times.iter().sum()),
-                factor,
-            ]);
+            let mut cells = vec![title.to_string()];
+            cells.extend([0.5, 0.9].map(|q| short(quantile(&times, q))));
+            if most {
+                cells.extend([quantile(&times, 1.0), times.iter().sum()].map(short));
+            }
+            table.row(&cells);
         }
         table.0
+    }
+
+    /// The common set in quarters by the size of the shader, because the time compared with
+    /// wgslift changes with it.
+    fn by_size(&self) -> String {
+        let size = |id: &str| self.listed.get(id).map_or(0, |s| s.expanded_bytes);
+        let mut ids: Vec<&str> = self.window.all.ids.iter().map(String::as_str).collect();
+        ids.sort_by_key(|id| (size(id), *id));
+        let parts: Vec<&[&str]> = ids.chunks(ids.len().div_ceil(4).max(1)).collect();
+        let kb = |bytes: usize| short(bytes as f64 / 1000.0);
+        let mut head = vec!["time compared with wgslift".to_string()];
+        head.extend(parts.iter().map(|part| {
+            let (first, last) = (part[0], part[part.len() - 1]);
+            format!("{} to {} kB", kb(size(first)), kb(size(last)))
+        }));
+        let mut table = Table::new(&head.iter().map(String::as_str).collect::<Vec<_>>());
+        for tool in self.tools("process") {
+            let mut cells = vec![tool.to_string()];
+            let factors = parts
+                .iter()
+                .map(|part| self.factor(&self.process, tool, part));
+            cells.extend(factors.map(|f| format!("{f:.1}")));
+            table.row(&cells);
+        }
+        let shaders: Vec<&Listed> = self.listed.values().copied().collect();
+        let counted = shaders::distinct(shaders.into_iter().filter(|s| (GROUPS[0].has)(s)));
+        let all: Vec<usize> = counted.iter().map(|id| size(id)).collect();
+        let largest = ids.last().map_or(0, |id| size(id));
+        let larger = all.iter().filter(|s| **s > largest).count();
+        let middle = |sizes: Vec<usize>| median(sizes.into_iter().map(|s| s as f64).collect());
+        format!(
+            "{}Half of the timed shaders have less than {} kB after the preprocessor. In the corpus \
+             half have less than {} kB, and {:.0} % are larger than the largest timed one.\n\n{}",
+            self.warning("process"),
+            kb(middle(ids.iter().map(|id| size(id)).collect()) as usize),
+            kb(middle(all.clone()) as usize),
+            100.0 * larger as f64 / all.len().max(1) as f64,
+            table.0
+        )
+    }
+
+    /// The number of rounds, starts and shaders of the window, for the text.
+    fn method(&self) -> String {
+        let rounds = |table: &str| self.table(table).map(|s| s.round + 1).max().unwrap_or(0);
+        let window = self.window;
+        let others = self.samples.iter().map(|s| s.others).fold(0.0, f64::max);
+        format!(
+            "- Date {}, seed {}. {}.\n- In a warm process: {} rounds that do not count, then {}. Many \
+             threads: {} rounds. Programs: {} starts. File to file: {} rounds.\n- The largest part of \
+             the processor time that other programs used during a round: {:.1} %.",
+            window.date,
+            window.seed,
+            window.note.trim_end_matches('.'),
+            window.warm_up,
+            rounds("process"),
+            rounds("batch"),
+            rounds("start"),
+            rounds("pipeline"),
+            100.0 * others
+        )
+    }
+
+    /// The numbers of a window that a second one has to repeat, by table and program.
+    fn numbers(&self) -> BTreeMap<(&'static str, String), f64> {
+        let mut out = BTreeMap::new();
+        for tool in self.tools("process") {
+            let times = self.times(&self.process, tool, &self.window.all.ids);
+            out.insert(
+                ("warm process, ms", tool.to_string()),
+                quantile(&times, 0.5),
+            );
+        }
+        for tool in self.tools("batch") {
+            for threads in THREADS {
+                let s = if threads == 1 { "" } else { "s" };
+                let name = format!("{tool}, {threads} thread{s}");
+                out.insert(("shaders per second", name), self.rate(tool, threads));
+            }
+        }
+        for tool in self.tools("start") {
+            out.insert(
+                ("start, ms", tool.to_string()),
+                quantile(&self.starts(tool).0, 0.5),
+            );
+        }
+        for tool in self.tools("pipeline") {
+            let times = self.times(&self.pipeline, tool, &self.window.pipeline.ids);
+            out.insert(
+                ("file to file, ms", tool.to_string()),
+                quantile(&times, 0.5),
+            );
+        }
+        out
+    }
+
+    /// The samples as a table: one line for each program and shader.
+    fn lines(&self) -> String {
+        let mut all: BTreeMap<(&str, &str, &str), Vec<f64>> = BTreeMap::new();
+        for sample in self.samples {
+            let key = (
+                sample.table.as_str(),
+                sample.tool.as_str(),
+                sample.shader.as_str(),
+            );
+            let time = sample.ns as f64 / sample.count.max(1) as f64;
+            all.entry(key).or_default().push(time);
+        }
+        let mut out = String::new();
+        for ((table, tool, shader), times) in all {
+            let times = sorted(times);
+            let _ = write!(
+                out,
+                "{},{table},{tool},{shader},{}",
+                self.window.seed,
+                times.len()
+            );
+            for q in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let _ = write!(out, ",{:.0}", quantile(&times, q));
+            }
+            out.push('\n');
+        }
+        out
     }
 
     fn process(&self, tools: &Tools) -> String {
         let mut out = self.warning("process");
         let names: Vec<(&str, &str)> = self.tools("process").iter().map(|t| (*t, *t)).collect();
+        let chosen = |set: &crate::speed::Set| {
+            let titles: Vec<&str> = set.pipelines.iter().map(|p| title(tools, p)).collect();
+            let (count, all) = (set.ids.len(), set.of);
+            format!(
+                "{count} shaders, chosen by their hash from the {all} that {} translate",
+                titles.join(", ")
+            )
+        };
         let _ = write!(
             out,
-            "The {} shaders that every compiler translates:\n\n{}",
-            self.sets.all.len(),
-            self.latency(&self.process, &names, &self.sets.all)
+            "{}:\n\n{}",
+            chosen(&self.window.all),
+            self.latency(&self.process, &names, &self.window.all.ids, true)
         );
-        for ((pipeline, ids), (_, kinds)) in self.sets.pairs.iter().zip(PAIRS) {
+        for (set, (_, kinds)) in self.window.pairs.iter().zip(PAIRS) {
             let names: Vec<(&str, &str)> = kinds.iter().map(|k| (k.name(), k.name())).collect();
-            let _ = write!(
-                out,
-                "\nThe {} shaders that wgslift and {} translate:\n\n{}",
-                ids.len(),
-                title(tools, pipeline),
-                self.latency(&self.process, &names, ids)
-            );
+            let table = self.latency(&self.process, &names, &set.ids, true);
+            let _ = write!(out, "\n{}:\n\n{table}", chosen(set));
         }
         let mut ready = Table::new(&["compiler", "first time, ms", "median of the others, ms"]);
         for tool in self.tools("ready") {
@@ -576,11 +884,11 @@ impl<'a> Speed<'a> {
              naga are a part of the program that measures.\n\n{}",
             ready.0
         );
-        out + "\nHow steady the samples are:\n\n" + &self.noise("process")
+        out + "\nHow steady the samples are:\n\n" + &self.noise(tools, "process")
     }
 
     /// How steady the samples are. Nothing is left out as an outlier.
-    fn noise(&self, table: &str) -> String {
+    fn noise(&self, tools: &Tools, table: &str) -> String {
         let mut out = Table::new(&[
             "compiler",
             "samples",
@@ -606,7 +914,7 @@ impl<'a> Speed<'a> {
                 largest = largest.max(times[times.len() - 1] / middle);
             }
             out.row(&[
-                tool.to_string(),
+                title(tools, tool).to_string(),
                 count.to_string(),
                 format!("{:.1}", median(spread)),
                 far.to_string(),
@@ -614,6 +922,14 @@ impl<'a> Speed<'a> {
             ]);
         }
         out.0
+    }
+
+    /// Shaders per second on some threads, the median of the rounds.
+    fn rate(&self, tool: &str, threads: usize) -> f64 {
+        let threads = threads.to_string();
+        let own = self.table("batch");
+        let own = own.filter(|s| s.tool == tool && s.shader == threads);
+        median(own.map(|s| 1e9 * s.count as f64 / s.ns as f64).collect())
     }
 
     fn batch(&self) -> String {
@@ -626,12 +942,7 @@ impl<'a> Speed<'a> {
         for tool in self.tools("batch") {
             let mut cells = vec![tool.to_string()];
             for threads in THREADS {
-                let threads = threads.to_string();
-                let own = self
-                    .table("batch")
-                    .filter(|s| s.tool == tool && s.shader == threads);
-                let rates: Vec<f64> = own.map(|s| 1e9 * s.count as f64 / s.ns as f64).collect();
-                cells.push(format!("{:.0}", median(rates)));
+                cells.push(format!("{:.0}", self.rate(tool, threads)));
             }
             table.row(&cells);
         }
@@ -647,14 +958,19 @@ impl<'a> Speed<'a> {
     }
 
     fn start(&self) -> String {
-        let head = ["program", "median, ms", "p95", "largest working set, MiB"];
-        let mut table = Table::new(&head);
+        let mut table = Table::new(&[
+            "program",
+            "median, ms",
+            "middle half",
+            "largest working set, MiB",
+        ]);
         for tool in self.tools("start") {
             let (times, peak) = self.starts(tool);
+            let [low, middle, high] = [0.25, 0.5, 0.75].map(|q| short(quantile(&times, q)));
             table.row(&[
                 tool.to_string(),
-                short(quantile(&times, 0.5)),
-                short(quantile(&times, 0.95)),
+                middle,
+                format!("{low} to {high}"),
                 format!("{peak:.0}"),
             ]);
         }
@@ -666,19 +982,22 @@ impl<'a> Speed<'a> {
             .pipelines()
             .map(|p| (p.name.as_str(), p.title.as_str()))
             .collect();
-        let ids = &self.sets.pipeline;
+        let set = &self.window.pipeline;
         format!(
-            "{}The {} shaders are common to every pipeline.\n\n{}",
+            "{}{} shaders, chosen by stage and size from the {} that every pipeline translates.\n\n{}\n\
+             How steady the samples are:\n\n{}",
             self.warning("pipeline"),
-            ids.len(),
-            self.latency(&self.pipeline, &names, ids)
+            set.ids.len(),
+            set.of,
+            self.latency(&self.pipeline, &names, &set.ids, false),
+            self.noise(tools, "pipeline")
         )
     }
 
     fn process_chart(&self) -> String {
         let curves = self.tools("process").into_iter().map(|tool| Curve {
             name: tool.to_string(),
-            values: self.times(&self.process, tool, &self.sets.all),
+            values: self.times(&self.process, tool, &self.window.all.ids),
         });
         chart::curves(
             &self.caption(
@@ -708,7 +1027,7 @@ impl<'a> Speed<'a> {
         let bars = tools.pipelines().map(|p| Bar {
             name: p.title.clone(),
             value: quantile(
-                &self.times(&self.pipeline, &p.name, &self.sets.pipeline),
+                &self.times(&self.pipeline, &p.name, &self.window.pipeline.ids),
                 0.5,
             ),
             own: p.name == "wgslift",
@@ -722,6 +1041,39 @@ impl<'a> Speed<'a> {
             &bars,
         )
     }
+}
+
+/// The numbers of the first window next to the ones of the others.
+fn agreement(tools: &Tools, windows: &[Speed]) -> String {
+    let [first, others @ ..] = windows else {
+        return String::new();
+    };
+    if others.is_empty() {
+        return "There is only one window. Nothing shows that another one gives the same numbers."
+            .to_string();
+    }
+    let mut head = vec!["number".to_string(), format!("seed {}", first.window.seed)];
+    for other in others {
+        head.push(format!("seed {}", other.window.seed));
+        head.push("difference, %".to_string());
+    }
+    let mut table = Table::new(&head.iter().map(String::as_str).collect::<Vec<_>>());
+    let others: Vec<_> = others.iter().map(Speed::numbers).collect();
+    let mut largest = 0.0_f64;
+    for ((part, tool), number) in first.numbers() {
+        let mut cells = vec![format!("{part}: {}", title(tools, &tool)), short(number)];
+        for other in &others {
+            let second = other
+                .get(&(part, tool.clone()))
+                .copied()
+                .unwrap_or(f64::NAN);
+            let change = 100.0 * (second / number - 1.0);
+            largest = largest.max(change.abs());
+            cells.extend([short(second), format!("{change:+.1}")]);
+        }
+        table.row(&cells);
+    }
+    format!("The largest difference is {largest:.1} %.\n\n{}", table.0)
 }
 
 #[cfg(test)]

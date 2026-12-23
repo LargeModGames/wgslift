@@ -1,11 +1,11 @@
 //! The shaders that `corpus export` wrote, and their language.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::tools::Project;
+use crate::tools::{Family, Project};
 
 /// One shader of the export.
 #[derive(Debug, Clone, Deserialize)]
@@ -47,6 +47,9 @@ pub struct Listed {
     /// DXC accepts it as HLSL 2018, perhaps also as HLSL 2021.
     pub hlsl_2018: bool,
     pub expanded_bytes: usize,
+    /// The project, or the family of `tools.toml` that it belongs to.
+    #[serde(skip)]
+    pub family: String,
 }
 
 impl Shader {
@@ -102,6 +105,7 @@ impl Shader {
             language: self.language.clone(),
             hlsl_2018: false,
             expanded_bytes: self.expanded_bytes,
+            family: String::new(),
         }
     }
 }
@@ -147,6 +151,77 @@ pub fn lines<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Vec<T>, Stri
     Ok(out)
 }
 
+/// Reads the shaders of a coverage run.
+pub fn listed(file: &Path, families: &[Family]) -> Result<Vec<Listed>, String> {
+    let mut all: Vec<Listed> = lines(file)?;
+    for shader in &mut all {
+        let has = |f: &&Family| {
+            let mut members = f.members.iter();
+            members.any(|(project, start)| {
+                *project == shader.project && shader.file.starts_with(start.as_str())
+            })
+        };
+        let family = families.iter().find(has);
+        shader.family = family.map_or(&shader.project, |f| &f.name).clone();
+    }
+    Ok(all)
+}
+
+/// The shaders without repeats. Projects copy files from each other and change them, so the
+/// same file name, entry point and stage in more than one project count as one shader: the
+/// one with the lowest hash, which no result decides. `main` says too little about a shader.
+pub fn distinct<'a>(shaders: impl Iterator<Item = &'a Listed>) -> HashSet<&'a str> {
+    let mut groups: BTreeMap<_, Vec<&Listed>> = BTreeMap::new();
+    for shader in shaders {
+        let file = shader.file.rsplit('/').next().unwrap_or_default();
+        let key = (file.to_lowercase(), &shader.entry, &shader.stage);
+        groups.entry(key).or_default().push(shader);
+    }
+    let mut out = HashSet::new();
+    for ((_, entry, _), shaders) in groups {
+        let ids = shaders.iter().map(|s| s.id.as_str());
+        let projects: BTreeSet<&str> = shaders.iter().map(|s| s.project.as_str()).collect();
+        match projects.len() > 1 && entry != "main" {
+            true => out.extend(ids.min()),
+            false => out.extend(ids),
+        }
+    }
+    out
+}
+
 pub fn by_id(listed: &[Listed]) -> HashMap<&str, &Listed> {
     listed.iter().map(|s| (s.id.as_str(), s)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_shader_of_two_projects_counts_once() {
+        let shader = |id: &str, project: &str, file: &str, entry: &str| Listed {
+            id: id.into(),
+            project: project.into(),
+            domain: String::new(),
+            file: file.into(),
+            entry: entry.into(),
+            stage: "pixel".into(),
+            language: String::new(),
+            hlsl_2018: true,
+            expanded_bytes: 1,
+            family: project.into(),
+        };
+        let all = [
+            shader("3", "one", "a/Sprite.fx", "PS"),
+            shader("2", "two", "b/sprite.fx", "PS"),
+            // Two permutations in one project, and an entry point that says nothing.
+            shader("4", "one", "c.hlsl", "PS"),
+            shader("5", "one", "c.hlsl", "PS"),
+            shader("6", "one", "d.hlsl", "main"),
+            shader("7", "two", "d.hlsl", "main"),
+        ];
+        let mut ids: Vec<&str> = distinct(all.iter()).into_iter().collect();
+        ids.sort();
+        assert_eq!(ids, ["2", "4", "5", "6", "7"]);
+    }
 }

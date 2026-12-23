@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::coverage::{Row, Verdict};
-use crate::shaders::{Listed, by_id};
+use crate::shaders::{Listed, by_id, distinct};
 use crate::stats::interval;
 use crate::tools::{End, Pipeline, Tools};
 
@@ -50,10 +50,11 @@ pub struct Group {
 pub struct Rate {
     pub shaders: usize,
     pub accepted: usize,
-    /// In percent, with the 95 % interval over the projects.
+    /// In percent, with the 95 % interval over the families of projects.
     pub percent: f64,
-    pub interval: (f64, f64),
-    /// The mean of the rates of the projects.
+    /// Not there for fewer than `FAMILIES`.
+    pub interval: Option<(f64, f64)>,
+    /// The mean of the rates of the families.
     pub projects: f64,
     /// The mean of the rates of the entry points: permutations count once together.
     pub entries: f64,
@@ -66,11 +67,17 @@ pub struct Total {
     pub in_scope: bool,
     /// By name: `strict`, `adapted` or `edited`, then `naga`, `tint` or `both`.
     pub rates: BTreeMap<String, Rate>,
+    /// The same with every shader, also the ones that projects have from each other.
+    pub with_repeats: BTreeMap<String, Rate>,
     /// How many shaders ended in each class, with the best step of each.
     pub classes: BTreeMap<String, usize>,
 }
 
+/// Drawing fewer families again says nothing about the next one.
+const FAMILIES: usize = 5;
+
 pub const CONFIGS: [&str; 3] = ["strict", "adapted", "edited"];
+pub const VALIDATORS: [&str; 3] = ["naga", "tint", "both"];
 pub const CLASSES: [&str; 7] = [
     "valid",
     "one validator",
@@ -118,15 +125,15 @@ pub fn class(row: &Row, pipeline: &Pipeline) -> &'static str {
     CLASSES[row.steps.iter().map(of).min().unwrap_or(3)]
 }
 
-fn rate(rows: &[(&Row, &Listed)], ok: impl Fn(&Row) -> bool) -> Rate {
-    // Of each project, and of each entry point: the accepted shaders and all of them.
+pub fn rate(rows: &[(&Row, &Listed)], ok: impl Fn(&Row) -> bool) -> Rate {
+    // Of each family, and of each entry point: the accepted shaders and all of them.
     let mut projects: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
     let mut entries: BTreeMap<_, (usize, usize)> = BTreeMap::new();
     for (row, shader) in rows {
         let add = usize::from(ok(row));
         let key = (&shader.project, &shader.file, &shader.entry, &shader.stage);
         for count in [
-            projects.entry(shader.project.as_str()).or_default(),
+            projects.entry(shader.family.as_str()).or_default(),
             entries.entry(key).or_default(),
         ] {
             count.0 += add;
@@ -153,7 +160,7 @@ fn rate(rows: &[(&Row, &Listed)], ok: impl Fn(&Row) -> bool) -> Rate {
         shaders: rows.len(),
         accepted: groups.iter().map(|c| c.0).sum(),
         percent: pooled(&all),
-        interval: interval(&groups, pooled),
+        interval: (groups.len() >= FAMILIES).then(|| interval(&groups, pooled)),
         projects: mean(&mut groups.iter().copied()),
         entries: mean(&mut entries.values().copied()),
     }
@@ -164,23 +171,26 @@ pub fn totals(tools: &Tools, listed: &[Listed], rows: &[Row]) -> Vec<Total> {
     let shaders = by_id(listed);
     let mut out = Vec::new();
     for group in GROUPS {
+        let counted = distinct(listed.iter().filter(|s| (group.has)(s)));
         for pipeline in tools.pipelines() {
-            let own: Vec<(&Row, &Listed)> = rows
+            let every: Vec<(&Row, &Listed)> = rows
                 .iter()
                 .filter(|r| r.tool == pipeline.name)
                 .filter_map(|r| Some((r, *shaders.get(r.id.as_str())?)))
                 .filter(|(_, s)| (group.has)(s))
                 .collect();
-            if own.is_empty() {
+            if every.is_empty() {
                 continue;
             }
-            let mut rates = BTreeMap::new();
-            for config in CONFIGS {
-                for validator in ["naga", "tint", "both"] {
-                    let rate = rate(&own, |row| accepted(row, config, validator));
-                    rates.insert(format!("{config} {validator}"), rate);
-                }
-            }
+            let own = every.iter().copied();
+            let own: Vec<(&Row, &Listed)> = own
+                .filter(|(_, s)| counted.contains(s.id.as_str()))
+                .collect();
+            let rates = |rows: &[(&Row, &Listed)]| -> BTreeMap<String, Rate> {
+                let names = CONFIGS.iter().flat_map(|c| VALIDATORS.map(|v| (*c, v)));
+                let rate = |(c, v)| (format!("{c} {v}"), rate(rows, |row| accepted(row, c, v)));
+                names.map(rate).collect()
+            };
             let mut classes: BTreeMap<String, usize> = BTreeMap::new();
             for (row, _) in &own {
                 *classes.entry(class(row, pipeline).to_string()).or_default() += 1;
@@ -192,7 +202,8 @@ pub fn totals(tools: &Tools, listed: &[Listed], rows: &[Row]) -> Vec<Total> {
                     .languages
                     .iter()
                     .any(|l| pipeline.scope.iter().any(|s| s == l)),
-                rates,
+                rates: rates(&own),
+                with_repeats: rates(&every),
                 classes,
             });
         }
@@ -200,8 +211,16 @@ pub fn totals(tools: &Tools, listed: &[Listed], rows: &[Row]) -> Vec<Total> {
     out
 }
 
+/// The rows of the first group without repeats: what the tables after the first one, and the
+/// sets of the timed shaders, are made of.
+pub fn modern<'a>(rows: &'a [Row], listed: &[Listed]) -> Vec<&'a Row> {
+    let counted = distinct(listed.iter().filter(|s| (GROUPS[0].has)(s)));
+    let rows = rows.iter().filter(|r| counted.contains(r.id.as_str()));
+    rows.collect()
+}
+
 /// The shaders whose strict result both validators accept, for every pipeline in `tools`.
-pub fn common(rows: &[Row], tools: &[&str]) -> Vec<String> {
+pub fn common(rows: &[&Row], tools: &[&str]) -> Vec<String> {
     let mut count: HashMap<&str, usize> = HashMap::new();
     for row in rows {
         if tools.contains(&row.tool.as_str()) && accepted(row, "strict", "both") {
@@ -236,6 +255,7 @@ mod tests {
             at: String::new(),
             raw: raw.map(verdict),
             edited: edited.map(verdict),
+            checked: None,
             wgsl_bytes: 0,
             message: String::new(),
         }
@@ -273,6 +293,7 @@ mod tests {
             language: "hlsl-2021".into(),
             hlsl_2018: true,
             expanded_bytes: 1,
+            family: project.into(),
         };
         let good = row(vec![step(Some((true, true)), None)]);
         let bad = row(vec![step(None, None)]);

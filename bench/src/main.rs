@@ -22,15 +22,16 @@ usage: bench check
        bench coverage --shaders <file> --results <folder> [--jobs <n>] [--only <pipeline>]...
                       [--limit <n>]
        bench speed    --shaders <file> --results <folder> [--table <name>]... [--limit <n>]
-                      [--rounds <n>] [--busy]
+                      [--rounds <n>] [--seed <n>] [--busy]
        bench execute  --results <folder> [--cases <folder>] [--backend dx12|vulkan] [--warp]
        bench report   --results <folder> [--document <file>]
 
   --shaders <file>    shaders.jsonl of `corpus export`; a held-out set prints totals only
   --results <folder>  the results; a run that stopped goes on from there
   --table <name>      process, batch, start or pipeline; all of them without the option
-  --limit <n>         coverage: only the first shaders; speed: the most shaders of a set (300)
+  --limit <n>         coverage: only the first shaders; speed: the most shaders of a set (200)
   --rounds <n>        the same number of rounds for every table, for a short trial
+  --seed <n>          another random order, with files of its own (1): a second window
   --busy              do not wait for a quiet machine; the samples are marked
   --cases <folder>    default bench/cases
   --backend <name>    where the WGSL runs, default dx12
@@ -55,6 +56,7 @@ struct Args {
     limit: Option<usize>,
     tables: Vec<String>,
     rounds: Option<usize>,
+    seed: Option<usize>,
     busy: bool,
     document: Option<PathBuf>,
     cases: Option<PathBuf>,
@@ -85,6 +87,7 @@ fn parse_args(mut it: impl Iterator<Item = String>) -> Result<Args, String> {
             "--only" => args.only.push(value()?),
             "--table" => args.tables.push(value()?),
             "--rounds" => args.rounds = Some(number(value()?)?),
+            "--seed" => args.seed = Some(number(value()?)?),
             "--document" => args.document = Some(value()?.into()),
             "--cases" => args.cases = Some(value()?.into()),
             "--backend" => match value()?.as_str() {
@@ -138,9 +141,10 @@ fn run(args: Args) -> Result<(), String> {
                 results: results()?,
                 work: folder("WGSLIFT_BENCH_WORK", "work")?,
                 note: args.note,
+                seed: args.seed.unwrap_or(1) as u64,
                 tables: args.tables,
-                limit: args.limit.unwrap_or(300),
-                rounds: args.rounds.map_or([30, 10, 100, 20], |n| [n; 4]),
+                limit: args.limit.unwrap_or(200),
+                rounds: args.rounds.map_or([10, 5, 50, 8], |n| [n; 4]),
                 busy: args.busy,
             },
         )?,
