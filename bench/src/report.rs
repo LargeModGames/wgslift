@@ -1282,6 +1282,42 @@ mod tests {
     }
 
     #[test]
+    fn the_table_of_times_has_one_median_for_each_window() {
+        let window = |seed: u64| Window {
+            seed,
+            ..serde_json::from_str(
+                r#"{"seed":0,"date":"","note":"","warm_up":0,"pairs":[],
+                    "all":{"pipelines":[],"ids":[],"of":0},
+                    "pipeline":{"pipelines":[],"ids":[],"of":0}}"#,
+            )
+            .unwrap()
+        };
+        let sample = |shader: &str, ns: u64, count: usize| Sample {
+            table: "process".into(),
+            tool: "a".into(),
+            shader: shader.into(),
+            round: 0,
+            ns,
+            peak: 0,
+            count,
+            others: 0.0,
+            quiet: true,
+        };
+        let first = [sample("x", 10, 1), sample("x", 60, 2), sample("x", 90, 1)];
+        let second = [sample("x", 40, 1), sample("y", 7, 1)];
+        let (one, two) = (window(1), window(2));
+        let speeds = [
+            Speed::new(&first, &one, &[]),
+            Speed::new(&second, &two, &[]),
+        ];
+        assert_eq!(
+            table_of_times(&speeds),
+            "table,compiler,shader,median_ns_seed_1,median_ns_seed_2\n\
+             process,a,x,30,40\nprocess,a,y,,7\n"
+        );
+    }
+
+    #[test]
     fn numbers_keep_three_digits() {
         assert_eq!(short(0.1234), "0.123");
         assert_eq!(short(12.34), "12.3");
