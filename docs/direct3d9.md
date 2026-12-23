@@ -103,8 +103,8 @@ depth test, the filter and the address modes.
   can say `column_major`, or set `Dialect::column_major`.
 - **A global with a value needs `uniform`.** `uniform float Strength = 1.5;` is in the buffer, and
   the reflection has the 1.5 as `default`, which the host writes. Without the word `uniform`, it
-  becomes a constant that the host cannot change, with a warning. In an effect file it would be
-  a parameter.
+  becomes a constant, with the warning "the host cannot set this value; `uniform` makes it a
+  parameter". In an effect file for Direct3D 9 it is a parameter also without the word.
 - Two entry points can have different buffers, because each has only the uniforms that it uses.
 
 ## Samplers
@@ -140,6 +140,6 @@ A wrong promise can bring a NaN back, which often shows as a black pixel.
 
 A program that adds its own functions and uniforms in front of the shaders of its users can
 give them as `Options::prelude`. `Options::predeclare` adds a declaration only when the source
-does not have that name.
+uses its name and does not declare it.
 [`examples/milkdrop_translate.rs`](../crates/wgslift/examples/milkdrop_translate.rs) does this
 for the shaders of MilkDrop presets.

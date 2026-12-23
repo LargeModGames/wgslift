@@ -180,6 +180,10 @@ no change for them. `Options::default()` now has the dialect `Dialect::modern()`
   In 0.2 it kept the value. `static const float a = 3;` keeps it in both versions, and
   `Member::default` in the reflection has the value of the source.
 
+In `Dialect::d3d9_legacy()`, a global variable with a value and without `uniform` stays a
+constant. This now gives the warning "the host cannot set this value; `uniform` makes it a
+parameter".
+
 For shader models 4 and 5 there is `Dialect::d3d11()`. To keep the rules of 0.2, switch
 these off:
 
@@ -262,7 +266,7 @@ compared: `TEXCOORDn` has n, `COLORn` has n + 8. `Options::locations` can set ea
 | `if (v.xy > 0)` | a condition must be a scalar, found bool2 |
 | `b += 1` on a `bool` | a bool cannot be the target of this operator |
 | `a[2]` on a `float a[2]` | the index 2 is out of bounds for float[2] |
-| `float f(float x) { if (x > 0) return 1; }` | not every path through `f` returns a value |
+| `float f(float x) { if (x > 0) return 1; }`. FXC accepts it when a constant argument decides the condition | not every path through `f` returns a value |
 | a call of a function that comes later in the file | unknown function `f` with 0 arguments, which is declared after this place |
 | `Texture2D t : register(u0);` | this needs a register of the type `t` or `s` |
 | `c ? s1 : s2` on structs | the two values of `?:` have the types a struct and a struct |
