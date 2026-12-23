@@ -19,8 +19,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 - **Validates**: naga accepts the WGSL.
 - **Compared with Direct3D**: cases of [the conformance suite](../conformance/README.md)
   that run the feature through FXC or DXC on Direct3D and through wgslift on a GPU, and
-  compare all results. The cases in `d3d9/` use the `d3d9` dialect, the ones in `d3d11/` and a
-  few in `modern/` use `d3d11`, and the others use `modern`. The suite needs a GPU, so this
+  compare all results. The cases in `d3d9/` use the `d3d9` dialect, most in `d3d11/` and a few
+  in `modern/` use `d3d11`, and the others use `modern`. The suite needs a GPU, so this
   test checks only that the case exists, is not a known failure and has a dialect of the row.
 
 [semantics.md](semantics.md) says how exact the translation is.
@@ -28,8 +28,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | State | Rows |
 | --- | --- |
 | Translates, and a case compares it with Direct3D | 147 |
-| Translates, and naga validates it | 122 |
-| Not yet | 16 |
+| Translates, and naga validates it | 124 |
+| Not yet | 17 |
 | No equivalent | 58 |
 
 ## Stages
@@ -208,6 +208,7 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Samplers and buffers as parameters, resources as local variables | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl), [modern/buffers_with_two_names](../conformance/cases/modern/buffers_with_two_names.hlsl) |
 | Resources as the result of a function and in `out` parameters | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | Local resources that get their value later | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
+| Resource parameters that the function gives another value | d3d11 | pixel | yes | yes | yes | no |
 | Local arrays of resources | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | `static const` names for a resource | d3d11, modern | pixel | yes | yes | yes | [modern/resources_in_structs](../conformance/cases/modern/resources_in_structs.hlsl) |
 | `static` local resources | d3d11 | pixel | yes | **not yet**: a `static` local with a resource is not supported yet | | |
@@ -355,6 +356,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 | Arrays of resources | d3d11, modern | pixel | yes | yes | yes | no |
 | Arrays of arrays of resources | d3d11, modern | pixel | yes | **not yet**: nested arrays of resources are not supported | | |
 | Computed indexes of resources and `NonUniformResourceIndex` | modern | pixel | yes | yes | yes | no |
+| Index of a resource array from a function | modern | pixel | yes | yes | yes | no |
+| The same, with a variable that gets a second value | modern | pixel | yes | **not yet**: a resource is not the same resource on every path to this place, or its index is not known here | | |
 | Arrays of resources without a size | modern | pixel | yes | **no equivalent**: WebGPU has no resource arrays without a size | | |
 | `ResourceDescriptorHeap` | modern | pixel | yes | **no equivalent**: `ResourceDescriptorHeap` has no equivalent in WGSL | | |
 | `SamplerDescriptorHeap` | modern | pixel | yes | **no equivalent**: `SamplerDescriptorHeap` has no equivalent in WGSL | | |

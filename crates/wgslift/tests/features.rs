@@ -390,6 +390,8 @@ const GROUPS: &[(&str, &[Row])] = &[
             "Texture2D t, u; Texture2D f() { return t; } void g(out Texture2D a) { a = u; } float4 main() : SV_Target { Texture2D a; g(a); return f().Load(int3(0, 0, 0)) + a.Load(int3(0, 0, 0)); }"),
         row("Local resources that get their value later", D3D11_UP, Pixel, Translated, "modern/resources_in_structs",
             "Texture2D t, u; float4 main() : SV_Target { Texture2D a; a = t; float4 x = a.Load(int3(0, 0, 0)); a = u; return x + a.Load(int3(0, 0, 0)); }"),
+        row("Resource parameters that the function gives another value", D3D11, Pixel, Translated, "",
+            "Texture2D t, u; float4 f(Texture2D a, Texture2D b) { a = b; return a.Load(int3(0, 0, 0)); } float4 main() : SV_Target { return f(t, u); }"),
         row("Local arrays of resources", D3D11_UP, Pixel, Translated, "modern/resources_in_structs",
             "Texture2D t, u; float4 main() : SV_Target { Texture2D a[2] = { t, u }; a[0] = u; return a[0].Load(int3(0, 0, 0)) + a[1].Load(int3(0, 0, 0)); }"),
         row("`static const` names for a resource", D3D11_UP, Pixel, Translated, "modern/resources_in_structs",
@@ -636,6 +638,10 @@ const GROUPS: &[(&str, &[Row])] = &[
             "Texture2D t[2][2]; float4 main() : SV_Target { return t[1][0][uint2(0, 0)]; }"),
         row("Computed indexes of resources and `NonUniformResourceIndex`", DXC, Pixel, Translated, "",
             "Texture2D t[3]; uint k; float4 main(nointerpolation uint i : I) : SV_Target { return t[k][uint2(0, 0)] + t[NonUniformResourceIndex(i)][uint2(0, 0)]; }"),
+        row("Index of a resource array from a function", DXC, Pixel, Translated, "",
+            "Texture2D t[3]; uint k; Texture2D get(uint i) { return t[i % 3]; } float4 main() : SV_Target { return get(k).Load(int3(0, 0, 0)); }"),
+        row("The same, with a variable that gets a second value", DXC, Pixel, Parsed("or its index is not known here"), "",
+            "Texture2D t[3]; uint k; Texture2D get(uint i) { i++; return t[i % 3]; } float4 main() : SV_Target { return get(k).Load(int3(0, 0, 0)); }"),
         row("Arrays of resources without a size", DXC, Pixel, NoEquivalent("without a size"), "",
             "Texture2D t[]; uint i; float4 main() : SV_Target { return t[i][uint2(0, 0)]; }"),
         row("`ResourceDescriptorHeap`", DXC, Pixel, NoEquivalent("ResourceDescriptorHeap"), "",
@@ -839,8 +845,8 @@ WGSLIFT_WRITE_DOCS=1 cargo test -p wgslift --test features
 - **Validates**: naga accepts the WGSL.
 - **Compared with Direct3D**: cases of [the conformance suite](../conformance/README.md)
   that run the feature through FXC or DXC on Direct3D and through wgslift on a GPU, and
-  compare all results. The cases in `d3d9/` use the `d3d9` dialect, the ones in `d3d11/` and a
-  few in `modern/` use `d3d11`, and the others use `modern`. The suite needs a GPU, so this
+  compare all results. The cases in `d3d9/` use the `d3d9` dialect, most in `d3d11/` and a few
+  in `modern/` use `d3d11`, and the others use `modern`. The suite needs a GPU, so this
   test checks only that the case exists, is not a known failure and has a dialect of the row.
 
 [semantics.md](semantics.md) says how exact the translation is.
