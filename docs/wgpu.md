@@ -124,6 +124,16 @@ struct Frame {
 
 [Matrices and layouts](layouts.md) has the rules.
 
+## Matrices with two columns on Direct3D 12
+
+wgpu on Direct3D 12 loses writes to a matrix with two columns, such as `float2x2` or `float4x2`,
+when it is a member of a struct in a local variable. The shader gets the old value, without an
+error. This is a defect of naga ([gfx-rs/wgpu#10658](https://github.com/gfx-rs/wgpu/issues/10658)),
+which is still in version 31. The same WGSL is right on Vulkan.
+
+Until it is fixed, keep such a matrix in a variable of its own in the HLSL, or use the rows as
+`float2` members.
+
 ## Wave functions
 
 naga has subgroup functions, but rejects the line `enable subgroups;` that browsers need.
