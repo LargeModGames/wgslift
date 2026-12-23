@@ -250,8 +250,44 @@ fn the_size_of_a_buffer_is_known_next_to_a_local_resource() {
 }
 
 #[test]
+fn an_index_can_come_from_another_block_or_function() {
+    check(&[
+        (
+            "",
+            "Texture2D t; { int j = k & 1; t = many[j]; } return t.Sample(s, uv);",
+            &["many_at(C.k & 1i, uv)"],
+        ),
+        (
+            "Texture2D get(int i) { int j = min(i * 2, 2); return many[j]; }",
+            "int i = 0; if (k > 1) i = k; float4 x = get(i).Sample(s, uv); i = 7; return x * i;",
+            &["let v: i32 = i;", "many_at(min(v * 2i, 2i), uv)"],
+        ),
+        (
+            "struct Mat { int i; Texture2D get() { return many[i]; } };",
+            "Mat m; m.i = k; Texture2D t = m.get(); m.i = 0; return t.Sample(s, uv) * m.i;",
+            &["let v: Mat = m;", "m.i = 0i", "many_at(v.i, uv)"],
+        ),
+        (
+            "void get(int i, out Texture2D t, out float2 p) { t = many[i]; p = i; }",
+            "Texture2D t; float2 p; get(k, t, p); return t.Sample(s, p);",
+            &["let v_2: i32 = C.k;", "many_at(v_2, p)"],
+        ),
+    ]);
+}
+
+#[test]
 fn a_resource_that_is_not_known_is_an_error() {
     for (functions, body, message) in [
+        (
+            "",
+            "Texture2D t; { int j = u[0]; t = many[j]; u[0] = 1; } return t.Sample(s, uv);",
+            "or its index is not known here",
+        ),
+        (
+            "Texture2D get(int i) { i++; return many[i]; }",
+            "return get(k).Sample(s, uv);",
+            "or its index is not known here",
+        ),
         (
             "",
             "Texture2D t; return t.Sample(s, uv);",

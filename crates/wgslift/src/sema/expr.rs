@@ -3807,6 +3807,22 @@ impl Analyzer<'_> {
             let init = Some(self.copy_in(o));
             self.emit_stmt(Stmt::Local { id: o.tmp, init }, o.span);
         }
+        let params = self.signatures[index].params.iter();
+        let mut results = params.filter(|p| p.dir != ParamDir::In).map(|p| &p.ty);
+        if self.in_function()
+            && (self.holds_resource(&ret).is_some()
+                || results.any(|ty| self.holds_resource(ty).is_some()))
+        {
+            // The index of a resource in a result can be an argument.
+            for arg in &mut call_args {
+                if let Arg::Value(v) = arg
+                    && (matches!(v.ty.scalar(), Some(Scalar::Int | Scalar::Uint))
+                        || matches!(v.ty, Type::Struct(_)) && self.holds_resource(&v.ty).is_none())
+                {
+                    *v = self.snapshot(v.clone());
+                }
+            }
+        }
         let call = Expr {
             kind: ExprKind::Call(index, call_args),
             ty: ret.clone(),

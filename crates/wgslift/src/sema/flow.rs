@@ -14,12 +14,15 @@ use super::expr::Effects;
 use super::{children_mut, element, fold, is_resource, push_call, visit_block, visit_expr};
 use crate::ir::{
     Access, Arg, Block, Expr, ExprKind, Function, Literal, Local, Module, Param, ParamDir, Place,
-    Root, Stmt, StructDef,
+    Root, Space, Stmt, StructDef,
 };
-use crate::types::Type;
+use crate::types::{Resource, Scalar, Type};
 
 /// The most resources in one struct.
 const MAX_RESOURCES: usize = 256;
+
+/// The most operations in the index of a resource that code outside of a block uses.
+const MAX_INDEX: usize = 64;
 
 /// The fields between a variable and a resource in it.
 type Path = Vec<usize>;
@@ -52,6 +55,8 @@ struct Summary {
     /// The resources that the call adds at the end of its arguments, by the parameter and
     /// the place in it, with their types.
     adds: Vec<(usize, Path, Type)>,
+    /// The locals of the parameters.
+    params: Vec<usize>,
     /// The locals that stand for a resource in a parameter.
     given: HashMap<usize, (usize, Path)>,
     /// The resources in the result, and in the locals of the parameters.
@@ -79,6 +84,10 @@ struct Flow<'m> {
     // The current function.
     span: Span,
     locals: Vec<Local>,
+    /// The integers that do not change.
+    integers: HashMap<usize, Expr>,
+    /// The locals of the blocks around the current statement.
+    open: Vec<usize>,
     state: State,
     /// Control can reach the current statement.
     reached: bool,
@@ -122,6 +131,8 @@ pub(super) fn follow(module: &mut Module, effects: &[Effects]) -> Result<(), Dia
         holds,
         done: HashMap::new(),
         locals: Vec::new(),
+        integers: HashMap::new(),
+        open: Vec::new(),
         state: State::new(),
         reached: true,
         exits: None,
@@ -253,20 +264,55 @@ impl Flow<'_> {
         self.state
             .retain(|(local, p), _| *local != id || !p.starts_with(path));
         for (rest, value) in values {
-            let value = value.filter(|v| self.stays(v));
+            let stays = |id: usize| !self.locals[id].written;
+            let value = value.filter(|v| self.fixed(v, &stays, &mut { MAX_INDEX }).is_some());
             self.state.insert((id, [path, &rest].concat()), value);
         }
     }
 
-    /// Nothing changes the index of the element that `value` is.
-    fn stays(&self, value: &Expr) -> bool {
-        match &value.kind {
-            ExprKind::Index(_, i) => match i.kind {
-                ExprKind::Var(Root::Local(id)) => !self.locals[id].written,
-                ref kind => matches!(kind, ExprKind::Literal(_)),
-            },
-            _ => true,
+    /// The resource or the index `e`, with the values of the locals that are not `seen`.
+    /// `None` when something can change it, or when it has more than `left` parts.
+    fn fixed(&self, e: &Expr, seen: &dyn Fn(usize) -> bool, left: &mut usize) -> Option<Expr> {
+        *left = left.checked_sub(1)?;
+        match &e.kind {
+            ExprKind::Var(_) if is_resource(element(&e.ty)) => return Some(e.clone()),
+            // The data in a buffer.
+            ExprKind::Index(x, _)
+                if !is_resource(element(&e.ty))
+                    && x.ty.resource().is_some_and(Resource::writable) =>
+            {
+                return None;
+            }
+            ExprKind::Var(Root::Local(id)) if seen(*id) => return Some(e.clone()),
+            ExprKind::Var(Root::Local(id)) => {
+                return self.fixed(self.integers.get(id)?, seen, left);
+            }
+            ExprKind::Var(Root::Global(g)) => {
+                let space = self.module.globals[*g].space;
+                return matches!(space, Space::Uniform | Space::Const).then(|| e.clone());
+            }
+            ExprKind::Literal(_)
+            | ExprKind::Field(..)
+            | ExprKind::Index(..)
+            | ExprKind::Swizzle(..)
+            | ExprKind::Unary(..)
+            | ExprKind::Binary(..)
+            | ExprKind::Convert(_)
+            | ExprKind::Bitcast(_)
+            | ExprKind::Splat(_)
+            | ExprKind::Construct(_)
+            | ExprKind::Select { .. }
+            | ExprKind::Address(_)
+            | ExprKind::Builtin("min" | "max" | "clamp", _) => {}
+            _ => return None,
         }
+        let mut e = e.clone();
+        let mut fixed = true;
+        children_mut(&mut e, &mut |x| match self.fixed(x, seen, left) {
+            Some(value) => *x = value,
+            None => fixed = false,
+        });
+        fixed.then_some(e)
     }
 
     fn function(&mut self, f: usize) -> Result<(), Diagnostic> {
@@ -277,6 +323,8 @@ impl Flow<'_> {
         let ret = function.ret.clone();
         self.locals = std::mem::take(&mut function.locals);
         self.state.clear();
+        self.integers.clear();
+        self.open = params.iter().map(|p| p.local).collect();
         self.used.clear();
         self.reached = true;
         self.exits = None;
@@ -291,7 +339,10 @@ impl Flow<'_> {
                 return Err(Diagnostic::unsupported(self.span, message));
             }
         }
-        let mut summary = Summary::default();
+        let mut summary = Summary {
+            params: self.open.clone(),
+            ..Summary::default()
+        };
         let mut added = Vec::new();
         for (i, p) in params.iter().enumerate() {
             let ty = self.locals[p.local].ty.clone();
@@ -328,7 +379,13 @@ impl Flow<'_> {
         if self.reached {
             merge(&mut end, std::mem::take(&mut self.state));
         }
-        summary.end = end.unwrap_or_default();
+        let stays = |id: usize| summary.params.contains(&id) && !self.locals[id].written;
+        for ((local, path), value) in end.unwrap_or_default() {
+            if local == RESULT || summary.writes.contains(&Some(local)) {
+                let value = value.and_then(|v| self.fixed(&v, &stays, &mut { MAX_INDEX }));
+                summary.end.insert((local, path), value);
+            }
+        }
         let mut keeps = summary.keeps.iter();
         params.retain(|_| *keeps.next().expect("one for each parameter"));
         for (local, resource) in added {
@@ -381,9 +438,11 @@ impl Flow<'_> {
     }
 
     fn block(&mut self, block: &mut Block) -> Result<(), Diagnostic> {
+        let outside = self.open.len();
         for stmt in std::mem::take(block) {
             self.stmt(stmt, block)?;
         }
+        self.open.truncate(outside);
         Ok(())
     }
 
@@ -412,6 +471,14 @@ impl Flow<'_> {
                     None => Values::new(),
                 };
                 self.set(id, &[], values);
+                self.open.push(id);
+                let local = &self.locals[id];
+                if let Some(value) = init
+                    && matches!(local.ty.scalar(), Some(Scalar::Int | Scalar::Uint))
+                    && !local.written
+                {
+                    self.integers.insert(id, value.clone());
+                }
                 if self.held(&self.locals[id].ty) == Holds::Resources {
                     return init
                         .take()
@@ -612,6 +679,8 @@ impl Flow<'_> {
             "" => "a resource".to_string(),
             name => format!("`{name}`"),
         };
+        let here = |id: usize| self.open.contains(&id) && !self.locals[id].written;
+        let value = value.map(|v| self.fixed(&v?, &here, &mut { MAX_INDEX }));
         match value {
             Some(Some(value)) => {
                 visit_expr(&value, &mut |e| {
@@ -622,8 +691,10 @@ impl Flow<'_> {
                 Ok(value)
             }
             Some(None) => {
-                let message =
-                    format!("{name} is not the same resource on every path to this place");
+                let message = format!(
+                    "{name} is not the same resource on every path to this place, or its index \
+                     is not known here"
+                );
                 Err(Diagnostic::unsupported(self.span, message))
             }
             None => {
@@ -772,7 +843,12 @@ impl Flow<'_> {
         let mut given = Vec::new();
         let mut targets = Vec::new();
         let mut names = Vec::new();
-        for (mut arg, keeps) in std::mem::take(args).into_iter().zip(&summary.keeps) {
+        let mut arguments = HashMap::new();
+        for ((mut arg, keeps), param) in std::mem::take(args)
+            .into_iter()
+            .zip(&summary.keeps)
+            .zip(&summary.params)
+        {
             let (values, name) = match &mut arg {
                 Arg::Value(v) if *keeps && is_resource(element(&v.ty)) => {
                     self.data(v)?;
@@ -780,7 +856,12 @@ impl Flow<'_> {
                 }
                 Arg::Value(v) => {
                     let name = self.describe(v);
-                    (self.expr(v)?, name)
+                    let values = self.expr(v)?;
+                    let stays = |id: usize| !self.locals[id].written;
+                    if let Some(v) = self.fixed(v, &stays, &mut { MAX_INDEX }) {
+                        arguments.insert(*param, v);
+                    }
+                    (values, name)
                 }
                 Arg::Ref(id) => (self.values(*id), self.locals[*id].name.clone()),
             };
@@ -806,7 +887,7 @@ impl Flow<'_> {
         let mut result = Values::new();
         let mut written: HashMap<usize, Values> = HashMap::new();
         for ((local, path), value) in &summary.end {
-            let Some(value) = outside(value, &summary, &given) else {
+            let Some(value) = outside(value, &summary, &given, &arguments) else {
                 continue;
             };
             if *local == RESULT {
@@ -828,23 +909,30 @@ impl Flow<'_> {
 }
 
 /// A resource in a function as its caller names it. `None` when it has no value there.
-fn outside(value: &Value, summary: &Summary, given: &[Values]) -> Option<Value> {
+fn outside(
+    value: &Value,
+    summary: &Summary,
+    given: &[Values],
+    arguments: &HashMap<usize, Expr>,
+) -> Option<Value> {
     let Some(value) = value else {
         return Some(None);
     };
-    match &value.kind {
-        ExprKind::Var(Root::Global(_)) => Some(Some(value.clone())),
-        ExprKind::Var(Root::Local(id)) => match summary.given.get(id) {
+    if let ExprKind::Var(Root::Local(id)) = value.kind {
+        return match summary.given.get(&id) {
             Some((param, path)) => given[*param].get(path).cloned(),
-            None => Some(None),
-        },
-        ExprKind::Index(x, i) if matches!(i.kind, ExprKind::Literal(_)) => {
-            let array = outside(&Some((**x).clone()), summary, given)?;
-            Some(array.map(|x| Expr {
-                kind: ExprKind::Index(Box::new(x), i.clone()),
-                ty: value.ty.clone(),
-            }))
-        }
-        _ => Some(None),
+            None => Some(arguments.get(&id).cloned()),
+        };
     }
+    let mut value = value.clone();
+    let mut known = Some(true);
+    children_mut(
+        &mut value,
+        &mut |x| match outside(&Some(x.clone()), summary, given, arguments) {
+            Some(Some(new)) => *x = new,
+            Some(None) => known = known.and(Some(false)),
+            None => known = None,
+        },
+    );
+    known.map(|known| known.then_some(value))
 }
