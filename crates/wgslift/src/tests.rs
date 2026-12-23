@@ -106,6 +106,17 @@ fn without_a_loop_limit_no_budget_is_printed() {
 }
 
 #[test]
+fn an_entry_point_with_an_unknown_type_is_not_missing() {
+    let source = "flaot4 main(float2 uv : TEXCOORD0) : SV_Target { return 0; }";
+    let failed = translate("t.hlsl", source, Options::default()).unwrap_err();
+    // `Debug` is what `unwrap` prints.
+    assert_eq!(
+        format!("{failed:?}"),
+        "t.hlsl:1:1: error: unknown type `flaot4`\n"
+    );
+}
+
+#[test]
 fn legacy_products_print_valid_wgsl() {
     let source = "float q1; float2 v; float3x2 m;
     static const float2 k = float2(0, -1);

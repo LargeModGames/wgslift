@@ -2141,7 +2141,8 @@ impl Analyzer<'_> {
         }
         let mut overloads = self.functions.get(name).into_iter().flatten().rev();
         let entry = overloads.find(|f| self.signatures[**f].has_body).copied();
-        if entry.is_none() {
+        // A function with an error in its signature is not in the list.
+        if entry.is_none() && !self.failed.contains(name) {
             let span = Span::new(wgslift_syntax::FileId(0), 0, 0);
             self.error(span, format!("there is no entry point `{name}`"));
         }
